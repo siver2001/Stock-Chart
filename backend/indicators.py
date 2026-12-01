@@ -748,11 +748,10 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
     if "BOLL" in names:
         mid = calc_sma(close_s, 20)
         sd = close_s.rolling(20, min_periods=20).std(ddof=0)
-        upper = mid + 2.0 * sd
         lower = mid - 2.0 * sd
         signals["BOLL"] = _pack(
-            ((low_s <= lower) & (close_s > open_s)) | ((close_s > mid) & (close_s.shift(1) <= mid.shift(1))),
-            ((high_s >= upper) & (close_s < open_s)) | ((close_s < mid) & (close_s.shift(1) >= mid.shift(1))),
+            ((close_s > mid) & (mid >= mid.shift(1))) | ((low_s <= lower) & (close_s > open_s) & (close_s > close_s.shift(1))),
+            (close_s < mid) & (close_s.shift(1) < mid.shift(1)),
         )
 
     if "SAR" in names:

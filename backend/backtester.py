@@ -117,6 +117,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     pending_buy = False
     pending_sell = False
     pending_sell_reason = ""
+    wait_for_buy_reset = False  # Prevents immediate top re-entry right after Take Profit / Stop Loss
 
     trades: List[Dict[str, Any]] = []
     equity_curve: List[Dict[str, Any]] = []
@@ -220,10 +221,12 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
                 fill_p = min(opens[i], sl_price)
                 _execute_sell(i, fill_p, "Stop Loss")
                 pending_sell = False
+                wait_for_buy_reset = True
             elif tp_price < float("inf") and highs[i] >= tp_price:
                 fill_p = max(opens[i], tp_price)
                 _execute_sell(i, fill_p, "Take Profit")
                 pending_sell = False
+                wait_for_buy_reset = True
 
         # 3. Record end-of-bar equity
         scale = _price_scale(closes[i])
@@ -275,29 +278,46 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         else:
             buy_signal = all(active_bulls)
 
-        # Exit conditions
+        # Exit conditions (STRICTLY from indicators the user actually enabled!)
         macd_bear = cm_macd[i] < cm_signal[i]
         di_bear = di_minus[i] > di_plus[i]
         ww_bear = ww_wave[i] == -1
         st_bear = st_trend[i] == -1
-        sqz_bear = (sqz_mom[i] < 0) or (sqz_color[i] == 2 and sqz_mom[i] > 0)
+        sqz_bear = (sqz_mom[i] < 0) or (sqz_color[i] == 2 and i > 0 and sqz_color[i - 1] == 2 and sqz_mom[i] > 0)
         wt_bear = (wt1[i] < wt2[i]) and (wt1[i] >= 40)
 
-        extra_bear_hit = None
+        active_bears: List[str] = []
+        if config.use_supertrend and st_bear:
+            active_bears.append("SuperTrend Bearish")
+        if config.use_squeeze and sqz_bear:
+            active_bears.append("Squeeze Bearish")
+        if config.use_wavetrend and wt_bear:
+            active_bears.append("WaveTrend Bearish")
+        if config.use_macd and macd_bear:
+            active_bears.append("MACD Bearish")
+        if config.use_adx and di_bear:
+            active_bears.append("DI- > DI+")
+        if config.use_weis_wave and ww_bear:
+            active_bears.append("Weis Wave Down")
+
+        extra_bear_hits: List[str] = []
         for name in extra_list:
             sig_pair = extra_signals.get(name)
             if sig_pair is not None and bool(sig_pair[1][i]):
-                extra_bear_hit = f"{name} Bearish"
-                break
+                extra_bear_hits.append(f"{name} Bearish")
+                active_bears.append(f"{name} Bearish")
+        extra_bear_hit = extra_bear_hits[0] if extra_bear_hits else None
+
+        total_active_inds = len(active_bulls)
+        consensus_needed = max(1, (total_active_inds + 1) // 2)  # >= 50% majority for multi-indicator strategies
 
         has_core_trend = config.use_macd or config.use_adx or config.use_supertrend or config.use_squeeze or config.use_wavetrend
         sell_signal = False
         sell_reason = ""
         if config.exit_mode == "selected_bearish" or (extra_list and not has_core_trend and config.exit_mode == "macd_or_di"):
-            if extra_bear_hit:
-                sell_signal, sell_reason = True, extra_bear_hit
-            elif config.use_weis_wave and ww_bear:
-                sell_signal, sell_reason = True, "Weis Wave Down"
+            if len(active_bears) >= consensus_needed:
+                sell_signal = True
+                sell_reason = " + ".join(active_bears[:2])
         elif config.exit_mode == "supertrend":
             if st_bear:
                 sell_signal, sell_reason = True, "SuperTrend Bearish (Đảo chiều)"
@@ -317,35 +337,25 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
             if macd_bear:
                 sell_signal, sell_reason = True, "MACD Bearish Cross"
         elif config.exit_mode == "any_bearish":
-            if st_bear and config.use_supertrend:
-                sell_signal, sell_reason = True, "SuperTrend Bearish"
-            elif sqz_bear and config.use_squeeze:
-                sell_signal, sell_reason = True, "Squeeze Momentum Bearish"
-            elif wt_bear and config.use_wavetrend:
-                sell_signal, sell_reason = True, "WaveTrend Death Cross"
-            elif extra_bear_hit:
-                sell_signal, sell_reason = True, extra_bear_hit
-            elif config.use_macd and macd_bear:
-                sell_signal, sell_reason = True, "MACD Bearish"
-            elif config.use_adx and di_bear:
-                sell_signal, sell_reason = True, "DI- > DI+"
-            elif config.use_weis_wave and ww_bear:
-                sell_signal, sell_reason = True, "Weis Wave Down"
-        else:  # macd_or_di (balanced default)
-            if st_bear and config.use_supertrend:
-                sell_signal, sell_reason = True, "SuperTrend Bearish"
-            elif sqz_bear and config.use_squeeze:
-                sell_signal, sell_reason = True, "Squeeze Momentum Bearish"
-            elif wt_bear and config.use_wavetrend:
-                sell_signal, sell_reason = True, "WaveTrend Death Cross"
-            elif extra_bear_hit:
-                sell_signal, sell_reason = True, extra_bear_hit
-            elif macd_bear:
-                sell_signal, sell_reason = True, "MACD Bearish Cross"
-            elif di_bear:
-                sell_signal, sell_reason = True, "DI- > DI+"
+            if active_bears:
+                sell_signal, sell_reason = True, active_bears[0]
+        else:  # macd_or_di (balanced consensus default: only enabled indicators, majority when >= 3 active)
+            if total_active_inds >= 3:
+                if len(active_bears) >= consensus_needed:
+                    sell_signal = True
+                    sell_reason = " + ".join(active_bears[:2])
+            elif total_active_inds == 2:
+                # Exit on primary trend break or both bearish
+                if (config.use_supertrend and st_bear) or (config.use_macd and macd_bear) or (config.use_adx and di_bear) or len(active_bears) >= 2:
+                    sell_signal = True
+                    sell_reason = " + ".join(active_bears[:2]) if active_bears else "Trend Bearish"
+            elif active_bears:
+                sell_signal, sell_reason = True, active_bears[0]
 
-        if shares == 0 and buy_signal:
+        if wait_for_buy_reset and not buy_signal:
+            wait_for_buy_reset = False
+
+        if shares == 0 and buy_signal and not wait_for_buy_reset:
             if config.execution_mode == "same_close":
                 _execute_buy(i, closes[i])
                 equity_curve[-1]["equity"] = round(cash + shares * closes[i], 0)
