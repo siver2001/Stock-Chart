@@ -2613,6 +2613,11 @@ export default function App() {
             watchlistSymbols={watchlistSymbols}
             activeChartIndicators={activeIndicators}
             onSelectSymbol={handleSelectSymbol}
+            onToggleWatchlist={(sym, action) => {
+              if (watchlistToggleRef.current) {
+                watchlistToggleRef.current(sym, action)
+              }
+            }}
           />
         )}
 

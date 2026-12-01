@@ -285,11 +285,14 @@ def post_backtest(req: BacktestRequest):
 
 class ScreenerRequest(BaseModel):
     symbols: List[str] = Field(default_factory=list)
-    universe: str = Field(default="WATCHLIST")
+    universe: str = Field(default="VN_MARKET")
     indicators: List[str] = Field(default_factory=lambda: ["SQUEEZE_MOMENTUM", "SUPERTREND"])
     interval: str = Field(default="1D")
     min_match_pct: float = Field(default=60.0, ge=0, le=100)
-    min_liquidity_bn: float = Field(default=3.0, ge=0)
+    min_liquidity_bn: float = Field(default=15.0, ge=0)
+    min_price_vnd: float = Field(default=10000.0, ge=0)
+    min_avg_vol: float = Field(default=300000.0, ge=0)
+    quality_only: bool = Field(default=True)
     include_backtest: bool = Field(default=True)
 
 
@@ -311,6 +314,9 @@ def post_screener(req: ScreenerRequest):
             interval=req.interval,
             min_match_pct=req.min_match_pct,
             min_liquidity_bn=req.min_liquidity_bn,
+            min_price_vnd=req.min_price_vnd,
+            min_avg_vol=req.min_avg_vol,
+            quality_only=req.quality_only,
             include_backtest=req.include_backtest,
         )
     except Exception as e:

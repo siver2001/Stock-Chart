@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from data_provider import fetch_ohlcv, _VN_KNOWN_TICKERS
+from data_provider import fetch_ohlcv, fetch_live_quotes, _VN_KNOWN_TICKERS
 from global_market import classify_symbol
 from indicators import attach_all_indicators, compute_extra_indicator_signals
 from backtester import BacktestConfig, run_backtest
@@ -28,18 +28,56 @@ CORE_INDICATORS = {
 NON_TRADABLE = {"VOL", "VOLUME_PROFILE"}
 INDEX_SKIP = {"VNINDEX", "VN30", "HNXINDEX", "HNX30", "UPCOMINDEX", "SPX", "NDX", "DJI", "DXY"}
 
+# ~160 reputable, investable VN stocks across HOSE / HNX / large UPCOM (excludes junk/illiquid tickers)
+VN_MARKET_QUALITY_UNIVERSE: List[str] = [
+    # Banking (19)
+    "VCB", "BID", "CTG", "TCB", "MBB", "ACB", "VPB", "STB", "HDB", "SHB",
+    "LPB", "TPB", "VIB", "MSB", "OCB", "EIB", "SSB", "NAB", "ABB",
+    # Securities & Finance (16)
+    "SSI", "VND", "VIX", "VCI", "HCM", "SHS", "MBS", "FTS", "BSI", "CTS",
+    "AGR", "VDS", "ORS", "BVS", "EVF", "BVH",
+    # Real Estate & Industrial Parks (27)
+    "VHM", "VIC", "VRE", "KDH", "NLG", "PDR", "DXG", "DIG", "NVL", "CEO",
+    "TCH", "HDC", "NTL", "VPI", "SCR", "DXS", "HDG", "KBC", "IDC", "BCM",
+    "SZC", "VGC", "SIP", "PHR", "DPR", "LHG", "IJC",
+    # Steel, Construction & Materials (16)
+    "HPG", "HSG", "NKG", "VGS", "CTD", "VCG", "HHV", "FCN", "LCG", "CII",
+    "KSB", "BMP", "NTP", "HT1", "DPG", "VCS",
+    # Oil, Gas, Energy & Utilities (19)
+    "GAS", "PLX", "PVD", "PVS", "BSR", "OIL", "PVT", "PVC", "POW", "PC1",
+    "REE", "GEG", "NT2", "TV2", "BWE", "TDM", "QTP", "VSH", "PGV",
+    # Tech & Telecom (8)
+    "FPT", "CMG", "CTR", "VTP", "ELC", "FOX", "VGI", "ITD",
+    # Chemicals, Fertilizer & Rubber (10)
+    "DGC", "DCM", "DPM", "BFC", "GVR", "CSV", "LAS", "DDV", "DRC", "CSM",
+    # Retail, Consumer & Food (18)
+    "MWG", "PNJ", "FRT", "DGW", "MSN", "VNM", "SAB", "MCH", "QNS", "SBT",
+    "DBC", "BAF", "HAG", "PAN", "KDC", "HAX", "PET", "VHC",
+    # Logistics, Seaport, Aviation, Export & Pharma (19)
+    "GMD", "HAH", "VOS", "VSC", "SCS", "PHP", "SGP", "VJC", "HVN", "ACV",
+    "ANV", "IDI", "FMC", "TNG", "MSH", "TCM", "PTB", "DHG", "IMP",
+]
+
 SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
+    "VN_MARKET": VN_MARKET_QUALITY_UNIVERSE,
     "VN30": [
         "ACB", "BCM", "BID", "BVH", "CTG", "FPT", "GAS", "GVR", "HDB", "HPG",
         "MBB", "MSN", "MWG", "PLX", "POW", "SAB", "SHB", "SSB", "SSI", "STB",
         "TCB", "TPB", "VCB", "VHM", "VIB", "VIC", "VJC", "VNM", "VPB", "VRE",
     ],
-    "BANKING": ["VCB", "BID", "CTG", "TCB", "MBB", "ACB", "VPB", "HDB", "STB", "TPB", "VIB", "SHB", "LPB", "SSB", "MSB", "OCB"],
+    "BANKING": ["VCB", "BID", "CTG", "TCB", "MBB", "ACB", "VPB", "HDB", "STB", "TPB", "VIB", "SHB", "LPB", "SSB", "MSB", "OCB", "NAB", "EIB"],
     "SECURITIES": ["SSI", "VIX", "VND", "HCM", "VCI", "MBS", "SHS", "CTS", "FTS", "BSI", "AGR", "VDS", "ORS", "BVS"],
-    "REAL_ESTATE": ["VHM", "VIC", "VRE", "NVL", "PDR", "DIG", "DXG", "KDH", "NLG", "CEO", "BCM", "KBC", "IDC", "SZC"],
-    "TECH_ENERGY": ["FPT", "CMG", "CTR", "VTP", "ELC", "PVD", "PVS", "BSR", "GAS", "PLX", "PC1", "REE", "NT2", "POW"],
-    "CRYPTO": ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT", "TONUSDT", "NEARUSDT"],
-    "US_STOCKS": ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AMD", "NFLX", "AVGO", "JPM", "TSM"],
+    "REAL_ESTATE": ["VHM", "VIC", "VRE", "NVL", "PDR", "DIG", "DXG", "KDH", "NLG", "CEO", "BCM", "KBC", "IDC", "SZC", "VGC", "SIP", "TCH", "HDC"],
+    "TECH_ENERGY": ["FPT", "CMG", "CTR", "VTP", "ELC", "VGI", "PVD", "PVS", "BSR", "GAS", "PLX", "PC1", "REE", "NT2", "POW"],
+    "CRYPTO": [
+        "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "AVAXUSDT",
+        "LINKUSDT", "SUIUSDT", "TONUSDT", "NEARUSDT", "DOTUSDT", "TRXUSDT", "LTCUSDT", "UNIUSDT",
+        "APTUSDT", "ARBUSDT", "OPUSDT", "INJUSDT",
+    ],
+    "US_STOCKS": [
+        "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AMD", "NFLX", "AVGO",
+        "JPM", "TSM", "V", "MA", "COST", "UNH", "XOM", "ORCL", "CRM", "PLTR",
+    ],
 }
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
@@ -140,6 +178,9 @@ def _eval_symbol(
     origin: str,
     target_inds: List[str],
     min_liquidity_bn: float,
+    min_price_vnd: float,
+    min_avg_vol: float,
+    quality_only: bool,
     run_bt: bool,
 ) -> Optional[Dict[str, Any]]:
     route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
@@ -157,13 +198,29 @@ def _eval_symbol(
     pct_1d = ((last_close - prev_close) / prev_close * 100.0) if prev_close else 0.0
     c5 = float(close.iloc[-6]) if n >= 6 else prev_close
     pct_5d = ((last_close - c5) / c5 * 100.0) if c5 else 0.0
-    avg_vol20 = float(vol.tail(20).mean()) if n >= 20 else float(vol.mean())
+    vol_tail20 = vol.tail(20)
+    avg_vol20 = float(vol_tail20.mean()) if len(vol_tail20) > 0 else float(vol.mean())
     vol_ratio = (float(vol.iloc[-1]) / avg_vol20) if avg_vol20 > 0 else 0.0
 
     price_vnd = last_close * 1000.0 if (not is_global and last_close < 500.0) else last_close
     avg_val_bn = (avg_vol20 * price_vnd) / 1e9 if not is_global else 999.0
-    if not is_global and avg_val_bn < min_liquidity_bn:
-        return None
+
+    # Strict Anti-Junk / Stability Quality Gate for VN stocks
+    if not is_global:
+        if avg_val_bn < min_liquidity_bn:
+            return None
+        if quality_only:
+            # 1. Exclude penny / below-par stocks
+            if min_price_vnd > 0 and price_vnd < min_price_vnd:
+                return None
+            # 2. Require stable active volume (>= min_avg_vol shares/day, allowing high-priced bluechips >= 60k with >= 15B VND/day)
+            is_high_price_bluechip = price_vnd >= 60_000.0 and avg_val_bn >= max(min_liquidity_bn, 15.0)
+            if min_avg_vol > 0 and avg_vol20 < min_avg_vol and not is_high_price_bluechip:
+                return None
+            # 3. Require consistent trading activity (>= 19/20 recent sessions with positive volume; no frozen/dead sessions)
+            active_days = int((vol_tail20 > 0).sum())
+            if len(vol_tail20) >= 15 and active_days < len(vol_tail20) - 1:
+                return None
 
     extra_needed = [i for i in target_inds if i not in CORE_INDICATORS]
     extra_map = compute_extra_indicator_signals(df, extra_needed) if extra_needed else {}
@@ -201,6 +258,7 @@ def _eval_symbol(
         "pct_1d": round(pct_1d, 2),
         "pct_5d": round(pct_5d, 2),
         "vol_ratio": round(vol_ratio, 2),
+        "avg_vol20": int(round(avg_vol20)),
         "avg_val_bn": round(avg_val_bn, 1) if not is_global else None,
         "adx": round(adx_val, 1),
         "matched_count": match_cnt,
@@ -249,11 +307,14 @@ def _eval_symbol(
 
 def run_signal_screener(
     symbols: Optional[List[str]] = None,
-    universe: str = "WATCHLIST",
+    universe: str = "VN_MARKET",
     indicators: Optional[List[str]] = None,
     interval: str = "1D",
     min_match_pct: float = 60.0,
-    min_liquidity_bn: float = 3.0,
+    min_liquidity_bn: float = 15.0,
+    min_price_vnd: float = 10000.0,
+    min_avg_vol: float = 300000.0,
+    quality_only: bool = True,
     include_backtest: bool = True,
 ) -> Dict[str, Any]:
     target_inds = [
@@ -264,8 +325,12 @@ def run_signal_screener(
     if not target_inds:
         target_inds = ["SQUEEZE_MOMENTUM", "SUPERTREND"]
 
-    u_key = str(universe or "WATCHLIST").strip().upper()
-    raw_syms = symbols if (u_key == "WATCHLIST" and symbols) else SCREENER_PRESET_UNIVERSES.get(u_key, symbols or SCREENER_PRESET_UNIVERSES["VN30"])
+    u_key = str(universe or "VN_MARKET").strip().upper()
+    raw_syms = (
+        symbols
+        if (u_key == "WATCHLIST" and symbols)
+        else SCREENER_PRESET_UNIVERSES.get(u_key, symbols or VN_MARKET_QUALITY_UNIVERSE)
+    )
 
     clean_syms: List[str] = []
     seen = set()
@@ -274,7 +339,28 @@ def run_signal_screener(
         if su and su not in seen and su not in INDEX_SKIP:
             seen.add(su)
             clean_syms.append(su)
-    clean_syms = clean_syms[:140]
+    clean_syms = clean_syms[:180]
+
+    # Fast pre-filter via batch VPS live quotes (<0.4s) to skip below-par penny stocks BEFORE fetching full OHLCV
+    pre_filtered_out = 0
+    if quality_only and min_price_vnd > 0 and u_key not in ("CRYPTO", "US_STOCKS"):
+        vn_candidates = [s for s in clean_syms if classify_symbol(s, _VN_KNOWN_TICKERS)[0] == "vn"]
+        if len(vn_candidates) >= 20:
+            try:
+                live_q = fetch_live_quotes(vn_candidates)
+                kept: List[str] = []
+                for s in clean_syms:
+                    q = live_q.get(s)
+                    if q and q.get("close") is not None:
+                        px = float(q["close"])
+                        px_vnd = px * 1000.0 if px < 500.0 else px
+                        if px_vnd < min_price_vnd:
+                            pre_filtered_out += 1
+                            continue
+                    kept.append(s)
+                clean_syms = kept
+            except Exception:
+                pass
 
     lookback_days = 420 if interval.upper() in ("1D", "D", "1W", "W") else 180
     start_dt = (datetime.now() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
@@ -290,7 +376,7 @@ def run_signal_screener(
         return sym, None, None
 
     fetched: Dict[str, tuple] = {}
-    with ThreadPoolExecutor(max_workers=14) as ex:
+    with ThreadPoolExecutor(max_workers=16) as ex:
         futs = [ex.submit(_fetch, s) for s in clean_syms]
         for fut in as_completed(futs):
             sym, df, origin = fut.result()
@@ -298,11 +384,24 @@ def run_signal_screener(
                 fetched[sym] = (df, origin)
 
     rows: List[Dict[str, Any]] = []
+    qualified_count = 0
     for sym, (df, origin) in fetched.items():
         try:
-            item = _eval_symbol(sym, df, origin, target_inds, min_liquidity_bn, run_bt=False)
-            if item and item["match_pct"] >= min_match_pct:
-                rows.append(item)
+            item = _eval_symbol(
+                sym,
+                df,
+                origin,
+                target_inds,
+                min_liquidity_bn=min_liquidity_bn,
+                min_price_vnd=min_price_vnd,
+                min_avg_vol=min_avg_vol,
+                quality_only=quality_only,
+                run_bt=False,
+            )
+            if item is not None:
+                qualified_count += 1
+                if item["match_pct"] >= min_match_pct:
+                    rows.append(item)
         except Exception:
             pass
 
@@ -316,7 +415,17 @@ def run_signal_screener(
         top_slice = rows[:20]
         for r in top_slice:
             df, origin = fetched[r["symbol"]]
-            updated = _eval_symbol(r["symbol"], df, origin, target_inds, 0.0, run_bt=True)
+            updated = _eval_symbol(
+                r["symbol"],
+                df,
+                origin,
+                target_inds,
+                min_liquidity_bn=0.0,
+                min_price_vnd=0.0,
+                min_avg_vol=0.0,
+                quality_only=False,
+                run_bt=True,
+            )
             if updated:
                 r["bt_return_pct"] = updated["bt_return_pct"]
                 r["bt_win_rate_pct"] = updated["bt_win_rate_pct"]
@@ -324,12 +433,14 @@ def run_signal_screener(
                 r["bt_max_dd_pct"] = updated["bt_max_dd_pct"]
 
     return {
-        "scanned_count": len(fetched),
-        "requested_count": len(clean_syms),
+        "scanned_count": len(fetched) + pre_filtered_out,
+        "qualified_count": qualified_count,
+        "requested_count": len(clean_syms) + pre_filtered_out,
         "matched_count": len(rows),
+        "quality_only": quality_only,
         "indicators": target_inds,
         "interval": interval,
-        "results": rows[:50],
+        "results": rows[:60],
     }
 
 
