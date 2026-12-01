@@ -25,6 +25,12 @@ import {
 } from 'lucide-react'
 import { fetchQuotes, searchSymbols } from '../api/stockApi'
 import {
+  isGlobalSymbol,
+  getSymbolMeta,
+  getPricePrecision,
+  formatMarketPrice,
+} from '../utils/marketMeta'
+import {
   syncWatchlistCloud,
   fetchWatchlistCloud,
   subscribeRealtimeSync,
@@ -159,6 +165,8 @@ export function StockLogo({ symbol = '', size = 'normal', className = '' }) {
   const [loadFailed, setLoadFailed] = useState(false)
   const cleanSym = (symbol || '').trim().toUpperCase()
   const brand = getStockBrand(cleanSym)
+  const isGlobal = isGlobalSymbol(cleanSym)
+  const meta = isGlobal ? getSymbolMeta(cleanSym) : null
 
   useEffect(() => {
     setLoadFailed(false)
@@ -166,17 +174,37 @@ export function StockLogo({ symbol = '', size = 'normal', className = '' }) {
 
   if (!cleanSym) return null
 
-  if (loadFailed || INDEX_LOGO_SET.has(cleanSym)) {
+  // Crypto: high-res coin icon from CoinCap CDN with clean color badge fallback
+  if (isGlobal && meta?.coin && !loadFailed) {
+    return (
+      <div
+        className={`tv-wl-logo-avatar ${size} ${className} has-img crypto-logo`}
+        style={{ backgroundColor: meta.bg || '#1e222d' }}
+        title={cleanSym}
+      >
+        <img
+          src={`https://assets.coincap.io/assets/icons/${meta.coin}@2x.png`}
+          alt={cleanSym}
+          className="tv-wl-logo-img"
+          loading="lazy"
+          onError={() => setLoadFailed(true)}
+        />
+      </div>
+    )
+  }
+
+  // Other Global assets (US/EU/Asia stocks, Forex, Global Indices, Futures, ETFs) or fallback
+  if (isGlobal || loadFailed || INDEX_LOGO_SET.has(cleanSym)) {
+    const bg = meta?.bg || brand.bg || brand.bgColor || '#1e222d'
+    const fg = meta?.text || brand.text || brand.color || '#ffffff'
+    const label = meta?.label || brand.label || brand.initials || cleanSym.slice(0, 3)
     return (
       <div
         className={`tv-wl-logo-avatar ${size} ${className}`}
-        style={{
-          backgroundColor: brand.bg || brand.bgColor || '#1e222d',
-          color: brand.text || brand.color || '#ffffff',
-        }}
-        title={`${cleanSym} - ${brand.name || cleanSym}`}
+        style={{ backgroundColor: bg, color: fg }}
+        title={`${cleanSym} · ${meta?.exchange || 'HOSE'}`}
       >
-        <span>{brand.label || brand.initials || cleanSym.slice(0, 3)}</span>
+        <span>{label}</span>
       </div>
     )
   }
@@ -210,6 +238,9 @@ export default function TradingViewWatchlist({
   onSelectSymbol,
   onClose,
   latestBar,
+  onOpenAddSymbolModal,
+  onSymbolsChange,
+  toggleSymbolRef,
 }) {
   const [activePresetId, setActivePresetId] = useState(() => {
     return localStorage.getItem(ACTIVE_LIST_KEY) || 'DEFAULT'
@@ -319,6 +350,32 @@ export default function TradingViewWatchlist({
       localStorage.setItem(FLAGS_STORAGE_KEY, JSON.stringify(symbolFlags))
     } catch {}
   }, [symbolFlags])
+
+  // Keep parent App synchronized with current watchlist symbols & expose toggle helper for SymbolSearchModal
+  useEffect(() => {
+    onSymbolsChange?.(symbols)
+  }, [symbols, onSymbolsChange])
+
+  useEffect(() => {
+    if (!toggleSymbolRef) return
+    toggleSymbolRef.current = (rawTicker, action = 'toggle') => {
+      const ticker = String(rawTicker || '').trim().toUpperCase()
+      if (!ticker) return
+      setSymbols((prev) => {
+        const exists = prev.some((s) => s.toUpperCase() === ticker)
+        if (action === 'add') {
+          return exists ? prev : [ticker, ...prev]
+        }
+        if (action === 'remove') {
+          return prev.filter((s) => s.toUpperCase() !== ticker)
+        }
+        return exists ? prev.filter((s) => s.toUpperCase() !== ticker) : [ticker, ...prev]
+      })
+    }
+    return () => {
+      if (toggleSymbolRef) toggleSymbolRef.current = null
+    }
+  }, [toggleSymbolRef])
 
   useEffect(() => {
     try {
@@ -965,25 +1022,24 @@ export default function TradingViewWatchlist({
     }))
   }
 
-  // Format helpers
-  const formatPrice = (val, sym) => {
-    if (val == null) return '--'
-    const isIndex = ['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'].includes(sym)
-    return new Intl.NumberFormat('vi-VN', {
-      minimumFractionDigits: isIndex ? 2 : 0,
-      maximumFractionDigits: isIndex ? 2 : 0,
-    }).format(val)
-  }
+  // Format helpers (multi-market precision aware: VN stocks, US stocks, Forex, Crypto, Indices)
+  const formatPrice = (val, sym) => formatMarketPrice(val, sym)
 
   const formatChange = (val, sym) => {
-    if (val == null) return '0'
-    const isIndex = ['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'].includes(sym)
-    const sign = val > 0 ? '' : ''
-    const num = new Intl.NumberFormat('vi-VN', {
-      minimumFractionDigits: isIndex ? 2 : 0,
-      maximumFractionDigits: isIndex ? 2 : 0,
-    }).format(val)
-    return `${sign}${num}`
+    if (val == null || Number.isNaN(Number(val))) return '0'
+    const numVal = Number(val)
+    const refClose = quotes[sym]?.close
+    const prec = getPricePrecision(sym, refClose ?? Math.abs(numVal))
+    if (!isGlobalSymbol(sym)) {
+      return numVal.toLocaleString('vi-VN', {
+        minimumFractionDigits: prec,
+        maximumFractionDigits: prec,
+      })
+    }
+    return numVal.toLocaleString('en-US', {
+      minimumFractionDigits: prec,
+      maximumFractionDigits: prec,
+    })
   }
 
   const formatVol = (v) => {
@@ -1102,12 +1158,18 @@ export default function TradingViewWatchlist({
 
         {/* Action Buttons: Add, Expand, Options, Close */}
         <div className="tv-wl-header-actions">
-          {/* Add Symbol */}
+          {/* Add Symbol (Opens TradingView-style multi-market Symbol Search Modal) */}
           <button
             type="button"
             className={`tv-wl-header-btn ${showAddInput ? 'active' : ''}`}
-            onClick={() => setShowAddInput(!showAddInput)}
-            title="Thêm mã cổ phiếu (+)"
+            onClick={() => {
+              if (onOpenAddSymbolModal) {
+                onOpenAddSymbolModal()
+              } else {
+                setShowAddInput(!showAddInput)
+              }
+            }}
+            title="Thêm mã mới (Cổ phiếu VN, Quốc tế, Forex, Crypto, Chỉ số...)"
           >
             <Plus size={15} />
           </button>
@@ -1598,7 +1660,7 @@ export default function TradingViewWatchlist({
               <StockLogo symbol={activeSymbol} size="card" />
               <div className="tv-detail-ticker-sub">
                 <span className="tv-detail-ticker">{activeSymbol}</span>
-                <span className="tv-detail-tf">1D · HOSE</span>
+                <span className="tv-detail-tf">1D · {getSymbolMeta(activeSymbol).exchange}</span>
               </div>
             </div>
             <span className={`tv-detail-change ${isActiveUp ? 'up' : 'down'}`}>

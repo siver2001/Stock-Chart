@@ -1,4 +1,5 @@
 import { searchSymbols, fetchKLines, fetchHistory, fetchLatest } from '../api/stockApi'
+import { getPricePrecision } from '../utils/marketMeta'
 
 function mapPeriodToInterval(period) {
   if (!period) return '1D'
@@ -84,7 +85,6 @@ export class VNStockDatafeed {
   async searchSymbols(search = '') {
     const list = await searchSymbols(search)
     return list.map((item) => {
-      const isIndex = ['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'].includes(item.ticker)
       return {
         ticker: item.ticker,
         name: item.name || item.ticker,
@@ -92,8 +92,8 @@ export class VNStockDatafeed {
         exchange: item.exchange || 'HOSE',
         market: item.market || 'stocks',
         priceCurrency: item.priceCurrency || 'VND',
-        type: item.type || 'CS',
-        pricePrecision: isIndex ? 2 : 0,
+        type: item.type || 'STOCK',
+        pricePrecision: getPricePrecision(item.ticker),
         volumePrecision: 0,
       }
     })

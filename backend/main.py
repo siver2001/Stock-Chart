@@ -76,10 +76,14 @@ def health():
 
 
 @router.get("/symbols")
-def get_symbols(q: str = Query(default="", description="Search ticker or company name")):
-    """Returns symbol list matching SymbolInfo format of KLineChart Pro."""
+def get_symbols(
+    q: str = Query(default="", description="Search ticker or company name"),
+    category: str = Query(default="", description="Market category filter"),
+):
+    """Returns multi-market symbol list matching TradingView Symbol Search."""
     query_val = q if isinstance(q, str) else getattr(q, "default", "")
-    return search_symbols(query_val)
+    cat_val = category if isinstance(category, str) else getattr(category, "default", "")
+    return search_symbols(query_val, cat_val)
 
 
 @router.get("/history")

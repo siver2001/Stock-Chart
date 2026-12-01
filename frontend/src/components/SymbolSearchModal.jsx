@@ -1,163 +1,350 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { Search, X, TrendingUp, Building2 } from 'lucide-react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { Search, X, Plus, Check, Globe, Sparkles } from 'lucide-react'
 import { searchSymbols } from '../api/stockApi'
 import { StockLogo } from './TradingViewWatchlist'
 
-export default function SymbolSearchModal({ isOpen, onClose, onSelect, currentSymbol }) {
+const PRIMARY_TABS = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'stocks', label: 'Cổ phiếu' },
+  { id: 'etf', label: 'Quỹ' },
+  { id: 'futures', label: 'Hợp đồng Tương lai' },
+  { id: 'forex', label: 'Ngoại hối' },
+  { id: 'crypto', label: 'Tiền điện tử' },
+  { id: 'index', label: 'Các chỉ số' },
+]
+
+const STOCK_SUB_TABS = [
+  { id: 'stocks', label: 'Tất cả cổ phiếu' },
+  { id: 'vn_stocks', label: 'Việt Nam (HOSE/HNX/UPCOM)' },
+  { id: 'global_stocks', label: 'Quốc tế (Mỹ, Nhật, Hàn, HK, EU)' },
+]
+
+const EXCHANGE_BADGE_COLORS = {
+  HOSE: { bg: '#1e3a8a', text: '#ffffff', short: 'VN' },
+  HNX: { bg: '#b91c1c', text: '#ffffff', short: 'HN' },
+  UPCOM: { bg: '#047857', text: '#ffffff', short: 'UP' },
+  NASDAQ: { bg: '#0284c7', text: '#ffffff', short: 'NQ' },
+  NYSE: { bg: '#1d4ed8', text: '#ffffff', short: 'NY' },
+  'NYSE ARCA': { bg: '#0f766e', text: '#ffffff', short: 'AR' },
+  BINANCE: { bg: '#f3ba2f', text: '#111827', short: 'BN' },
+  FX: { bg: '#2563eb', text: '#ffffff', short: 'FX' },
+  COMEX: { bg: '#d97706', text: '#ffffff', short: 'CM' },
+  NYMEX: { bg: '#334155', text: '#ffffff', short: 'NM' },
+  CME: { bg: '#1e40af', text: '#ffffff', short: 'CM' },
+  CBOE: { bg: '#0369a1', text: '#ffffff', short: 'CB' },
+  HKEX: { bg: '#dc2626', text: '#ffffff', short: 'HK' },
+  TSE: { bg: '#b91c1c', text: '#ffffff', short: 'JP' },
+  KRX: { bg: '#1d4ed8', text: '#ffffff', short: 'KR' },
+  XETRA: { bg: '#ca8a04', text: '#ffffff', short: 'DE' },
+  EURONEXT: { bg: '#1e3a8a', text: '#ffffff', short: 'EU' },
+  ICE: { bg: '#0f766e', text: '#ffffff', short: 'IC' },
+  LSE: { bg: '#1e3a8a', text: '#ffffff', short: 'UK' },
+}
+
+function ExchangeMiniBadge({ exchange = 'HOSE' }) {
+  const key = String(exchange || 'HOSE').toUpperCase()
+  const cfg = EXCHANGE_BADGE_COLORS[key] || { bg: '#374151', text: '#e5e7eb', short: key.slice(0, 2) }
+  return (
+    <span
+      className="tv-exch-mini-badge"
+      style={{ backgroundColor: cfg.bg, color: cfg.text }}
+      title={key}
+    >
+      {cfg.short}
+    </span>
+  )
+}
+
+export default function SymbolSearchModal({
+  isOpen,
+  onClose,
+  onSelect,
+  currentSymbol,
+  mode = 'chart', // 'chart' | 'watchlist'
+  watchlistSymbols = [],
+  onToggleWatchlist,
+}) {
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('ALL')
+  const [primaryTab, setPrimaryTab] = useState('all')
+  const [stockSubTab, setStockSubTab] = useState('stocks')
   const [symbols, setSymbols] = useState([])
   const [loading, setLoading] = useState(false)
+  const [highlightIdx, setHighlightIdx] = useState(0)
   const inputRef = useRef(null)
+  const debounceRef = useRef(null)
+  const requestSeqRef = useRef(0)
+
+  const effectiveCategory = primaryTab === 'stocks' ? stockSubTab : primaryTab
+  const watchlistSet = new Set((watchlistSymbols || []).map((s) => String(s || '').toUpperCase()))
+
+  const loadSymbols = useCallback(async (q, category) => {
+    const seq = ++requestSeqRef.current
+    setLoading(true)
+    try {
+      const list = await searchSymbols(q, category)
+      if (seq === requestSeqRef.current) {
+        setSymbols(Array.isArray(list) ? list : [])
+        setHighlightIdx(0)
+      }
+    } catch {
+      if (seq === requestSeqRef.current) {
+        setSymbols([])
+      }
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setLoading(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (isOpen) {
       setQuery('')
-      setTimeout(() => inputRef.current?.focus(), 50)
-      loadSymbols('')
+      setPrimaryTab('all')
+      setStockSubTab('stocks')
+      setHighlightIdx(0)
+      setTimeout(() => inputRef.current?.focus(), 40)
+      loadSymbols('', 'all')
     }
-  }, [isOpen])
+  }, [isOpen, loadSymbols])
 
-  const loadSymbols = async (q) => {
-    setLoading(true)
-    try {
-      const list = await searchSymbols(q)
-      setSymbols(list)
-    } catch {
-      // fallback
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    if (!isOpen) return
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = setTimeout(() => {
+      loadSymbols(query.trim(), effectiveCategory)
+    }, query.trim() ? 180 : 0)
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current)
     }
-  }
+  }, [query, effectiveCategory, isOpen, loadSymbols])
 
-  const handleQueryChange = (e) => {
-    const val = e.target.value
-    setQuery(val)
-    loadSymbols(val)
-  }
+  useEffect(() => {
+    if (!isOpen) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, onClose])
 
   if (!isOpen) return null
 
-  const filteredSymbols = symbols.filter((s) => {
-    if (filter === 'ALL') return true
-    if (filter === 'INDEX') return s.ticker === 'VNINDEX' || s.ticker === 'VN30'
-    if (filter === 'HOSE') return s.exchange === 'HOSE' && s.ticker !== 'VNINDEX' && s.ticker !== 'VN30'
-    if (filter === 'HNX') return s.exchange === 'HNX'
-    if (filter === 'UPCOM') return s.exchange === 'UPCOM'
-    return true
-  })
+  const handleRowPrimaryAction = (ticker) => {
+    const clean = String(ticker || '').trim().toUpperCase()
+    if (!clean) return
+    if (mode === 'watchlist' && onToggleWatchlist) {
+      if (!watchlistSet.has(clean)) {
+        onToggleWatchlist(clean, 'add')
+      }
+      onSelect(clean)
+      onClose()
+      return
+    }
+    onSelect(clean)
+    onClose()
+  }
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setHighlightIdx((prev) => Math.min(prev + 1, Math.max(0, symbols.length - 1)))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setHighlightIdx((prev) => Math.max(prev - 1, 0))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (symbols[highlightIdx]) {
+        handleRowPrimaryAction(symbols[highlightIdx].ticker)
+      } else if (query.trim()) {
+        handleRowPrimaryAction(query.trim().toUpperCase())
+      }
+    }
+  }
 
   return (
     <div className="tv-modal-backdrop" onClick={onClose}>
-      <div className="tv-modal-box tv-symbol-search-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="tv-modal-header">
-          <div className="tv-search-input-wrap">
-            <Search size={18} className="tv-search-icon" />
-            <input
-              ref={inputRef}
-              type="text"
-              placeholder="Tìm kiếm mã cổ phiếu, chỉ số (VD: FPT, HPG, VNINDEX, VIX, DIG)..."
-              value={query}
-              onChange={handleQueryChange}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  if (filteredSymbols.length > 0) {
-                    onSelect(filteredSymbols[0].ticker)
-                    onClose()
-                  } else if (query.trim()) {
-                    onSelect(query.trim().toUpperCase())
-                    onClose()
-                  }
-                }
-              }}
-              className="tv-symbol-input"
-            />
-            {query && (
-              <button className="tv-icon-btn" onClick={() => { setQuery(''); loadSymbols(''); }}>
-                <X size={16} />
-              </button>
-            )}
+      <div
+        className="tv-modal-box tv-symbol-search-modal tv-global-search-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Title + Close (TradingView Style) */}
+        <div className="tv-gs-top-bar">
+          <div className="tv-gs-title">
+            <Globe size={15} className="tv-gs-title-icon" />
+            <span>
+              {mode === 'watchlist'
+                ? 'Thêm mã vào danh sách theo dõi'
+                : 'Tìm kiếm mã giao dịch (VN, Quốc tế, Forex, Crypto, Chỉ số)'}
+            </span>
           </div>
-          <button className="tv-modal-close-btn" onClick={onClose}>
+          <button type="button" className="tv-modal-close-btn" onClick={onClose} title="Đóng (Esc)">
             <X size={18} />
           </button>
         </div>
 
-        <div className="tv-modal-tabs">
-          {[
-            { id: 'ALL', label: 'Tất cả' },
-            { id: 'HOSE', label: 'Cổ phiếu HOSE' },
-            { id: 'HNX', label: 'HNX' },
-            { id: 'UPCOM', label: 'UPCOM' },
-            { id: 'INDEX', label: 'Chỉ số' },
-          ].map((tab) => (
+        {/* Search Input */}
+        <div className="tv-gs-search-wrap">
+          <Search size={17} className="tv-search-icon" />
+          <input
+            ref={inputRef}
+            type="text"
+            placeholder="Mã giao dịch, tên, cổ phiếu quốc tế, Forex, Crypto (VD: FPT, AAPL, BTCUSDT, EURUSD, SPX, GC=F)..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleKeyDown}
+            className="tv-symbol-input"
+          />
+          {query && (
+            <button
+              type="button"
+              className="tv-icon-btn"
+              onClick={() => {
+                setQuery('')
+                inputRef.current?.focus()
+              }}
+              title="Xóa từ khóa"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+
+        {/* TradingView Pill Category Filter Bar */}
+        <div className="tv-gs-pills-row">
+          {PRIMARY_TABS.map((tab) => (
             <button
               key={tab.id}
-              className={`tv-tab-btn ${filter === tab.id ? 'active' : ''}`}
-              onClick={() => setFilter(tab.id)}
+              type="button"
+              className={`tv-gs-pill ${primaryTab === tab.id ? 'active' : ''}`}
+              onClick={() => setPrimaryTab(tab.id)}
             >
               {tab.label}
             </button>
           ))}
         </div>
 
-        <div className="tv-symbol-list">
-          {loading && <div className="tv-list-empty">Đang tìm kiếm...</div>}
-          {!loading && filteredSymbols.length === 0 && query.trim() && (
+        {/* Sub-filter when "Cổ phiếu" tab is active */}
+        {primaryTab === 'stocks' && (
+          <div className="tv-gs-subpills-row">
+            {STOCK_SUB_TABS.map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                className={`tv-gs-subpill ${stockSubTab === sub.id ? 'active' : ''}`}
+                onClick={() => setStockSubTab(sub.id)}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Results List */}
+        <div className="tv-symbol-list tv-gs-list">
+          {loading && (
+            <div className="tv-list-empty">
+              <Sparkles size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+              Đang tìm kiếm trên thị trường toàn cầu...
+            </div>
+          )}
+
+          {!loading && symbols.length === 0 && query.trim() && (
             <div
-              className="tv-symbol-row"
-              style={{ cursor: 'pointer', padding: '12px 14px', backgroundColor: 'rgba(41, 98, 255, 0.12)' }}
-              onClick={() => {
-                onSelect(query.trim().toUpperCase())
-                onClose()
-              }}
+              className="tv-gs-row highlighted"
+              onClick={() => handleRowPrimaryAction(query.trim().toUpperCase())}
             >
-              <div className="tv-symbol-row-left">
-                <div className="tv-ticker-badge">
-                  <Building2 size={14} color="#2962ff" />
-                </div>
-                <div className="tv-ticker-info">
-                  <div className="tv-ticker-code" style={{ color: '#2962ff' }}>{query.trim().toUpperCase()}</div>
-                  <div className="tv-ticker-desc">Mở biểu đồ trực tiếp mã này trên thị trường</div>
+              <div className="tv-gs-row-left">
+                <StockLogo symbol={query.trim().toUpperCase()} size="modal" />
+                <div className="tv-gs-info">
+                  <div className="tv-gs-ticker">{query.trim().toUpperCase()}</div>
+                  <div className="tv-gs-desc">
+                    <span>Mở trực tiếp mã này (Hỗ trợ VN, US, Crypto *USDT, Forex, Futures)</span>
+                    <span className="tv-gs-type-tag">CUSTOM</span>
+                  </div>
                 </div>
               </div>
-              <div className="tv-symbol-row-right">
-                <span className="tv-exchange-tag" style={{ backgroundColor: '#2962ff', color: '#fff' }}>Mở mã này [Enter]</span>
+              <div className="tv-gs-row-right">
+                {onToggleWatchlist && (
+                  <button
+                    type="button"
+                    className={`tv-gs-add-btn ${watchlistSet.has(query.trim().toUpperCase()) ? 'added' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onToggleWatchlist(query.trim().toUpperCase())
+                    }}
+                    title="Thêm vào Danh sách theo dõi"
+                  >
+                    {watchlistSet.has(query.trim().toUpperCase()) ? <Check size={15} /> : <Plus size={16} />}
+                  </button>
+                )}
               </div>
             </div>
           )}
-          {!loading && filteredSymbols.length === 0 && !query.trim() && (
-            <div className="tv-list-empty">Không có mã nào phù hợp</div>
+
+          {!loading && symbols.length === 0 && !query.trim() && (
+            <div className="tv-list-empty">Không có mã giao dịch nào trong mục này</div>
           )}
+
           {!loading &&
-            filteredSymbols.map((item) => {
-              const isSelected = item.ticker === currentSymbol
-              const isIndex = item.ticker === 'VNINDEX' || item.ticker === 'VN30'
+            symbols.map((item, idx) => {
+              const ticker = item.ticker
+              const isSelected = ticker === currentSymbol
+              const inWatchlist = watchlistSet.has(ticker.toUpperCase())
+              const isHighlighted = idx === highlightIdx
+              const displayCode = item.shortName && item.category === 'forex' ? item.shortName : ticker
+
               return (
                 <div
-                  key={item.ticker}
-                  className={`tv-symbol-row ${isSelected ? 'selected' : ''}`}
-                  onClick={() => {
-                    onSelect(item.ticker)
-                    onClose()
-                  }}
+                  key={`${ticker}_${item.exchange || ''}`}
+                  className={`tv-gs-row ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
+                  onMouseEnter={() => setHighlightIdx(idx)}
+                  onClick={() => handleRowPrimaryAction(ticker)}
                 >
-                  <div className="tv-symbol-row-left">
-                    <div className="tv-ticker-badge-wrap">
-                      <StockLogo symbol={item.ticker} size="mini" />
-                    </div>
-                    <div className="tv-ticker-info">
-                      <div className="tv-ticker-code">{item.ticker}</div>
-                      <div className="tv-ticker-desc">{item.name}</div>
+                  <div className="tv-gs-row-left">
+                    <StockLogo symbol={ticker} size="modal" />
+                    <div className="tv-gs-info">
+                      <div className="tv-gs-ticker-line">
+                        <span className="tv-gs-ticker">{displayCode}</span>
+                        {isSelected && <span className="tv-gs-active-dot" title="Đang xem" />}
+                      </div>
+                      <div className="tv-gs-desc">
+                        <span className="tv-gs-name">{item.name}</span>
+                        <span className="tv-gs-type-tag">{item.type || 'STOCK'}</span>
+                      </div>
                     </div>
                   </div>
-                  <div className="tv-symbol-row-right">
-                    <span className="tv-exchange-tag">{item.exchange || 'HOSE'}</span>
+
+                  <div className="tv-gs-row-right">
+                    <span className="tv-gs-exchange-label">{item.exchange || 'HOSE'}</span>
+                    <ExchangeMiniBadge exchange={item.exchange || 'HOSE'} />
+                    {onToggleWatchlist && (
+                      <button
+                        type="button"
+                        className={`tv-gs-add-btn ${inWatchlist ? 'added' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onToggleWatchlist(ticker)
+                        }}
+                        title={
+                          inWatchlist
+                            ? `Đã có trong danh sách theo dõi (Bấm để gỡ ${ticker})`
+                            : `Thêm ${ticker} vào danh sách theo dõi`
+                        }
+                      >
+                        {inWatchlist ? <Check size={15} /> : <Plus size={16} />}
+                      </button>
+                    )}
                   </div>
                 </div>
               )
             })}
+        </div>
+
+        {/* Footer hint */}
+        <div className="tv-gs-footer">
+          <span>Bấm vào mã để mở biểu đồ ngay · Bấm dấu <strong>+</strong> để thêm nhanh nhiều mã vào Danh sách theo dõi</span>
+          <span>ESC để đóng</span>
         </div>
       </div>
     </div>

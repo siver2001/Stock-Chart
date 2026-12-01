@@ -3,6 +3,7 @@ import { init, dispose } from 'klinecharts'
 import { registerAllCustomIndicators } from './indicators'
 import { VNStockDatafeed } from './datafeed/vnDatafeed'
 import { getBucketTimestamp } from './api/stockApi'
+import { getPricePrecision } from './utils/marketMeta'
 
 import TradingViewHeader from './components/TradingViewHeader'
 import DrawingToolbar, { ALL_DRAWING_TOOLS_MAP } from './components/DrawingToolbar'
@@ -306,6 +307,9 @@ export default function App() {
 
   // Modals & Drawers state
   const [isSymbolModalOpen, setIsSymbolModalOpen] = useState(false)
+  const [symbolModalMode, setSymbolModalMode] = useState('chart')
+  const [watchlistSymbols, setWatchlistSymbols] = useState([])
+  const watchlistToggleRef = useRef(null)
   const [isIndicatorsModalOpen, setIsIndicatorsModalOpen] = useState(false)
   const [isCloudSyncModalOpen, setIsCloudSyncModalOpen] = useState(false)
   const [showWatchlist, setShowWatchlist] = useState(() => {
@@ -924,8 +928,7 @@ export default function App() {
     chartInstanceRef.current = chart
     window.__chart = chart
 
-    const isInitIndex = ['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'].includes(activeSymbol)
-    chart.setPriceVolumePrecision(isInitIndex ? 2 : 0, 0)
+    chart.setPriceVolumePrecision(getPricePrecision(activeSymbol), 0)
     chart.setTimezone('Asia/Ho_Chi_Minh')
     chart.setStyles(getThemeStyles(theme, chartType))
 
@@ -1002,11 +1005,12 @@ export default function App() {
     const loadData = async () => {
       const bars = await datafeed.getHistoryKLineData(activeSymbol, activePeriod)
       if (bars && bars.length > 0) {
+        const last = bars[bars.length - 1]
+        chart.setPriceVolumePrecision(getPricePrecision(activeSymbol, last?.close), 0)
         chart.applyNewData(bars, true, () => {
           resetChartScale(chart, true)
           restoreDrawingsForSymbol(activeSymbol)
         })
-        const last = bars[bars.length - 1]
         const prev = bars.length >= 2 ? bars[bars.length - 2] : null
         const ref = prev ? prev.close : last.open
         const diff = last.close - ref
@@ -1177,11 +1181,9 @@ export default function App() {
     setActiveSymbol(ticker)
     activeSymbolRef.current = ticker
 
-    const isNextIndex = ['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'].includes(ticker)
-
     // 4. Chuẩn bị định dạng giá & mở khóa tính toán tự động thang đo Y cho mã mới
     try {
-      chartInstanceRef.current.setPriceVolumePrecision(isNextIndex ? 2 : 0, 0)
+      chartInstanceRef.current.setPriceVolumePrecision(getPricePrecision(ticker), 0)
       chartInstanceRef.current.removeOverlay()
       setSelectedOverlay(null)
 
@@ -1236,13 +1238,14 @@ export default function App() {
           cachedLast.close !== freshLast.close ||
           cachedLast.volume !== freshLast.volume
         if (needsRefresh) {
+          const last = bars[bars.length - 1]
+          chartInstanceRef.current.setPriceVolumePrecision(getPricePrecision(ticker, last?.close), 0)
           chartInstanceRef.current.applyNewData(bars, true, () => {
             if (requestId !== switchRequestIdRef.current) return
             resetChartScale(chartInstanceRef.current, true)
             restoreDrawingsForSymbol(ticker)
           })
 
-          const last = bars[bars.length - 1]
           const prev = bars.length >= 2 ? bars[bars.length - 2] : null
           const ref = prev ? prev.close : last.open
           const diff = last.close - ref
@@ -1964,7 +1967,10 @@ export default function App() {
         onChartTypeChange={handleChartTypeChange}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onOpenSymbolSearch={() => setIsSymbolModalOpen(true)}
+        onOpenSymbolSearch={() => {
+          setSymbolModalMode('chart')
+          setIsSymbolModalOpen(true)
+        }}
         onOpenIndicators={() => setIsIndicatorsModalOpen(true)}
         activeIndicatorsCount={activeIndicators.length}
         onApplyPreset={handleApplyPreset}
@@ -2083,6 +2089,12 @@ export default function App() {
               localStorage.setItem(STORAGE_KEYS.SHOW_WATCHLIST, 'false')
             }}
             latestBar={latestBar}
+            onOpenAddSymbolModal={() => {
+              setSymbolModalMode('watchlist')
+              setIsSymbolModalOpen(true)
+            }}
+            onSymbolsChange={setWatchlistSymbols}
+            toggleSymbolRef={watchlistToggleRef}
           />
         )}
       </div>
@@ -2093,6 +2105,29 @@ export default function App() {
         onClose={() => setIsSymbolModalOpen(false)}
         onSelect={handleSelectSymbol}
         currentSymbol={activeSymbol}
+        mode={symbolModalMode}
+        watchlistSymbols={watchlistSymbols}
+        onToggleWatchlist={(sym, action) => {
+          if (watchlistToggleRef.current) {
+            watchlistToggleRef.current(sym, action)
+          } else {
+            // If watchlist drawer is currently closed, persist directly to localStorage
+            try {
+              const raw = localStorage.getItem('vn_watchlist_symbols')
+              const list = raw ? JSON.parse(raw) : []
+              const ticker = String(sym || '').trim().toUpperCase()
+              const exists = list.some((s) => s.toUpperCase() === ticker)
+              const next =
+                action === 'add'
+                  ? (exists ? list : [ticker, ...list])
+                  : action === 'remove'
+                  ? list.filter((s) => s.toUpperCase() !== ticker)
+                  : (exists ? list.filter((s) => s.toUpperCase() !== ticker) : [ticker, ...list])
+              localStorage.setItem('vn_watchlist_symbols', JSON.stringify(next))
+              setWatchlistSymbols(next)
+            } catch {}
+          }
+        }}
       />
 
       <IndicatorsModal

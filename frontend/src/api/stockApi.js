@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { isGlobalSymbol } from '../utils/marketMeta'
 
 // Tự động nhận diện URL:
 // 1. Nếu có biến môi trường VITE_API_URL (ví dụ chạy backend riêng domain) -> dùng URL đó
@@ -13,8 +14,10 @@ const api = axios.create({
   timeout: 30000,
 })
 
-export async function searchSymbols(query = '') {
-  const { data } = await api.get('/symbols', { params: { q: query } })
+export async function searchSymbols(query = '', category = '') {
+  const params = { q: query }
+  if (category && category !== 'all') params.category = category
+  const { data } = await api.get('/symbols', { params })
   if (Array.isArray(data)) return data
   return data.symbols || []
 }
@@ -209,7 +212,16 @@ export async function fetchHistory({ symbol, interval = '1D', from, to }) {
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
 
-  // Ultra-fast client-direct VNDIRECT DChart + JS resampling for ALL timeframes (~130-450ms)
+  // Global stocks, Forex, Crypto, Futures, Global Indices -> go directly to multi-market backend
+  if (isGlobalSymbol(ticker)) {
+    const params = { symbol: ticker, interval: intKey }
+    if (from) params.from = from
+    if (to) params.to = to
+    const { data } = await api.get('/history', { params })
+    return Array.isArray(data) ? data : []
+  }
+
+  // Ultra-fast client-direct VNDIRECT DChart + JS resampling for ALL VN timeframes (~130-450ms)
   if (!isDChartSkippedInBrowser()) {
     try {
       const nowSec = Math.floor(Date.now() / 1000)
@@ -243,6 +255,12 @@ export async function fetchLatest({ symbol, interval = '1D' }) {
   const ticker = String(symbol || 'VNINDEX').trim().toUpperCase()
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
+
+  // Global markets route directly to unified backend (Binance / Yahoo)
+  if (isGlobalSymbol(ticker)) {
+    const { data } = await api.get('/latest', { params: { symbol: ticker, interval: intKey } })
+    return data
+  }
 
   // Fast client-direct path for Daily / Weekly / Monthly quotes (reuses ultra-fast VPS/DChart)
   if (spec.targetUnit === 'D' || spec.targetUnit === 'W' || spec.targetUnit === 'M') {
@@ -503,18 +521,47 @@ export async function fetchQuotes(symbols) {
 
   if (symList.length === 0) return {}
 
-  // Try ultra-fast client-direct VPS bulk feed first (~150ms for 127+ stocks)
-  try {
-    const directRes = await fetchQuotesDirectVPS(symList)
-    if (directRes && Object.keys(directRes).length > 0) {
-      return directRes
-    }
-  } catch {
-    // Fallback to backend API if browser blocks CORS or VPS fails
+  const vnSyms = symList.filter((s) => !isGlobalSymbol(s))
+  const globalSyms = symList.filter((s) => isGlobalSymbol(s))
+  const merged = {}
+
+  const jobs = []
+
+  // 1. Fast client-direct VPS bulk feed for VN symbols (~150ms for 127+ stocks)
+  if (vnSyms.length > 0) {
+    jobs.push(
+      (async () => {
+        try {
+          const directRes = await fetchQuotesDirectVPS(vnSyms)
+          if (directRes && Object.keys(directRes).length > 0) {
+            Object.assign(merged, directRes)
+            return
+          }
+        } catch {
+          // Fallback to backend API if browser blocks CORS or VPS fails
+        }
+        try {
+          const { data } = await api.get('/quotes', { params: { symbols: vnSyms.join(',') } })
+          if (data && typeof data === 'object') Object.assign(merged, data)
+        } catch {}
+      })()
+    )
   }
 
-  const { data } = await api.get('/quotes', { params: { symbols: symList.join(',') } })
-  return data || {}
+  // 2. Backend multi-market quotes for Crypto (Binance), Forex, Global Stocks, Indices, Futures
+  if (globalSyms.length > 0) {
+    jobs.push(
+      (async () => {
+        try {
+          const { data } = await api.get('/quotes', { params: { symbols: globalSyms.join(',') } })
+          if (data && typeof data === 'object') Object.assign(merged, data)
+        } catch {}
+      })()
+    )
+  }
+
+  await Promise.all(jobs)
+  return merged
 }
 
 export async function fetchKLines({ symbol, interval = '1D', startDate, endDate }) {

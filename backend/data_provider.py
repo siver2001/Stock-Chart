@@ -19,6 +19,16 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
 
+from global_market import (
+    GLOBAL_SYMBOLS_CATALOG,
+    classify_symbol,
+    fetch_binance_ohlcv,
+    fetch_binance_quotes,
+    fetch_yahoo_ohlcv,
+    fetch_yahoo_quote,
+    search_yahoo_live,
+)
+
 logger = logging.getLogger(__name__)
 
 # Comprehensive VN stock catalog across HOSE, HNX, UPCOM and Indices
@@ -177,32 +187,141 @@ def _normalize_interval(interval: str) -> str:
     return s.upper()
 
 
-def search_symbols(query: Any = "") -> List[Dict[str, str]]:
+_VN_KNOWN_TICKERS = {s["ticker"].upper() for s in DEFAULT_VN_SYMBOLS}
+
+# Normalize VN catalog items with consistent TradingView-style metadata
+_ENRICHED_VN_SYMBOLS: List[Dict[str, str]] = [
+    {
+        **s,
+        "category": "index" if s.get("market") == "index" else "vn_stock",
+        "type": "INDEX" if s.get("market") == "index" else "STOCK",
+        "country": "VN",
+    }
+    for s in DEFAULT_VN_SYMBOLS
+]
+
+ALL_CATALOG_SYMBOLS: List[Dict[str, str]] = _ENRICHED_VN_SYMBOLS + GLOBAL_SYMBOLS_CATALOG
+
+
+def _matches_category(item: Dict[str, str], category: str) -> bool:
+    cat = (category or "").strip().lower()
+    if not cat or cat == "all":
+        return True
+    item_cat = (item.get("category") or "").lower()
+    if cat == "stocks":
+        return item_cat in ("vn_stock", "global_stock")
+    if cat == "vn_stocks":
+        return item_cat == "vn_stock"
+    if cat == "global_stocks":
+        return item_cat == "global_stock"
+    if cat in ("etf", "funds"):
+        return item_cat == "etf"
+    if cat == "futures":
+        return item_cat == "futures"
+    if cat == "forex":
+        return item_cat == "forex"
+    if cat == "crypto":
+        return item_cat == "crypto"
+    if cat in ("index", "indices"):
+        return item_cat == "index"
+    if cat in ("hose", "hnx", "upcom"):
+        return (item.get("exchange") or "").upper() == cat.upper() and item_cat != "index"
+    return True
+
+
+def search_symbols(query: Any = "", category: Any = "") -> List[Dict[str, str]]:
     if not isinstance(query, str):
         query = getattr(query, "default", "") or ""
+    if not isinstance(category, str):
+        category = getattr(category, "default", "") or ""
     q = str(query or "").strip().upper()
+    cat = str(category or "").strip().lower()
+
     if not q:
-        return DEFAULT_VN_SYMBOLS
+        if not cat or cat == "all":
+            # Curated TradingView-style default overview mixing VN + Global + Crypto + Forex + Indices + Futures
+            featured_order = [
+                "FPT", "SSI", "VNINDEX", "AAPL", "BTCUSDT", "EURUSD", "XAUUSD",
+                "NVDA", "ETHUSDT", "SPX", "^VIX", "GC=F", "CL=F", "SPY",
+                "VCB", "CEO", "TSLA", "PYPL", "SOLUSDT", "APTUSDT", "USDJPY", "USDVND",
+                "VN30", "HPG", "VIX", "TCB", "MWG", "MSFT", "NDX", "QQQ",
+            ]
+            by_t = {item["ticker"].upper(): item for item in ALL_CATALOG_SYMBOLS}
+            featured = [by_t[t] for t in featured_order if t in by_t]
+            seen_t = {item["ticker"].upper() for item in featured}
+            rest = [item for item in ALL_CATALOG_SYMBOLS if item["ticker"].upper() not in seen_t]
+            return featured + rest
+        return [s for s in ALL_CATALOG_SYMBOLS if _matches_category(s, cat)]
 
-    exact_matches = [s for s in DEFAULT_VN_SYMBOLS if s["ticker"].upper() == q]
-    partial_matches = [
-        s for s in DEFAULT_VN_SYMBOLS
-        if s["ticker"].upper() != q and (q in s["ticker"].upper() or q in s["name"].upper())
-    ]
-    results = exact_matches + partial_matches
+    # 1. Local catalog matches (exact -> prefix -> substring)
+    q_clean = q.replace("/", "")
+    exact_matches = []
+    prefix_matches = []
+    partial_matches = []
 
-    # If the exact ticker is not in pre-configured catalog, allow searching & loading it anyway
-    if not exact_matches and len(q) >= 2 and q.isalnum():
-        results.insert(0, {
-            "ticker": q,
-            "name": f"Cổ phiếu {q} (Thêm & Mở biểu đồ)",
-            "shortName": q,
-            "exchange": "HOSE",
-            "market": "stocks",
-            "priceCurrency": "VND",
-            "type": "CS",
-        })
-    return results
+    for s in ALL_CATALOG_SYMBOLS:
+        if not _matches_category(s, cat):
+            continue
+        t_up = s["ticker"].upper()
+        sn_up = (s.get("shortName") or "").upper()
+        n_up = (s.get("name") or "").upper()
+        if t_up == q or t_up == q_clean or sn_up == q:
+            exact_matches.append(s)
+        elif t_up.startswith(q) or t_up.startswith(q_clean) or sn_up.startswith(q):
+            prefix_matches.append(s)
+        elif q in t_up or q_clean in t_up or q in n_up or q in (s.get("exchange") or "").upper():
+            partial_matches.append(s)
+
+    results = exact_matches + prefix_matches + partial_matches
+    seen_tickers = {s["ticker"].upper() for s in results}
+
+    # 2. Live Yahoo Finance global search for international stocks, ETFs, forex, indices, futures
+    if cat not in ("vn_stocks", "hose", "hnx", "upcom") and len(q) >= 2:
+        live_global = search_yahoo_live(q, _VN_KNOWN_TICKERS)
+        for item in live_global:
+            if not _matches_category(item, cat):
+                continue
+            tk = item["ticker"].upper()
+            if tk not in seen_tickers:
+                seen_tickers.add(tk)
+                results.append(item)
+
+    # 3. Direct custom ticker entry if not already matched
+    if not exact_matches and len(q) >= 2:
+        route, _ = classify_symbol(q, _VN_KNOWN_TICKERS)
+        if q not in seen_tickers:
+            custom_entry = None
+            if route == "crypto" and (not cat or cat in ("all", "crypto")):
+                custom_entry = {
+                    "ticker": q,
+                    "name": f"{q} (Binance Spot Crypto)",
+                    "shortName": q,
+                    "exchange": "BINANCE",
+                    "market": "crypto",
+                    "category": "crypto",
+                    "priceCurrency": "USDT",
+                    "type": "SPOT CRYPTO",
+                    "country": "CRYPTO",
+                }
+            elif route == "vn" and q.isalnum() and (not cat or cat in ("all", "stocks", "vn_stocks", "hose", "hnx", "upcom")):
+                custom_entry = {
+                    "ticker": q,
+                    "name": f"Cổ phiếu VN {q} (Thêm & Mở biểu đồ)",
+                    "shortName": q,
+                    "exchange": "HOSE",
+                    "market": "stocks",
+                    "category": "vn_stock",
+                    "priceCurrency": "VND",
+                    "type": "STOCK",
+                    "country": "VN",
+                }
+            if custom_entry:
+                if not prefix_matches:
+                    results.insert(0, custom_entry)
+                else:
+                    results.append(custom_entry)
+
+    return results[:80]
 
 
 def _fetch_vndirect_live(
@@ -772,11 +891,47 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
 
         return sym, None
 
-    # 1. Parallel Bulk Fetch via VPS (skip when running on Vercel serverless since VPS blocks/timeouts from cloud IPs)
+    # Partition symbols across VN (VPS/VNDIRECT), Crypto (Binance), and Global (Yahoo)
+    vn_missing: List[str] = []
+    crypto_missing: List[Tuple[str, str]] = []
+    yahoo_missing: List[Tuple[str, str]] = []
+
+    for sym in missing_syms:
+        route, provider_sym = classify_symbol(sym, _VN_KNOWN_TICKERS)
+        if route == "crypto":
+            crypto_missing.append((sym, provider_sym))
+        elif route == "yahoo":
+            yahoo_missing.append((sym, provider_sym))
+        else:
+            vn_missing.append(sym)
+
+    # 0. Parallel Global Quotes (Binance bulk + Yahoo chart quotes)
+    if crypto_missing:
+        try:
+            crypto_res = fetch_binance_quotes(crypto_missing)
+            for sym, q_data in crypto_res.items():
+                if q_data:
+                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                    results[sym] = q_data
+        except Exception as e:
+            logger.debug(f"Crypto bulk quote error: {e}")
+
+    if yahoo_missing:
+        def _fetch_one_yahoo(pair: Tuple[str, str]):
+            orig, y_sym = pair
+            return orig, fetch_yahoo_quote(orig, y_sym)
+
+        with ThreadPoolExecutor(max_workers=min(len(yahoo_missing), 12)) as executor:
+            for sym, q_data in executor.map(_fetch_one_yahoo, yahoo_missing):
+                if q_data:
+                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                    results[sym] = q_data
+
+    # 1. Parallel Bulk Fetch via VPS for VN symbols (skip when running on Vercel serverless since VPS blocks/timeouts from cloud IPs)
     is_vercel = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
-    if not is_vercel:
-        missing_indices = [s for s in missing_syms if s in _INDEX_SYMBOLS]
-        missing_stocks = [s for s in missing_syms if s not in _INDEX_SYMBOLS]
+    if not is_vercel and vn_missing:
+        missing_indices = [s for s in vn_missing if s in _INDEX_SYMBOLS]
+        missing_stocks = [s for s in vn_missing if s not in _INDEX_SYMBOLS]
         stock_chunks = [missing_stocks[i : i + 80] for i in range(0, len(missing_stocks), 80)]
 
         bulk_tasks = len(stock_chunks) + (1 if any(s in _VPS_INDEX_CODE_TO_SYM.values() for s in missing_indices) else 0)
@@ -795,8 +950,8 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                     except Exception as e:
                         logger.debug(f"Bulk future error: {e}")
 
-    # 2. Parallel VNDIRECT DChart fallback for remaining symbols (or all symbols when on Vercel)
-    remaining_syms = [s for s in missing_syms if s not in results]
+    # 2. Parallel VNDIRECT DChart fallback for remaining VN symbols (or all VN symbols when on Vercel)
+    remaining_syms = [s for s in vn_missing if s not in results]
     if remaining_syms:
         max_workers = min(len(remaining_syms), 20)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -871,8 +1026,26 @@ def fetch_ohlcv(
     if cache_key in _CACHE and _CACHE[cache_key][0] > now:
         return _CACHE[cache_key][1].copy(), f"cache:{source}"
 
-    # 1. Fetch live from VNDIRECT DChart
-    live_df = _fetch_vndirect_live(symbol, norm_interval, from_ts, to_ts)
+    # 0. Route Crypto (Binance) & Global Markets (Yahoo Finance) cleanly
+    route, provider_sym = classify_symbol(symbol, _VN_KNOWN_TICKERS)
+    if route == "crypto":
+        crypto_df = fetch_binance_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
+        if crypto_df is not None and not crypto_df.empty:
+            ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
+            _CACHE[cache_key] = (now + ttl, crypto_df)
+            return crypto_df.copy(), "binance:live"
+        return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "binance:empty"
+
+    if route == "yahoo":
+        yahoo_df = fetch_yahoo_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
+        if yahoo_df is not None and not yahoo_df.empty:
+            ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
+            _CACHE[cache_key] = (now + ttl, yahoo_df)
+            return yahoo_df.copy(), "yahoo:live"
+        return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "yahoo:empty"
+
+    # 1. Fetch live from VNDIRECT DChart (Vietnam stocks & indices)
+    live_df = _fetch_vndirect_live(provider_sym, norm_interval, from_ts, to_ts)
     if live_df is not None and not live_df.empty:
         ttl = CACHE_TTL_INTRADAY if norm_interval in ("1m", "3m", "5m", "15m", "30m", "45m", "1H", "2H", "3H", "4H") else CACHE_TTL_DAILY
         _CACHE[cache_key] = (now + ttl, live_df)

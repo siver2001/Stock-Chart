@@ -16,6 +16,7 @@ import {
   Cloud,
 } from 'lucide-react'
 import { StockLogo } from './TradingViewWatchlist'
+import { getSymbolMeta } from '../utils/marketMeta'
 
 export const ALL_TIMEFRAME_GROUPS = [
   {
@@ -256,7 +257,7 @@ export default function TradingViewHeader({
           <Search size={14} className="tv-icon-dim" />
           <StockLogo symbol={activeSymbol} size="mini" />
           <span className="tv-symbol-ticker">{activeSymbol}</span>
-          <span className="tv-symbol-exchange">HOSE</span>
+          <span className="tv-symbol-exchange">{getSymbolMeta(activeSymbol).exchange}</span>
           <ChevronDown size={13} className="tv-icon-dim" />
         </button>
 
