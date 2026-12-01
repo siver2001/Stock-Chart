@@ -227,14 +227,14 @@ export function formatMarketPrice(val, symbol = '') {
 }
 
 export const WATCHLIST_MARKET_FILTERS = [
-  { id: 'ALL', label: 'Tất cả', shortLabel: 'Tất cả', alwaysShow: true },
-  { id: 'VN', label: 'VN', shortLabel: 'VN', alwaysShow: true },
-  { id: 'US', label: 'Mỹ (US)', shortLabel: 'US', alwaysShow: true },
-  { id: 'INTL', label: 'Quốc tế', shortLabel: 'QT', alwaysShow: false },
-  { id: 'FOREX', label: 'Forex', shortLabel: 'FX', alwaysShow: true },
-  { id: 'CRYPTO', label: 'Crypto', shortLabel: 'Coin', alwaysShow: true },
-  { id: 'INDEX', label: 'Chỉ số', shortLabel: 'IDX', alwaysShow: true },
-  { id: 'FUTURES', label: 'Tương lai', shortLabel: 'FUT', alwaysShow: false },
+  { id: 'ALL', label: 'Tất cả', fullLabel: 'Tất cả thị trường', shortLabel: 'Tất cả', badge: 'ALL', alwaysShow: true },
+  { id: 'VN', label: 'Việt Nam', fullLabel: 'Chứng khoán Việt Nam', shortLabel: 'VN', badge: 'VN', alwaysShow: true },
+  { id: 'US', label: 'Mỹ (US)', fullLabel: 'Cổ phiếu Mỹ (US)', shortLabel: 'US', badge: 'US', alwaysShow: true },
+  { id: 'INTL', label: 'Quốc tế', fullLabel: 'Quốc tế (EU / Châu Á)', shortLabel: 'QT', badge: 'QT', alwaysShow: false },
+  { id: 'FOREX', label: 'Forex', fullLabel: 'Ngoại hối (Forex)', shortLabel: 'FX', badge: 'FX', alwaysShow: true },
+  { id: 'CRYPTO', label: 'Crypto', fullLabel: 'Tiền điện tử (Crypto)', shortLabel: 'Coin', badge: 'COIN', alwaysShow: true },
+  { id: 'INDEX', label: 'Chỉ số', fullLabel: 'Chỉ số thị trường', shortLabel: 'IDX', badge: 'IDX', alwaysShow: true },
+  { id: 'FUTURES', label: 'Tương lai', fullLabel: 'Hợp đồng tương lai', shortLabel: 'FUT', badge: 'FUT', alwaysShow: false },
 ]
 
 export function getSymbolMarketGroup(symbol = '') {

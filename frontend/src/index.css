@@ -1718,64 +1718,340 @@ body.theme-light .tv-wl-chip:hover {
   display: inline-block;
 }
 
-/* Market / Country / Asset Class Filter Row */
-.tv-wl-market-filter-row {
+.tv-wl-color-dot.lg {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+}
+
+/* Unified Compact Filter Toolbar (Market Dropdown + Flag Dropdown + Group Toggle) */
+.tv-wl-filter-toolbar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 8px 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-bottom: 1px solid rgba(42, 46, 57, 0.5);
+  gap: 5px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #222631;
+  background-color: rgba(255, 255, 255, 0.015);
+  min-height: 32px;
 }
-.tv-wl-market-filter-row::-webkit-scrollbar {
-  display: none;
+body.theme-light .tv-wl-filter-toolbar {
+  border-bottom-color: #e0e3eb;
+  background-color: #fafbfd;
 }
-body.theme-light .tv-wl-market-filter-row {
-  border-bottom-color: #e8ecf4;
-}
-.tv-wl-market-chip {
-  flex-shrink: 0;
+
+.tv-wl-select-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background-color: #1e222d;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
   border: 1px solid #2a2e39;
-  color: #b2b5be;
+  background-color: #191d27;
+  color: #d1d4dc;
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.12s;
   white-space: nowrap;
+  min-width: 0;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
 }
-.tv-wl-market-chip:hover {
-  border-color: #5d606b;
+.tv-wl-select-btn:hover,
+.tv-wl-select-btn.open {
+  background-color: #232836;
+  border-color: #434651;
   color: #f0f3fa;
 }
-.tv-wl-market-chip.empty {
-  opacity: 0.55;
+.tv-wl-select-btn.active {
+  background-color: rgba(41, 98, 255, 0.14);
+  border-color: rgba(41, 98, 255, 0.48);
+  color: #60a5fa;
 }
-.tv-wl-market-chip.active {
-  background-color: #2962ff;
-  border-color: #2962ff;
-  color: #ffffff !important;
-  opacity: 1;
+.tv-wl-select-icon {
+  color: #787b86;
+  flex-shrink: 0;
 }
-.tv-wl-market-cnt {
-  font-size: 9.5px;
+.tv-wl-select-btn.active .tv-wl-select-icon {
+  color: #60a5fa;
+}
+.tv-wl-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv-wl-select-count {
+  font-size: 10px;
   font-weight: 700;
-  opacity: 0.85;
+  color: #787b86;
+  font-variant-numeric: tabular-nums;
 }
-body.theme-light .tv-wl-market-chip {
+.tv-wl-select-btn.active .tv-wl-select-count {
+  color: inherit;
+  opacity: 0.9;
+}
+.tv-wl-select-caret {
+  color: #787b86;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+.tv-wl-select-caret.open {
+  transform: rotate(180deg);
+  color: #d1d4dc;
+}
+body.theme-light .tv-wl-select-btn {
+  background-color: #ffffff;
+  border-color: #d8dce6;
+  color: #2a2e39;
+}
+body.theme-light .tv-wl-select-btn:hover,
+body.theme-light .tv-wl-select-btn.open {
   background-color: #f0f3fa;
-  border-color: #e0e3eb;
-  color: #434651;
-}
-body.theme-light .tv-wl-market-chip:hover {
+  border-color: #b2b5be;
   color: #131722;
-  border-color: #9ca3af;
+}
+body.theme-light .tv-wl-select-btn.active {
+  background-color: rgba(41, 98, 255, 0.1);
+  border-color: rgba(41, 98, 255, 0.4);
+  color: #2962ff;
+}
+
+.tv-wl-toolbar-spacer {
+  flex: 1;
+  min-width: 2px;
+}
+
+.tv-wl-tool-icon-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #787b86;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.12s;
+}
+.tv-wl-tool-icon-btn:hover {
+  background-color: #2a2e39;
+  color: #f0f3fa;
+}
+.tv-wl-tool-icon-btn.active {
+  background-color: rgba(41, 98, 255, 0.16);
+  border-color: rgba(41, 98, 255, 0.42);
+  color: #60a5fa;
+}
+.tv-wl-tool-icon-btn.clear-btn:hover {
+  background-color: rgba(242, 54, 69, 0.16);
+  color: #f87171;
+}
+body.theme-light .tv-wl-tool-icon-btn:hover {
+  background-color: #e8ecf4;
+  color: #131722;
+}
+body.theme-light .tv-wl-tool-icon-btn.active {
+  background-color: rgba(41, 98, 255, 0.12);
+  border-color: rgba(41, 98, 255, 0.35);
+  color: #2962ff;
+}
+
+/* Portal Dropdown Menu for Watchlist Filters */
+.tv-wl-menu-portal {
+  position: fixed;
+  z-index: 9999;
+  background-color: #1e222d;
+  border: 1px solid #363a45;
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+body.theme-light .tv-wl-menu-portal {
+  background-color: #ffffff;
+  border-color: #d1d4dc;
+  box-shadow: 0 12px 32px rgba(19, 23, 34, 0.16);
+}
+.tv-wl-menu-head {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #787b86;
+  padding: 5px 8px 6px;
+}
+.tv-wl-menu-sep {
+  height: 1px;
+  background-color: #2a2e39;
+  margin: 4px 4px;
+}
+body.theme-light .tv-wl-menu-sep {
+  background-color: #e8ecf4;
+}
+.tv-wl-menu-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #d1d4dc;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.1s;
+}
+.tv-wl-menu-row:hover {
+  background-color: #2a2e39;
+  color: #ffffff;
+}
+.tv-wl-menu-row.active {
+  background-color: rgba(41, 98, 255, 0.16);
+  color: #60a5fa;
+  font-weight: 600;
+}
+.tv-wl-menu-row.empty {
+  opacity: 0.45;
+}
+.tv-wl-menu-row.empty:hover {
+  opacity: 0.8;
+}
+body.theme-light .tv-wl-menu-row {
+  color: #2a2e39;
+}
+body.theme-light .tv-wl-menu-row:hover {
+  background-color: #f0f3fa;
+  color: #131722;
+}
+body.theme-light .tv-wl-menu-row.active {
+  background-color: rgba(41, 98, 255, 0.1);
+  color: #2962ff;
+}
+.tv-wl-menu-row-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+.tv-wl-menu-all-icon {
+  width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #787b86;
+  flex-shrink: 0;
+}
+.tv-wl-menu-row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-wl-menu-row-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tv-wl-menu-cnt {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #787b86;
+  background-color: rgba(255, 255, 255, 0.06);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+body.theme-light .tv-wl-menu-cnt {
+  background-color: #eef1f7;
+  color: #5d606b;
+}
+.tv-wl-menu-row.active .tv-wl-menu-cnt {
+  background-color: rgba(41, 98, 255, 0.22);
+  color: #93c5fd;
+}
+body.theme-light .tv-wl-menu-row.active .tv-wl-menu-cnt {
+  background-color: rgba(41, 98, 255, 0.14);
+  color: #2962ff;
+}
+.tv-wl-menu-check {
+  color: #2962ff;
+  flex-shrink: 0;
+}
+
+/* Collapsible Market Group Section Headers inside Watchlist */
+.tv-wl-group-block {
+  display: flex;
+  flex-direction: column;
+}
+.tv-wl-group-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: none;
+  border-top: 1px solid rgba(42, 46, 57, 0.7);
+  border-bottom: 1px solid rgba(42, 46, 57, 0.45);
+  background-color: #161a24;
+  color: #9598a1;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+  cursor: pointer;
+  text-align: left;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  transition: background-color 0.12s, color 0.12s;
+}
+.tv-wl-group-header:hover {
+  background-color: #1e2330;
+  color: #d1d4dc;
+}
+.tv-wl-group-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-wl-group-count {
+  font-size: 10px;
+  font-weight: 700;
+  color: #787b86;
+  font-variant-numeric: tabular-nums;
+}
+body.theme-light .tv-wl-group-header {
+  background-color: #f4f6fa;
+  border-color: #e0e3eb;
+  color: #5d606b;
+}
+body.theme-light .tv-wl-group-header:hover {
+  background-color: #e8ecf4;
+  color: #131722;
+}
+
+.tv-wl-empty-reset {
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid #2962ff;
+  background: rgba(41, 98, 255, 0.14);
+  color: #60a5fa;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tv-wl-empty-reset:hover {
+  background: #2962ff;
+  color: #ffffff;
 }
 
 /* Origin / Country / Asset Badge on each Watchlist Row */
@@ -1797,6 +2073,10 @@ body.theme-light .tv-wl-market-chip:hover {
 .tv-wl-origin-badge.origin-us {
   background-color: rgba(41, 98, 255, 0.18);
   color: #60a5fa;
+}
+.tv-wl-origin-badge.origin-qt {
+  background-color: rgba(14, 165, 233, 0.18);
+  color: #38bdf8;
 }
 .tv-wl-origin-badge.origin-coin {
   background-color: rgba(243, 186, 47, 0.18);
@@ -1820,6 +2100,18 @@ body.theme-light .tv-wl-origin-badge {
 }
 
 /* Compact Mode when Watchlist drawer is dragged narrow (<= 255px): show Symbol + %ThĐổi cleanly */
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-filter-toolbar {
+  padding: 4px 5px;
+  gap: 4px;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-select-btn {
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 10.5px;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-select-count {
+  display: none;
+}
 .tv-watchlist-drawer.tv-wl-compact .tv-wl-drag-grip {
   display: none;
 }

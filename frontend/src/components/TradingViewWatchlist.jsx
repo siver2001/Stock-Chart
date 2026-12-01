@@ -10,6 +10,9 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  ChevronRight,
+  Globe,
+  Layers,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -81,6 +84,7 @@ const EXPANDED_STORAGE_KEY = 'vn_watchlist_expanded'
 const ACTIVE_LIST_KEY = 'vn_watchlist_active_preset'
 const WIDTH_STORAGE_KEY = 'vn_watchlist_custom_width'
 const QUOTES_STORAGE_KEY = 'vn_watchlist_quotes_cache'
+const GROUP_BY_MARKET_KEY = 'vn_watchlist_group_by_market'
 
 export const FLAG_COLORS = [
   { id: 'red', name: 'Đỏ (Cắt lỗ / Chú ý)', hex: '#f23645' },
@@ -316,6 +320,18 @@ export default function TradingViewWatchlist({
 
   const [colorFilter, setColorFilter] = useState('ALL')
   const [marketFilter, setMarketFilter] = useState('ALL')
+  const [groupByMarket, setGroupByMarket] = useState(() => {
+    try {
+      return localStorage.getItem(GROUP_BY_MARKET_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [collapsedGroups, setCollapsedGroups] = useState({})
+  const [showMarketMenu, setShowMarketMenu] = useState(false)
+  const [marketMenuPos, setMarketMenuPos] = useState({ top: 0, left: 0 })
+  const [showFlagMenu, setShowFlagMenu] = useState(false)
+  const [flagMenuPos, setFlagMenuPos] = useState({ top: 0, left: 0 })
   const [activeColorPickerSym, setActiveColorPickerSym] = useState(null)
   const [colorPickerPos, setColorPickerPos] = useState({ top: 0, left: 0 })
   const [newTicker, setNewTicker] = useState('')
@@ -338,6 +354,10 @@ export default function TradingViewWatchlist({
   const [sortConfig, setSortConfig] = useState({ column: 'default', direction: 'default' })
 
   const colorPickerRef = useRef(null)
+  const marketMenuRef = useRef(null)
+  const marketTriggerRef = useRef(null)
+  const flagMenuRef = useRef(null)
+  const flagTriggerRef = useRef(null)
   const presetDropdownRef = useRef(null)
   const optionsMenuRef = useRef(null)
   const addInputRef = useRef(null)
@@ -404,6 +424,12 @@ export default function TradingViewWatchlist({
       localStorage.setItem(WIDTH_STORAGE_KEY, String(drawerWidth))
     } catch {}
   }, [drawerWidth])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROUP_BY_MARKET_KEY, String(groupByMarket))
+    } catch {}
+  }, [groupByMarket])
 
   // Preload known symbols list for instant O(1) existence validation
   useEffect(() => {
@@ -533,6 +559,20 @@ export default function TradingViewWatchlist({
       ) {
         setActiveColorPickerSym(null)
       }
+      if (
+        marketMenuRef.current &&
+        !marketMenuRef.current.contains(e.target) &&
+        !marketTriggerRef.current?.contains(e.target)
+      ) {
+        setShowMarketMenu(false)
+      }
+      if (
+        flagMenuRef.current &&
+        !flagMenuRef.current.contains(e.target) &&
+        !flagTriggerRef.current?.contains(e.target)
+      ) {
+        setShowFlagMenu(false)
+      }
       if (presetDropdownRef.current && !presetDropdownRef.current.contains(e.target)) {
         setShowPresetDropdown(false)
       }
@@ -546,6 +586,8 @@ export default function TradingViewWatchlist({
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setActiveColorPickerSym(null)
+        setShowMarketMenu(false)
+        setShowFlagMenu(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -1053,7 +1095,7 @@ export default function TradingViewWatchlist({
     return new Intl.NumberFormat('vi-VN').format(Math.round(v))
   }
 
-  // Count symbols per market/country group for filter chips
+  // Count symbols per market/country group for filter dropdown
   const marketCounts = useMemo(() => {
     const counts = { ALL: symbols.length, VN: 0, US: 0, INTL: 0, FOREX: 0, CRYPTO: 0, INDEX: 0, FUTURES: 0 }
     for (const sym of symbols) {
@@ -1062,6 +1104,49 @@ export default function TradingViewWatchlist({
     }
     return counts
   }, [symbols])
+
+  // Total flagged count for flag dropdown badge
+  const totalFlaggedCount = useMemo(() => {
+    let n = 0
+    for (const sym of symbols) {
+      if (symbolFlags[sym]) n++
+    }
+    return n
+  }, [symbols, symbolFlags])
+
+  const handleToggleMarketMenu = (e) => {
+    e.stopPropagation()
+    setShowFlagMenu(false)
+    if (showMarketMenu) {
+      setShowMarketMenu(false)
+      return
+    }
+    const rect = e.currentTarget.getBoundingClientRect()
+    const menuWidth = 236
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - menuWidth - 8)
+    const top = Math.min(rect.bottom + 5, window.innerHeight - 280)
+    setMarketMenuPos({ top, left })
+    setShowMarketMenu(true)
+  }
+
+  const handleToggleFlagMenu = (e) => {
+    e.stopPropagation()
+    setShowMarketMenu(false)
+    if (showFlagMenu) {
+      setShowFlagMenu(false)
+      return
+    }
+    const rect = e.currentTarget.getBoundingClientRect()
+    const menuWidth = 224
+    const left = Math.min(Math.max(8, rect.right - menuWidth), window.innerWidth - menuWidth - 8)
+    const top = Math.min(rect.bottom + 5, window.innerHeight - 260)
+    setFlagMenuPos({ top, left })
+    setShowFlagMenu(true)
+  }
+
+  const toggleGroupCollapse = (groupId) => {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
+  }
 
   // Filtered and Sorted Symbols (combines Market/Country filter + Color Flag filter)
   const filteredSymbols = useMemo(() => {
@@ -1110,6 +1195,40 @@ export default function TradingViewWatchlist({
     })
   }, [filteredSymbols, quotes, sortConfig])
 
+  // Optional Market Group sections when "Gom nhóm theo thị trường" is enabled
+  const shouldGroupByMarket = groupByMarket && marketFilter === 'ALL'
+  const groupedSections = useMemo(() => {
+    if (!shouldGroupByMarket) return []
+    const buckets = new Map()
+    for (const sym of sortedSymbols) {
+      const grp = getSymbolMarketGroup(sym)
+      if (!buckets.has(grp)) buckets.set(grp, [])
+      buckets.get(grp).push(sym)
+    }
+    const order = ['CRYPTO', 'US', 'INTL', 'FOREX', 'INDEX', 'FUTURES', 'VN']
+    const sections = []
+    for (const grpId of order) {
+      const list = buckets.get(grpId)
+      if (list && list.length > 0) {
+        const meta = WATCHLIST_MARKET_FILTERS.find((m) => m.id === grpId) || { id: grpId, label: grpId, badge: grpId }
+        sections.push({ id: grpId, label: meta.label, badge: meta.badge || grpId, symbols: list })
+      }
+    }
+    return sections
+  }, [shouldGroupByMarket, sortedSymbols])
+
+  // Visual symbol order for ArrowDown / ArrowUp navigation (respects collapsed groups)
+  const navigableSymbols = useMemo(() => {
+    if (!shouldGroupByMarket) return sortedSymbols
+    const flat = []
+    for (const sec of groupedSections) {
+      if (!collapsedGroups[sec.id]) {
+        flat.push(...sec.symbols)
+      }
+    }
+    return flat.length > 0 ? flat : sortedSymbols
+  }, [shouldGroupByMarket, groupedSections, collapsedGroups, sortedSymbols])
+
   // Responsive column visibility when user drags Watchlist narrow
   const isCompact = drawerWidth <= 255
   const isMedium = !isCompact && drawerWidth <= 300
@@ -1127,18 +1246,18 @@ export default function TradingViewWatchlist({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return
       // Do not hijack arrow keys when any modal (SymbolSearch, Indicators, Settings, CloudSync) is open
       if (document.querySelector('.tv-modal-backdrop')) return
-      if (!sortedSymbols || sortedSymbols.length === 0) return
+      if (!navigableSymbols || navigableSymbols.length === 0) return
 
       e.preventDefault()
       const currUpper = (activeSymbol || '').toUpperCase()
-      const currIdx = sortedSymbols.findIndex((s) => s.toUpperCase() === currUpper)
+      const currIdx = navigableSymbols.findIndex((s) => s.toUpperCase() === currUpper)
       let nextIdx = 0
       if (e.key === 'ArrowDown') {
-        nextIdx = currIdx < 0 ? 0 : (currIdx + 1) % sortedSymbols.length
+        nextIdx = currIdx < 0 ? 0 : (currIdx + 1) % navigableSymbols.length
       } else {
-        nextIdx = currIdx < 0 ? sortedSymbols.length - 1 : (currIdx - 1 + sortedSymbols.length) % sortedSymbols.length
+        nextIdx = currIdx < 0 ? navigableSymbols.length - 1 : (currIdx - 1 + navigableSymbols.length) % navigableSymbols.length
       }
-      const nextSym = sortedSymbols[nextIdx]
+      const nextSym = navigableSymbols[nextIdx]
       if (nextSym) {
         onSelectSymbol(nextSym)
         requestAnimationFrame(() => {
@@ -1152,7 +1271,7 @@ export default function TradingViewWatchlist({
 
     window.addEventListener('keydown', handleArrowNav)
     return () => window.removeEventListener('keydown', handleArrowNav)
-  }, [sortedSymbols, activeSymbol, onSelectSymbol])
+  }, [navigableSymbols, activeSymbol, onSelectSymbol])
 
   // Active Symbol Detail
   const activeQuote = quotes[activeSymbol]
@@ -1169,6 +1288,140 @@ export default function TradingViewWatchlist({
   const isActiveUp = activePriceChange >= 0
 
   const activePresetName = PRESET_WATCHLISTS[activePresetId]?.name || 'Danh sách theo dõi'
+  const activeMarketObj = WATCHLIST_MARKET_FILTERS.find((m) => m.id === marketFilter) || WATCHLIST_MARKET_FILTERS[0]
+  const activeFlagObj = FLAG_COLORS.find((c) => c.id === colorFilter) || null
+  const hasAnyFilter = marketFilter !== 'ALL' || colorFilter !== 'ALL'
+
+  const renderSymbolRow = (sym, idx, allowDrag = true) => {
+    const isActive = sym.toUpperCase() === (activeSymbol || '').toUpperCase()
+    const flagId = symbolFlags[sym]
+    const flagColor = FLAG_COLORS.find((c) => c.id === flagId)
+    const quote = quotes[sym]
+
+    let price = quote?.close
+    let change = quote?.change ?? 0
+    let pctChange = quote?.pct_change ?? 0
+    let volume = quote?.volume
+
+    if (
+      isActive &&
+      latestBar &&
+      latestBar.symbol &&
+      latestBar.symbol.toUpperCase() === sym.toUpperCase() &&
+      latestBar.close != null
+    ) {
+      price = latestBar.close
+      const ref = latestBar.ref_price || quote?.ref_price || latestBar.open || latestBar.close
+      change = latestBar.change != null ? latestBar.change : price - ref
+      pctChange = latestBar.pct_change != null ? latestBar.pct_change : (ref ? (change / ref) * 100 : 0)
+      if (latestBar.volume != null) volume = latestBar.volume
+    }
+
+    const isUp = change > 0
+    const isDown = change < 0
+    const changeClass = isUp ? 'up' : isDown ? 'down' : 'zero'
+    const formattedPrice = formatPrice(price, sym)
+    const formattedChange = formatChange(change, sym)
+    const formattedPct = `${Number(pctChange || 0).toFixed(2)}%`
+    const formattedVol = formatVol(volume)
+
+    return (
+      <div
+        key={sym}
+        id={`tv-wl-row-${sym}`}
+        className={`tv-wl-row ${isActive ? 'active' : ''} ${allowDrag && draggedIndex === idx ? 'dragging' : ''} ${allowDrag && dragOverIndex === idx && draggedIndex !== idx ? 'drag-over' : ''}`}
+        draggable={allowDrag}
+        onDragStart={allowDrag ? (e) => handleDragStart(e, idx) : undefined}
+        onDragOver={allowDrag ? (e) => handleDragOver(e, idx) : undefined}
+        onDragLeave={allowDrag ? handleDragLeave : undefined}
+        onDrop={allowDrag ? (e) => handleDrop(e, idx) : undefined}
+        onDragEnd={allowDrag ? handleDragEnd : undefined}
+        onClick={() => onSelectSymbol(sym)}
+      >
+        {allowDrag && (
+          <span className="tv-wl-drag-grip" title="Nắm giữ để kéo thả đổi vị trí">
+            <GripVertical size={12} />
+          </span>
+        )}
+
+        <div className="tv-wl-col-symbol">
+          {visibleColumns.flags && (
+            <div
+              className="tv-wl-ribbon-wrap"
+              draggable={false}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => handleToggleColorPicker(sym, e)}
+              title={flagColor ? `Đang gắn nhãn ${flagColor.name}` : `Gắn nhãn màu cho ${sym}`}
+            >
+              <Bookmark
+                size={13}
+                className={`tv-wl-ribbon ${flagColor ? 'has-flag' : ''}`}
+                fill={flagColor ? flagColor.hex : '#2e323e'}
+                color={flagColor ? flagColor.hex : '#363c4e'}
+                strokeWidth={1.5}
+              />
+            </div>
+          )}
+
+          {visibleColumns.logo && <StockLogo symbol={sym} />}
+
+          <span className="tv-wl-ticker-name">{sym}</span>
+
+          {!isCompact && !shouldGroupByMarket && (() => {
+            const origin = getSymbolCountryTag(sym)
+            return (
+              <span
+                className={`tv-wl-origin-badge origin-${origin.code.toLowerCase()}`}
+                title={origin.title}
+              >
+                {origin.code}
+              </span>
+            )
+          })()}
+
+          {!isCompact && (
+            <span
+              className={`tv-wl-market-dot ${isUp ? 'dot-up' : isDown ? 'dot-down' : 'dot-neutral'}`}
+              title="Trạng thái phiên giao dịch"
+            />
+          )}
+        </div>
+
+        {showLastPriceCol && (
+          <div className={`tv-wl-col-last ${flashes[sym] ? `tv-flash-${flashes[sym]}` : ''}`}>
+            <span>{formattedPrice}</span>
+          </div>
+        )}
+
+        {showChangeCol && (
+          <div className={`tv-wl-col-change ${changeClass}`}>
+            <span>{formattedChange}</span>
+          </div>
+        )}
+
+        {showPctCol && (
+          <div className={`tv-wl-col-pct ${changeClass}`}>
+            <span>{formattedPct}</span>
+          </div>
+        )}
+
+        {showVolCol && (
+          <div className="tv-wl-col-vol">
+            <span>{formattedVol}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="tv-wl-row-delete-btn"
+          onClick={(e) => handleRemove(sym, e)}
+          title={`Xóa ${sym} khỏi danh sách`}
+        >
+          <Trash2 size={12} />
+        </button>
+      </div>
+    )
+  }
 
   return (
     <aside
@@ -1335,57 +1588,92 @@ export default function TradingViewWatchlist({
         </div>
       </div>
 
-      {/* 2. Market / Country / Asset Class Filter Chips */}
-      <div className="tv-wl-market-filter-row" title="Lọc theo thị trường: VN, Mỹ, Quốc tế, Forex, Crypto, Chỉ số...">
-        {WATCHLIST_MARKET_FILTERS.map((mf) => {
-          const cnt = marketCounts[mf.id] || 0
-          if (!mf.alwaysShow && cnt === 0 && marketFilter !== mf.id) return null
-          return (
-            <button
-              key={mf.id}
-              type="button"
-              className={`tv-wl-market-chip ${marketFilter === mf.id ? 'active' : ''} ${cnt === 0 && mf.id !== 'ALL' ? 'empty' : ''}`}
-              onClick={() => setMarketFilter(mf.id)}
-              title={`${mf.label}: ${cnt} mã`}
-            >
-              <span>{isCompact ? mf.shortLabel : mf.label}</span>
-              {cnt > 0 && <span className="tv-wl-market-cnt">{cnt}</span>}
-            </button>
-          )
-        })}
-      </div>
-
-      {/* 2b. Color Flag Filter Ribbon Chips */}
-      <div className="tv-wl-filter-row">
+      {/* 2. Unified Compact Filter Bar (Market Dropdown + Flag Dropdown + Group-by-Market Toggle) */}
+      <div className="tv-wl-filter-toolbar">
+        {/* Market Filter Dropdown Trigger */}
         <button
+          ref={marketTriggerRef}
           type="button"
-          className={`tv-wl-chip ${colorFilter === 'ALL' ? 'active' : ''}`}
-          onClick={() => setColorFilter('ALL')}
-          title="Tất cả nhãn màu"
+          className={`tv-wl-select-btn ${marketFilter !== 'ALL' ? 'active' : ''} ${showMarketMenu ? 'open' : ''}`}
+          onClick={handleToggleMarketMenu}
+          title={`Lọc theo thị trường: ${activeMarketObj.fullLabel || activeMarketObj.label}`}
         >
-          {isCompact ? `Tất cả (${filteredSymbols.length})` : `Tất cả nhãn (${symbols.length})`}
+          {marketFilter === 'ALL' ? (
+            <Globe size={12} className="tv-wl-select-icon" />
+          ) : (
+            <span className={`tv-wl-origin-badge origin-${(activeMarketObj.badge || 'vn').toLowerCase()}`}>
+              {activeMarketObj.badge || activeMarketObj.shortLabel}
+            </span>
+          )}
+          <span className="tv-wl-select-label">
+            {isCompact ? activeMarketObj.shortLabel : activeMarketObj.label}
+          </span>
+          <span className="tv-wl-select-count">{marketCounts[marketFilter] ?? filteredSymbols.length}</span>
+          <ChevronDown size={12} className={`tv-wl-select-caret ${showMarketMenu ? 'open' : ''}`} />
         </button>
 
-        {FLAG_COLORS.map((c) => {
-          const count = symbols.filter((s) => symbolFlags[s] === c.id).length
-          if (count === 0 && colorFilter !== c.id) return null
-          return (
-            <button
-              key={c.id}
-              type="button"
-              className={`tv-wl-chip color-chip ${colorFilter === c.id ? 'active' : ''}`}
-              style={{
-                borderColor: colorFilter === c.id ? c.hex : 'transparent',
-                backgroundColor: colorFilter === c.id ? `${c.hex}22` : 'transparent',
-              }}
-              onClick={() => setColorFilter(colorFilter === c.id ? 'ALL' : c.id)}
-              title={`${c.name}: ${count} mã`}
-            >
-              <span className="tv-wl-color-dot" style={{ backgroundColor: c.hex }} />
-              <span style={{ color: c.hex, fontWeight: 700 }}>{count}</span>
-            </button>
-          )
-        })}
+        {/* Flag / Color Filter Dropdown Trigger */}
+        <button
+          ref={flagTriggerRef}
+          type="button"
+          className={`tv-wl-select-btn flag-btn ${colorFilter !== 'ALL' ? 'active' : ''} ${showFlagMenu ? 'open' : ''}`}
+          style={
+            activeFlagObj
+              ? {
+                  borderColor: `${activeFlagObj.hex}66`,
+                  backgroundColor: `${activeFlagObj.hex}18`,
+                  color: activeFlagObj.hex,
+                }
+              : undefined
+          }
+          onClick={handleToggleFlagMenu}
+          title={activeFlagObj ? `Đang lọc nhãn: ${activeFlagObj.name}` : 'Lọc theo nhãn màu'}
+        >
+          {activeFlagObj ? (
+            <span className="tv-wl-color-dot" style={{ backgroundColor: activeFlagObj.hex }} />
+          ) : (
+            <Bookmark size={11} className="tv-wl-select-icon" />
+          )}
+          {!isCompact && (
+            <span className="tv-wl-select-label">
+              {activeFlagObj ? activeFlagObj.name.split(' (')[0] : 'Nhãn'}
+            </span>
+          )}
+          {totalFlaggedCount > 0 && colorFilter === 'ALL' && (
+            <span className="tv-wl-select-count">{totalFlaggedCount}</span>
+          )}
+          <ChevronDown size={11} className={`tv-wl-select-caret ${showFlagMenu ? 'open' : ''}`} />
+        </button>
+
+        <div className="tv-wl-toolbar-spacer" />
+
+        {/* Reset Filters Button (only when filtered) */}
+        {hasAnyFilter && (
+          <button
+            type="button"
+            className="tv-wl-tool-icon-btn clear-btn"
+            onClick={() => {
+              setMarketFilter('ALL')
+              setColorFilter('ALL')
+            }}
+            title="Xóa bộ lọc (Hiện tất cả mã)"
+          >
+            <X size={12} />
+          </button>
+        )}
+
+        {/* Group by Market Sections Toggle */}
+        <button
+          type="button"
+          className={`tv-wl-tool-icon-btn ${groupByMarket ? 'active' : ''}`}
+          onClick={() => {
+            setGroupByMarket((prev) => !prev)
+            if (marketFilter !== 'ALL') setMarketFilter('ALL')
+          }}
+          title={groupByMarket ? 'Đang gom nhóm theo thị trường (Bấm để xem dạng phẳng)' : 'Gom nhóm danh sách theo từng thị trường (VN, Mỹ, Forex, Crypto...)'}
+        >
+          <Layers size={13} />
+        </button>
       </div>
 
       {/* 3. Inline Add Symbol Form with Autocomplete Suggestions */}
@@ -1589,155 +1877,44 @@ export default function TradingViewWatchlist({
       >
         {sortedSymbols.length === 0 ? (
           <div className="tv-wl-empty">
-            <span>Không có mã nào trong danh sách.</span>
-          </div>
-        ) : (
-          sortedSymbols.map((sym, idx) => {
-            const isActive = sym.toUpperCase() === (activeSymbol || '').toUpperCase()
-            const flagId = symbolFlags[sym]
-            const flagColor = FLAG_COLORS.find((c) => c.id === flagId)
-            const brand = getStockBrand(sym)
-            const quote = quotes[sym]
-
-            let price = quote?.close
-            let change = quote?.change ?? 0
-            let pctChange = quote?.pct_change ?? 0
-            let volume = quote?.volume
-
-            // If active and we have fresh latestBar strictly belonging to this exact symbol
-            if (
-              isActive &&
-              latestBar &&
-              latestBar.symbol &&
-              latestBar.symbol.toUpperCase() === sym.toUpperCase() &&
-              latestBar.close != null
-            ) {
-              price = latestBar.close
-              const ref = latestBar.ref_price || quote?.ref_price || latestBar.open || latestBar.close
-              change = latestBar.change != null ? latestBar.change : price - ref
-              pctChange = latestBar.pct_change != null ? latestBar.pct_change : (ref ? (change / ref) * 100 : 0)
-              if (latestBar.volume != null) volume = latestBar.volume
-            }
-
-            const isUp = change > 0
-            const isDown = change < 0
-            const isZero = change === 0 || change == null
-
-            const changeClass = isUp ? 'up' : isDown ? 'down' : 'zero'
-            const formattedPrice = formatPrice(price, sym)
-            const formattedChange = formatChange(change, sym)
-            const formattedPct = `${isUp ? '' : ''}${Number(pctChange || 0).toFixed(2)}%`
-            const formattedVol = formatVol(volume)
-
-            return (
-              <div
-                key={sym}
-                id={`tv-wl-row-${sym}`}
-                className={`tv-wl-row ${isActive ? 'active' : ''} ${draggedIndex === idx ? 'dragging' : ''} ${dragOverIndex === idx && draggedIndex !== idx ? 'drag-over' : ''}`}
-                draggable={true}
-                onDragStart={(e) => handleDragStart(e, idx)}
-                onDragOver={(e) => handleDragOver(e, idx)}
-                onDragLeave={handleDragLeave}
-                onDrop={(e) => handleDrop(e, idx)}
-                onDragEnd={handleDragEnd}
-                onClick={() => onSelectSymbol(sym)}
+            <span>Không có mã nào khớp bộ lọc.</span>
+            {hasAnyFilter && (
+              <button
+                type="button"
+                className="tv-wl-empty-reset"
+                onClick={() => {
+                  setMarketFilter('ALL')
+                  setColorFilter('ALL')
+                }}
               >
-                {/* Drag Grip Handle */}
-                <span className="tv-wl-drag-grip" title="Nắm giữ để kéo thả đổi vị trí">
-                  <GripVertical size={12} />
-                </span>
-
-                {/* Symbol Col: Ribbon + Logo + Symbol + D + Dot */}
-                <div className="tv-wl-col-symbol">
-                  {/* Left Ribbon Bookmark Flag */}
-                  {visibleColumns.flags && (
-                    <div
-                      className="tv-wl-ribbon-wrap"
-                      draggable={false}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => handleToggleColorPicker(sym, e)}
-                      title={flagColor ? `Đang gắn nhãn ${flagColor.name}` : `Gắn nhãn màu cho ${sym}`}
-                    >
-                      <Bookmark
-                        size={13}
-                        className={`tv-wl-ribbon ${flagColor ? 'has-flag' : ''}`}
-                        fill={flagColor ? flagColor.hex : '#2e323e'}
-                        color={flagColor ? flagColor.hex : '#363c4e'}
-                        strokeWidth={1.5}
-                      />
-                    </div>
-                  )}
-
-                  {/* Circular Real Logo Avatar */}
-                  {visibleColumns.logo && (
-                    <StockLogo symbol={sym} />
-                  )}
-
-                  {/* Symbol Ticker Name */}
-                  <span className="tv-wl-ticker-name">{sym}</span>
-
-                  {/* Market / Country Origin Tag (VN, US, JP, KR, HK, FX, COIN, IDX, FUT) */}
-                  {!isCompact && (() => {
-                    const origin = getSymbolCountryTag(sym)
-                    return (
-                      <span
-                        className={`tv-wl-origin-badge origin-${origin.code.toLowerCase()}`}
-                        title={origin.title}
-                      >
-                        {origin.code}
-                      </span>
-                    )
-                  })()}
-
-                  {/* Market Status Dot */}
-                  {!isCompact && (
-                    <span
-                      className={`tv-wl-market-dot ${isUp ? 'dot-up' : isDown ? 'dot-down' : 'dot-neutral'}`}
-                      title="Trạng thái phiên giao dịch"
-                    />
-                  )}
-                </div>
-
-                {/* Last Price Column */}
-                {showLastPriceCol && (
-                  <div className={`tv-wl-col-last ${flashes[sym] ? `tv-flash-${flashes[sym]}` : ''}`}>
-                    <span>{formattedPrice}</span>
-                  </div>
-                )}
-
-                {/* Net Change Column */}
-                {showChangeCol && (
-                  <div className={`tv-wl-col-change ${changeClass}`}>
-                    <span>{formattedChange}</span>
-                  </div>
-                )}
-
-                {/* % Change Column */}
-                {showPctCol && (
-                  <div className={`tv-wl-col-pct ${changeClass}`}>
-                    <span>{formattedPct}</span>
-                  </div>
-                )}
-
-                {/* Volume Column (Optional) */}
-                {showVolCol && (
-                  <div className="tv-wl-col-vol">
-                    <span>{formattedVol}</span>
-                  </div>
-                )}
-
-                {/* Hover Delete Button */}
+                Hiện tất cả ({symbols.length})
+              </button>
+            )}
+          </div>
+        ) : shouldGroupByMarket ? (
+          groupedSections.map((sec) => {
+            const isCollapsed = Boolean(collapsedGroups[sec.id])
+            return (
+              <div key={sec.id} className="tv-wl-group-block">
                 <button
                   type="button"
-                  className="tv-wl-row-delete-btn"
-                  onClick={(e) => handleRemove(sym, e)}
-                  title={`Xóa ${sym} khỏi danh sách`}
+                  className={`tv-wl-group-header ${isCollapsed ? 'collapsed' : ''}`}
+                  onClick={() => toggleGroupCollapse(sec.id)}
                 >
-                  <Trash2 size={12} />
+                  {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                  <span className={`tv-wl-origin-badge origin-${(sec.badge || 'vn').toLowerCase()}`}>
+                    {sec.badge}
+                  </span>
+                  <span className="tv-wl-group-title">{sec.label}</span>
+                  <span className="tv-wl-group-count">{sec.symbols.length}</span>
                 </button>
+                {!isCollapsed &&
+                  sec.symbols.map((sym, idx) => renderSymbolRow(sym, idx, false))}
               </div>
             )
           })
+        ) : (
+          sortedSymbols.map((sym, idx) => renderSymbolRow(sym, idx, true))
         )}
       </div>
 
@@ -1821,6 +1998,111 @@ export default function TradingViewWatchlist({
                 Xóa nhãn
               </button>
             )}
+          </div>,
+          document.body
+        )}
+
+      {/* Portal-mounted Market Filter Dropdown Menu (never clipped at any sidebar width) */}
+      {showMarketMenu &&
+        createPortal(
+          <div
+            ref={marketMenuRef}
+            className="tv-wl-menu-portal"
+            style={{ top: marketMenuPos.top, left: marketMenuPos.left, width: 236 }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="tv-wl-menu-head">Lọc theo thị trường</div>
+            {WATCHLIST_MARKET_FILTERS.map((mf) => {
+              const cnt = marketCounts[mf.id] || 0
+              const isSelected = marketFilter === mf.id
+              const isEmpty = mf.id !== 'ALL' && cnt === 0
+              return (
+                <button
+                  key={mf.id}
+                  type="button"
+                  className={`tv-wl-menu-row ${isSelected ? 'active' : ''} ${isEmpty ? 'empty' : ''}`}
+                  onClick={() => {
+                    setMarketFilter(mf.id)
+                    setShowMarketMenu(false)
+                  }}
+                >
+                  <span className="tv-wl-menu-row-left">
+                    {mf.id === 'ALL' ? (
+                      <span className="tv-wl-menu-all-icon">
+                        <Globe size={12} />
+                      </span>
+                    ) : (
+                      <span className={`tv-wl-origin-badge origin-${(mf.badge || 'vn').toLowerCase()}`}>
+                        {mf.badge}
+                      </span>
+                    )}
+                    <span className="tv-wl-menu-row-label">{mf.fullLabel || mf.label}</span>
+                  </span>
+                  <span className="tv-wl-menu-row-right">
+                    <span className="tv-wl-menu-cnt">{cnt}</span>
+                    {isSelected && <Check size={13} className="tv-wl-menu-check" />}
+                  </span>
+                </button>
+              )
+            })}
+          </div>,
+          document.body
+        )}
+
+      {/* Portal-mounted Color Flag Filter Dropdown Menu */}
+      {showFlagMenu &&
+        createPortal(
+          <div
+            ref={flagMenuRef}
+            className="tv-wl-menu-portal"
+            style={{ top: flagMenuPos.top, left: flagMenuPos.left, width: 224 }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="tv-wl-menu-head">Lọc theo nhãn màu</div>
+            <button
+              type="button"
+              className={`tv-wl-menu-row ${colorFilter === 'ALL' ? 'active' : ''}`}
+              onClick={() => {
+                setColorFilter('ALL')
+                setShowFlagMenu(false)
+              }}
+            >
+              <span className="tv-wl-menu-row-left">
+                <span className="tv-wl-menu-all-icon">
+                  <Bookmark size={12} />
+                </span>
+                <span className="tv-wl-menu-row-label">Tất cả nhãn</span>
+              </span>
+              <span className="tv-wl-menu-row-right">
+                <span className="tv-wl-menu-cnt">{symbols.length}</span>
+                {colorFilter === 'ALL' && <Check size={13} className="tv-wl-menu-check" />}
+              </span>
+            </button>
+            <div className="tv-wl-menu-sep" />
+            {FLAG_COLORS.map((c) => {
+              const cnt = symbols.filter((s) => symbolFlags[s] === c.id).length
+              const isSelected = colorFilter === c.id
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`tv-wl-menu-row ${isSelected ? 'active' : ''} ${cnt === 0 ? 'empty' : ''}`}
+                  onClick={() => {
+                    setColorFilter(isSelected ? 'ALL' : c.id)
+                    setShowFlagMenu(false)
+                  }}
+                >
+                  <span className="tv-wl-menu-row-left">
+                    <span className="tv-wl-color-dot lg" style={{ backgroundColor: c.hex }} />
+                    <span className="tv-wl-menu-row-label">{c.name}</span>
+                  </span>
+                  <span className="tv-wl-menu-row-right">
+                    <span className="tv-wl-menu-cnt">{cnt}</span>
+                    {isSelected && <Check size={13} className="tv-wl-menu-check" />}
+                  </span>
+                </button>
+              )
+            })}
           </div>,
           document.body
         )}
