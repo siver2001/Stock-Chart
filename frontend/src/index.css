@@ -2154,8 +2154,11 @@ body.theme-light .tv-wl-row.active {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
+  padding: 4px 2px;
+  margin: -4px -2px;
 }
 
 .tv-wl-ribbon {
@@ -2362,18 +2365,16 @@ body.theme-light .tv-wl-row-delete-btn {
   border-color: #f23645;
 }
 
-/* Flag Tag Color Picker Popover */
+/* Flag Tag Color Picker Popover (Portal-mounted fixed overlay) */
 .tv-wl-color-popover {
-  position: absolute;
-  top: 22px;
-  left: 0;
-  z-index: 130;
+  position: fixed;
+  z-index: 9999;
   background-color: #1e222d;
   border: 1px solid #2a2e39;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
   border-radius: 6px;
-  padding: 8px;
-  min-width: 150px;
+  padding: 8px 10px;
+  min-width: 162px;
 }
 body.theme-light .tv-wl-color-popover {
   background-color: #ffffff;

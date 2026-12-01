@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Plus,
   Trash2,
@@ -281,6 +282,7 @@ export default function TradingViewWatchlist({
 
   const [colorFilter, setColorFilter] = useState('ALL')
   const [activeColorPickerSym, setActiveColorPickerSym] = useState(null)
+  const [colorPickerPos, setColorPickerPos] = useState({ top: 0, left: 0 })
   const [newTicker, setNewTicker] = useState('')
   const [showAddInput, setShowAddInput] = useState(false)
   const [showPresetDropdown, setShowPresetDropdown] = useState(false)
@@ -463,7 +465,11 @@ export default function TradingViewWatchlist({
   // Close menus when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
-      if (colorPickerRef.current && !colorPickerRef.current.contains(e.target)) {
+      if (
+        colorPickerRef.current &&
+        !colorPickerRef.current.contains(e.target) &&
+        !e.target.closest?.('.tv-wl-ribbon-wrap')
+      ) {
         setActiveColorPickerSym(null)
       }
       if (presetDropdownRef.current && !presetDropdownRef.current.contains(e.target)) {
@@ -476,8 +482,17 @@ export default function TradingViewWatchlist({
         setShowSuggestions(false)
       }
     }
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setActiveColorPickerSym(null)
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
   }, [])
 
   // Focus add input when opened
@@ -891,14 +906,35 @@ export default function TradingViewWatchlist({
   }
 
   const handleSetFlag = (sym, colorId) => {
-    if (!colorId) {
-      const next = { ...symbolFlags }
-      delete next[sym]
-      setSymbolFlags(next)
-    } else {
-      setSymbolFlags({ ...symbolFlags, [sym]: colorId })
-    }
+    setSymbolFlags((prev) => {
+      const next = { ...prev }
+      if (!colorId) {
+        delete next[sym]
+      } else {
+        next[sym] = colorId
+      }
+      return next
+    })
     setActiveColorPickerSym(null)
+  }
+
+  const handleToggleColorPicker = (sym, e) => {
+    e.stopPropagation()
+    if (activeColorPickerSym === sym) {
+      setActiveColorPickerSym(null)
+      return
+    }
+    const rect = e.currentTarget.getBoundingClientRect()
+    const popoverWidth = 178
+    const popoverHeight = symbolFlags[sym] ? 104 : 74
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - popoverWidth - 8)
+    const spaceBelow = window.innerHeight - rect.bottom
+    const top =
+      spaceBelow < popoverHeight + 12
+        ? Math.max(8, rect.top - popoverHeight - 6)
+        : rect.bottom + 6
+    setColorPickerPos({ top, left })
+    setActiveColorPickerSym(sym)
   }
 
   const handleSelectPreset = (presetKey) => {
@@ -1404,7 +1440,12 @@ export default function TradingViewWatchlist({
       </div>
 
       {/* 5. Symbol Rows Table */}
-      <div className="tv-watchlist-list">
+      <div
+        className="tv-watchlist-list"
+        onScroll={() => {
+          if (activeColorPickerSym) setActiveColorPickerSym(null)
+        }}
+      >
         {sortedSymbols.length === 0 ? (
           <div className="tv-wl-empty">
             <span>Không có mã nào trong danh sách.</span>
@@ -1471,11 +1512,10 @@ export default function TradingViewWatchlist({
                   {visibleColumns.flags && (
                     <div
                       className="tv-wl-ribbon-wrap"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setActiveColorPickerSym((curr) => (curr === sym ? null : sym))
-                      }}
-                      title={flagColor ? `Đang gắn cờ ${flagColor.name}` : `Gắn cờ màu cho ${sym}`}
+                      draggable={false}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => handleToggleColorPicker(sym, e)}
+                      title={flagColor ? `Đang gắn nhãn ${flagColor.name}` : `Gắn nhãn màu cho ${sym}`}
                     >
                       <Bookmark
                         size={13}
@@ -1484,40 +1524,6 @@ export default function TradingViewWatchlist({
                         color={flagColor ? flagColor.hex : '#363c4e'}
                         strokeWidth={1.5}
                       />
-
-                      {/* Mini Color Picker Popover */}
-                      {activeColorPickerSym === sym && (
-                        <div
-                          ref={colorPickerRef}
-                          className="tv-wl-color-popover"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="tv-popover-header">Gắn cờ chú ý ({sym})</div>
-                          <div className="tv-popover-palette">
-                            {FLAG_COLORS.map((c) => (
-                              <button
-                                key={c.id}
-                                type="button"
-                                className={`tv-popover-color-dot ${flagId === c.id ? 'active' : ''}`}
-                                style={{ backgroundColor: c.hex }}
-                                onClick={() => handleSetFlag(sym, c.id)}
-                                title={c.name}
-                              >
-                                {flagId === c.id && <Check size={11} color="#ffffff" />}
-                              </button>
-                            ))}
-                          </div>
-                          {flagId && (
-                            <button
-                              type="button"
-                              className="tv-popover-clear-btn"
-                              onClick={() => handleSetFlag(sym, null)}
-                            >
-                              Xóa gắn cờ
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -1626,6 +1632,47 @@ export default function TradingViewWatchlist({
           </div>
         </div>
       )}
+
+      {/* Portal-mounted Color Flag Picker Popover (never clipped by row or scroll overflow) */}
+      {activeColorPickerSym &&
+        createPortal(
+          <div
+            ref={colorPickerRef}
+            className="tv-wl-color-popover"
+            style={{ top: colorPickerPos.top, left: colorPickerPos.left }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="tv-popover-header">Gắn nhãn chú ý ({activeColorPickerSym})</div>
+            <div className="tv-popover-palette">
+              {FLAG_COLORS.map((c) => {
+                const isSelected = symbolFlags[activeColorPickerSym] === c.id
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`tv-popover-color-dot ${isSelected ? 'active' : ''}`}
+                    style={{ backgroundColor: c.hex }}
+                    onClick={() => handleSetFlag(activeColorPickerSym, c.id)}
+                    title={c.name}
+                  >
+                    {isSelected && <Check size={11} color="#ffffff" />}
+                  </button>
+                )
+              })}
+            </div>
+            {symbolFlags[activeColorPickerSym] && (
+              <button
+                type="button"
+                className="tv-popover-clear-btn"
+                onClick={() => handleSetFlag(activeColorPickerSym, null)}
+              >
+                Xóa nhãn
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
     </aside>
   )
 }
