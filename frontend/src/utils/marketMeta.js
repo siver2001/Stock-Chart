@@ -225,3 +225,72 @@ export function formatMarketPrice(val, symbol = '') {
     maximumFractionDigits: prec,
   })
 }
+
+export const WATCHLIST_MARKET_FILTERS = [
+  { id: 'ALL', label: 'Tất cả', shortLabel: 'Tất cả', alwaysShow: true },
+  { id: 'VN', label: 'VN', shortLabel: 'VN', alwaysShow: true },
+  { id: 'US', label: 'Mỹ (US)', shortLabel: 'US', alwaysShow: true },
+  { id: 'INTL', label: 'Quốc tế', shortLabel: 'QT', alwaysShow: false },
+  { id: 'FOREX', label: 'Forex', shortLabel: 'FX', alwaysShow: true },
+  { id: 'CRYPTO', label: 'Crypto', shortLabel: 'Coin', alwaysShow: true },
+  { id: 'INDEX', label: 'Chỉ số', shortLabel: 'IDX', alwaysShow: true },
+  { id: 'FUTURES', label: 'Tương lai', shortLabel: 'FUT', alwaysShow: false },
+]
+
+export function getSymbolMarketGroup(symbol = '') {
+  const s = String(symbol || '').trim().toUpperCase()
+  if (!s) return 'VN'
+  if (VN_INDEX_SYMBOLS.has(s)) return 'INDEX'
+  if (isCryptoSymbol(s)) return 'CRYPTO'
+  if (isForexSymbol(s)) return 'FOREX'
+
+  const meta = getSymbolMeta(s)
+  if (meta.category === 'index') return 'INDEX'
+  if (meta.category === 'futures') return 'FUTURES'
+  if (meta.category === 'crypto') return 'CRYPTO'
+  if (meta.category === 'forex') return 'FOREX'
+
+  if (!isGlobalSymbol(s)) return 'VN'
+
+  // International non-US markets by suffix or exchange
+  if (
+    s.endsWith('.HK') ||
+    s.endsWith('.T') ||
+    s.endsWith('.KS') ||
+    s.endsWith('.KQ') ||
+    s.endsWith('.DE') ||
+    s.endsWith('.PA') ||
+    s.endsWith('.L') ||
+    s.endsWith('.SS') ||
+    s.endsWith('.SZ') ||
+    ['HKEX', 'TSE', 'KRX', 'XETRA', 'EURONEXT', 'LSE'].includes(meta.exchange) ||
+    ['TSM', 'BABA', 'ASML'].includes(s)
+  ) {
+    return 'INTL'
+  }
+  return 'US'
+}
+
+export function getSymbolCountryTag(symbol = '') {
+  const s = String(symbol || '').trim().toUpperCase()
+  if (!s) return { code: 'VN', title: 'Chứng khoán Việt Nam' }
+  if (VN_INDEX_SYMBOLS.has(s)) return { code: 'VN', title: 'Chỉ số Việt Nam' }
+  if (isCryptoSymbol(s)) return { code: 'COIN', title: 'Tiền điện tử (Binance)' }
+  if (isForexSymbol(s)) return { code: 'FX', title: 'Ngoại hối (Forex)' }
+  if (s.endsWith('=F')) return { code: 'FUT', title: 'Hợp đồng tương lai / Hàng hóa' }
+  if (s.endsWith('.T')) return { code: 'JP', title: 'Chứng khoán Nhật Bản (TSE)' }
+  if (s.endsWith('.KS') || s.endsWith('.KQ')) return { code: 'KR', title: 'Chứng khoán Hàn Quốc (KRX)' }
+  if (s.endsWith('.HK')) return { code: 'HK', title: 'Chứng khoán Hồng Kông (HKEX)' }
+  if (s.endsWith('.DE')) return { code: 'DE', title: 'Chứng khoán Đức (XETRA)' }
+  if (s.endsWith('.PA')) return { code: 'FR', title: 'Chứng khoán Pháp (EURONEXT)' }
+  if (s.endsWith('.L')) return { code: 'UK', title: 'Chứng khoán Anh (LSE)' }
+  if (s === 'TSM') return { code: 'TW', title: 'Đài Loan (NYSE ADR)' }
+  if (s === 'BABA') return { code: 'CN', title: 'Trung Quốc (NYSE ADR)' }
+  if (s === 'ASML') return { code: 'EU', title: 'Hà Lan / Châu Âu (NASDAQ)' }
+
+  const meta = getSymbolMeta(s)
+  if (meta.category === 'index') return { code: 'IDX', title: `Chỉ số ${meta.exchange}` }
+  if (meta.category === 'futures') return { code: 'FUT', title: `Hợp đồng tương lai ${meta.exchange}` }
+  if (!isGlobalSymbol(s)) return { code: 'VN', title: 'Chứng khoán Việt Nam' }
+  return { code: 'US', title: `Chứng khoán Mỹ (${meta.exchange})` }
+}

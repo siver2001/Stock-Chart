@@ -1718,6 +1718,144 @@ body.theme-light .tv-wl-chip:hover {
   display: inline-block;
 }
 
+/* Market / Country / Asset Class Filter Row */
+.tv-wl-market-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid rgba(42, 46, 57, 0.5);
+}
+.tv-wl-market-filter-row::-webkit-scrollbar {
+  display: none;
+}
+body.theme-light .tv-wl-market-filter-row {
+  border-bottom-color: #e8ecf4;
+}
+.tv-wl-market-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background-color: #1e222d;
+  border: 1px solid #2a2e39;
+  color: #b2b5be;
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+.tv-wl-market-chip:hover {
+  border-color: #5d606b;
+  color: #f0f3fa;
+}
+.tv-wl-market-chip.empty {
+  opacity: 0.55;
+}
+.tv-wl-market-chip.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff !important;
+  opacity: 1;
+}
+.tv-wl-market-cnt {
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+body.theme-light .tv-wl-market-chip {
+  background-color: #f0f3fa;
+  border-color: #e0e3eb;
+  color: #434651;
+}
+body.theme-light .tv-wl-market-chip:hover {
+  color: #131722;
+  border-color: #9ca3af;
+}
+
+/* Origin / Country / Asset Badge on each Watchlist Row */
+.tv-wl-origin-badge {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  line-height: 1.25;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #9598a1;
+}
+.tv-wl-origin-badge.origin-vn {
+  background-color: rgba(218, 37, 29, 0.16);
+  color: #f87171;
+}
+.tv-wl-origin-badge.origin-us {
+  background-color: rgba(41, 98, 255, 0.18);
+  color: #60a5fa;
+}
+.tv-wl-origin-badge.origin-coin {
+  background-color: rgba(243, 186, 47, 0.18);
+  color: #f5b942;
+}
+.tv-wl-origin-badge.origin-fx {
+  background-color: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+.tv-wl-origin-badge.origin-idx {
+  background-color: rgba(168, 85, 247, 0.18);
+  color: #c084fc;
+}
+.tv-wl-origin-badge.origin-fut {
+  background-color: rgba(249, 115, 22, 0.18);
+  color: #fb923c;
+}
+body.theme-light .tv-wl-origin-badge {
+  background-color: #e8ecf4;
+  color: #4b5563;
+}
+
+/* Compact Mode when Watchlist drawer is dragged narrow (<= 255px): show Symbol + %ThĐổi cleanly */
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-drag-grip {
+  display: none;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-table-header {
+  padding: 6px 8px;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-row {
+  padding: 0 6px;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-col-symbol {
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-col-pct,
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-th-pct {
+  width: 58px;
+  flex-shrink: 0;
+  text-align: right;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-ticker-name {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-watchlist-header {
+  padding: 6px 6px;
+}
+.tv-watchlist-drawer.tv-wl-compact .tv-wl-title-text {
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 3. Add Symbol Form & Autocomplete Suggestions */
 .tv-watchlist-add-container {
   position: relative;

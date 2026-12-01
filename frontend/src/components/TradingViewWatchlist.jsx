@@ -29,6 +29,9 @@ import {
   getSymbolMeta,
   getPricePrecision,
   formatMarketPrice,
+  WATCHLIST_MARKET_FILTERS,
+  getSymbolMarketGroup,
+  getSymbolCountryTag,
 } from '../utils/marketMeta'
 import {
   syncWatchlistCloud,
@@ -284,13 +287,13 @@ export default function TradingViewWatchlist({
     return localStorage.getItem(EXPANDED_STORAGE_KEY) === 'true'
   })
 
-  // Resizable drawer width state & handle
+  // Resizable drawer width state & handle (supports compact mode down to 165px)
   const [drawerWidth, setDrawerWidth] = useState(() => {
     try {
       const saved = localStorage.getItem(WIDTH_STORAGE_KEY)
       if (saved) {
         const num = Number(saved)
-        if (num >= 220 && num <= 700) return num
+        if (num >= 165 && num <= 700) return num
       }
     } catch {}
     return isExpanded ? 440 : 330
@@ -312,6 +315,7 @@ export default function TradingViewWatchlist({
   const [dragOverIndex, setDragOverIndex] = useState(null)
 
   const [colorFilter, setColorFilter] = useState('ALL')
+  const [marketFilter, setMarketFilter] = useState('ALL')
   const [activeColorPickerSym, setActiveColorPickerSym] = useState(null)
   const [colorPickerPos, setColorPickerPos] = useState({ top: 0, left: 0 })
   const [newTicker, setNewTicker] = useState('')
@@ -728,7 +732,7 @@ export default function TradingViewWatchlist({
       if (!isResizingRef.current) return
       // Moving mouse left increases width (since drawer is docked to the right edge)
       const delta = startX - moveEv.clientX
-      const nextW = Math.max(220, Math.min(650, startWidth + delta))
+      const nextW = Math.max(165, Math.min(650, startWidth + delta))
       setDrawerWidth(nextW)
     }
 
@@ -1049,13 +1053,24 @@ export default function TradingViewWatchlist({
     return new Intl.NumberFormat('vi-VN').format(Math.round(v))
   }
 
-  // Filtered and Sorted Symbols
+  // Count symbols per market/country group for filter chips
+  const marketCounts = useMemo(() => {
+    const counts = { ALL: symbols.length, VN: 0, US: 0, INTL: 0, FOREX: 0, CRYPTO: 0, INDEX: 0, FUTURES: 0 }
+    for (const sym of symbols) {
+      const grp = getSymbolMarketGroup(sym)
+      counts[grp] = (counts[grp] || 0) + 1
+    }
+    return counts
+  }, [symbols])
+
+  // Filtered and Sorted Symbols (combines Market/Country filter + Color Flag filter)
   const filteredSymbols = useMemo(() => {
     return symbols.filter((sym) => {
-      if (colorFilter === 'ALL') return true
-      return symbolFlags[sym] === colorFilter
+      if (colorFilter !== 'ALL' && symbolFlags[sym] !== colorFilter) return false
+      if (marketFilter !== 'ALL' && getSymbolMarketGroup(sym) !== marketFilter) return false
+      return true
     })
-  }, [symbols, colorFilter, symbolFlags])
+  }, [symbols, colorFilter, marketFilter, symbolFlags])
 
   const sortedSymbols = useMemo(() => {
     if (sortConfig.column === 'default' || sortConfig.direction === 'default') {
@@ -1095,6 +1110,50 @@ export default function TradingViewWatchlist({
     })
   }, [filteredSymbols, quotes, sortConfig])
 
+  // Responsive column visibility when user drags Watchlist narrow
+  const isCompact = drawerWidth <= 255
+  const isMedium = !isCompact && drawerWidth <= 300
+  const showLastPriceCol = visibleColumns.lastPrice && !isCompact
+  const showChangeCol = visibleColumns.change && !isCompact && !isMedium
+  const showPctCol = isCompact ? true : visibleColumns.pctChange
+  const showVolCol = visibleColumns.volume && !isCompact && !isMedium
+
+  // Keyboard ArrowDown / ArrowUp navigation through currently visible Watchlist symbols (TradingView style)
+  useEffect(() => {
+    const handleArrowNav = (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const tag = (e.target?.tagName || '').toUpperCase()
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return
+      // Do not hijack arrow keys when any modal (SymbolSearch, Indicators, Settings, CloudSync) is open
+      if (document.querySelector('.tv-modal-backdrop')) return
+      if (!sortedSymbols || sortedSymbols.length === 0) return
+
+      e.preventDefault()
+      const currUpper = (activeSymbol || '').toUpperCase()
+      const currIdx = sortedSymbols.findIndex((s) => s.toUpperCase() === currUpper)
+      let nextIdx = 0
+      if (e.key === 'ArrowDown') {
+        nextIdx = currIdx < 0 ? 0 : (currIdx + 1) % sortedSymbols.length
+      } else {
+        nextIdx = currIdx < 0 ? sortedSymbols.length - 1 : (currIdx - 1 + sortedSymbols.length) % sortedSymbols.length
+      }
+      const nextSym = sortedSymbols[nextIdx]
+      if (nextSym) {
+        onSelectSymbol(nextSym)
+        requestAnimationFrame(() => {
+          const rowEl = document.getElementById(`tv-wl-row-${nextSym}`)
+          if (rowEl) {
+            rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          }
+        })
+      }
+    }
+
+    window.addEventListener('keydown', handleArrowNav)
+    return () => window.removeEventListener('keydown', handleArrowNav)
+  }, [sortedSymbols, activeSymbol, onSelectSymbol])
+
   // Active Symbol Detail
   const activeQuote = quotes[activeSymbol]
   const isMatchingLatestBar = Boolean(
@@ -1113,7 +1172,7 @@ export default function TradingViewWatchlist({
 
   return (
     <aside
-      className={`tv-watchlist-drawer ${isExpanded ? 'tv-wl-expanded' : ''} ${isResizing ? 'resizing' : ''}`}
+      className={`tv-watchlist-drawer ${isExpanded ? 'tv-wl-expanded' : ''} ${isCompact ? 'tv-wl-compact' : ''} ${isResizing ? 'resizing' : ''}`}
       style={{ width: `${drawerWidth}px` }}
     >
       {/* Draggable border handle on the left edge to shrink or widen drawer */}
@@ -1276,15 +1335,35 @@ export default function TradingViewWatchlist({
         </div>
       </div>
 
-      {/* 2. Color Filter Ribbon Chips */}
+      {/* 2. Market / Country / Asset Class Filter Chips */}
+      <div className="tv-wl-market-filter-row" title="Lọc theo thị trường: VN, Mỹ, Quốc tế, Forex, Crypto, Chỉ số...">
+        {WATCHLIST_MARKET_FILTERS.map((mf) => {
+          const cnt = marketCounts[mf.id] || 0
+          if (!mf.alwaysShow && cnt === 0 && marketFilter !== mf.id) return null
+          return (
+            <button
+              key={mf.id}
+              type="button"
+              className={`tv-wl-market-chip ${marketFilter === mf.id ? 'active' : ''} ${cnt === 0 && mf.id !== 'ALL' ? 'empty' : ''}`}
+              onClick={() => setMarketFilter(mf.id)}
+              title={`${mf.label}: ${cnt} mã`}
+            >
+              <span>{isCompact ? mf.shortLabel : mf.label}</span>
+              {cnt > 0 && <span className="tv-wl-market-cnt">{cnt}</span>}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 2b. Color Flag Filter Ribbon Chips */}
       <div className="tv-wl-filter-row">
         <button
           type="button"
           className={`tv-wl-chip ${colorFilter === 'ALL' ? 'active' : ''}`}
           onClick={() => setColorFilter('ALL')}
-          title="Tất cả mã trong danh mục"
+          title="Tất cả nhãn màu"
         >
-          Tất cả ({symbols.length})
+          {isCompact ? `Tất cả (${filteredSymbols.length})` : `Tất cả nhãn (${symbols.length})`}
         </button>
 
         {FLAG_COLORS.map((c) => {
@@ -1445,7 +1524,7 @@ export default function TradingViewWatchlist({
         </div>
 
         {/* Last Price Column Header */}
-        {visibleColumns.lastPrice && (
+        {showLastPriceCol && (
           <div
             className="tv-wl-th tv-wl-th-last"
             onClick={() => toggleSort('lastPrice')}
@@ -1459,7 +1538,7 @@ export default function TradingViewWatchlist({
         )}
 
         {/* Net Change Column Header */}
-        {visibleColumns.change && (
+        {showChangeCol && (
           <div
             className="tv-wl-th tv-wl-th-change"
             onClick={() => toggleSort('change')}
@@ -1473,7 +1552,7 @@ export default function TradingViewWatchlist({
         )}
 
         {/* % Change Column Header */}
-        {visibleColumns.pctChange && (
+        {showPctCol && (
           <div
             className="tv-wl-th tv-wl-th-pct"
             onClick={() => toggleSort('pctChange')}
@@ -1487,7 +1566,7 @@ export default function TradingViewWatchlist({
         )}
 
         {/* Volume Column Header (Optional) */}
-        {visibleColumns.volume && (
+        {showVolCol && (
           <div
             className="tv-wl-th tv-wl-th-vol"
             onClick={() => toggleSort('volume')}
@@ -1597,41 +1676,51 @@ export default function TradingViewWatchlist({
                   {/* Symbol Ticker Name */}
                   <span className="tv-wl-ticker-name">{sym}</span>
 
-                  {/* Timeframe Badge 'D' */}
-                  <span className="tv-wl-tf-badge" title="Khung thời gian Ngày (Daily)">
-                    D
-                  </span>
+                  {/* Market / Country Origin Tag (VN, US, JP, KR, HK, FX, COIN, IDX, FUT) */}
+                  {!isCompact && (() => {
+                    const origin = getSymbolCountryTag(sym)
+                    return (
+                      <span
+                        className={`tv-wl-origin-badge origin-${origin.code.toLowerCase()}`}
+                        title={origin.title}
+                      >
+                        {origin.code}
+                      </span>
+                    )
+                  })()}
 
                   {/* Market Status Dot */}
-                  <span
-                    className={`tv-wl-market-dot ${isUp ? 'dot-up' : isDown ? 'dot-down' : 'dot-neutral'}`}
-                    title="Trạng thái phiên giao dịch"
-                  />
+                  {!isCompact && (
+                    <span
+                      className={`tv-wl-market-dot ${isUp ? 'dot-up' : isDown ? 'dot-down' : 'dot-neutral'}`}
+                      title="Trạng thái phiên giao dịch"
+                    />
+                  )}
                 </div>
 
                 {/* Last Price Column */}
-                {visibleColumns.lastPrice && (
+                {showLastPriceCol && (
                   <div className={`tv-wl-col-last ${flashes[sym] ? `tv-flash-${flashes[sym]}` : ''}`}>
                     <span>{formattedPrice}</span>
                   </div>
                 )}
 
                 {/* Net Change Column */}
-                {visibleColumns.change && (
+                {showChangeCol && (
                   <div className={`tv-wl-col-change ${changeClass}`}>
                     <span>{formattedChange}</span>
                   </div>
                 )}
 
                 {/* % Change Column */}
-                {visibleColumns.pctChange && (
+                {showPctCol && (
                   <div className={`tv-wl-col-pct ${changeClass}`}>
                     <span>{formattedPct}</span>
                   </div>
                 )}
 
                 {/* Volume Column (Optional) */}
-                {visibleColumns.volume && (
+                {showVolCol && (
                   <div className="tv-wl-col-vol">
                     <span>{formattedVol}</span>
                   </div>
