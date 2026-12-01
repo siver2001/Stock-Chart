@@ -69,8 +69,10 @@ class BacktestRequest(BaseModel):
     combine_mode: str = Field(default="AND")
     exit_mode: str = Field(default="macd_or_di")
 
-    stop_loss_pct: float = Field(default=0.07, ge=0, le=0.5)
-    take_profit_pct: float = Field(default=0.20, ge=0, le=5.0)
+    stop_loss_pct: float = Field(default=0.05, ge=0, le=0.5)
+    take_profit_pct: float = Field(default=0.0, ge=0, le=5.0)
+    trailing_stop_pct: float = Field(default=0.08, ge=0, le=0.5)
+    sl_on_close: bool = Field(default=True)
 
 
 @router.get("/health")
@@ -271,6 +273,8 @@ def post_backtest(req: BacktestRequest):
             exit_mode=req.exit_mode,
             stop_loss_pct=req.stop_loss_pct,
             take_profit_pct=req.take_profit_pct,
+            trailing_stop_pct=req.trailing_stop_pct,
+            sl_on_close=req.sl_on_close,
         )
         result = run_backtest(df, cfg)
         result["symbol"] = req.symbol.upper()

@@ -59,8 +59,10 @@ class BacktestConfig:
     exit_mode: str = "macd_or_di"           # "macd_cross", "macd_or_di", "any_bearish", "supertrend", "squeeze", "wavetrend", "selected_bearish"
 
     # Risk management (0 = disabled)
-    stop_loss_pct: float = 0.07             # 7% cắt lỗ
-    take_profit_pct: float = 0.20           # 20% chốt lời
+    stop_loss_pct: float = 0.06             # 6% cắt lỗ chặt (tránh lỗ sâu)
+    take_profit_pct: float = 0.20           # 20% chốt lời (0 = không giới hạn, để Trailing Stop gồng sóng)
+    trailing_stop_pct: float = 0.0          # VD: 0.08 = 8% trailing stop bám đỉnh sau khi lãi >= 6% (0 = tắt)
+    sl_on_close: bool = False               # True = cắt lỗ theo giá đóng cửa (chống quét râu nến VN)
 
 
 def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]:
@@ -113,6 +115,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     entry_bar = -1
     entry_ts = 0
     entry_fee = 0.0
+    peak_price = 0.0
 
     pending_buy = False
     pending_sell = False
@@ -140,7 +143,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         return 1000.0 if p < 500.0 else 1.0
 
     def _execute_buy(bar_idx: int, raw_price: float):
-        nonlocal cash, shares, entry_price, entry_bar, entry_ts, entry_fee
+        nonlocal cash, shares, entry_price, entry_bar, entry_ts, entry_fee, peak_price
         exec_price = raw_price * (1.0 + config.slippage_rate)
         if exec_price <= 0:
             return
@@ -163,9 +166,10 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         entry_bar = bar_idx
         entry_ts = int(ts[bar_idx])
         entry_fee = fee
+        peak_price = exec_price
 
     def _execute_sell(bar_idx: int, raw_price: float, reason: str):
-        nonlocal cash, shares, entry_price, entry_bar, entry_ts, entry_fee
+        nonlocal cash, shares, entry_price, entry_bar, entry_ts, entry_fee, peak_price
         if shares <= 0:
             return
         exec_price = raw_price * (1.0 - config.slippage_rate)
@@ -199,6 +203,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         entry_bar = -1
         entry_ts = 0
         entry_fee = 0.0
+        peak_price = 0.0
 
     for i in range(n):
         # 1. Execute pending orders from previous bar close at TODAY'S OPEN (zero lookahead!)
@@ -211,17 +216,35 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
                 _execute_buy(i, opens[i])
                 pending_buy = False
 
-        # 2. Check intrabar Stop-Loss / Take-Profit if holding & eligible to sell (T+2.5)
+        # 2. Check Stop-Loss / Trailing Stop / Take-Profit if holding & eligible to sell (T+2.5)
+        if shares > 0:
+            cur_peak_ref = closes[i] if config.sl_on_close else highs[i]
+            if cur_peak_ref > peak_price:
+                peak_price = cur_peak_ref
+
         if shares > 0 and (i - entry_bar) >= min_hold_bars:
             sl_price = entry_price * (1.0 - config.stop_loss_pct) if config.stop_loss_pct > 0 else 0.0
+            is_trailing_active = False
+            if config.trailing_stop_pct > 0 and peak_price >= entry_price * 1.06:
+                trail_sl = max(entry_price * 1.01, peak_price * (1.0 - config.trailing_stop_pct))
+                if trail_sl > sl_price:
+                    sl_price = trail_sl
+                    is_trailing_active = True
             tp_price = entry_price * (1.0 + config.take_profit_pct) if config.take_profit_pct > 0 else float("inf")
 
-            if sl_price > 0 and lows[i] <= sl_price:
-                # If gapped down below SL at open, fill at open; otherwise fill at SL
-                fill_p = min(opens[i], sl_price)
-                _execute_sell(i, fill_p, "Stop Loss")
-                pending_sell = False
-                wait_for_buy_reset = True
+            stop_check_price = closes[i] if config.sl_on_close else lows[i]
+            if sl_price > 0 and stop_check_price <= sl_price:
+                reason_lbl = "Trailing Stop (Bảo vệ lãi)" if is_trailing_active else "Stop Loss"
+                if config.sl_on_close:
+                    # Queue exit at next bar open (avoids VN intraday wick shakeouts, zero lookahead)
+                    pending_sell = True
+                    pending_sell_reason = reason_lbl
+                    wait_for_buy_reset = True
+                else:
+                    fill_p = min(opens[i], sl_price)
+                    _execute_sell(i, fill_p, reason_lbl)
+                    pending_sell = False
+                    wait_for_buy_reset = True
             elif tp_price < float("inf") and highs[i] >= tp_price:
                 fill_p = max(opens[i], tp_price)
                 _execute_sell(i, fill_p, "Take Profit")

@@ -292,6 +292,10 @@ def _eval_symbol(
                 use_wavetrend="WAVETREND" in target_inds,
                 extra_indicators=[i for i in target_inds if i not in CORE_INDICATORS],
                 combine_mode="AND",
+                stop_loss_pct=0.06,
+                take_profit_pct=0.0,
+                trailing_stop_pct=0.08,
+                sl_on_close=True,
             )
             bt = run_backtest(raw_df, cfg)
             m = bt["metrics"]
@@ -474,6 +478,10 @@ def rank_strategies_for_symbol(
                 is_global=is_global,
                 currency=currency,
                 combine_mode="AND",
+                stop_loss_pct=0.06,
+                take_profit_pct=0.0,
+                trailing_stop_pct=0.08,
+                sl_on_close=True,
                 **strat["cfg"],
             )
             res = run_backtest(df, cfg)

@@ -242,8 +242,10 @@ export default function BottomBacktestDock({
     end_date: new Date().toISOString().slice(0, 10),
     initial_capital: initialIsGlobal ? 10000 : 100000000,
     adx_threshold: 20,
-    stop_loss_pct: 7,
-    take_profit_pct: 20,
+    stop_loss_pct: 5,
+    take_profit_pct: 0,
+    trailing_stop_pct: 8,
+    sl_on_close: true,
     exit_mode: 'macd_or_di',
     combine_mode: 'AND',
     extra_indicators: [],
@@ -336,6 +338,8 @@ export default function BottomBacktestDock({
         wt_avglen: Number(nextForm.wt_avglen) || 21,
         stop_loss_pct: Number(nextForm.stop_loss_pct) / 100,
         take_profit_pct: Number(nextForm.take_profit_pct) / 100,
+        trailing_stop_pct: Number(nextForm.trailing_stop_pct || 0) / 100,
+        sl_on_close: Boolean(nextForm.sl_on_close),
       }
       const data = await executeBacktest(payload)
       setResult(data)
@@ -1136,23 +1140,47 @@ export default function BottomBacktestDock({
                 </div>
 
                 <div className="tv-field">
-                  <label>Cắt lỗ Stop-Loss (%)</label>
+                  <label>Cắt lỗ cứng Stop-Loss (%)</label>
                   <input
                     type="number"
                     step="0.5"
+                    min="0"
                     value={form.stop_loss_pct}
                     onChange={(e) => handleChange('stop_loss_pct', e.target.value)}
                   />
                 </div>
 
                 <div className="tv-field">
-                  <label>Chốt lời Take-Profit (%)</label>
+                  <label>Trailing Stop bám đỉnh (%, 0=Tắt)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={form.trailing_stop_pct}
+                    onChange={(e) => handleChange('trailing_stop_pct', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Chốt lời trần TP (%, 0=Gồng sóng)</label>
                   <input
                     type="number"
                     step="1"
+                    min="0"
                     value={form.take_profit_pct}
                     onChange={(e) => handleChange('take_profit_pct', e.target.value)}
                   />
+                </div>
+
+                <div className="tv-field">
+                  <label>Kiểu kích hoạt Cắt lỗ</label>
+                  <select
+                    value={form.sl_on_close ? 'close' : 'intrabar'}
+                    onChange={(e) => handleChange('sl_on_close', e.target.value === 'close')}
+                  >
+                    <option value="close">Giá đóng cửa (Chống quét râu VN)</option>
+                    <option value="intrabar">Chạm râu trong phiên (Cắt ngay)</option>
+                  </select>
                 </div>
 
                 <div className="tv-field">
