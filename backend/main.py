@@ -73,6 +73,7 @@ class BacktestRequest(BaseModel):
     take_profit_pct: float = Field(default=0.0, ge=0, le=5.0)
     trailing_stop_pct: float = Field(default=0.08, ge=0, le=0.5)
     sl_on_close: bool = Field(default=True)
+    use_ma100_filter: bool = Field(default=False)
 
 
 @router.get("/health")
@@ -275,6 +276,7 @@ def post_backtest(req: BacktestRequest):
             take_profit_pct=req.take_profit_pct,
             trailing_stop_pct=req.trailing_stop_pct,
             sl_on_close=req.sl_on_close,
+            use_ma100_filter=req.use_ma100_filter,
         )
         result = run_backtest(df, cfg)
         result["symbol"] = req.symbol.upper()

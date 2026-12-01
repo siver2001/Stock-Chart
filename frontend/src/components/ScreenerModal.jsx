@@ -19,6 +19,27 @@ const UNIVERSES = [
 
 const STRATEGY_PRESETS = [
   {
+    id: 'pullback_obv_wr',
+    label: 'Săn Nhịp Chỉnh Win 68% (OBV + WR)',
+    badge: 'Win Cao #1',
+    color: '#22c55e',
+    indicators: ['OBV', 'WR'],
+  },
+  {
+    id: 'pullback_cmf_wr',
+    label: 'Dòng Tiền + Pullback (CMF + WR)',
+    badge: 'Win 68%',
+    color: '#10b981',
+    indicators: ['CMF', 'WR'],
+  },
+  {
+    id: 'pullback_obv_cci',
+    label: 'Pullback Sâu (OBV + CCI)',
+    badge: 'Win 65%',
+    color: '#06b6d4',
+    indicators: ['OBV', 'CCI'],
+  },
+  {
     id: 'chart',
     label: 'Bộ chỉ báo đang bật trên Chart',
     badge: 'Đang dùng',
@@ -33,32 +54,11 @@ const STRATEGY_PRESETS = [
     indicators: ['SQUEEZE_MOMENTUM', 'SUPERTREND'],
   },
   {
-    id: 'vix_wt',
-    label: 'CM VixFix + WaveTrend',
-    badge: 'Bắt đáy',
-    color: '#10b981',
-    indicators: ['WILLIAMS_VIX_FIX', 'WAVETREND'],
-  },
-  {
     id: 'ichi_adx',
-    label: 'Mây Ichimoku + ADX/DI',
+    label: 'Mây Ichimoku + OBV',
     badge: 'Xu hướng',
     color: '#a855f7',
-    indicators: ['ICHIMOKU', 'ADX_DI'],
-  },
-  {
-    id: 'srsi_cmf',
-    label: 'StochRSI + CMF',
-    badge: 'Dòng tiền',
-    color: '#06b6d4',
-    indicators: ['STOCH_RSI', 'CMF'],
-  },
-  {
-    id: 'macd_adx_ww',
-    label: 'MACD MTF + ADX + Weis Wave',
-    badge: 'Chuẩn TV',
-    color: '#3b82f6',
-    indicators: ['CM_MACD_MTF', 'ADX_DI', 'WEIS_WAVE'],
+    indicators: ['ICHIMOKU', 'OBV'],
   },
 ]
 

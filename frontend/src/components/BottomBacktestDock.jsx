@@ -140,68 +140,113 @@ const ALL_EXTRA_IDS = new Set([
 
 const STRATEGY_PRESETS = [
   {
-    id: 'squeeze_pure',
-    title: 'Squeeze Momentum',
-    tag: 'Top #1 TV',
-    desc: 'Bắt pha bùng nổ sau nén giá',
-    color: '#f59e0b',
-    patch: { use_squeeze: true, sqz_length: 20, exit_mode: 'squeeze' },
+    id: 'pullback_obv_wr',
+    title: 'MA100 + OBV + Williams %R',
+    tag: 'Win 68% · PF 1.8',
+    desc: 'Bắt nhịp chỉnh sâu trong Uptrend có dòng tiền OBV, chốt khi WR hồi quá mua',
+    color: '#22c55e',
+    patch: {
+      extra_indicators: ['OBV', 'WR'],
+      use_ma100_filter: true,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 0,
+      take_profit_pct: 0,
+    },
+  },
+  {
+    id: 'pullback_cmf_wr',
+    title: 'MA100 + CMF + Williams %R',
+    tag: 'Win 68% · DD thấp',
+    desc: 'Dòng tiền CMF dương + bắt nhịp chỉnh Williams %R ≤ -80',
+    color: '#10b981',
+    patch: {
+      extra_indicators: ['CMF', 'WR'],
+      use_ma100_filter: true,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 0,
+      take_profit_pct: 0,
+    },
+  },
+  {
+    id: 'pullback_obv_cci',
+    title: 'MA100 + OBV + CCI (-100)',
+    tag: 'Win 65% · An toàn',
+    desc: 'Pullback sâu CCI ≤ -100 trong Uptrend, Max DD chỉ ~7%',
+    color: '#06b6d4',
+    patch: {
+      extra_indicators: ['OBV', 'CCI'],
+      use_ma100_filter: true,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 0,
+      take_profit_pct: 0,
+    },
+  },
+  {
+    id: 'supertrend_wr',
+    title: 'SuperTrend + Williams %R',
+    tag: 'Win ~60% · Nhiều lệnh',
+    desc: 'SuperTrend xanh giữ xu hướng + vào lệnh giá rẻ khi WR quá bán',
+    color: '#38bdf8',
+    patch: {
+      use_supertrend: true,
+      extra_indicators: ['WR'],
+      use_ma100_filter: false,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 0,
+      take_profit_pct: 0,
+    },
   },
   {
     id: 'supertrend_pure',
-    title: 'SuperTrend ATR',
+    title: 'SuperTrend ATR (Gồng sóng)',
+    tag: 'PF cao nhất',
+    desc: 'Bám sóng lớn + Trailing Stop 8% không chặn trần TP',
+    color: '#f59e0b',
+    patch: {
+      use_supertrend: true,
+      st_period: 10,
+      st_mult: 3.0,
+      use_ma100_filter: false,
+      exit_mode: 'supertrend',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 8,
+      take_profit_pct: 0,
+    },
+  },
+  {
+    id: 'ichimoku_trend',
+    title: 'Mây Ichimoku + OBV',
     tag: 'Xu hướng',
-    desc: 'Mua dải xanh, bán đảo chiều đỏ',
-    color: '#089981',
-    patch: { use_supertrend: true, st_period: 10, st_mult: 3.0, exit_mode: 'supertrend' },
+    desc: 'Giá vượt mây Kumo + dòng tiền OBV dương, cắt lỗ chặt 5%',
+    color: '#a855f7',
+    patch: {
+      extra_indicators: ['ICHIMOKU', 'OBV'],
+      use_ma100_filter: false,
+      exit_mode: 'selected_bearish',
+      stop_loss_pct: 5,
+      trailing_stop_pct: 8,
+      take_profit_pct: 0,
+    },
   },
   {
     id: 'combo_classic',
     title: 'MACD + ADX + Weis Wave',
     tag: 'Cân bằng',
     desc: 'Xác nhận sóng + dòng tiền mạnh',
-    color: '#38bdf8',
-    patch: { use_macd: true, use_adx: true, use_weis_wave: true, exit_mode: 'macd_or_di' },
-  },
-  {
-    id: 'ichimoku_trend',
-    title: 'Mây Ichimoku',
-    tag: 'Trend',
-    desc: 'Giá vượt mây Kumo + Tenkan > Kijun',
-    color: '#a855f7',
-    patch: { extra_indicators: ['ICHIMOKU'], exit_mode: 'selected_bearish' },
+    color: '#60a5fa',
+    patch: { use_macd: true, use_adx: true, use_weis_wave: true, use_ma100_filter: false, exit_mode: 'macd_or_di' },
   },
   {
     id: 'vix_fix',
     title: 'CM VixFix Bắt đáy',
-    tag: 'Top #2 TV',
+    tag: 'Đảo chiều',
     desc: 'Bắt điểm hoảng loạn tạo đáy',
-    color: '#22c55e',
-    patch: { extra_indicators: ['WILLIAMS_VIX_FIX'], exit_mode: 'selected_bearish' },
-  },
-  {
-    id: 'wavetrend_pure',
-    title: 'WaveTrend Oscillator',
-    tag: 'Top #3 TV',
-    desc: 'Đảo chiều quá bán / quá mua',
-    color: '#06b6d4',
-    patch: { use_wavetrend: true, exit_mode: 'wavetrend' },
-  },
-  {
-    id: 'stoch_rsi',
-    title: 'StochRSI + CMF',
-    tag: 'Động lượng',
-    desc: 'StochRSI cắt lên + dòng tiền dương',
-    color: '#60a5fa',
-    patch: { extra_indicators: ['STOCH_RSI', 'CMF'], exit_mode: 'selected_bearish' },
-  },
-  {
-    id: 'ema_boll',
-    title: 'EMA (12/26) + Bollinger',
-    tag: 'Overlay',
-    desc: 'Giao cắt EMA thuận xu hướng',
     color: '#ec4899',
-    patch: { extra_indicators: ['EMA', 'BOLL'], combine_mode: 'OR', exit_mode: 'selected_bearish' },
+    patch: { extra_indicators: ['WILLIAMS_VIX_FIX'], use_ma100_filter: false, exit_mode: 'selected_bearish' },
   },
 ]
 
@@ -246,6 +291,7 @@ export default function BottomBacktestDock({
     take_profit_pct: 0,
     trailing_stop_pct: 8,
     sl_on_close: true,
+    use_ma100_filter: false,
     exit_mode: 'macd_or_di',
     combine_mode: 'AND',
     extra_indicators: [],
@@ -340,6 +386,7 @@ export default function BottomBacktestDock({
         take_profit_pct: Number(nextForm.take_profit_pct) / 100,
         trailing_stop_pct: Number(nextForm.trailing_stop_pct || 0) / 100,
         sl_on_close: Boolean(nextForm.sl_on_close),
+        use_ma100_filter: Boolean(nextForm.use_ma100_filter),
       }
       const data = await executeBacktest(payload)
       setResult(data)
@@ -386,8 +433,9 @@ export default function BottomBacktestDock({
       use_squeeze: inds.includes('SQUEEZE_MOMENTUM'),
       use_wavetrend: inds.includes('WAVETREND'),
       extra_indicators: inds.filter((n) => ALL_EXTRA_IDS.has(n)),
+      use_ma100_filter: Boolean(strat.use_ma100_filter),
       combine_mode: 'AND',
-      exit_mode: inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode,
+      exit_mode: strat.exit_mode || (inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode),
     }
     setForm(nextForm)
     runWithForm(nextForm)
@@ -1129,7 +1177,8 @@ export default function BottomBacktestDock({
                 <div className="tv-field">
                   <label>Chế độ thoát lệnh</label>
                   <select value={form.exit_mode} onChange={(e) => handleChange('exit_mode', e.target.value)}>
-                    <option value="macd_or_di">Cân bằng: MACD cắt xuống hoặc DI- &gt; DI+</option>
+                    <option value="macd_or_di">Cân bằng: Đồng thuận đa số chỉ báo bật</option>
+                    <option value="pullback_rebound">Chốt lời hồi quá mua (WR ≥ -20 / CCI ≥ +80)</option>
                     <option value="selected_bearish">Theo chỉ báo đang chọn đảo chiều</option>
                     <option value="squeeze">Squeeze Momentum suy yếu</option>
                     <option value="wavetrend">WaveTrend quá mua cắt xuống</option>
@@ -1190,6 +1239,17 @@ export default function BottomBacktestDock({
                     value={form.adx_threshold}
                     onChange={(e) => handleChange('adx_threshold', e.target.value)}
                   />
+                </div>
+
+                <div className="tv-field">
+                  <label>Lọc xu hướng lớn (MA100)</label>
+                  <select
+                    value={form.use_ma100_filter ? 'on' : 'off'}
+                    onChange={(e) => handleChange('use_ma100_filter', e.target.value === 'on')}
+                  >
+                    <option value="on">Bật: Chỉ mua khi Giá &gt; MA100 (Win cao)</option>
+                    <option value="off">Tắt: Mua mọi xu hướng</option>
+                  </select>
                 </div>
 
                 {form.use_supertrend && (

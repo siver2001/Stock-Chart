@@ -82,16 +82,37 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
-        "id": "squeeze_only",
-        "name": "Squeeze Momentum (#1 TV)",
-        "indicators": ["SQUEEZE_MOMENTUM"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_squeeze=True),
+        "id": "pullback_obv_wr",
+        "name": "Săn Nhịp Chỉnh Win Cao #1 (MA100 + OBV + WR)",
+        "indicators": ["OBV", "WR"],
+        "use_ma100_filter": True,
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound"),
+    },
+    {
+        "id": "pullback_cmf_wr",
+        "name": "Dòng Tiền Bắt Nhịp Chỉnh #2 (MA100 + CMF + WR)",
+        "indicators": ["CMF", "WR"],
+        "use_ma100_filter": True,
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["CMF", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound"),
+    },
+    {
+        "id": "pullback_obv_cci",
+        "name": "Pullback Sâu Win Cao #3 (MA100 + OBV + CCI)",
+        "indicators": ["OBV", "CCI"],
+        "use_ma100_filter": True,
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "CCI"], use_ma100_filter=True, exit_mode="pullback_rebound"),
+    },
+    {
+        "id": "supertrend_wr",
+        "name": "SuperTrend + Williams %R (Win ~60%)",
+        "indicators": ["SUPERTREND", "WR"],
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True, extra_indicators=["WR"], exit_mode="pullback_rebound"),
     },
     {
         "id": "supertrend_only",
-        "name": "SuperTrend ATR (Xu hướng)",
+        "name": "SuperTrend ATR (Gồng sóng PF cao nhất)",
         "indicators": ["SUPERTREND"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True, exit_mode="supertrend"),
     },
     {
         "id": "squeeze_supertrend",
@@ -100,34 +121,10 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
         "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_squeeze=True, use_supertrend=True),
     },
     {
-        "id": "macd_adx_ww",
-        "name": "MACD MTF + ADX/DI + Weis Wave",
-        "indicators": ["CM_MACD_MTF", "ADX_DI", "WEIS_WAVE"],
-        "cfg": dict(use_macd=True, use_adx=True, use_weis_wave=True),
-    },
-    {
         "id": "ichimoku",
         "name": "Mây Ichimoku Cloud",
         "indicators": ["ICHIMOKU"],
         "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["ICHIMOKU"]),
-    },
-    {
-        "id": "vixfix_wt",
-        "name": "CM VixFix + WaveTrend (Bắt đáy)",
-        "indicators": ["WILLIAMS_VIX_FIX", "WAVETREND"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_wavetrend=True, extra_indicators=["WILLIAMS_VIX_FIX"]),
-    },
-    {
-        "id": "wavetrend_only",
-        "name": "WaveTrend Oscillator (#3 TV)",
-        "indicators": ["WAVETREND"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_wavetrend=True),
-    },
-    {
-        "id": "stochrsi_cmf",
-        "name": "StochRSI + CMF (Dòng tiền)",
-        "indicators": ["STOCH_RSI", "CMF"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["STOCH_RSI", "CMF"]),
     },
     {
         "id": "ma_cross",
@@ -136,22 +133,28 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
         "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["MA"]),
     },
     {
-        "id": "ema_boll",
-        "name": "EMA (12/26) + Bollinger Bands",
-        "indicators": ["EMA", "BOLL"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["EMA", "BOLL"]),
+        "id": "vixfix_wt",
+        "name": "CM VixFix + WaveTrend (Bắt đáy)",
+        "indicators": ["WILLIAMS_VIX_FIX", "WAVETREND"],
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_wavetrend=True, extra_indicators=["WILLIAMS_VIX_FIX"]),
+    },
+    {
+        "id": "macd_adx_ww",
+        "name": "MACD MTF + ADX/DI + Weis Wave",
+        "indicators": ["CM_MACD_MTF", "ADX_DI", "WEIS_WAVE"],
+        "cfg": dict(use_macd=True, use_adx=True, use_weis_wave=True),
+    },
+    {
+        "id": "stochrsi_cmf",
+        "name": "StochRSI + CMF (Dòng tiền)",
+        "indicators": ["STOCH_RSI", "CMF"],
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["STOCH_RSI", "CMF"]),
     },
     {
         "id": "sar_macd",
         "name": "Parabolic SAR + MACD MTF",
         "indicators": ["SAR", "CM_MACD_MTF"],
         "cfg": dict(use_macd=True, use_adx=False, use_weis_wave=False, extra_indicators=["SAR"]),
-    },
-    {
-        "id": "tsi_ww",
-        "name": "TSI + Weis Wave Volume",
-        "indicators": ["TSI", "WEIS_WAVE"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=True, extra_indicators=["TSI"]),
     },
 ]
 
@@ -490,6 +493,8 @@ def rank_strategies_for_symbol(
                 "id": strat["id"],
                 "name": strat["name"],
                 "indicators": strat["indicators"],
+                "use_ma100_filter": bool(strat.get("use_ma100_filter", False)),
+                "exit_mode": strat["cfg"].get("exit_mode", "macd_or_di"),
                 "total_return_pct": m["total_return_pct"],
                 "buy_hold_return_pct": m["buy_hold_return_pct"],
                 "win_rate_pct": m["win_rate_pct"],

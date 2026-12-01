@@ -680,19 +680,15 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         tp_sma = calc_sma(tp, 20)
         mad = tp.rolling(20, min_periods=20).apply(lambda x: np.mean(np.abs(x - np.mean(x))), raw=True).replace(0, np.nan)
         cci = (tp - tp_sma) / (0.015 * mad)
-        signals["CCI"] = _pack(
-            ((cci > -100.0) & (cci.shift(1) <= -100.0)) | ((cci > 0.0) & (cci >= cci.shift(1))),
-            ((cci < 100.0) & (cci.shift(1) >= 100.0)) | (cci < 0.0),
-        )
+        # True pullback timing: buy deep oversold pullback (<= -100), take profit on overbought rebound (>= +80)
+        signals["CCI"] = _pack(cci <= -100.0, cci >= 80.0)
 
     if "WR" in names:
         hh14 = high_s.rolling(14, min_periods=14).max()
         ll14 = low_s.rolling(14, min_periods=14).min()
         wr = -100.0 * (hh14 - close_s) / (hh14 - ll14).replace(0, np.nan)
-        signals["WR"] = _pack(
-            ((wr > -80.0) & (wr.shift(1) <= -80.0)) | ((wr > -50.0) & (wr >= wr.shift(1))),
-            ((wr < -20.0) & (wr.shift(1) >= -20.0)) | (wr < -55.0),
-        )
+        # True pullback timing: buy oversold dip (<= -80), take profit on strong rebound (>= -20)
+        signals["WR"] = _pack(wr <= -80.0, wr >= -20.0)
 
     if "AO" in names:
         hl2 = (high_s + low_s) / 2.0

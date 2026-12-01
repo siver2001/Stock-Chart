@@ -63,6 +63,7 @@ class BacktestConfig:
     take_profit_pct: float = 0.20           # 20% chốt lời (0 = không giới hạn, để Trailing Stop gồng sóng)
     trailing_stop_pct: float = 0.0          # VD: 0.08 = 8% trailing stop bám đỉnh sau khi lãi >= 6% (0 = tắt)
     sl_on_close: bool = False               # True = cắt lỗ theo giá đóng cửa (chống quét râu nến VN)
+    use_ma100_filter: bool = False          # True = chỉ mua khi Giá > MA100 (lọc xu hướng lớn, nâng mạnh Win Rate)
 
 
 def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]:
@@ -108,6 +109,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
 
     extra_list = [str(x).strip().upper() for x in (config.extra_indicators or []) if x]
     extra_signals = compute_extra_indicator_signals(df, extra_list)
+    sma100 = pd.Series(closes).rolling(100, min_periods=50).mean().to_numpy(dtype=float)
 
     cash = float(config.initial_capital)
     shares: float = 0.0
@@ -301,6 +303,10 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         else:
             buy_signal = all(active_bulls)
 
+        if buy_signal and config.use_ma100_filter:
+            if np.isnan(sma100[i]) or closes[i] <= sma100[i]:
+                buy_signal = False
+
         # Exit conditions (STRICTLY from indicators the user actually enabled!)
         macd_bear = cm_macd[i] < cm_signal[i]
         di_bear = di_minus[i] > di_plus[i]
@@ -335,10 +341,23 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         consensus_needed = max(1, (total_active_inds + 1) // 2)  # >= 50% majority for multi-indicator strategies
 
         has_core_trend = config.use_macd or config.use_adx or config.use_supertrend or config.use_squeeze or config.use_wavetrend
+        pullback_osc_exit = None
+        for osc_name in ("WR", "CCI"):
+            if osc_name in extra_list:
+                sp = extra_signals.get(osc_name)
+                if sp is not None and bool(sp[1][i]):
+                    pullback_osc_exit = f"{osc_name} Quá mua (Chốt lời hồi)"
+                    break
+
         sell_signal = False
         sell_reason = ""
-        if config.exit_mode == "selected_bearish" or (extra_list and not has_core_trend and config.exit_mode == "macd_or_di"):
-            if len(active_bears) >= consensus_needed:
+        if config.exit_mode == "pullback_rebound":
+            if pullback_osc_exit:
+                sell_signal, sell_reason = True, pullback_osc_exit
+        elif config.exit_mode == "selected_bearish" or (extra_list and not has_core_trend and config.exit_mode == "macd_or_di"):
+            if pullback_osc_exit:
+                sell_signal, sell_reason = True, pullback_osc_exit
+            elif len(active_bears) >= consensus_needed:
                 sell_signal = True
                 sell_reason = " + ".join(active_bears[:2])
         elif config.exit_mode == "supertrend":
