@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo } from 'react'
 import {
   Play,
   X,
@@ -10,47 +10,100 @@ import {
   FileText,
   LineChart,
   CheckCircle2,
+  Sparkles,
+  Search,
+  RotateCcw,
 } from 'lucide-react'
 import { executeBacktest } from '../api/stockApi'
+import { isGlobalSymbol, isCryptoSymbol, getPricePrecision } from '../utils/marketMeta'
 
-function formatVND(val) {
-  return new Intl.NumberFormat('vi-VN').format(Math.round(val || 0))
+function formatMoney(val, currency = 'VND') {
+  const num = Number(val || 0)
+  if (currency === 'VND') {
+    return `${new Intl.NumberFormat('vi-VN').format(Math.round(num))} VND`
+  }
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num)
+  return currency === 'USD' ? `$${formatted}` : `${formatted} ${currency}`
 }
 
-function EquitySparkline({ curve }) {
+function formatTradePrice(val, symbol = '') {
+  if (val == null) return '--'
+  const num = Number(val)
+  const prec = getPricePrecision(symbol, Math.abs(num))
+  const locale = isGlobalSymbol(symbol) ? 'en-US' : 'vi-VN'
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: prec,
+    maximumFractionDigits: prec,
+  }).format(num)
+}
+
+function EquitySparkline({ curve, currency = 'VND' }) {
   if (!curve || curve.length < 2) return null
-  const width = 800
-  const height = 150
+  const width = 820
+  const height = 165
   const values = curve.map((c) => c.equity)
   const min = Math.min(...values)
   const max = Math.max(...values)
   const range = max - min || 1
 
-  const points = values
-    .map((v, idx) => {
-      const x = (idx / (values.length - 1)) * width
-      const y = height - ((v - min) / range) * (height - 24) - 12
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
+  const coords = values.map((v, idx) => {
+    const x = (idx / (values.length - 1)) * width
+    const y = height - ((v - min) / range) * (height - 28) - 14
+    return { x, y }
+  })
+  const points = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+  const areaPoints = `0,${height} ${points} ${width},${height}`
 
   const isProfit = values[values.length - 1] >= values[0]
+  const stroke = isProfit ? '#089981' : '#f23645'
+  const gradId = isProfit ? 'eqGradPos' : 'eqGradNeg'
+
   return (
     <div className="tv-equity-chart-box">
-      <div className="tv-sparkline-title">
-        <span>Đường cong vốn tài khoản (Equity Curve: {formatVND(values[0])} ➔ {formatVND(values[values.length - 1])} VND)</span>
+      <div className="tv-sparkline-title" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <span>
+          Đường cong vốn: <strong>{formatMoney(values[0], currency)}</strong> ➔{' '}
+          <strong style={{ color: stroke }}>{formatMoney(values[values.length - 1], currency)}</strong>
+        </span>
+        <span style={{ fontSize: 11, color: '#787b86' }}>
+          Đỉnh: {formatMoney(max, currency)} · Đáy: {formatMoney(min, currency)}
+        </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="tv-equity-svg">
-        <polyline
-          fill="none"
-          stroke={isProfit ? '#089981' : '#f23645'}
-          strokeWidth="2.5"
-          points={points}
-        />
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={stroke} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={stroke} stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        <polygon fill={`url(#${gradId})`} points={areaPoints} />
+        <polyline fill="none" stroke={stroke} strokeWidth="2.4" points={points} />
       </svg>
     </div>
   )
 }
+
+// 100% of all 34 tradable chart indicators grouped cleanly
+export const BACKTEST_OVERLAY_INDICATORS = [
+  { id: 'SUPERTREND', label: 'SuperTrend (ATR)', kind: 'core', field: 'use_supertrend' },
+  { id: 'ICHIMOKU', label: 'Mây Ichimoku', kind: 'extra' },
+  { id: 'VWAP', label: 'VWAP', kind: 'extra' },
+  { id: 'MA', label: 'MA (20 / 50)', kind: 'extra' },
+  { id: 'EMA', label: 'EMA (12 / 26)', kind: 'extra' },
+  { id: 'BOLL', label: 'Bollinger Bands', kind: 'extra' },
+  { id: 'SAR', label: 'Parabolic SAR', kind: 'extra' },
+]
+
+export const BACKTEST_CORE_SUB_INDICATORS = [
+  { id: 'SQUEEZE_MOMENTUM', label: 'Squeeze Mom (#1 TV)', kind: 'core', field: 'use_squeeze' },
+  { id: 'WAVETREND', label: 'WaveTrend (#3 TV)', kind: 'core', field: 'use_wavetrend' },
+  { id: 'CM_MACD_MTF', label: 'CM MACD MTF', kind: 'core', field: 'use_macd' },
+  { id: 'ADX_DI', label: 'ADX & DI', kind: 'core', field: 'use_adx' },
+  { id: 'WEIS_WAVE', label: 'Weis Wave Vol', kind: 'core', field: 'use_weis_wave' },
+]
 
 export const BACKTEST_EXTRA_INDICATORS = [
   { id: 'STOCH_RSI', label: 'StochRSI' },
@@ -77,6 +130,91 @@ export const BACKTEST_EXTRA_INDICATORS = [
   { id: 'KDJ', label: 'KDJ' },
 ]
 
+const ALL_EXTRA_IDS = new Set([
+  ...BACKTEST_EXTRA_INDICATORS.map((x) => x.id),
+  ...BACKTEST_OVERLAY_INDICATORS.filter((x) => x.kind === 'extra').map((x) => x.id),
+])
+
+const STRATEGY_PRESETS = [
+  {
+    id: 'squeeze_pure',
+    title: 'Squeeze Momentum',
+    tag: 'Top #1 TV',
+    desc: 'Bắt pha bùng nổ sau nén giá',
+    color: '#f59e0b',
+    patch: { use_squeeze: true, sqz_length: 20, exit_mode: 'squeeze' },
+  },
+  {
+    id: 'supertrend_pure',
+    title: 'SuperTrend ATR',
+    tag: 'Xu hướng',
+    desc: 'Mua dải xanh, bán đảo chiều đỏ',
+    color: '#089981',
+    patch: { use_supertrend: true, st_period: 10, st_mult: 3.0, exit_mode: 'supertrend' },
+  },
+  {
+    id: 'combo_classic',
+    title: 'MACD + ADX + Weis Wave',
+    tag: 'Cân bằng',
+    desc: 'Xác nhận sóng + dòng tiền mạnh',
+    color: '#38bdf8',
+    patch: { use_macd: true, use_adx: true, use_weis_wave: true, exit_mode: 'macd_or_di' },
+  },
+  {
+    id: 'ichimoku_trend',
+    title: 'Mây Ichimoku',
+    tag: 'Trend',
+    desc: 'Giá vượt mây Kumo + Tenkan > Kijun',
+    color: '#a855f7',
+    patch: { extra_indicators: ['ICHIMOKU'], exit_mode: 'selected_bearish' },
+  },
+  {
+    id: 'vix_fix',
+    title: 'CM VixFix Bắt đáy',
+    tag: 'Top #2 TV',
+    desc: 'Bắt điểm hoảng loạn tạo đáy',
+    color: '#22c55e',
+    patch: { extra_indicators: ['WILLIAMS_VIX_FIX'], exit_mode: 'selected_bearish' },
+  },
+  {
+    id: 'wavetrend_pure',
+    title: 'WaveTrend Oscillator',
+    tag: 'Top #3 TV',
+    desc: 'Đảo chiều quá bán / quá mua',
+    color: '#06b6d4',
+    patch: { use_wavetrend: true, exit_mode: 'wavetrend' },
+  },
+  {
+    id: 'stoch_rsi',
+    title: 'StochRSI + CMF',
+    tag: 'Động lượng',
+    desc: 'StochRSI cắt lên + dòng tiền dương',
+    color: '#60a5fa',
+    patch: { extra_indicators: ['STOCH_RSI', 'CMF'], exit_mode: 'selected_bearish' },
+  },
+  {
+    id: 'ema_boll',
+    title: 'EMA (12/26) + Bollinger',
+    tag: 'Overlay',
+    desc: 'Giao cắt EMA thuận xu hướng',
+    color: '#ec4899',
+    patch: { extra_indicators: ['EMA', 'BOLL'], combine_mode: 'OR', exit_mode: 'selected_bearish' },
+  },
+]
+
+const DATE_PRESETS = [
+  { id: '6M', label: '6T', days: 180 },
+  { id: '1Y', label: '1N', days: 365 },
+  { id: '2Y', label: '2N', days: 730 },
+  { id: '3Y', label: '3N', days: 1095 },
+  { id: '5Y', label: '5N', days: 1825 },
+]
+
+function dateMinusDays(days) {
+  const d = new Date(Date.now() - days * 86400000)
+  return d.toISOString().slice(0, 10)
+}
+
 export default function BottomBacktestDock({
   activeSymbol,
   isOpen,
@@ -85,19 +223,24 @@ export default function BottomBacktestDock({
 }) {
   const [windowMode, setWindowMode] = useState('normal') // 'normal', 'minimized', 'maximized'
   const [activeTab, setActiveTab] = useState('OVERVIEW') // 'OVERVIEW', 'TRADES', 'EQUITY', 'SETTINGS'
+  const [indSearch, setIndSearch] = useState('')
+
+  const initialSym = activeSymbol || 'VNINDEX'
+  const initialIsGlobal = isGlobalSymbol(initialSym)
 
   const [form, setForm] = useState({
-    symbol: activeSymbol || 'VNINDEX',
-    start_date: '2023-01-01',
+    symbol: initialSym,
+    interval: '1D',
+    start_date: dateMinusDays(730),
     end_date: new Date().toISOString().slice(0, 10),
-    initial_capital: 100000000,
+    initial_capital: initialIsGlobal ? 10000 : 100000000,
     adx_threshold: 20,
     stop_loss_pct: 7,
     take_profit_pct: 20,
     exit_mode: 'macd_or_di',
     combine_mode: 'AND',
     extra_indicators: [],
-    enforce_t_plus_2: true,
+    enforce_t_plus_2: !initialIsGlobal,
     use_macd: true,
     use_adx: true,
     use_weis_wave: true,
@@ -115,12 +258,42 @@ export default function BottomBacktestDock({
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
 
-  // Update symbol when activeSymbol changes
+  const currentIsGlobal = isGlobalSymbol(form.symbol)
+  const currentCurrency = isCryptoSymbol(form.symbol) ? 'USDT' : currentIsGlobal ? 'USD' : 'VND'
+
+  // Sync activeSymbol & auto-adapt capital/T+2.5 defaults when crossing VN <-> Global markets
   React.useEffect(() => {
-    if (activeSymbol) {
-      setForm((prev) => ({ ...prev, symbol: activeSymbol }))
-    }
+    if (!activeSymbol) return
+    setForm((prev) => {
+      const prevGlobal = isGlobalSymbol(prev.symbol)
+      const nextGlobal = isGlobalSymbol(activeSymbol)
+      const patch = { symbol: activeSymbol }
+      if (prevGlobal !== nextGlobal) {
+        patch.initial_capital = nextGlobal ? 10000 : 100000000
+        patch.enforce_t_plus_2 = !nextGlobal
+      }
+      return { ...prev, ...patch }
+    })
   }, [activeSymbol])
+
+  // Summary of all currently enabled indicators in the strategy
+  const activeStrategyLabels = useMemo(() => {
+    const labels = []
+    if (form.use_supertrend) labels.push('SuperTrend')
+    if (form.use_squeeze) labels.push('Squeeze Mom')
+    if (form.use_wavetrend) labels.push('WaveTrend')
+    if (form.use_macd) labels.push('MACD MTF')
+    if (form.use_adx) labels.push('ADX/DI')
+    if (form.use_weis_wave) labels.push('Weis Wave')
+    const mapLabel = new Map([
+      ...BACKTEST_OVERLAY_INDICATORS.map((x) => [x.id, x.label]),
+      ...BACKTEST_EXTRA_INDICATORS.map((x) => [x.id, x.label]),
+    ])
+    for (const id of form.extra_indicators || []) {
+      labels.push(mapLabel.get(id) || id)
+    }
+    return labels
+  }, [form])
 
   if (!isOpen) return null
 
@@ -138,10 +311,42 @@ export default function BottomBacktestDock({
     })
   }
 
-  const syncFromActiveChart = () => {
+  const runWithForm = async (nextForm) => {
+    setLoading(true)
+    setError('')
+    try {
+      const sym = (nextForm.symbol || activeSymbol || 'VNINDEX').toUpperCase()
+      const payload = {
+        ...nextForm,
+        symbol: sym,
+        interval: nextForm.interval || '1D',
+        initial_capital: Number(nextForm.initial_capital),
+        adx_threshold: Number(nextForm.adx_threshold),
+        st_period: Number(nextForm.st_period) || 10,
+        st_mult: Number(nextForm.st_mult) || 3.0,
+        sqz_length: Number(nextForm.sqz_length) || 20,
+        wt_chlen: Number(nextForm.wt_chlen) || 10,
+        wt_avglen: Number(nextForm.wt_avglen) || 21,
+        stop_loss_pct: Number(nextForm.stop_loss_pct) / 100,
+        take_profit_pct: Number(nextForm.take_profit_pct) / 100,
+      }
+      const data = await executeBacktest(payload)
+      setResult(data)
+      if (activeTab === 'SETTINGS') {
+        setActiveTab('OVERVIEW')
+      }
+    } catch (err) {
+      setError(err?.response?.data?.detail || err.message || 'Lỗi chạy backtest')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleRun = () => runWithForm(form)
+
+  const syncFromActiveChart = (autoRun = false) => {
     const names = (activeIndicators || []).map((i) => i.name)
-    const extraSet = new Set(BACKTEST_EXTRA_INDICATORS.map((x) => x.id))
-    const nextExtra = names.filter((n) => extraSet.has(n))
+    const nextExtra = names.filter((n) => ALL_EXTRA_IDS.has(n))
     const hasMacd = names.includes('CM_MACD_MTF') || names.includes('MACD')
     const hasAdx = names.includes('ADX_DI') || names.includes('ADX_DI_BO')
     const hasWw = names.includes('WEIS_WAVE') || names.includes('WEIS_WAVE_VOL')
@@ -149,8 +354,8 @@ export default function BottomBacktestDock({
     const hasSqz = names.includes('SQUEEZE_MOMENTUM')
     const hasWt = names.includes('WAVETREND')
 
-    setForm((prev) => ({
-      ...prev,
+    const nextForm = {
+      ...form,
       use_macd: hasMacd,
       use_adx: hasAdx,
       use_weis_wave: hasWw,
@@ -158,11 +363,18 @@ export default function BottomBacktestDock({
       use_squeeze: hasSqz,
       use_wavetrend: hasWt,
       extra_indicators: nextExtra,
-      exit_mode: nextExtra.length > 0 && !hasMacd && !hasAdx && !hasSt && !hasSqz && !hasWt ? 'selected_bearish' : prev.exit_mode,
-    }))
+      exit_mode:
+        nextExtra.length > 0 && !hasMacd && !hasAdx && !hasSt && !hasSqz && !hasWt
+          ? 'selected_bearish'
+          : hasSt && !hasMacd && !hasSqz && !hasWt
+          ? 'supertrend'
+          : form.exit_mode,
+    }
+    setForm(nextForm)
+    if (autoRun) runWithForm(nextForm)
   }
 
-  const applyPreset = (presetType) => {
+  const applyPreset = (preset, autoRun = false) => {
     const baseOff = {
       use_squeeze: false,
       use_supertrend: false,
@@ -171,59 +383,34 @@ export default function BottomBacktestDock({
       use_adx: false,
       use_weis_wave: false,
       extra_indicators: [],
+      combine_mode: 'AND',
     }
-    if (presetType === 'squeeze_pure') {
-      setForm((prev) => ({ ...prev, ...baseOff, use_squeeze: true, sqz_length: 20, exit_mode: 'squeeze' }))
-    } else if (presetType === 'wavetrend_pure') {
-      setForm((prev) => ({ ...prev, ...baseOff, use_wavetrend: true, exit_mode: 'wavetrend' }))
-    } else if (presetType === 'squeeze_supertrend') {
-      setForm((prev) => ({ ...prev, ...baseOff, use_squeeze: true, use_supertrend: true, exit_mode: 'supertrend' }))
-    } else if (presetType === 'supertrend_pure') {
-      setForm((prev) => ({ ...prev, ...baseOff, use_supertrend: true, st_period: 10, st_mult: 3.0, exit_mode: 'supertrend' }))
-    } else if (presetType === 'combo_classic') {
-      setForm((prev) => ({ ...prev, ...baseOff, use_macd: true, use_adx: true, use_weis_wave: true, exit_mode: 'macd_or_di' }))
-    } else if (presetType === 'stoch_rsi') {
-      setForm((prev) => ({ ...prev, ...baseOff, extra_indicators: ['STOCH_RSI'], exit_mode: 'selected_bearish' }))
-    } else if (presetType === 'vix_fix') {
-      setForm((prev) => ({ ...prev, ...baseOff, extra_indicators: ['WILLIAMS_VIX_FIX'], exit_mode: 'selected_bearish' }))
-    } else if (presetType === 'stc_cmf') {
-      setForm((prev) => ({ ...prev, ...baseOff, extra_indicators: ['STC', 'CMF'], exit_mode: 'selected_bearish' }))
-    } else if (presetType === 'vortex_chop') {
-      setForm((prev) => ({ ...prev, ...baseOff, extra_indicators: ['VORTEX', 'CHOP'], exit_mode: 'selected_bearish' }))
-    } else if (presetType === 'elder_ao') {
-      setForm((prev) => ({ ...prev, ...baseOff, extra_indicators: ['AO', 'ELDER_RAY'], exit_mode: 'selected_bearish' }))
-    } else if (presetType === 'cci_wr') {
-      setForm((prev) => ({ ...prev, ...baseOff, extra_indicators: ['CCI', 'WR'], exit_mode: 'selected_bearish' }))
-    }
+    const nextForm = { ...form, ...baseOff, ...preset.patch }
+    setForm(nextForm)
+    if (autoRun) runWithForm(nextForm)
   }
 
-  const handleRun = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const payload = {
-        ...form,
-        symbol: (form.symbol || activeSymbol || 'VNINDEX').toUpperCase(),
-        initial_capital: Number(form.initial_capital),
-        adx_threshold: Number(form.adx_threshold),
-        st_period: Number(form.st_period) || 10,
-        st_mult: Number(form.st_mult) || 3.0,
-        sqz_length: Number(form.sqz_length) || 20,
-        wt_chlen: Number(form.wt_chlen) || 10,
-        wt_avglen: Number(form.wt_avglen) || 21,
-        stop_loss_pct: Number(form.stop_loss_pct) / 100,
-        take_profit_pct: Number(form.take_profit_pct) / 100,
-      }
-      const data = await executeBacktest(payload)
-      setResult(data)
-    } catch (err) {
-      setError(err?.response?.data?.detail || err.message || 'Lỗi chạy backtest')
-    } finally {
-      setLoading(false)
-    }
+  const clearAllIndicators = () => {
+    setForm((prev) => ({
+      ...prev,
+      use_macd: false,
+      use_adx: false,
+      use_weis_wave: false,
+      use_supertrend: false,
+      use_squeeze: false,
+      use_wavetrend: false,
+      extra_indicators: [],
+    }))
   }
 
   const m = result?.metrics
+  const resCurrency = result?.currency || currentCurrency
+
+  const qSearch = indSearch.trim().toLowerCase()
+  const filterBySearch = (list) =>
+    !qSearch
+      ? list
+      : list.filter((it) => it.label.toLowerCase().includes(qSearch) || it.id.toLowerCase().includes(qSearch))
 
   // Minimized Bar View
   if (windowMode === 'minimized') {
@@ -231,8 +418,10 @@ export default function BottomBacktestDock({
       <div className="tv-dock-minimized" onClick={() => setWindowMode('normal')}>
         <div className="tv-dock-min-left">
           <TrendingUp size={15} color="#58a6ff" />
-          <span className="tv-dock-min-title">Strategy Tester (Backtest TTCK VN)</span>
-          <span className="tv-dock-min-badge">Mã: {form.symbol}</span>
+          <span className="tv-dock-min-title">Strategy Tester (34 Chỉ báo)</span>
+          <span className="tv-dock-min-badge">
+            {form.symbol} · {form.interval}
+          </span>
           {m && (
             <span className={`tv-dock-min-stat ${m.total_return_pct >= 0 ? 'pos' : 'neg'}`}>
               Lợi nhuận: {m.total_return_pct > 0 ? '+' : ''}{m.total_return_pct}% | Win: {m.win_rate_pct}% ({m.total_trades} lệnh)
@@ -280,7 +469,7 @@ export default function BottomBacktestDock({
             onClick={() => setActiveTab('OVERVIEW')}
           >
             <CheckCircle2 size={13} />
-            <span>Tổng quan hiệu suất</span>
+            <span>Tổng quan</span>
           </button>
 
           <button
@@ -288,7 +477,7 @@ export default function BottomBacktestDock({
             onClick={() => setActiveTab('TRADES')}
           >
             <FileText size={13} />
-            <span>Nhật ký lệnh ({result?.trades?.length || 0})</span>
+            <span>Lệnh ({result?.trades?.length || 0})</span>
           </button>
 
           <button
@@ -296,7 +485,7 @@ export default function BottomBacktestDock({
             onClick={() => setActiveTab('EQUITY')}
           >
             <LineChart size={13} />
-            <span>Đường cong vốn</span>
+            <span>Đường vốn</span>
           </button>
 
           <button
@@ -304,16 +493,17 @@ export default function BottomBacktestDock({
             onClick={() => setActiveTab('SETTINGS')}
           >
             <Sliders size={13} />
-            <span>Cài đặt tham số</span>
+            <span>Chọn chỉ báo &amp; Tham số ({activeStrategyLabels.length})</span>
           </button>
         </div>
 
-        {/* Window controls (Minimize, Maximize, Close) */}
+        {/* Window controls */}
         <div className="tv-dock-controls">
           <button
             className="tv-dock-action-btn tv-btn-run-fast"
             onClick={handleRun}
-            disabled={loading}
+            disabled={loading || activeStrategyLabels.length === 0}
+            title={activeStrategyLabels.length === 0 ? 'Vui lòng chọn ít nhất 1 chỉ báo' : 'Chạy Backtest ngay'}
           >
             <Play size={13} />
             {loading ? 'Đang tính...' : 'Chạy Backtest'}
@@ -345,6 +535,77 @@ export default function BottomBacktestDock({
         </div>
       </div>
 
+      {/* Always-visible Quick Strategy Bar (No hunting inside Settings tab!) */}
+      <div className="tv-bt-quickbar">
+        <div className="tv-bt-qb-left">
+          <span className="tv-bt-sym-badge">
+            {form.symbol} · {currentCurrency}
+          </span>
+
+          <select
+            className="tv-bt-mini-select"
+            value={form.interval}
+            onChange={(e) => handleChange('interval', e.target.value)}
+            title="Khung thời gian chạy Backtest"
+          >
+            <option value="15m">15m</option>
+            <option value="1h">1h</option>
+            <option value="4h">4h</option>
+            <option value="1D">1D (Ngày)</option>
+            <option value="1W">1W (Tuần)</option>
+          </select>
+
+          <div className="tv-bt-date-pills">
+            {DATE_PRESETS.map((dp) => (
+              <button
+                key={dp.id}
+                type="button"
+                className="tv-bt-date-pill"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    start_date: dateMinusDays(dp.days),
+                    end_date: new Date().toISOString().slice(0, 10),
+                  }))
+                }
+                title={`Lấy dữ liệu ${dp.label} gần nhất`}
+              >
+                {dp.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="tv-bt-active-summary"
+            onClick={() => setActiveTab('SETTINGS')}
+            title="Bấm để chỉnh sửa danh sách chỉ báo & tham số"
+          >
+            <Sliders size={11} />
+            <span>
+              {activeStrategyLabels.length === 0
+                ? 'Chưa chọn chỉ báo nào'
+                : activeStrategyLabels.length <= 3
+                ? activeStrategyLabels.join(' + ')
+                : `${activeStrategyLabels.slice(0, 2).join(' + ')} +${activeStrategyLabels.length - 2} chỉ báo`}
+            </span>
+          </button>
+        </div>
+
+        <div className="tv-bt-qb-right">
+          <button
+            type="button"
+            className="tv-bt-sync-btn"
+            onClick={() => syncFromActiveChart(true)}
+            disabled={loading}
+            title="Lấy toàn bộ chỉ báo đang bật trên biểu đồ hiện tại và chạy Backtest ngay"
+          >
+            <Sparkles size={12} />
+            <span>Test theo biểu đồ ({activeIndicators.length})</span>
+          </button>
+        </div>
+      </div>
+
       {/* Dock Content Body */}
       <div className="tv-dock-content">
         {error && <div className="tv-error-banner">{error}</div>}
@@ -361,7 +622,7 @@ export default function BottomBacktestDock({
                       {m.total_return_pct > 0 ? '+' : ''}{m.total_return_pct}%
                     </span>
                     <span className="tv-metric-sub">
-                      Lãi/Lỗ: {formatVND(m.net_profit)} VND
+                      Lãi/Lỗ: {m.net_profit > 0 ? '+' : ''}{formatMoney(m.net_profit, resCurrency)}
                     </span>
                   </div>
 
@@ -370,41 +631,66 @@ export default function BottomBacktestDock({
                     <span className={`tv-metric-big ${m.buy_hold_return_pct >= 0 ? 'pos' : 'neg'}`}>
                       {m.buy_hold_return_pct > 0 ? '+' : ''}{m.buy_hold_return_pct}%
                     </span>
-                    <span className="tv-metric-sub">Lợi nhuận cơ sở</span>
+                    <span className="tv-metric-sub">
+                      {m.total_return_pct >= m.buy_hold_return_pct ? 'Vượt trội Buy & Hold' : 'Thấp hơn Buy & Hold'}
+                    </span>
                   </div>
 
                   <div className="tv-metric-card">
                     <span className="tv-metric-title">Vốn cuối kỳ (Net Equity)</span>
-                    <span className="tv-metric-big">{formatVND(m.final_equity)}</span>
-                    <span className="tv-metric-sub">Vốn đầu: {formatVND(m.initial_capital)}</span>
+                    <span className="tv-metric-big">{formatMoney(m.final_equity, resCurrency)}</span>
+                    <span className="tv-metric-sub">Vốn đầu: {formatMoney(m.initial_capital, resCurrency)}</span>
                   </div>
 
                   <div className="tv-metric-card">
-                    <span className="tv-metric-title">Sụt giảm tối đa (Max Drawdown)</span>
+                    <span className="tv-metric-title">Sụt giảm tối đa (Max DD)</span>
                     <span className="tv-metric-big neg">-{m.max_drawdown_pct}%</span>
-                    <span className="tv-metric-sub">Rủi ro lớn nhất</span>
+                    <span className="tv-metric-sub">Rủi ro tối đa</span>
                   </div>
 
                   <div className="tv-metric-card">
                     <span className="tv-metric-title">Tỷ lệ thắng (Win Rate)</span>
                     <span className="tv-metric-big">{m.win_rate_pct}%</span>
-                    <span className="tv-metric-sub">Tổng: {m.total_trades} lệnh</span>
+                    <span className="tv-metric-sub">
+                      {m.total_trades} lệnh · TB +{m.avg_win_pct}% / {m.avg_loss_pct}%
+                    </span>
                   </div>
 
                   <div className="tv-metric-card">
                     <span className="tv-metric-title">Profit Factor / Sharpe</span>
                     <span className="tv-metric-big">{m.profit_factor} / {m.sharpe_ratio}</span>
-                    <span className="tv-metric-sub">Hiệu quả rủi ro</span>
+                    <span className="tv-metric-sub">CAGR: {m.cagr_pct}% / năm</span>
                   </div>
                 </div>
 
                 <div className="tv-overview-sparkline-row">
-                  <EquitySparkline curve={result.equity_curve} />
+                  <EquitySparkline curve={result.equity_curve} currency={resCurrency} />
                 </div>
               </>
             ) : (
-              <div className="tv-empty-prompt">
-                <p>Chưa có dữ liệu kiểm thử. Bấm nút <b>"Chạy Backtest"</b> ở góc phải để phân tích hiệu suất chiến lược!</p>
+              <div className="tv-bt-quickstart">
+                <div className="tv-bt-qs-header">
+                  <span>Chọn nhanh 1 chiến lược bên dưới để chạy Backtest ngay cho <strong>{form.symbol}</strong> (hỗ trợ đầy đủ 34 chỉ báo + Cổ phiếu VN, Mỹ, Forex, Crypto):</span>
+                </div>
+                <div className="tv-bt-qs-grid">
+                  {STRATEGY_PRESETS.slice(0, 6).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="tv-bt-qs-card"
+                      onClick={() => applyPreset(preset, true)}
+                      disabled={loading}
+                    >
+                      <div className="tv-bt-qs-card-top">
+                        <span className="tv-bt-qs-title" style={{ color: preset.color }}>
+                          {preset.title}
+                        </span>
+                        <span className="tv-bt-qs-tag">{preset.tag}</span>
+                      </div>
+                      <div className="tv-bt-qs-desc">{preset.desc}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -424,9 +710,9 @@ export default function BottomBacktestDock({
                     <th>Giá Mua</th>
                     <th>Giá Bán</th>
                     <th>Phí &amp; Thuế</th>
-                    <th>Lãi / Lỗ (VND)</th>
+                    <th>Lãi / Lỗ ({resCurrency})</th>
                     <th>Tỷ suất %</th>
-                    <th>Số ngày nắm</th>
+                    <th>Thời gian nắm</th>
                     <th>Lý do thoát lệnh</th>
                   </tr>
                 </thead>
@@ -436,17 +722,17 @@ export default function BottomBacktestDock({
                       <td>#{idx + 1}</td>
                       <td>{t.entry_date}</td>
                       <td>{t.exit_date}</td>
-                      <td>{t.shares.toLocaleString()}</td>
-                      <td>{formatVND(t.entry_price)}</td>
-                      <td>{formatVND(t.exit_price)}</td>
-                      <td>{formatVND(t.fees_and_tax)}</td>
+                      <td>{Number(t.shares).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
+                      <td>{formatTradePrice(t.entry_price, result?.symbol || form.symbol)}</td>
+                      <td>{formatTradePrice(t.exit_price, result?.symbol || form.symbol)}</td>
+                      <td>{formatMoney(t.fees_and_tax, resCurrency)}</td>
                       <td className={t.net_pnl >= 0 ? 'pos' : 'neg'}>
-                        {t.net_pnl > 0 ? '+' : ''}{formatVND(t.net_pnl)}
+                        {t.net_pnl > 0 ? '+' : ''}{formatMoney(t.net_pnl, resCurrency)}
                       </td>
                       <td className={t.pnl_pct >= 0 ? 'pos' : 'neg'}>
                         {t.pnl_pct > 0 ? '+' : ''}{t.pnl_pct}%
                       </td>
-                      <td>{t.holding_bars} phiên</td>
+                      <td>{t.holding_bars} nến</td>
                       <td>
                         <span className="tv-exit-badge">{t.exit_reason}</span>
                       </td>
@@ -455,7 +741,7 @@ export default function BottomBacktestDock({
                 </tbody>
               </table>
             ) : (
-              <div className="tv-empty-prompt">Chưa có danh sách lệnh. Vui lòng bấm "Chạy Backtest".</div>
+              <div className="tv-empty-prompt">Chưa có lệnh giao dịch nào. Vui lòng chọn chiến lược và bấm "Chạy Backtest".</div>
             )}
           </div>
         )}
@@ -464,325 +750,270 @@ export default function BottomBacktestDock({
         {activeTab === 'EQUITY' && (
           <div className="tv-tab-equity">
             {result?.equity_curve ? (
-              <EquitySparkline curve={result.equity_curve} />
+              <EquitySparkline curve={result.equity_curve} currency={resCurrency} />
             ) : (
               <div className="tv-empty-prompt">Chưa có dữ liệu đường cong vốn.</div>
             )}
           </div>
         )}
 
-        {/* TAB 4: SETTINGS */}
+        {/* TAB 4: SETTINGS & ALL 34 INDICATORS */}
         {activeTab === 'SETTINGS' && (
           <div className="tv-tab-settings">
-            <div className="tv-presets-row" style={{ display: 'flex', gap: '8px', marginBottom: '14px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '12px', color: '#787b86', fontWeight: 600 }}>Chiến lược mẫu:</span>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#f59e0b' }}
-                onClick={() => applyPreset('squeeze_pure')}
-              >
-                ★ 1. Squeeze Mom (Top 1 TV)
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#00e676' }}
-                onClick={() => applyPreset('wavetrend_pure')}
-              >
-                ★ 2. WaveTrend (Top 3 TV)
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#38bdf8' }}
-                onClick={() => applyPreset('squeeze_supertrend')}
-              >
-                ★ 3. Squeeze + SuperTrend
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer' }}
-                onClick={() => applyPreset('supertrend_pure')}
-              >
-                4. SuperTrend Thuần Túy
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer' }}
-                onClick={() => applyPreset('combo_classic')}
-              >
-                5. Combo MACD + ADX
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#2962ff' }}
-                onClick={() => applyPreset('stoch_rsi')}
-              >
-                6. StochRSI
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#00e676' }}
-                onClick={() => applyPreset('vix_fix')}
-              >
-                7. CM VixFix (Bắt đáy)
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#38bdf8' }}
-                onClick={() => applyPreset('stc_cmf')}
-              >
-                8. STC + CMF
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#a855f7' }}
-                onClick={() => applyPreset('vortex_chop')}
-              >
-                9. Vortex + CHOP
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#f59e0b' }}
-                onClick={() => applyPreset('elder_ao')}
-              >
-                10. AO + Elder-Ray
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px', border: '1px solid #363a45', cursor: 'pointer', color: '#ec4899' }}
-                onClick={() => applyPreset('cci_wr')}
-              >
-                11. CCI + Williams %R
-              </button>
-              <button
-                type="button"
-                className="tv-btn-ghost"
-                style={{ fontSize: '11px', padding: '3px 10px', borderRadius: '4px', border: '1px solid #2962ff', background: 'rgba(41,98,255,0.12)', cursor: 'pointer', color: '#60a5fa', fontWeight: 600 }}
-                onClick={syncFromActiveChart}
-                title="Tự động lấy toàn bộ chỉ báo đang bật trên biểu đồ đưa vào Backtest"
-              >
-                ✨ Nạp từ biểu đồ ({activeIndicators.length})
-              </button>
+            {/* Step 1: One-click Strategy Presets */}
+            <div className="tv-bt-section">
+              <div className="tv-bt-sec-head">
+                <span>1. Chiến lược mẫu (Bấm để nạp ngay)</span>
+                <button
+                  type="button"
+                  className="tv-bt-link-btn"
+                  onClick={() => syncFromActiveChart(false)}
+                >
+                  <Sparkles size={12} /> Nạp theo biểu đồ ({activeIndicators.length})
+                </button>
+              </div>
+              <div className="tv-bt-chip-wrap">
+                {STRATEGY_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="tv-bt-preset-chip"
+                    style={{ borderColor: `${preset.color}66`, color: preset.color }}
+                    onClick={() => applyPreset(preset, false)}
+                    title={preset.desc}
+                  >
+                    ★ {preset.title}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="tv-form-grid-3col">
-              <div className="tv-field">
-                <label>Mã cổ phiếu</label>
-                <input
-                  type="text"
-                  value={form.symbol}
-                  onChange={(e) => handleChange('symbol', e.target.value.toUpperCase())}
-                />
-              </div>
-
-              <div className="tv-field">
-                <label>Vốn ban đầu (VND)</label>
-                <input
-                  type="number"
-                  value={form.initial_capital}
-                  onChange={(e) => handleChange('initial_capital', e.target.value)}
-                />
-              </div>
-
-              <div className="tv-field">
-                <label>Ngưỡng ADX xác nhận sóng</label>
-                <input
-                  type="number"
-                  value={form.adx_threshold}
-                  onChange={(e) => handleChange('adx_threshold', e.target.value)}
-                />
-              </div>
-
-              <div className="tv-field">
-                <label>Từ ngày</label>
-                <input
-                  type="date"
-                  value={form.start_date}
-                  onChange={(e) => handleChange('start_date', e.target.value)}
-                />
-              </div>
-
-              <div className="tv-field">
-                <label>Đến ngày</label>
-                <input
-                  type="date"
-                  value={form.end_date}
-                  onChange={(e) => handleChange('end_date', e.target.value)}
-                />
-              </div>
-
-              <div className="tv-field">
-                <label>Chế độ thoát lệnh</label>
-                <select value={form.exit_mode} onChange={(e) => handleChange('exit_mode', e.target.value)}>
-                  <option value="macd_or_di">Cân bằng: MACD cắt xuống hoặc DI- &gt; DI+</option>
-                  <option value="selected_bearish">Theo chỉ báo phụ đang chọn đảo chiều</option>
-                  <option value="squeeze">Squeeze Momentum: Bán khi động lượng suy yếu</option>
-                  <option value="wavetrend">WaveTrend: Bán khi Death Cross vùng quá mua</option>
-                  <option value="supertrend">SuperTrend: Bán khi dải chuyển sang Đỏ</option>
-                  <option value="macd_cross">Bảo thủ: Chỉ khi MACD cắt xuống Signal</option>
-                  <option value="any_bearish">Nhạy bén: Bất kỳ chỉ báo nào đảo chiều</option>
-                </select>
-              </div>
-
-              <div className="tv-field">
-                <label>Quy tắc gộp nhiều chỉ báo</label>
-                <select value={form.combine_mode} onChange={(e) => handleChange('combine_mode', e.target.value)}>
-                  <option value="AND">AND (Phải khớp TẤT CẢ chỉ báo đã bật)</option>
-                  <option value="OR">OR (Chỉ cần 1 chỉ báo cho điểm Mua)</option>
-                </select>
-              </div>
-
-              <div className="tv-field">
-                <label>Cắt lỗ Stop-Loss (%)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={form.stop_loss_pct}
-                  onChange={(e) => handleChange('stop_loss_pct', e.target.value)}
-                />
-              </div>
-
-              <div className="tv-field">
-                <label>Chốt lời Take-Profit (%)</label>
-                <input
-                  type="number"
-                  step="1"
-                  value={form.take_profit_pct}
-                  onChange={(e) => handleChange('take_profit_pct', e.target.value)}
-                />
-              </div>
-
-              {form.use_supertrend && (
-                <>
-                  <div className="tv-field">
-                    <label>SuperTrend Chu kỳ ATR (Period)</label>
+            {/* Step 2: All 34 Indicators Grouped & Searchable */}
+            <div className="tv-bt-section">
+              <div className="tv-bt-sec-head">
+                <span>
+                  2. Chọn Chỉ báo vào Chiến lược ({activeStrategyLabels.length}/34 đang bật)
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div className="tv-bt-search-mini">
+                    <Search size={12} />
                     <input
-                      type="number"
-                      value={form.st_period}
-                      onChange={(e) => handleChange('st_period', Number(e.target.value))}
+                      type="text"
+                      placeholder="Lọc tên chỉ báo..."
+                      value={indSearch}
+                      onChange={(e) => setIndSearch(e.target.value)}
                     />
                   </div>
-                  <div className="tv-field">
-                    <label>SuperTrend Hệ số nhân (Multiplier)</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={form.st_mult}
-                      onChange={(e) => handleChange('st_mult', Number(e.target.value))}
-                    />
+                  {activeStrategyLabels.length > 0 && (
+                    <button type="button" className="tv-bt-clear-btn" onClick={clearAllIndicators}>
+                      <RotateCcw size={11} /> Xóa hết
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Group A: 7 Overlay Indicators */}
+              {filterBySearch(BACKTEST_OVERLAY_INDICATORS).length > 0 && (
+                <div className="tv-bt-ind-group">
+                  <div className="tv-bt-group-label">Chỉ báo Xu hướng &amp; Overlay trên nến (7)</div>
+                  <div className="tv-bt-chip-wrap">
+                    {filterBySearch(BACKTEST_OVERLAY_INDICATORS).map((ind) => {
+                      const selected =
+                        ind.kind === 'core'
+                          ? Boolean(form[ind.field])
+                          : (form.extra_indicators || []).includes(ind.id)
+                      return (
+                        <button
+                          key={ind.id}
+                          type="button"
+                          className={`tv-bt-ind-pill ${selected ? 'active' : ''}`}
+                          onClick={() =>
+                            ind.kind === 'core'
+                              ? handleChange(ind.field, !form[ind.field])
+                              : toggleExtraIndicator(ind.id)
+                          }
+                        >
+                          {selected ? '✓ ' : '+ '}{ind.label}
+                        </button>
+                      )
+                    })}
                   </div>
-                </>
+                </div>
               )}
 
-              <div className="tv-field tv-checkboxes-block">
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.enforce_t_plus_2}
-                    onChange={(e) => handleChange('enforce_t_plus_2', e.target.checked)}
-                  />
-                  <span>Áp dụng quy định T+2.5 TTCK VN</span>
-                </label>
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.use_squeeze}
-                    onChange={(e) => handleChange('use_squeeze', e.target.checked)}
-                  />
-                  <span>Dùng Squeeze Momentum [LazyBear] (Top 1 TV)</span>
-                </label>
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.use_wavetrend}
-                    onChange={(e) => handleChange('use_wavetrend', e.target.checked)}
-                  />
-                  <span>Dùng WaveTrend Oscillator [LazyBear] (Top 3 TV)</span>
-                </label>
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.use_supertrend}
-                    onChange={(e) => handleChange('use_supertrend', e.target.checked)}
-                  />
-                  <span>Dùng SuperTrend (Olivier Seban ATR)</span>
-                </label>
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.use_macd}
-                    onChange={(e) => handleChange('use_macd', e.target.checked)}
-                  />
-                  <span>Dùng CM MACD MTF</span>
-                </label>
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.use_adx}
-                    onChange={(e) => handleChange('use_adx', e.target.checked)}
-                  />
-                  <span>Dùng ADX &amp; DI</span>
-                </label>
-                <label className="tv-chk-label">
-                  <input
-                    type="checkbox"
-                    checked={form.use_weis_wave}
-                    onChange={(e) => handleChange('use_weis_wave', e.target.checked)}
-                  />
-                  <span>Dùng Weis Wave Volume</span>
-                </label>
-              </div>
+              {/* Group B: 5 Core Sub-pane Indicators */}
+              {filterBySearch(BACKTEST_CORE_SUB_INDICATORS).length > 0 && (
+                <div className="tv-bt-ind-group">
+                  <div className="tv-bt-group-label">Chỉ báo Động lượng &amp; Sóng chính (5)</div>
+                  <div className="tv-bt-chip-wrap">
+                    {filterBySearch(BACKTEST_CORE_SUB_INDICATORS).map((ind) => {
+                      const selected = Boolean(form[ind.field])
+                      return (
+                        <button
+                          key={ind.id}
+                          type="button"
+                          className={`tv-bt-ind-pill ${selected ? 'active' : ''}`}
+                          onClick={() => handleChange(ind.field, !form[ind.field])}
+                        >
+                          {selected ? '✓ ' : '+ '}{ind.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Group C: 22 TradingView Sub-pane Indicators */}
+              {filterBySearch(BACKTEST_EXTRA_INDICATORS).length > 0 && (
+                <div className="tv-bt-ind-group">
+                  <div className="tv-bt-group-label">22 Chỉ báo phụ TradingView</div>
+                  <div className="tv-bt-chip-wrap">
+                    {filterBySearch(BACKTEST_EXTRA_INDICATORS).map((ind) => {
+                      const selected = (form.extra_indicators || []).includes(ind.id)
+                      return (
+                        <button
+                          key={ind.id}
+                          type="button"
+                          className={`tv-bt-ind-pill ${selected ? 'active' : ''}`}
+                          onClick={() => toggleExtraIndicator(ind.id)}
+                        >
+                          {selected ? '✓ ' : '+ '}{ind.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Extra 22 TradingView Sub-pane Indicators Selector */}
-            <div style={{ marginTop: '14px', padding: '10px 12px', background: '#181b24', borderRadius: '6px', border: '1px solid #2a2e39' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ fontSize: '12px', fontWeight: 600, color: '#d1d4dc' }}>
-                  Chọn thêm Chỉ báo phụ TradingView vào Backtest ({(form.extra_indicators || []).length} đang chọn):
+            {/* Step 3: Risk, Capital & Market Rules */}
+            <div className="tv-bt-section">
+              <div className="tv-bt-sec-head">
+                <span>
+                  3. Vốn, Thời gian &amp; Quản trị rủi ro ({currentIsGlobal ? `Thị trường Quốc tế · ${currentCurrency} · T+0` : 'TTCK Việt Nam · VND · Lô 100'})
                 </span>
-                {(form.extra_indicators || []).length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleChange('extra_indicators', [])}
-                    style={{ background: 'transparent', border: 'none', color: '#f23645', fontSize: '11px', cursor: 'pointer' }}
-                  >
-                    Bỏ chọn hết
-                  </button>
-                )}
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {BACKTEST_EXTRA_INDICATORS.map((ind) => {
-                  const selected = (form.extra_indicators || []).includes(ind.id)
-                  return (
-                    <button
-                      key={ind.id}
-                      type="button"
-                      onClick={() => toggleExtraIndicator(ind.id)}
-                      style={{
-                        padding: '4px 9px',
-                        fontSize: '11px',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        border: selected ? '1px solid #2962ff' : '1px solid #2a2e39',
-                        background: selected ? 'rgba(41, 98, 255, 0.22)' : '#131722',
-                        color: selected ? '#60a5fa' : '#9ca3af',
-                        fontWeight: selected ? 600 : 400,
-                      }}
-                    >
-                      {selected ? '✓ ' : '+ '}{ind.label}
-                    </button>
-                  )
-                })}
+              <div className="tv-form-grid-3col">
+                <div className="tv-field">
+                  <label>Mã giao dịch</label>
+                  <input
+                    type="text"
+                    value={form.symbol}
+                    onChange={(e) => handleChange('symbol', e.target.value.toUpperCase())}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Vốn ban đầu ({currentCurrency})</label>
+                  <input
+                    type="number"
+                    value={form.initial_capital}
+                    onChange={(e) => handleChange('initial_capital', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Quy tắc gộp chỉ báo</label>
+                  <select value={form.combine_mode} onChange={(e) => handleChange('combine_mode', e.target.value)}>
+                    <option value="AND">AND (Khớp TẤT CẢ chỉ báo đang chọn)</option>
+                    <option value="OR">OR (Chỉ cần 1 chỉ báo báo Mua)</option>
+                  </select>
+                </div>
+
+                <div className="tv-field">
+                  <label>Từ ngày</label>
+                  <input
+                    type="date"
+                    value={form.start_date}
+                    onChange={(e) => handleChange('start_date', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Đến ngày</label>
+                  <input
+                    type="date"
+                    value={form.end_date}
+                    onChange={(e) => handleChange('end_date', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Chế độ thoát lệnh</label>
+                  <select value={form.exit_mode} onChange={(e) => handleChange('exit_mode', e.target.value)}>
+                    <option value="macd_or_di">Cân bằng: MACD cắt xuống hoặc DI- &gt; DI+</option>
+                    <option value="selected_bearish">Theo chỉ báo đang chọn đảo chiều</option>
+                    <option value="squeeze">Squeeze Momentum suy yếu</option>
+                    <option value="wavetrend">WaveTrend quá mua cắt xuống</option>
+                    <option value="supertrend">SuperTrend chuyển sang Đỏ</option>
+                    <option value="macd_cross">Chỉ khi MACD cắt xuống Signal</option>
+                    <option value="any_bearish">Nhạy: Bất kỳ chỉ báo nào đảo chiều</option>
+                  </select>
+                </div>
+
+                <div className="tv-field">
+                  <label>Cắt lỗ Stop-Loss (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={form.stop_loss_pct}
+                    onChange={(e) => handleChange('stop_loss_pct', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Chốt lời Take-Profit (%)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    value={form.take_profit_pct}
+                    onChange={(e) => handleChange('take_profit_pct', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>Ngưỡng ADX tối thiểu</label>
+                  <input
+                    type="number"
+                    value={form.adx_threshold}
+                    onChange={(e) => handleChange('adx_threshold', e.target.value)}
+                  />
+                </div>
+
+                {form.use_supertrend && (
+                  <>
+                    <div className="tv-field">
+                      <label>SuperTrend ATR Period</label>
+                      <input
+                        type="number"
+                        value={form.st_period}
+                        onChange={(e) => handleChange('st_period', Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="tv-field">
+                      <label>SuperTrend Multiplier</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={form.st_mult}
+                        onChange={(e) => handleChange('st_mult', Number(e.target.value))}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {!currentIsGlobal && (
+                  <div className="tv-field" style={{ justifyContent: 'flex-end' }}>
+                    <label className="tv-chk-label" style={{ marginTop: 14 }}>
+                      <input
+                        type="checkbox"
+                        checked={form.enforce_t_plus_2}
+                        onChange={(e) => handleChange('enforce_t_plus_2', e.target.checked)}
+                      />
+                      <span>Áp dụng quy định T+2.5 TTCK VN</span>
+                    </label>
+                  </div>
+                )}
               </div>
             </div>
           </div>

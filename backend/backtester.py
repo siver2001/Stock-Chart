@@ -22,14 +22,16 @@ from indicators import attach_all_indicators, compute_extra_indicator_signals
 
 @dataclass
 class BacktestConfig:
-    initial_capital: float = 100_000_000.0  # 100 triệu VND
+    initial_capital: float = 100_000_000.0  # 100 triệu VND (hoặc USD/USDT cho mã quốc tế)
     lot_size: int = 100
     buy_fee_rate: float = 0.0015            # 0.15%
     sell_fee_rate: float = 0.0015           # 0.15%
-    sell_tax_rate: float = 0.0010           # 0.10% thuế TNCN bán CK
+    sell_tax_rate: float = 0.0010           # 0.10% thuế TNCN bán CK VN
     slippage_rate: float = 0.0010           # 0.10% trượt giá
     enforce_t_plus_2: bool = True           # Quy định T+2.5 TTCK Việt Nam (khung ngày)
     execution_mode: str = "next_open"       # "next_open" (chuẩn không lookahead) hoặc "same_close"
+    is_global: bool = False                 # True cho Cổ phiếu Quốc tế, Crypto, Forex, Futures
+    currency: str = "VND"                   # "VND" | "USD" | "USDT"
 
     # Indicator parameters
     macd_fast: int = 12
@@ -106,7 +108,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     extra_signals = compute_extra_indicator_signals(df, extra_list)
 
     cash = float(config.initial_capital)
-    shares = 0
+    shares: float = 0.0
     entry_price = 0.0
     entry_bar = -1
     entry_ts = 0
@@ -119,24 +121,37 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     trades: List[Dict[str, Any]] = []
     equity_curve: List[Dict[str, Any]] = []
 
-    needs_long_warmup = any(x in extra_list for x in ("STC", "WILLIAMS_VIX_FIX", "TSI", "TRIX", "AO"))
+    needs_long_warmup = any(x in extra_list for x in ("STC", "WILLIAMS_VIX_FIX", "TSI", "TRIX", "AO", "ICHIMOKU", "MA"))
     warmup = max(
         config.macd_slow + config.macd_signal,
         config.adx_length * 2,
         config.sqz_length + 5,
         52 if needs_long_warmup else 35,
     )
-    min_hold_bars = 2 if config.enforce_t_plus_2 else 0
+    min_hold_bars = 2 if (config.enforce_t_plus_2 and not config.is_global) else 0
+    med_close = float(np.nanmedian(closes)) if n > 0 else 1000.0
+    price_dec = 4 if (config.is_global and med_close < 20.0) else (2 if (config.is_global or med_close < 5000.0) else 0)
+    money_dec = 2 if config.is_global else 0
+
+    def _price_scale(p: float) -> float:
+        if config.is_global:
+            return 1.0
+        return 1000.0 if p < 500.0 else 1.0
 
     def _execute_buy(bar_idx: int, raw_price: float):
         nonlocal cash, shares, entry_price, entry_bar, entry_ts, entry_fee
         exec_price = raw_price * (1.0 + config.slippage_rate)
         if exec_price <= 0:
             return
-        scale = 1000.0 if raw_price < 500.0 else 1.0
-        cost_per_share = (exec_price * scale) * (1.0 + config.buy_fee_rate)
-        max_lots = int(cash // (cost_per_share * config.lot_size))
-        qty = max_lots * config.lot_size
+        scale = _price_scale(raw_price)
+        cost_per_unit = (exec_price * scale) * (1.0 + config.buy_fee_rate)
+        if cost_per_unit <= 0:
+            return
+        if config.is_global or config.lot_size <= 0:
+            qty = round((cash / cost_per_unit) * 0.999999, 6)
+        else:
+            max_lots = int(cash // (cost_per_unit * config.lot_size))
+            qty = float(max_lots * config.lot_size)
         if qty <= 0:
             return
         gross = qty * (exec_price * scale)
@@ -153,10 +168,10 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         if shares <= 0:
             return
         exec_price = raw_price * (1.0 - config.slippage_rate)
-        scale = 1000.0 if raw_price < 500.0 else 1.0
+        scale = _price_scale(raw_price)
         gross_sell = shares * (exec_price * scale)
         sell_fee = gross_sell * config.sell_fee_rate
-        sell_tax = gross_sell * config.sell_tax_rate
+        sell_tax = gross_sell * (0.0 if config.is_global else config.sell_tax_rate)
         net_proceeds = gross_sell - sell_fee - sell_tax
 
         buy_cost = shares * (entry_price * scale) + entry_fee
@@ -169,16 +184,16 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
             "exit_time": int(ts[bar_idx]),
             "entry_date": pd.to_datetime(entry_ts, unit="ms").strftime("%Y-%m-%d"),
             "exit_date": pd.to_datetime(int(ts[bar_idx]), unit="ms").strftime("%Y-%m-%d"),
-            "shares": int(shares),
-            "entry_price": round(entry_price, 2),
-            "exit_price": round(exec_price, 2),
-            "fees_and_tax": round(entry_fee + sell_fee + sell_tax, 0),
-            "net_pnl": round(net_pnl, 0),
+            "shares": round(shares, 4) if config.is_global else int(shares),
+            "entry_price": round(entry_price, price_dec),
+            "exit_price": round(exec_price, price_dec),
+            "fees_and_tax": round(entry_fee + sell_fee + sell_tax, money_dec),
+            "net_pnl": round(net_pnl, money_dec),
             "pnl_pct": round(pnl_pct, 2),
             "holding_bars": int(bar_idx - entry_bar),
             "exit_reason": reason,
         })
-        shares = 0
+        shares = 0.0
         entry_price = 0.0
         entry_bar = -1
         entry_ts = 0
@@ -211,13 +226,13 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
                 pending_sell = False
 
         # 3. Record end-of-bar equity
-        scale = 1000.0 if closes[i] < 500.0 else 1.0
+        scale = _price_scale(closes[i])
         mtm_equity = cash + shares * closes[i] * scale
         equity_curve.append({
             "timestamp": int(ts[i]),
             "date": pd.to_datetime(int(ts[i]), unit="ms").strftime("%Y-%m-%d"),
-            "equity": round(mtm_equity, 0),
-            "close": round(float(closes[i]), 2),
+            "equity": round(mtm_equity, money_dec),
+            "close": round(float(closes[i]), price_dec),
         })
 
         # 4. Evaluate indicator signals at bar i close (only after warmup)
@@ -350,12 +365,13 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     # Close any open position at last bar close for clean reporting
     open_position = None
     if shares > 0:
+        last_scale = _price_scale(closes[-1])
         open_position = {
             "entry_date": pd.to_datetime(entry_ts, unit="ms").strftime("%Y-%m-%d"),
-            "shares": int(shares),
-            "entry_price": round(entry_price, 2),
-            "current_price": round(float(closes[-1]), 2),
-            "unrealized_pnl": round((closes[-1] - entry_price) * shares - entry_fee, 0),
+            "shares": round(shares, 4) if config.is_global else int(shares),
+            "entry_price": round(entry_price, price_dec),
+            "current_price": round(float(closes[-1]), price_dec),
+            "unrealized_pnl": round((closes[-1] - entry_price) * shares * last_scale - entry_fee, money_dec),
         }
 
     # Performance Metrics
@@ -398,10 +414,12 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
 
     return {
         "config": asdict(config),
+        "currency": config.currency,
+        "is_global": config.is_global,
         "metrics": {
-            "initial_capital": round(config.initial_capital, 0),
-            "final_equity": round(final_equity, 0),
-            "net_profit": round(net_profit, 0),
+            "initial_capital": round(config.initial_capital, money_dec),
+            "final_equity": round(final_equity, money_dec),
+            "net_profit": round(net_profit, money_dec),
             "total_return_pct": round(total_return_pct, 2),
             "buy_hold_return_pct": round(buy_hold_return_pct, 2),
             "cagr_pct": round(cagr_pct, 2),

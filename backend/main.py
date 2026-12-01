@@ -221,6 +221,13 @@ def get_klines(
 @router.post("/backtest")
 def post_backtest(req: BacktestRequest):
     try:
+        from data_provider import _VN_KNOWN_TICKERS
+        from global_market import classify_symbol
+
+        route, _ = classify_symbol(req.symbol, _VN_KNOWN_TICKERS)
+        is_global = route != "vn"
+        currency = "USDT" if route == "crypto" else ("USD" if is_global else "VND")
+
         df, origin = fetch_ohlcv(
             symbol=req.symbol,
             start_date=req.start_date,
@@ -229,12 +236,15 @@ def post_backtest(req: BacktestRequest):
         )
         cfg = BacktestConfig(
             initial_capital=req.initial_capital,
-            buy_fee_rate=req.buy_fee_rate,
-            sell_fee_rate=req.sell_fee_rate,
-            sell_tax_rate=req.sell_tax_rate,
+            lot_size=0 if is_global else 100,
+            buy_fee_rate=0.0010 if is_global else req.buy_fee_rate,
+            sell_fee_rate=0.0010 if is_global else req.sell_fee_rate,
+            sell_tax_rate=0.0 if is_global else req.sell_tax_rate,
             slippage_rate=req.slippage_rate,
-            enforce_t_plus_2=req.enforce_t_plus_2,
+            enforce_t_plus_2=False if is_global else req.enforce_t_plus_2,
             execution_mode=req.execution_mode,
+            is_global=is_global,
+            currency=currency,
             macd_fast=req.macd_fast,
             macd_slow=req.macd_slow,
             macd_signal=req.macd_signal,

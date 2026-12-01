@@ -734,4 +734,89 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         d = k.ewm(alpha=1.0 / 3.0, adjust=False).mean()
         signals["KDJ"] = _pack((k > d) & (k < 80.0), (k < d) & (k > 30.0))
 
+    # --- Overlay Trend & Volatility Indicators (MA, EMA, BOLL, SAR, ICHIMOKU, VWAP) ---
+    if "MA" in names:
+        sma20 = calc_sma(close_s, 20)
+        sma50 = calc_sma(close_s, 50)
+        signals["MA"] = _pack((close_s > sma20) & (sma20 > sma50), (close_s < sma20) | (sma20 < sma50))
+
+    if "EMA" in names:
+        ema12 = calc_ema(close_s, 12)
+        ema26 = calc_ema(close_s, 26)
+        signals["EMA"] = _pack((ema12 > ema26) & (close_s > ema12), ema12 < ema26)
+
+    if "BOLL" in names:
+        mid = calc_sma(close_s, 20)
+        sd = close_s.rolling(20, min_periods=20).std(ddof=0)
+        upper = mid + 2.0 * sd
+        lower = mid - 2.0 * sd
+        signals["BOLL"] = _pack(
+            ((low_s <= lower) & (close_s > open_s)) | ((close_s > mid) & (close_s.shift(1) <= mid.shift(1))),
+            ((high_s >= upper) & (close_s < open_s)) | ((close_s < mid) & (close_s.shift(1) >= mid.shift(1))),
+        )
+
+    if "SAR" in names:
+        h_arr = high_s.to_numpy(dtype=float)
+        l_arr = low_s.to_numpy(dtype=float)
+        sar_bull = np.zeros(n, dtype=bool)
+        sar_bear = np.zeros(n, dtype=bool)
+        if n >= 3:
+            up = True
+            af = 0.02
+            af_step = 0.02
+            af_max = 0.20
+            ep = h_arr[0]
+            sar = l_arr[0]
+            for i in range(1, n):
+                prev_sar = sar
+                sar = prev_sar + af * (ep - prev_sar)
+                if up:
+                    sar = min(sar, l_arr[i - 1], l_arr[i - 2] if i >= 2 else l_arr[i - 1])
+                    if l_arr[i] < sar:
+                        up = False
+                        sar = ep
+                        ep = l_arr[i]
+                        af = af_step
+                    else:
+                        if h_arr[i] > ep:
+                            ep = h_arr[i]
+                            af = min(af + af_step, af_max)
+                else:
+                    sar = max(sar, h_arr[i - 1], h_arr[i - 2] if i >= 2 else h_arr[i - 1])
+                    if h_arr[i] > sar:
+                        up = True
+                        sar = ep
+                        ep = h_arr[i]
+                        af = af_step
+                    else:
+                        if l_arr[i] < ep:
+                            ep = l_arr[i]
+                            af = min(af + af_step, af_max)
+                sar_bull[i] = up
+                sar_bear[i] = not up
+        signals["SAR"] = (sar_bull, sar_bear)
+
+    if "ICHIMOKU" in names:
+        tenkan = (high_s.rolling(9, min_periods=9).max() + low_s.rolling(9, min_periods=9).min()) / 2.0
+        kijun = (high_s.rolling(26, min_periods=26).max() + low_s.rolling(26, min_periods=26).min()) / 2.0
+        span_a = ((tenkan + kijun) / 2.0).shift(26)
+        span_b = ((high_s.rolling(52, min_periods=52).max() + low_s.rolling(52, min_periods=52).min()) / 2.0).shift(26)
+        cloud_top = np.maximum(span_a, span_b)
+        cloud_bot = np.minimum(span_a, span_b)
+        signals["ICHIMOKU"] = _pack(
+            (close_s > cloud_top) & (tenkan >= kijun),
+            (close_s < kijun) | (close_s < cloud_bot),
+        )
+
+    if "VWAP" in names:
+        tp = (high_s + low_s + close_s) / 3.0
+        vol_sum = vol_s.rolling(20, min_periods=1).sum()
+        vwap = np.where(
+            vol_sum > 0,
+            (tp * vol_s).rolling(20, min_periods=1).sum() / vol_sum.replace(0, np.nan),
+            calc_sma(tp, 20),
+        )
+        vwap_s = pd.Series(vwap, index=df.index)
+        signals["VWAP"] = _pack((close_s > vwap_s) & (vwap_s >= vwap_s.shift(1)), close_s < vwap_s)
+
     return signals
