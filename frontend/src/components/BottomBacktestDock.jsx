@@ -13,8 +13,11 @@ import {
   Sparkles,
   Search,
   RotateCcw,
+  Trophy,
+  Download,
+  MapPin,
 } from 'lucide-react'
-import { executeBacktest } from '../api/stockApi'
+import { executeBacktest, rankBacktestStrategies } from '../api/stockApi'
 import { isGlobalSymbol, isCryptoSymbol, getPricePrecision } from '../utils/marketMeta'
 
 function formatMoney(val, currency = 'VND') {
@@ -220,10 +223,14 @@ export default function BottomBacktestDock({
   isOpen,
   onClose,
   activeIndicators = [],
+  showChartMarkers = false,
+  onToggleChartMarkers,
 }) {
   const [windowMode, setWindowMode] = useState('normal') // 'normal', 'minimized', 'maximized'
-  const [activeTab, setActiveTab] = useState('OVERVIEW') // 'OVERVIEW', 'TRADES', 'EQUITY', 'SETTINGS'
+  const [activeTab, setActiveTab] = useState('OVERVIEW') // 'OVERVIEW', 'TRADES', 'EQUITY', 'RANK', 'SETTINGS'
   const [indSearch, setIndSearch] = useState('')
+  const [rankLoading, setRankLoading] = useState(false)
+  const [rankData, setRankData] = useState(null)
 
   const initialSym = activeSymbol || 'VNINDEX'
   const initialIsGlobal = isGlobalSymbol(initialSym)
@@ -332,7 +339,10 @@ export default function BottomBacktestDock({
       }
       const data = await executeBacktest(payload)
       setResult(data)
-      if (activeTab === 'SETTINGS') {
+      if (showChartMarkers && onToggleChartMarkers) {
+        onToggleChartMarkers(data?.trades || [], data?.symbol || nextForm.symbol, true)
+      }
+      if (activeTab === 'SETTINGS' || activeTab === 'RANK') {
         setActiveTab('OVERVIEW')
       }
     } catch (err) {
@@ -340,6 +350,73 @@ export default function BottomBacktestDock({
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleRankStrategies = async () => {
+    setRankLoading(true)
+    setError('')
+    try {
+      const res = await rankBacktestStrategies({
+        symbol: form.symbol,
+        start_date: form.start_date,
+        end_date: form.end_date,
+        interval: form.interval,
+        initial_capital: Number(form.initial_capital),
+      })
+      setRankData(res)
+    } catch (err) {
+      setError(err?.response?.data?.detail || err.message || 'Lỗi xếp hạng chiến lược')
+    } finally {
+      setRankLoading(false)
+    }
+  }
+
+  const applyRankedStrategy = (strat) => {
+    const inds = strat.indicators || []
+    const nextForm = {
+      ...form,
+      use_macd: inds.includes('CM_MACD_MTF'),
+      use_adx: inds.includes('ADX_DI'),
+      use_weis_wave: inds.includes('WEIS_WAVE'),
+      use_supertrend: inds.includes('SUPERTREND'),
+      use_squeeze: inds.includes('SQUEEZE_MOMENTUM'),
+      use_wavetrend: inds.includes('WAVETREND'),
+      extra_indicators: inds.filter((n) => ALL_EXTRA_IDS.has(n)),
+      combine_mode: 'AND',
+      exit_mode: inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode,
+    }
+    setForm(nextForm)
+    runWithForm(nextForm)
+  }
+
+  const exportTradesCsv = () => {
+    if (!result?.trades || result.trades.length === 0) return
+    const header = ['STT', 'NgayMua', 'NgayBan', 'KhoiLuong', 'GiaMua', 'GiaBan', 'PhiThue', 'LaiLo', 'TySuatPct', 'SoNen', 'LyDoThoat']
+    const lines = [header.join(',')]
+    result.trades.forEach((t, idx) => {
+      lines.push(
+        [
+          idx + 1,
+          t.entry_date,
+          t.exit_date,
+          t.shares,
+          t.entry_price,
+          t.exit_price,
+          t.fees_and_tax,
+          t.net_pnl,
+          t.pnl_pct,
+          t.holding_bars,
+          `"${String(t.exit_reason || '').replace(/"/g, '""')}"`,
+        ].join(',')
+      )
+    })
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `backtest_${result.symbol || form.symbol}_${form.interval}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   const handleRun = () => runWithForm(form)
@@ -489,6 +566,19 @@ export default function BottomBacktestDock({
           </button>
 
           <button
+            className={`tv-dock-tab-btn ${activeTab === 'RANK' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('RANK')
+              if (!rankData || rankData.symbol !== form.symbol) {
+                handleRankStrategies()
+              }
+            }}
+          >
+            <Trophy size={13} />
+            <span>Tìm chiến lược tốt nhất</span>
+          </button>
+
+          <button
             className={`tv-dock-tab-btn ${activeTab === 'SETTINGS' ? 'active' : ''}`}
             onClick={() => setActiveTab('SETTINGS')}
           >
@@ -593,6 +683,17 @@ export default function BottomBacktestDock({
         </div>
 
         <div className="tv-bt-qb-right">
+          {result?.trades && result.trades.length > 0 && onToggleChartMarkers && (
+            <button
+              type="button"
+              className={`tv-bt-sync-btn ${showChartMarkers ? 'active-marker' : ''}`}
+              onClick={() => onToggleChartMarkers(result.trades, result.symbol || form.symbol, !showChartMarkers)}
+              title="Vẽ trực tiếp các mũi tên MUA / BÁN của kết quả Backtest lên trên nến biểu đồ"
+            >
+              <MapPin size={12} />
+              <span>{showChartMarkers ? 'Đang hiện lệnh trên Chart' : 'Hiện lệnh trên Chart'}</span>
+            </button>
+          )}
           <button
             type="button"
             className="tv-bt-sync-btn"
@@ -700,7 +801,14 @@ export default function BottomBacktestDock({
         {activeTab === 'TRADES' && (
           <div className="tv-tab-trades">
             {result?.trades && result.trades.length > 0 ? (
-              <table className="tv-table">
+              <>
+                <div className="tv-bt-trades-bar">
+                  <span>Tổng cộng {result.trades.length} lệnh đã khớp ({result.symbol || form.symbol} · {form.interval})</span>
+                  <button type="button" className="tv-bt-link-btn" onClick={exportTradesCsv}>
+                    <Download size={12} /> Xuất CSV
+                  </button>
+                </div>
+                <table className="tv-table">
                 <thead>
                   <tr>
                     <th>STT</th>
@@ -740,6 +848,7 @@ export default function BottomBacktestDock({
                   ))}
                 </tbody>
               </table>
+              </>
             ) : (
               <div className="tv-empty-prompt">Chưa có lệnh giao dịch nào. Vui lòng chọn chiến lược và bấm "Chạy Backtest".</div>
             )}
@@ -753,6 +862,81 @@ export default function BottomBacktestDock({
               <EquitySparkline curve={result.equity_curve} currency={resCurrency} />
             ) : (
               <div className="tv-empty-prompt">Chưa có dữ liệu đường cong vốn.</div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3b: STRATEGY AUTO-RANKING */}
+        {activeTab === 'RANK' && (
+          <div className="tv-tab-trades">
+            <div className="tv-bt-trades-bar">
+              <span>
+                Xếp hạng 12 chiến lược tốt nhất cho <strong>{form.symbol}</strong> ({form.interval}, {form.start_date} → {form.end_date})
+              </span>
+              <button
+                type="button"
+                className="tv-bt-link-btn"
+                disabled={rankLoading}
+                onClick={handleRankStrategies}
+              >
+                <Trophy size={12} /> {rankLoading ? 'Đang chạy xếp hạng...' : 'Quét lại 12 chiến lược'}
+              </button>
+            </div>
+            {rankLoading ? (
+              <div className="tv-empty-prompt">Đang chạy Backtest song song 12 chiến lược trên {form.symbol}...</div>
+            ) : rankData?.rankings?.length > 0 ? (
+              <table className="tv-table">
+                <thead>
+                  <tr>
+                    <th>Hạng</th>
+                    <th>Chiến lược</th>
+                    <th>Lợi nhuận</th>
+                    <th>Buy &amp; Hold</th>
+                    <th>Win Rate</th>
+                    <th>Max DD</th>
+                    <th>Sharpe</th>
+                    <th>Số lệnh</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rankData.rankings.map((r, idx) => (
+                    <tr key={r.id}>
+                      <td>
+                        <strong style={{ color: idx === 0 ? '#f59e0b' : idx === 1 ? '#93c5fd' : '#787b86' }}>
+                          #{idx + 1}
+                        </strong>
+                      </td>
+                      <td>
+                        <strong>{r.name}</strong>
+                      </td>
+                      <td className={r.total_return_pct >= 0 ? 'pos' : 'neg'}>
+                        {r.total_return_pct > 0 ? '+' : ''}
+                        {r.total_return_pct}%
+                      </td>
+                      <td className={r.buy_hold_return_pct >= 0 ? 'pos' : 'neg'}>
+                        {r.buy_hold_return_pct > 0 ? '+' : ''}
+                        {r.buy_hold_return_pct}%
+                      </td>
+                      <td>{r.win_rate_pct}%</td>
+                      <td className="neg">-{r.max_drawdown_pct}%</td>
+                      <td>{r.sharpe_ratio}</td>
+                      <td>{r.total_trades}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="tv-bt-link-btn"
+                          onClick={() => applyRankedStrategy(r)}
+                        >
+                          Áp dụng &amp; Chạy
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="tv-empty-prompt">Bấm "Quét lại 12 chiến lược" để tìm bộ chỉ báo hiệu quả nhất cho {form.symbol}.</div>
             )}
           </div>
         )}

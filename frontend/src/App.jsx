@@ -1,22 +1,38 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react'
+import React, { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react'
 import { init, dispose } from 'klinecharts'
 import { registerAllCustomIndicators } from './indicators'
 import { VNStockDatafeed } from './datafeed/vnDatafeed'
 import { getBucketTimestamp } from './api/stockApi'
 import { getPricePrecision } from './utils/marketMeta'
+import {
+  loadAlerts,
+  saveAlerts,
+  playAlertChime,
+  sendDesktopNotification,
+  evaluateAlertsAgainstQuotes,
+} from './utils/alertsEngine'
 
 import TradingViewHeader from './components/TradingViewHeader'
 import DrawingToolbar, { ALL_DRAWING_TOOLS_MAP } from './components/DrawingToolbar'
 import FloatingFavoriteToolbar from './components/FloatingFavoriteToolbar'
-import SymbolSearchModal from './components/SymbolSearchModal'
-import IndicatorsModal, { AVAILABLE_INDICATORS } from './components/IndicatorsModal'
 import TradingViewWatchlist from './components/TradingViewWatchlist'
-import BottomBacktestDock from './components/BottomBacktestDock'
 import ActiveIndicatorsBar from './components/ActiveIndicatorsBar'
 import SelectedOverlayToolbar from './components/SelectedOverlayToolbar'
 import RealtimeMarketBar from './components/RealtimeMarketBar'
-import IndicatorSettingsModal from './components/IndicatorSettingsModal'
 import { volumeOverlayConfig } from './indicators/volumeOverlay'
+import { AVAILABLE_INDICATORS } from './components/IndicatorsModal'
+
+// Lazy-loaded heavy modals, docks & multi-chart panes for fast initial load
+const SymbolSearchModal = lazy(() => import('./components/SymbolSearchModal'))
+const IndicatorsModal = lazy(() => import('./components/IndicatorsModal'))
+const BottomBacktestDock = lazy(() => import('./components/BottomBacktestDock'))
+const IndicatorSettingsModal = lazy(() => import('./components/IndicatorSettingsModal'))
+const CloudSyncModal = lazy(() => import('./components/CloudSyncModal'))
+const ScreenerModal = lazy(() => import('./components/ScreenerModal'))
+const AlertsModal = lazy(() => import('./components/AlertsModal'))
+const BarReplayToolbar = lazy(() => import('./components/BarReplayToolbar'))
+const SecondaryChartPane = lazy(() => import('./components/SecondaryChartPane'))
+
 import {
   syncDrawingsCloud,
   fetchDrawingsCloud,
@@ -28,7 +44,6 @@ import {
   broadcastDrawingSync,
   broadcastSettingsSync,
 } from './services/cloudStorage'
-import CloudSyncModal from './components/CloudSyncModal'
 import { isCloudEnabled } from './lib/supabase'
 
 export const STORAGE_KEYS = {
@@ -312,6 +327,25 @@ export default function App() {
   const watchlistToggleRef = useRef(null)
   const [isIndicatorsModalOpen, setIsIndicatorsModalOpen] = useState(false)
   const [isCloudSyncModalOpen, setIsCloudSyncModalOpen] = useState(false)
+  const [isScreenerOpen, setIsScreenerOpen] = useState(false)
+  const [isAlertsOpen, setIsAlertsOpen] = useState(false)
+  const [alerts, setAlerts] = useState(() => loadAlerts())
+  const alertsRef = useRef(alerts)
+  alertsRef.current = alerts
+  const [alertToasts, setAlertToasts] = useState([])
+  const [showBacktestMarkers, setShowBacktestMarkers] = useState(false)
+  const [chartLayout, setChartLayout] = useState('1') // '1', '2v', '2h', '4'
+
+  // Bar Replay & Paper Trading state
+  const [replayActive, setReplayActive] = useState(false)
+  const [replayFullBars, setReplayFullBars] = useState([])
+  const [replayIdx, setReplayIdx] = useState(0)
+  const [replayPlaying, setReplayPlaying] = useState(false)
+  const [replaySpeedMs, setReplaySpeedMs] = useState(650)
+  const [paperPos, setPaperPos] = useState(null)
+  const [paperRealizedPct, setPaperRealizedPct] = useState(0)
+  const replayActiveRef = useRef(false)
+  replayActiveRef.current = replayActive
   const [showWatchlist, setShowWatchlist] = useState(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SHOW_WATCHLIST)
     return saved !== null ? saved === 'true' : true
@@ -432,7 +466,9 @@ export default function App() {
             inst.name &&
             inst.points &&
             inst.points.length > 0 &&
-            inst.id !== inProgressOverlayIdRef.current
+            inst.id !== inProgressOverlayIdRef.current &&
+            inst.groupId !== 'backtest_markers' &&
+            inst.groupId !== 'alert_lines'
         )
         .map((inst) => ({
           id: inst.id,
@@ -1956,6 +1992,324 @@ export default function App() {
     }
   }
 
+  // --- PRO FEATURE 1: Adjacent Watchlist Prefetch (0ms ArrowDown switching) ---
+  useEffect(() => {
+    if (!datafeedRef.current || !watchlistSymbols || watchlistSymbols.length === 0) return
+    const currUpper = (activeSymbol || '').toUpperCase()
+    const idx = watchlistSymbols.findIndex((s) => s.toUpperCase() === currUpper)
+    if (idx < 0) return
+    const neighbors = []
+    for (const offset of [1, 2, -1]) {
+      const ni = (idx + offset + watchlistSymbols.length) % watchlistSymbols.length
+      if (watchlistSymbols[ni]) neighbors.push(watchlistSymbols[ni])
+    }
+    if (neighbors.length > 0) {
+      datafeedRef.current.prefetchSymbols(neighbors, activePeriod)
+    }
+  }, [activeSymbol, activePeriod, watchlistSymbols])
+
+  // --- PRO FEATURE 2: Backtest Buy/Sell Markers directly on KLineChart ---
+  const handleToggleBacktestMarkers = useCallback((trades = [], targetSym = '', enable = true) => {
+    const chart = chartInstanceRef.current
+    if (!chart) return
+    try {
+      chart.removeOverlay({ groupId: 'backtest_markers' })
+    } catch {}
+    if (!enable || !Array.isArray(trades) || trades.length === 0) {
+      setShowBacktestMarkers(false)
+      return
+    }
+    if (targetSym && targetSym.toUpperCase() !== activeSymbolRef.current.toUpperCase()) {
+      setShowBacktestMarkers(false)
+      return
+    }
+    trades.slice(-60).forEach((t) => {
+      try {
+        if (t.entry_time && t.entry_price) {
+          chart.createOverlay(
+            {
+              name: 'simpleAnnotation',
+              groupId: 'backtest_markers',
+              lock: true,
+              extendData: `▲ MUA`,
+              points: [{ timestamp: Number(t.entry_time), value: Number(t.entry_price) }],
+              styles: {
+                line: { color: '#089981', size: 1 },
+                text: { backgroundColor: '#089981', color: '#ffffff', size: 10, paddingLeft: 4, paddingRight: 4 },
+              },
+            },
+            'candle_pane'
+          )
+        }
+        if (t.exit_time && t.exit_price) {
+          const pnlTxt = `${t.pnl_pct >= 0 ? '+' : ''}${t.pnl_pct}%`
+          chart.createOverlay(
+            {
+              name: 'simpleAnnotation',
+              groupId: 'backtest_markers',
+              lock: true,
+              extendData: `▼ BÁN ${pnlTxt}`,
+              points: [{ timestamp: Number(t.exit_time), value: Number(t.exit_price) }],
+              styles: {
+                line: { color: t.pnl_pct >= 0 ? '#2962ff' : '#f23645', size: 1 },
+                text: {
+                  backgroundColor: t.pnl_pct >= 0 ? '#2962ff' : '#f23645',
+                  color: '#ffffff',
+                  size: 10,
+                  paddingLeft: 4,
+                  paddingRight: 4,
+                },
+              },
+            },
+            'candle_pane'
+          )
+        }
+      } catch {}
+    })
+    setShowBacktestMarkers(true)
+  }, [])
+
+  // Clear temporary backtest markers when switching symbol
+  useEffect(() => {
+    setShowBacktestMarkers(false)
+    try {
+      chartInstanceRef.current?.removeOverlay({ groupId: 'backtest_markers' })
+    } catch {}
+  }, [activeSymbol, activePeriod])
+
+  // --- PRO FEATURE 3: Price & % Alerts Engine + Alert Lines on Chart ---
+  const triggerAlertEvaluation = useCallback((quotesMap) => {
+    if (!alertsRef.current || alertsRef.current.length === 0) return
+    const { triggered, nextAlerts, changed } = evaluateAlertsAgainstQuotes(alertsRef.current, quotesMap)
+    if (!changed) return
+    setAlerts(nextAlerts)
+    saveAlerts(nextAlerts)
+    if (triggered.length > 0) {
+      playAlertChime()
+      triggered.forEach((hit) => {
+        const msg = `${hit.symbol} đạt điều kiện cảnh báo tại ${hit.triggeredPrice}${hit.note ? ` — ${hit.note}` : ''}`
+        sendDesktopNotification(`Cảnh báo ${hit.symbol}`, msg)
+        const toastId = `t_${Date.now()}_${Math.random()}`
+        setAlertToasts((prev) => [...prev.slice(-3), { id: toastId, symbol: hit.symbol, msg }])
+        setTimeout(() => {
+          setAlertToasts((prev) => prev.filter((t) => t.id !== toastId))
+        }, 9000)
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (latestBar?.symbol && latestBar?.close != null) {
+      triggerAlertEvaluation({ [latestBar.symbol.toUpperCase()]: latestBar })
+    }
+  }, [latestBar, triggerAlertEvaluation])
+
+  // Render horizontal dashed alert lines on the active chart
+  useEffect(() => {
+    const chart = chartInstanceRef.current
+    if (!chart) return
+    try {
+      chart.removeOverlay({ groupId: 'alert_lines' })
+    } catch {}
+    const symUpper = (activeSymbol || '').toUpperCase()
+    const matching = alerts.filter(
+      (a) => a.active && !a.triggeredAt && String(a.symbol || '').toUpperCase() === symUpper && a.condition.startsWith('price_')
+    )
+    matching.forEach((a) => {
+      try {
+        chart.createOverlay(
+          {
+            name: 'priceLine',
+            groupId: 'alert_lines',
+            lock: true,
+            points: [{ value: Number(a.value) }],
+            styles: {
+              line: { color: '#f59e0b', style: 'dashed', dashedValue: [5, 4], size: 1 },
+              text: { backgroundColor: '#f59e0b', color: '#111827', size: 10 },
+            },
+          },
+          'candle_pane'
+        )
+      } catch {}
+    })
+  }, [alerts, activeSymbol])
+
+  const handleAddAlert = useCallback((newAlert) => {
+    setAlerts((prev) => {
+      const next = [newAlert, ...prev]
+      saveAlerts(next)
+      return next
+    })
+  }, [])
+
+  const handleDeleteAlert = useCallback((id) => {
+    setAlerts((prev) => {
+      const next = prev.filter((a) => a.id !== id)
+      saveAlerts(next)
+      return next
+    })
+  }, [])
+
+  const handleResetAlert = useCallback((id) => {
+    setAlerts((prev) => {
+      const next = prev.map((a) => (a.id === id ? { ...a, active: true, triggeredAt: null } : a))
+      saveAlerts(next)
+      return next
+    })
+  }, [])
+
+  // --- PRO FEATURE 4: Bar Replay & Paper Trading ---
+  const handleToggleReplay = useCallback(() => {
+    const chart = chartInstanceRef.current
+    if (!chart) return
+    if (replayActiveRef.current) {
+      setReplayPlaying(false)
+      setReplayActive(false)
+      setPaperPos(null)
+      if (replayFullBars.length > 0) {
+        chart.applyNewData(replayFullBars)
+      }
+      return
+    }
+    const allBars = chart._chartStore?.getDataList?.() || []
+    if (!Array.isArray(allBars) || allBars.length < 40) return
+    const startIdx = Math.max(30, allBars.length - Math.min(80, Math.floor(allBars.length * 0.35)))
+    setReplayFullBars(allBars)
+    setReplayIdx(startIdx)
+    setReplayPlaying(false)
+    setPaperPos(null)
+    setPaperRealizedPct(0)
+    setReplayActive(true)
+    datafeedRef.current?.unsubscribeAll()
+    chart.applyNewData(allBars.slice(0, startIdx + 1))
+  }, [replayFullBars])
+
+  useEffect(() => {
+    if (!replayActive || !replayPlaying) return
+    const timer = setInterval(() => {
+      setReplayIdx((prev) => {
+        if (prev >= replayFullBars.length - 1) {
+          setReplayPlaying(false)
+          return prev
+        }
+        const next = prev + 1
+        const nextBar = replayFullBars[next]
+        if (nextBar && chartInstanceRef.current) {
+          chartInstanceRef.current.updateData(nextBar)
+        }
+        return next
+      })
+    }, replaySpeedMs)
+    return () => clearInterval(timer)
+  }, [replayActive, replayPlaying, replaySpeedMs, replayFullBars])
+
+  const handleReplaySeek = useCallback(
+    (nextIdx) => {
+      if (!chartInstanceRef.current || replayFullBars.length === 0) return
+      const clamped = Math.max(20, Math.min(replayFullBars.length - 1, nextIdx))
+      setReplayIdx(clamped)
+      chartInstanceRef.current.applyNewData(replayFullBars.slice(0, clamped + 1))
+    },
+    [replayFullBars]
+  )
+
+  const handleReplayStepForward = useCallback(() => {
+    if (replayIdx >= replayFullBars.length - 1) return
+    const next = replayIdx + 1
+    setReplayIdx(next)
+    const nextBar = replayFullBars[next]
+    if (nextBar && chartInstanceRef.current) {
+      chartInstanceRef.current.updateData(nextBar)
+    }
+  }, [replayIdx, replayFullBars])
+
+  const handleReplayStepBack = useCallback(() => {
+    handleReplaySeek(replayIdx - 5)
+  }, [replayIdx, handleReplaySeek])
+
+  const handlePaperBuy = useCallback(() => {
+    const curBar = replayFullBars[replayIdx]
+    if (!curBar?.close) return
+    setPaperPos({ entryPrice: Number(curBar.close), entryTime: curBar.timestamp })
+  }, [replayFullBars, replayIdx])
+
+  const handlePaperSell = useCallback(() => {
+    const curBar = replayFullBars[replayIdx]
+    if (!curBar?.close || !paperPos?.entryPrice) return
+    const pct = ((Number(curBar.close) - paperPos.entryPrice) / paperPos.entryPrice) * 100
+    setPaperRealizedPct((prev) => Number((prev + pct).toFixed(2)))
+    setPaperPos(null)
+  }, [replayFullBars, replayIdx, paperPos])
+
+  // Exit replay cleanly if symbol/period changes
+  useEffect(() => {
+    if (replayActiveRef.current) {
+      setReplayPlaying(false)
+      setReplayActive(false)
+      setPaperPos(null)
+    }
+  }, [activeSymbol, activePeriod])
+
+  // Resize main chart whenever Multi-Chart layout changes
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        chartInstanceRef.current?.resize()
+      } catch {}
+    }, 60)
+    return () => clearTimeout(t)
+  }, [chartLayout, showWatchlist, showBacktest])
+
+  // --- PRO FEATURE 5: TradingView Pro Hotkeys ---
+  useEffect(() => {
+    const onGlobalKey = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase()
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return
+      if (document.querySelector('.tv-modal-backdrop')) return
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase()
+        if (k === 'h') {
+          e.preventDefault()
+          handleSelectOverlay('horizontalStraightLine')
+          return
+        }
+        if (k === 't') {
+          e.preventDefault()
+          handleSelectOverlay('rayLine')
+          return
+        }
+        if (k === 'a') {
+          e.preventDefault()
+          setIsAlertsOpen(true)
+          return
+        }
+        if (k === 's') {
+          e.preventDefault()
+          setIsScreenerOpen(true)
+          return
+        }
+      }
+      // Spacebar -> Next watchlist symbol
+      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && watchlistSymbols.length > 0) {
+        e.preventDefault()
+        const idx = watchlistSymbols.findIndex((s) => s.toUpperCase() === (activeSymbol || '').toUpperCase())
+        const nextSym = watchlistSymbols[(idx + 1 + watchlistSymbols.length) % watchlistSymbols.length]
+        if (nextSym) handleSelectSymbol(nextSym)
+        return
+      }
+      // Typing plain letter A-Z opens Symbol Search immediately (TradingView style!)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-zA-Z]$/.test(e.key)) {
+        setSymbolModalMode('chart')
+        setIsSymbolModalOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
+  }, [activeSymbol, watchlistSymbols])
+
+  const activeAlertsCount = alerts.filter((a) => a.active && !a.triggeredAt).length
+
   return (
     <div className="tv-app-root">
       {/* Top Header */}
@@ -1988,7 +2342,26 @@ export default function App() {
         drawingsCount={drawingsCount}
         cloudSyncStatus={cloudSyncStatus}
         onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
+        onOpenScreener={() => setIsScreenerOpen(true)}
+        onOpenAlerts={() => setIsAlertsOpen(true)}
+        activeAlertsCount={activeAlertsCount}
+        isReplayActive={replayActive}
+        onToggleReplay={handleToggleReplay}
+        chartLayout={chartLayout}
+        onChangeChartLayout={setChartLayout}
       />
+
+      {/* Alert Toast Notifications */}
+      {alertToasts.length > 0 && (
+        <div className="tv-alert-toast-stack">
+          {alertToasts.map((t) => (
+            <div key={t.id} className="tv-alert-toast" onClick={() => handleSelectSymbol(t.symbol)}>
+              <span className="tv-alert-toast-dot" />
+              <span>{t.msg}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Main Workspace */}
       <div className="tv-main-workspace">
@@ -2012,71 +2385,136 @@ export default function App() {
           onToggleHideDrawings={handleToggleHideDrawings}
         />
 
-        {/* Center: Chart Workspace */}
+        {/* Center: Chart Workspace (Supports Single & Multi-Chart 2v / 2h / 4 Grid) */}
         <div className="tv-chart-viewport">
-          {/* Floating Starred Favorites Toolbar */}
-          <FloatingFavoriteToolbar
-            activeTool={activeDrawingTool}
-            onSelectTool={setActiveDrawingTool}
-            onSelectOverlay={handleSelectOverlay}
-            favorites={favorites}
-            onToggleFavorite={handleToggleFavorite}
-            isOpen={showFavoriteToolbar}
-            onClose={() => setShowFavoriteToolbar(false)}
-            allToolsMap={ALL_DRAWING_TOOLS_MAP}
-          />
+          <div className={`tv-multi-grid layout-${chartLayout}`}>
+            <div className="tv-primary-chart-slot">
+              {/* Floating Starred Favorites Toolbar */}
+              <FloatingFavoriteToolbar
+                activeTool={activeDrawingTool}
+                onSelectTool={setActiveDrawingTool}
+                onSelectOverlay={handleSelectOverlay}
+                favorites={favorites}
+                onToggleFavorite={handleToggleFavorite}
+                isOpen={showFavoriteToolbar}
+                onClose={() => setShowFavoriteToolbar(false)}
+                allToolsMap={ALL_DRAWING_TOOLS_MAP}
+              />
 
-          {/* Top Realtime Market & Live Ticking Clock Bar */}
-          <RealtimeMarketBar
-            activeSymbol={activeSymbol}
-            activePeriod={activePeriod}
-            latestBar={latestBar}
-          />
+              {/* Top Realtime Market & Live Ticking Clock Bar */}
+              <RealtimeMarketBar
+                activeSymbol={activeSymbol}
+                activePeriod={activePeriod}
+                latestBar={latestBar}
+              />
 
-          {/* Active indicators legend pills with direct [✕] close buttons */}
-          <ActiveIndicatorsBar
-            activeIndicators={activeIndicators}
-            onRemoveIndicator={handleRemoveIndicator}
-            onToggleVisibility={handleToggleVisibility}
-            hiddenIndicators={hiddenIndicators}
-            onOpenSettings={(ind) => setSettingsIndicator(ind)}
-            chartInstance={chartInstanceRef.current}
-            latestBar={latestBar}
-          />
+              {/* Active indicators legend pills with direct [✕] close buttons */}
+              <ActiveIndicatorsBar
+                activeIndicators={activeIndicators}
+                onRemoveIndicator={handleRemoveIndicator}
+                onToggleVisibility={handleToggleVisibility}
+                hiddenIndicators={hiddenIndicators}
+                onOpenSettings={(ind) => setSettingsIndicator(ind)}
+                chartInstance={chartInstanceRef.current}
+                latestBar={latestBar}
+              />
 
-          {/* Selected Overlay Toolbar (Mini popup with delete button) */}
-          <SelectedOverlayToolbar
-            selectedOverlay={selectedOverlay}
-            onDeleteOverlay={handleDeleteOverlay}
-            onUpdateStyle={handleUpdateOverlayStyle}
-            onToggleLock={handleToggleOverlayLock}
-          />
+              {/* Selected Overlay Toolbar (Mini popup with delete button) */}
+              <SelectedOverlayToolbar
+                selectedOverlay={selectedOverlay}
+                onDeleteOverlay={handleDeleteOverlay}
+                onUpdateStyle={handleUpdateOverlayStyle}
+                onToggleLock={handleToggleOverlayLock}
+              />
 
-          {/* Top Seamless Loading Bar */}
-          {isChartLoading && <div className="tv-chart-top-loader" />}
+              {/* Top Seamless Loading Bar */}
+              {isChartLoading && <div className="tv-chart-top-loader" />}
 
-          {/* KlineCharts Mount Element */}
-          <div ref={chartElRef} className="tv-klinechart-dom" />
+              {/* KlineCharts Mount Element */}
+              <div ref={chartElRef} className="tv-klinechart-dom" />
 
-          {/* TradingView Floating Auto-Scale (Auto-Fit) Button */}
-          <button
-            className="tv-auto-scale-btn"
-            title="Tự động căn chỉnh thang đo giá (Auto Scale) - Phím tắt: Double-click vào biểu đồ"
-            onClick={() => resetChartScale(chartInstanceRef.current, true)}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-            </svg>
-            <span>Auto</span>
-          </button>
+              {/* TradingView Floating Auto-Scale (Auto-Fit) Button */}
+              <button
+                className="tv-auto-scale-btn"
+                title="Tự động căn chỉnh thang đo giá (Auto Scale) - Phím tắt: Double-click vào biểu đồ"
+                onClick={() => resetChartScale(chartInstanceRef.current, true)}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                </svg>
+                <span>Auto</span>
+              </button>
+
+              {/* Bar Replay Floating Toolbar */}
+              {replayActive && (
+                <Suspense fallback={null}>
+                  <BarReplayToolbar
+                    symbol={activeSymbol}
+                    currentIndex={replayIdx}
+                    totalBars={replayFullBars.length}
+                    currentBar={replayFullBars[replayIdx]}
+                    isPlaying={replayPlaying}
+                    speedMs={replaySpeedMs}
+                    onTogglePlay={() => setReplayPlaying((p) => !p)}
+                    onStepForward={handleReplayStepForward}
+                    onStepBack={handleReplayStepBack}
+                    onSeekIndex={handleReplaySeek}
+                    onChangeSpeed={setReplaySpeedMs}
+                    onExit={handleToggleReplay}
+                    paperPos={paperPos}
+                    paperRealizedPct={paperRealizedPct}
+                    onPaperBuy={handlePaperBuy}
+                    onPaperSell={handlePaperSell}
+                  />
+                </Suspense>
+              )}
+            </div>
+
+            {/* Secondary Multi-Chart Panes (2v, 2h, 4) */}
+            {chartLayout !== '1' && (
+              <Suspense fallback={null}>
+                <SecondaryChartPane
+                  paneId="pane_2"
+                  mainSymbol={activeSymbol}
+                  defaultPeriodText="1h"
+                  theme={theme}
+                  chartType={chartType}
+                />
+                {chartLayout === '4' && (
+                  <>
+                    <SecondaryChartPane
+                      paneId="pane_3"
+                      mainSymbol={activeSymbol}
+                      defaultPeriodText="4h"
+                      theme={theme}
+                      chartType={chartType}
+                    />
+                    <SecondaryChartPane
+                      paneId="pane_4"
+                      mainSymbol={activeSymbol}
+                      defaultPeriodText="1W"
+                      theme={theme}
+                      chartType={chartType}
+                    />
+                  </>
+                )}
+              </Suspense>
+            )}
+          </div>
 
           {/* Bottom Dock: Backtest Strategy Tester */}
-          <BottomBacktestDock
-            activeSymbol={activeSymbol}
-            isOpen={showBacktest}
-            onClose={() => setShowBacktest(false)}
-            activeIndicators={activeIndicators}
-          />
+          {showBacktest && (
+            <Suspense fallback={null}>
+              <BottomBacktestDock
+                activeSymbol={activeSymbol}
+                isOpen={showBacktest}
+                onClose={() => setShowBacktest(false)}
+                activeIndicators={activeIndicators}
+                showChartMarkers={showBacktestMarkers}
+                onToggleChartMarkers={handleToggleBacktestMarkers}
+              />
+            </Suspense>
+          )}
         </div>
 
         {/* Right Sidebar: Watchlist */}
@@ -2094,72 +2532,103 @@ export default function App() {
               setIsSymbolModalOpen(true)
             }}
             onSymbolsChange={setWatchlistSymbols}
+            onQuotesUpdate={triggerAlertEvaluation}
             toggleSymbolRef={watchlistToggleRef}
           />
         )}
       </div>
 
-      {/* Modals */}
-      <SymbolSearchModal
-        isOpen={isSymbolModalOpen}
-        onClose={() => setIsSymbolModalOpen(false)}
-        onSelect={handleSelectSymbol}
-        currentSymbol={activeSymbol}
-        mode={symbolModalMode}
-        watchlistSymbols={watchlistSymbols}
-        onToggleWatchlist={(sym, action) => {
-          if (watchlistToggleRef.current) {
-            watchlistToggleRef.current(sym, action)
-          } else {
-            // If watchlist drawer is currently closed, persist directly to localStorage
-            try {
-              const raw = localStorage.getItem('vn_watchlist_symbols')
-              const list = raw ? JSON.parse(raw) : []
-              const ticker = String(sym || '').trim().toUpperCase()
-              const exists = list.some((s) => s.toUpperCase() === ticker)
-              const next =
-                action === 'add'
-                  ? (exists ? list : [ticker, ...list])
-                  : action === 'remove'
-                  ? list.filter((s) => s.toUpperCase() !== ticker)
-                  : (exists ? list.filter((s) => s.toUpperCase() !== ticker) : [ticker, ...list])
-              localStorage.setItem('vn_watchlist_symbols', JSON.stringify(next))
-              setWatchlistSymbols(next)
-            } catch {}
-          }
-        }}
-      />
+      {/* Lazy-Loaded Modals */}
+      <Suspense fallback={null}>
+        {isSymbolModalOpen && (
+          <SymbolSearchModal
+            isOpen={isSymbolModalOpen}
+            onClose={() => setIsSymbolModalOpen(false)}
+            onSelect={handleSelectSymbol}
+            currentSymbol={activeSymbol}
+            mode={symbolModalMode}
+            watchlistSymbols={watchlistSymbols}
+            onToggleWatchlist={(sym, action) => {
+              if (watchlistToggleRef.current) {
+                watchlistToggleRef.current(sym, action)
+              } else {
+                try {
+                  const raw = localStorage.getItem('vn_watchlist_symbols')
+                  const list = raw ? JSON.parse(raw) : []
+                  const ticker = String(sym || '').trim().toUpperCase()
+                  const exists = list.some((s) => s.toUpperCase() === ticker)
+                  const next =
+                    action === 'add'
+                      ? (exists ? list : [ticker, ...list])
+                      : action === 'remove'
+                      ? list.filter((s) => s.toUpperCase() !== ticker)
+                      : (exists ? list.filter((s) => s.toUpperCase() !== ticker) : [ticker, ...list])
+                  localStorage.setItem('vn_watchlist_symbols', JSON.stringify(next))
+                  setWatchlistSymbols(next)
+                } catch {}
+              }
+            }}
+          />
+        )}
 
-      <IndicatorsModal
-        isOpen={isIndicatorsModalOpen}
-        onClose={() => setIsIndicatorsModalOpen(false)}
-        activeIndicators={activeIndicators}
-        onToggleIndicator={handleToggleIndicator}
-      />
+        {isIndicatorsModalOpen && (
+          <IndicatorsModal
+            isOpen={isIndicatorsModalOpen}
+            onClose={() => setIsIndicatorsModalOpen(false)}
+            activeIndicators={activeIndicators}
+            onToggleIndicator={handleToggleIndicator}
+          />
+        )}
 
-      {/* Indicator Settings Modal */}
-      <IndicatorSettingsModal
-        isOpen={Boolean(settingsIndicator)}
-        onClose={() => setSettingsIndicator(null)}
-        indicator={settingsIndicator}
-        chartInstance={chartInstanceRef.current}
-        onApplySettings={() => {
-          setSettingsUpdateTick((t) => t + 1)
-          persistActiveIndicators(activeIndicators, hiddenIndicators)
-        }}
-      />
+        {Boolean(settingsIndicator) && (
+          <IndicatorSettingsModal
+            isOpen={Boolean(settingsIndicator)}
+            onClose={() => setSettingsIndicator(null)}
+            indicator={settingsIndicator}
+            chartInstance={chartInstanceRef.current}
+            onApplySettings={() => {
+              setSettingsUpdateTick((t) => t + 1)
+              persistActiveIndicators(activeIndicators, hiddenIndicators)
+            }}
+          />
+        )}
 
-      {/* Cloud Sync Modal */}
-      <CloudSyncModal
-        isOpen={isCloudSyncModalOpen}
-        onClose={() => setIsCloudSyncModalOpen(false)}
-        activeSymbol={activeSymbol}
-        drawingsCount={drawingsCount}
-        activeIndicatorsCount={activeIndicators.length}
-        onForceSync={() => {
-          restoreDrawingsForSymbol(activeSymbolRef.current)
-        }}
-      />
+        {isCloudSyncModalOpen && (
+          <CloudSyncModal
+            isOpen={isCloudSyncModalOpen}
+            onClose={() => setIsCloudSyncModalOpen(false)}
+            activeSymbol={activeSymbol}
+            drawingsCount={drawingsCount}
+            activeIndicatorsCount={activeIndicators.length}
+            onForceSync={() => {
+              restoreDrawingsForSymbol(activeSymbolRef.current)
+            }}
+          />
+        )}
+
+        {isScreenerOpen && (
+          <ScreenerModal
+            isOpen={isScreenerOpen}
+            onClose={() => setIsScreenerOpen(false)}
+            watchlistSymbols={watchlistSymbols}
+            activeChartIndicators={activeIndicators}
+            onSelectSymbol={handleSelectSymbol}
+          />
+        )}
+
+        {isAlertsOpen && (
+          <AlertsModal
+            isOpen={isAlertsOpen}
+            onClose={() => setIsAlertsOpen(false)}
+            activeSymbol={activeSymbol}
+            currentPrice={latestBar?.close}
+            alerts={alerts}
+            onAddAlert={handleAddAlert}
+            onDeleteAlert={handleDeleteAlert}
+            onResetAlert={handleResetAlert}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

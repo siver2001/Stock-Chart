@@ -13,6 +13,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from http_pool import http_get_json
+
 logger = logging.getLogger(__name__)
 
 _HTTP_HEADERS = {
@@ -318,9 +320,7 @@ def fetch_binance_ohlcv(
     for host in hosts:
         url = f"{host}/api/v3/klines?{params}"
         try:
-            req = urllib.request.Request(url, headers=_HTTP_HEADERS)
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                parsed = json.loads(resp.read().decode("utf-8"))
+            parsed = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
             if isinstance(parsed, list) and len(parsed) > 0:
                 raw_rows = parsed
                 break
@@ -378,9 +378,7 @@ def fetch_binance_quotes(sym_pairs: List[Tuple[str, str]]) -> Dict[str, dict]:
         for host in hosts:
             url = f"{host}/api/v3/ticker/24hr?symbols={encoded}"
             try:
-                req = urllib.request.Request(url, headers=_HTTP_HEADERS)
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
+                data = http_get_json(url, headers=_HTTP_HEADERS, timeout=5)
                 if isinstance(data, list):
                     items = data
                     break
@@ -392,9 +390,7 @@ def fetch_binance_quotes(sym_pairs: List[Tuple[str, str]]) -> Dict[str, dict]:
                 orig = b_to_orig[b_sym]
                 for host in hosts:
                     try:
-                        req = urllib.request.Request(f"{host}/api/v3/ticker/24hr?symbol={b_sym}", headers=_HTTP_HEADERS)
-                        with urllib.request.urlopen(req, timeout=4) as resp:
-                            it = json.loads(resp.read().decode("utf-8"))
+                        it = http_get_json(f"{host}/api/v3/ticker/24hr?symbol={b_sym}", headers=_HTTP_HEADERS, timeout=4)
                         if isinstance(it, dict) and "lastPrice" in it:
                             items = (items or []) + [it]
                             break
@@ -495,9 +491,7 @@ def fetch_yahoo_ohlcv(
     for host in ("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"):
         url = f"{host}/v8/finance/chart/{enc_sym}?{query}"
         try:
-            req = urllib.request.Request(url, headers=_HTTP_HEADERS)
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
             res_list = (data.get("chart") or {}).get("result") or []
             if res_list:
                 payload = res_list[0]
@@ -565,9 +559,7 @@ def fetch_yahoo_quote(symbol: str, yahoo_sym: str) -> Optional[dict]:
     for host in ("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"):
         url = f"{host}/v8/finance/chart/{enc_sym}?interval=1d&range=5d"
         try:
-            req = urllib.request.Request(url, headers=_HTTP_HEADERS)
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = http_get_json(url, headers=_HTTP_HEADERS, timeout=5)
             res_list = (data.get("chart") or {}).get("result") or []
             if not res_list:
                 continue
@@ -637,9 +629,7 @@ def search_yahoo_live(query: str, vn_known_tickers: Optional[set] = None) -> Lis
     )
     results: List[Dict[str, str]] = []
     try:
-        req = urllib.request.Request(url, headers=_HTTP_HEADERS)
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = http_get_json(url, headers=_HTTP_HEADERS, timeout=3)
         for item in (data.get("quotes") or []):
             sym = str(item.get("symbol") or "").strip().upper()
             if not sym:

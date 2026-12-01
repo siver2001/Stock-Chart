@@ -25,6 +25,7 @@ import {
   AlertCircle,
   Eye,
   ExternalLink,
+  StickyNote,
 } from 'lucide-react'
 import { fetchQuotes, searchSymbols } from '../api/stockApi'
 import {
@@ -85,6 +86,7 @@ const ACTIVE_LIST_KEY = 'vn_watchlist_active_preset'
 const WIDTH_STORAGE_KEY = 'vn_watchlist_custom_width'
 const QUOTES_STORAGE_KEY = 'vn_watchlist_quotes_cache'
 const GROUP_BY_MARKET_KEY = 'vn_watchlist_group_by_market'
+const NOTES_STORAGE_KEY = 'vn_symbol_notes'
 
 export const FLAG_COLORS = [
   { id: 'red', name: 'Đỏ (Cắt lỗ / Chú ý)', hex: '#f23645' },
@@ -168,7 +170,7 @@ export function getStockBrand(sym = '') {
 // Real Company Logo Component with high-fidelity fallback to brand circle
 const INDEX_LOGO_SET = new Set(['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'])
 
-export function StockLogo({ symbol = '', size = 'normal', className = '' }) {
+export const StockLogo = React.memo(function StockLogo({ symbol = '', size = 'normal', className = '' }) {
   const [loadFailed, setLoadFailed] = useState(false)
   const cleanSym = (symbol || '').trim().toUpperCase()
   const brand = getStockBrand(cleanSym)
@@ -227,7 +229,133 @@ export function StockLogo({ symbol = '', size = 'normal', className = '' }) {
       />
     </div>
   )
-}
+})
+
+const WatchlistRow = React.memo(function WatchlistRow({
+  sym,
+  idx,
+  isActive,
+  allowDrag,
+  isDragging,
+  isDragOver,
+  flagHex,
+  flagName,
+  showFlags,
+  showLogo,
+  isCompact,
+  showOriginBadge,
+  showLastPriceCol,
+  showChangeCol,
+  showPctCol,
+  showVolCol,
+  changeClass,
+  dotClass,
+  formattedPrice,
+  formattedChange,
+  formattedPct,
+  formattedVol,
+  flashClass,
+  originCode,
+  originTitle,
+  onSelectSymbol,
+  onToggleColorPicker,
+  onRemove,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
+}) {
+  return (
+    <div
+      id={`tv-wl-row-${sym}`}
+      className={`tv-wl-row ${isActive ? 'active' : ''} ${isDragging ? 'dragging' : ''} ${isDragOver ? 'drag-over' : ''}`}
+      draggable={allowDrag}
+      onDragStart={allowDrag ? (e) => onDragStart(e, idx) : undefined}
+      onDragOver={allowDrag ? (e) => onDragOver(e, idx) : undefined}
+      onDragLeave={allowDrag ? onDragLeave : undefined}
+      onDrop={allowDrag ? (e) => onDrop(e, idx) : undefined}
+      onDragEnd={allowDrag ? onDragEnd : undefined}
+      onClick={() => onSelectSymbol(sym)}
+    >
+      {allowDrag && (
+        <span className="tv-wl-drag-grip" title="Nắm giữ để kéo thả đổi vị trí">
+          <GripVertical size={12} />
+        </span>
+      )}
+
+      <div className="tv-wl-col-symbol">
+        {showFlags && (
+          <div
+            className="tv-wl-ribbon-wrap"
+            draggable={false}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => onToggleColorPicker(sym, e)}
+            title={flagHex ? `Đang gắn nhãn ${flagName}` : `Gắn nhãn màu cho ${sym}`}
+          >
+            <Bookmark
+              size={13}
+              className={`tv-wl-ribbon ${flagHex ? 'has-flag' : ''}`}
+              fill={flagHex || '#2e323e'}
+              color={flagHex || '#363c4e'}
+              strokeWidth={1.5}
+            />
+          </div>
+        )}
+
+        {showLogo && <StockLogo symbol={sym} />}
+
+        <span className="tv-wl-ticker-name">{sym}</span>
+
+        {showOriginBadge && (
+          <span
+            className={`tv-wl-origin-badge origin-${(originCode || 'vn').toLowerCase()}`}
+            title={originTitle}
+          >
+            {originCode}
+          </span>
+        )}
+
+        {!isCompact && (
+          <span className={`tv-wl-market-dot ${dotClass}`} title="Trạng thái phiên giao dịch" />
+        )}
+      </div>
+
+      {showLastPriceCol && (
+        <div className={`tv-wl-col-last ${flashClass}`}>
+          <span>{formattedPrice}</span>
+        </div>
+      )}
+
+      {showChangeCol && (
+        <div className={`tv-wl-col-change ${changeClass}`}>
+          <span>{formattedChange}</span>
+        </div>
+      )}
+
+      {showPctCol && (
+        <div className={`tv-wl-col-pct ${changeClass}`}>
+          <span>{formattedPct}</span>
+        </div>
+      )}
+
+      {showVolCol && (
+        <div className="tv-wl-col-vol">
+          <span>{formattedVol}</span>
+        </div>
+      )}
+
+      <button
+        type="button"
+        className="tv-wl-row-delete-btn"
+        onClick={(e) => onRemove(sym, e)}
+        title={`Xóa ${sym} khỏi danh sách`}
+      >
+        <Trash2 size={12} />
+      </button>
+    </div>
+  )
+})
 
 // Helper to verify if Vietnam stock market is currently in open trading hours
 export function isVietnamMarketOpen() {
@@ -247,6 +375,7 @@ export default function TradingViewWatchlist({
   latestBar,
   onOpenAddSymbolModal,
   onSymbolsChange,
+  onQuotesUpdate,
   toggleSymbolRef,
 }) {
   const [activePresetId, setActivePresetId] = useState(() => {
@@ -320,6 +449,15 @@ export default function TradingViewWatchlist({
 
   const [colorFilter, setColorFilter] = useState('ALL')
   const [marketFilter, setMarketFilter] = useState('ALL')
+  const [symbolNotes, setSymbolNotes] = useState(() => {
+    try {
+      const saved = localStorage.getItem(NOTES_STORAGE_KEY)
+      return saved ? JSON.parse(saved) : {}
+    } catch {
+      return {}
+    }
+  })
+  const [showNoteEditor, setShowNoteEditor] = useState(false)
   const [groupByMarket, setGroupByMarket] = useState(() => {
     try {
       return localStorage.getItem(GROUP_BY_MARKET_KEY) === 'true'
@@ -430,6 +568,18 @@ export default function TradingViewWatchlist({
       localStorage.setItem(GROUP_BY_MARKET_KEY, String(groupByMarket))
     } catch {}
   }, [groupByMarket])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(symbolNotes))
+    } catch {}
+  }, [symbolNotes])
+
+  useEffect(() => {
+    if (onQuotesUpdate && quotes && Object.keys(quotes).length > 0) {
+      onQuotesUpdate(quotes)
+    }
+  }, [quotes, onQuotesUpdate])
 
   // Preload known symbols list for instant O(1) existence validation
   useEffect(() => {
@@ -714,9 +864,12 @@ export default function TradingViewWatchlist({
     }
 
     loadQuotes(true)
-    // Poll every 3s during market hours, or 20s when market is closed to prevent unnecessary churn
+    // Poll every 3s during market hours, or 20s when market is closed (skip when tab is hidden)
     const pollInterval = isVietnamMarketOpen() ? 3000 : 20000
-    const interval = setInterval(() => loadQuotes(false), pollInterval)
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      loadQuotes(false)
+    }, pollInterval)
     return () => {
       isMounted = false
       isFetchingQuotesRef.current = false
@@ -1320,106 +1473,51 @@ export default function TradingViewWatchlist({
     const isUp = change > 0
     const isDown = change < 0
     const changeClass = isUp ? 'up' : isDown ? 'down' : 'zero'
+    const dotClass = isUp ? 'dot-up' : isDown ? 'dot-down' : 'dot-neutral'
     const formattedPrice = formatPrice(price, sym)
     const formattedChange = formatChange(change, sym)
     const formattedPct = `${Number(pctChange || 0).toFixed(2)}%`
     const formattedVol = formatVol(volume)
+    const showOriginBadge = !isCompact && !shouldGroupByMarket
+    const origin = showOriginBadge ? getSymbolCountryTag(sym) : null
 
     return (
-      <div
+      <WatchlistRow
         key={sym}
-        id={`tv-wl-row-${sym}`}
-        className={`tv-wl-row ${isActive ? 'active' : ''} ${allowDrag && draggedIndex === idx ? 'dragging' : ''} ${allowDrag && dragOverIndex === idx && draggedIndex !== idx ? 'drag-over' : ''}`}
-        draggable={allowDrag}
-        onDragStart={allowDrag ? (e) => handleDragStart(e, idx) : undefined}
-        onDragOver={allowDrag ? (e) => handleDragOver(e, idx) : undefined}
-        onDragLeave={allowDrag ? handleDragLeave : undefined}
-        onDrop={allowDrag ? (e) => handleDrop(e, idx) : undefined}
-        onDragEnd={allowDrag ? handleDragEnd : undefined}
-        onClick={() => onSelectSymbol(sym)}
-      >
-        {allowDrag && (
-          <span className="tv-wl-drag-grip" title="Nắm giữ để kéo thả đổi vị trí">
-            <GripVertical size={12} />
-          </span>
-        )}
-
-        <div className="tv-wl-col-symbol">
-          {visibleColumns.flags && (
-            <div
-              className="tv-wl-ribbon-wrap"
-              draggable={false}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => handleToggleColorPicker(sym, e)}
-              title={flagColor ? `Đang gắn nhãn ${flagColor.name}` : `Gắn nhãn màu cho ${sym}`}
-            >
-              <Bookmark
-                size={13}
-                className={`tv-wl-ribbon ${flagColor ? 'has-flag' : ''}`}
-                fill={flagColor ? flagColor.hex : '#2e323e'}
-                color={flagColor ? flagColor.hex : '#363c4e'}
-                strokeWidth={1.5}
-              />
-            </div>
-          )}
-
-          {visibleColumns.logo && <StockLogo symbol={sym} />}
-
-          <span className="tv-wl-ticker-name">{sym}</span>
-
-          {!isCompact && !shouldGroupByMarket && (() => {
-            const origin = getSymbolCountryTag(sym)
-            return (
-              <span
-                className={`tv-wl-origin-badge origin-${origin.code.toLowerCase()}`}
-                title={origin.title}
-              >
-                {origin.code}
-              </span>
-            )
-          })()}
-
-          {!isCompact && (
-            <span
-              className={`tv-wl-market-dot ${isUp ? 'dot-up' : isDown ? 'dot-down' : 'dot-neutral'}`}
-              title="Trạng thái phiên giao dịch"
-            />
-          )}
-        </div>
-
-        {showLastPriceCol && (
-          <div className={`tv-wl-col-last ${flashes[sym] ? `tv-flash-${flashes[sym]}` : ''}`}>
-            <span>{formattedPrice}</span>
-          </div>
-        )}
-
-        {showChangeCol && (
-          <div className={`tv-wl-col-change ${changeClass}`}>
-            <span>{formattedChange}</span>
-          </div>
-        )}
-
-        {showPctCol && (
-          <div className={`tv-wl-col-pct ${changeClass}`}>
-            <span>{formattedPct}</span>
-          </div>
-        )}
-
-        {showVolCol && (
-          <div className="tv-wl-col-vol">
-            <span>{formattedVol}</span>
-          </div>
-        )}
-
-        <button
-          type="button"
-          className="tv-wl-row-delete-btn"
-          onClick={(e) => handleRemove(sym, e)}
-          title={`Xóa ${sym} khỏi danh sách`}
-        >
-          <Trash2 size={12} />
-        </button>
-      </div>
+        sym={sym}
+        idx={idx}
+        isActive={isActive}
+        allowDrag={allowDrag}
+        isDragging={allowDrag && draggedIndex === idx}
+        isDragOver={allowDrag && dragOverIndex === idx && draggedIndex !== idx}
+        flagHex={flagColor?.hex || ''}
+        flagName={flagColor?.name || ''}
+        showFlags={visibleColumns.flags}
+        showLogo={visibleColumns.logo}
+        isCompact={isCompact}
+        showOriginBadge={showOriginBadge}
+        showLastPriceCol={showLastPriceCol}
+        showChangeCol={showChangeCol}
+        showPctCol={showPctCol}
+        showVolCol={showVolCol}
+        changeClass={changeClass}
+        dotClass={dotClass}
+        formattedPrice={formattedPrice}
+        formattedChange={formattedChange}
+        formattedPct={formattedPct}
+        formattedVol={formattedVol}
+        flashClass={flashes[sym] ? `tv-flash-${flashes[sym]}` : ''}
+        originCode={origin?.code || ''}
+        originTitle={origin?.title || ''}
+        onSelectSymbol={onSelectSymbol}
+        onToggleColorPicker={handleToggleColorPicker}
+        onRemove={handleRemove}
+        onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        onDragEnd={handleDragEnd}
+      />
     )
   }
 
@@ -1957,6 +2055,40 @@ export default function TradingViewWatchlist({
               <span className="tv-detail-lbl">Khối lượng (Volume)</span>
               <span className="tv-detail-val">{formatVol(latestBar.volume)} CP</span>
             </div>
+          </div>
+
+          {/* Per-Symbol Analysis Note (auto-saved to localStorage) */}
+          <div className="tv-wl-note-wrap">
+            <button
+              type="button"
+              className={`tv-wl-note-toggle ${symbolNotes[activeSymbol] ? 'has-note' : ''}`}
+              onClick={() => setShowNoteEditor((v) => !v)}
+            >
+              <StickyNote size={12} />
+              <span>
+                {symbolNotes[activeSymbol]
+                  ? `Ghi chú ${activeSymbol} (đã lưu)`
+                  : `Thêm ghi chú phân tích ${activeSymbol}...`}
+              </span>
+              <ChevronDown size={11} className={showNoteEditor ? 'rot' : ''} />
+            </button>
+            {showNoteEditor && (
+              <textarea
+                className="tv-wl-note-textarea"
+                rows={3}
+                placeholder={`Ghi chú vùng mua, cắt lỗ, mục tiêu cho ${activeSymbol}...`}
+                value={symbolNotes[activeSymbol] || ''}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setSymbolNotes((prev) => {
+                    const next = { ...prev }
+                    if (val.trim()) next[activeSymbol] = val
+                    else delete next[activeSymbol]
+                    return next
+                  })
+                }}
+              />
+            )}
           </div>
         </div>
       )}

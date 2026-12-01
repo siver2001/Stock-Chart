@@ -580,3 +580,13 @@ export async function executeBacktest(payload) {
   const { data } = await api.post('/backtest', payload)
   return data
 }
+
+export async function runSignalScreener(payload) {
+  const { data } = await api.post('/screener', payload, { timeout: 60000 })
+  return data
+}
+
+export async function rankBacktestStrategies(payload) {
+  const { data } = await api.post('/backtest/rank', payload, { timeout: 45000 })
+  return data
+}

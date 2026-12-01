@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
 
+from http_pool import http_get_json
 from global_market import (
     GLOBAL_SYMBOLS_CATALOG,
     classify_symbol,
@@ -352,9 +353,7 @@ def _fetch_vndirect_live(
     }
 
     try:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = http_get_json(url, headers=headers, timeout=8)
 
         if not data or data.get("s") != "ok" or not data.get("t"):
             return None
@@ -684,9 +683,7 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
             return chunk_res
         url = f"https://bgapidatafeed.vps.com.vn/getliststockdata/{','.join(chunk)}"
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=4) as resp:
-                items = json.loads(resp.read().decode("utf-8"))
+            items = http_get_json(url, headers=headers, timeout=4)
             if not isinstance(items, list):
                 return chunk_res
             for item in items:
@@ -738,9 +735,7 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
         codes = ",".join(_VPS_INDEX_CODE_TO_SYM.keys())
         url = f"https://bgapidatafeed.vps.com.vn/getlistindexdetail/{codes}"
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=4) as resp:
-                items = json.loads(resp.read().decode("utf-8"))
+            items = http_get_json(url, headers=headers, timeout=4)
             if not isinstance(items, list):
                 return idx_res
             for item in items:
@@ -784,9 +779,7 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     def _fetch_one_quote(sym: str) -> Tuple[str, Optional[dict]]:
         url = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution=D&symbol={sym}&from={from_ts}&to={now_ts}"
         try:
-            req = urllib.request.Request(url, headers=dchart_headers)
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = http_get_json(url, headers=dchart_headers, timeout=3)
 
             if data and data.get("s") == "ok" and data.get("t"):
                 t = data["t"]

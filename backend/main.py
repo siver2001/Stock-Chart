@@ -7,17 +7,20 @@ from typing import Optional, List
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, APIRouter, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
 from data_provider import search_symbols, fetch_ohlcv, fetch_live_quotes
 from backtester import BacktestConfig, run_backtest
+from screener import run_signal_screener, rank_strategies_for_symbol
 
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
-    version="1.0.0",
-    description="Vietnam Stock OHLCV Datafeed + 3 Custom TradingView Indicators + Accurate Backtest Engine",
+    version="2.0.0",
+    description="Vietnam & Global OHLCV Datafeed + 34 TradingView Indicators + Screener + Accurate Backtest Engine",
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -276,6 +279,54 @@ def post_backtest(req: BacktestRequest):
         return result
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ScreenerRequest(BaseModel):
+    symbols: List[str] = Field(default_factory=list)
+    universe: str = Field(default="WATCHLIST")
+    indicators: List[str] = Field(default_factory=lambda: ["SQUEEZE_MOMENTUM", "SUPERTREND"])
+    interval: str = Field(default="1D")
+    min_match_pct: float = Field(default=60.0, ge=0, le=100)
+    min_liquidity_bn: float = Field(default=3.0, ge=0)
+    include_backtest: bool = Field(default=True)
+
+
+class RankStrategiesRequest(BaseModel):
+    symbol: str = Field(default="VNINDEX")
+    start_date: str = Field(default="2024-01-01")
+    end_date: str = Field(default="2026-12-01")
+    interval: str = Field(default="1D")
+    initial_capital: Optional[float] = Field(default=None)
+
+
+@router.post("/screener")
+def post_screener(req: ScreenerRequest):
+    try:
+        return run_signal_screener(
+            symbols=req.symbols,
+            universe=req.universe,
+            indicators=req.indicators,
+            interval=req.interval,
+            min_match_pct=req.min_match_pct,
+            min_liquidity_bn=req.min_liquidity_bn,
+            include_backtest=req.include_backtest,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/backtest/rank")
+def post_backtest_rank(req: RankStrategiesRequest):
+    try:
+        return rank_strategies_for_symbol(
+            symbol=req.symbol,
+            start_date=req.start_date,
+            end_date=req.end_date,
+            interval=req.interval,
+            initial_capital=req.initial_capital,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

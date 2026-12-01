@@ -14,6 +14,10 @@ import {
   Star,
   Plus,
   Cloud,
+  Radar,
+  Bell,
+  Rewind,
+  LayoutGrid,
 } from 'lucide-react'
 import { StockLogo } from './TradingViewWatchlist'
 import { getSymbolMeta } from '../utils/marketMeta'
@@ -96,10 +100,18 @@ export default function TradingViewHeader({
   drawingsCount = 0,
   cloudSyncStatus = 'local',
   onOpenCloudSync,
+  onOpenScreener,
+  onOpenAlerts,
+  activeAlertsCount = 0,
+  isReplayActive = false,
+  onToggleReplay,
+  chartLayout = '1',
+  onChangeChartLayout,
 }) {
   const [showPeriodDropdown, setShowPeriodDropdown] = useState(false)
   const [showChartTypeDropdown, setShowChartTypeDropdown] = useState(false)
   const [showPresetDropdown, setShowPresetDropdown] = useState(false)
+  const [showLayoutDropdown, setShowLayoutDropdown] = useState(false)
 
   // Starred / Pinned favorite timeframes
   const [favPeriodTexts, setFavPeriodTexts] = useState(() => {
@@ -409,7 +421,7 @@ export default function TradingViewHeader({
           title="Mở bảng chỉ báo kỹ thuật & chiến lược (Indicators)"
         >
           <span className="tv-fx-icon">fx</span>
-          <span className="tv-fx-label">Các chỉ báo</span>
+          <span className="tv-fx-label">Chỉ báo</span>
           {activeIndicatorsCount > 0 && (
             <span className="tv-badge-count">{activeIndicatorsCount}</span>
           )}
@@ -422,8 +434,8 @@ export default function TradingViewHeader({
             onClick={() => setShowPresetDropdown((s) => !s)}
             title="Bộ mẫu chỉ báo (Presets)"
           >
-            <Layers size={15} />
-            <span style={{ fontSize: 12 }}>Mẫu chỉ báo</span>
+            <Layers size={14} />
+            <span style={{ fontSize: 12 }}>Mẫu</span>
             <ChevronDown size={11} className="tv-icon-dim" />
           </button>
           {showPresetDropdown && (
@@ -442,6 +454,39 @@ export default function TradingViewHeader({
             </div>
           )}
         </div>
+
+        <div className="tv-divider" />
+
+        {/* Signal Screener (34 Indicators) */}
+        <button
+          className="tv-tool-btn"
+          onClick={onOpenScreener}
+          title="Quét tín hiệu 34 chỉ báo + Backtest trên Watchlist / Thị trường (Alt+S)"
+        >
+          <Radar size={14} color="#38bdf8" />
+          <span style={{ fontSize: 12 }}>Lọc mã</span>
+        </button>
+
+        {/* Price Alerts */}
+        <button
+          className={`tv-tool-btn ${activeAlertsCount > 0 ? 'has-alerts' : ''}`}
+          onClick={onOpenAlerts}
+          title="Cảnh báo giá & biến động (Alt+A)"
+        >
+          <Bell size={14} color={activeAlertsCount > 0 ? '#f59e0b' : undefined} />
+          <span style={{ fontSize: 12 }}>Cảnh báo</span>
+          {activeAlertsCount > 0 && <span className="tv-badge-count warn">{activeAlertsCount}</span>}
+        </button>
+
+        {/* Bar Replay */}
+        <button
+          className={`tv-tool-btn ${isReplayActive ? 'active' : ''}`}
+          onClick={onToggleReplay}
+          title="Chế độ Xem lại thị trường (Bar Replay & Luyện trade giả lập)"
+        >
+          <Rewind size={14} color={isReplayActive ? '#2962ff' : undefined} />
+          <span style={{ fontSize: 12 }}>Replay</span>
+        </button>
       </div>
 
       {/* Right Controls */}
@@ -481,6 +526,37 @@ export default function TradingViewHeader({
 
         <div className="tv-divider" />
 
+        {/* Multi-Chart Layout Selector (1 / 2 / 4) */}
+        <div className="tv-dropdown-wrap">
+          <button
+            className={`tv-icon-btn ${chartLayout !== '1' ? 'active' : ''}`}
+            onClick={() => setShowLayoutDropdown((v) => !v)}
+            title="Bố cục Đa biểu đồ (1 / 2 / 4 khung)"
+          >
+            <LayoutGrid size={16} />
+          </button>
+          {showLayoutDropdown && (
+            <div className="tv-dropdown-menu tv-layout-menu" onClick={() => setShowLayoutDropdown(false)}>
+              <div className="tv-dropdown-header">Bố cục Biểu đồ</div>
+              {[
+                { id: '1', label: '1 Biểu đồ (Mặc định)' },
+                { id: '2v', label: '2 Khung Trái / Phải' },
+                { id: '2h', label: '2 Khung Trên / Dưới' },
+                { id: '4', label: '4 Khung (Lưới 2 × 2)' },
+              ].map((ly) => (
+                <button
+                  key={ly.id}
+                  type="button"
+                  className={`tv-dropdown-item ${chartLayout === ly.id ? 'active' : ''}`}
+                  onClick={() => onChangeChartLayout?.(ly.id)}
+                >
+                  <span>{ly.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Screenshot Camera */}
         <button
           className="tv-icon-btn"
@@ -515,10 +591,10 @@ export default function TradingViewHeader({
         <button
           className={`tv-header-btn tv-backtest-trigger ${showBacktest ? 'active' : ''}`}
           onClick={onToggleBacktest}
-          title="Mở / Đóng bảng kiểm thử chiến lược Backtest TTCK VN"
+          title="Mở / Đóng bảng kiểm thử chiến lược Backtest Engine"
         >
-          <Sparkles size={15} color="#e3b341" />
-          <span>Backtest Engine</span>
+          <Sparkles size={14} color="#e3b341" />
+          <span>Backtest</span>
         </button>
       </div>
     </header>
