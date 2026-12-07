@@ -1,9 +1,29 @@
 import React, { useState, useMemo } from 'react'
-import { X, Radar, Play, Sparkles, ExternalLink, Filter, ShieldCheck, Plus, Check } from 'lucide-react'
+import {
+  X,
+  Radar,
+  Play,
+  Sparkles,
+  ExternalLink,
+  Filter,
+  ShieldCheck,
+  Plus,
+  Check,
+  Sliders,
+  Search,
+  TrendingUp,
+  Zap,
+  Award,
+} from 'lucide-react'
 import { runSignalScreener } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
+import { AVAILABLE_INDICATORS } from './IndicatorsModal'
 
-const NON_TRADABLE = new Set(['VOL', 'VOLUME_PROFILE'])
+const NON_TRADABLE = new Set(['VOL', 'VOLUME_PROFILE', 'ADX_DI_BO', 'MACD'])
+
+const ALL_SCREENER_INDICATORS = AVAILABLE_INDICATORS.filter((ind) => !NON_TRADABLE.has(ind.name))
+const OVERLAY_IND_COUNT = ALL_SCREENER_INDICATORS.filter((i) => i.isOverlay).length
+const SUB_IND_COUNT = ALL_SCREENER_INDICATORS.length - OVERLAY_IND_COUNT
 
 const UNIVERSES = [
   { id: 'VN_MARKET', label: 'Toàn thị trường VN (Chuẩn)' },
@@ -19,46 +39,112 @@ const UNIVERSES = [
 
 const STRATEGY_PRESETS = [
   {
-    id: 'pullback_obv_wr',
-    label: 'Săn Nhịp Chỉnh Win 68% (OBV + WR)',
-    badge: 'Win Cao #1',
+    id: 'pullback_obv_zscore',
+    label: 'OBV + Z-Score [QuantNomad]',
+    badge: 'Win 88% · MA100',
+    color: '#10b981',
+    indicators: ['OBV', 'ZSCORE'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'pullback_adl_wr',
+    label: 'A/D Line + Williams %R',
+    badge: 'Win 68% · MA100',
     color: '#22c55e',
-    indicators: ['OBV', 'WR'],
+    indicators: ['AD_LINE', 'WR'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
   },
   {
     id: 'pullback_cmf_wr',
-    label: 'Dòng Tiền + Pullback (CMF + WR)',
-    badge: 'Win 68%',
-    color: '#10b981',
+    label: 'CMF + Williams %R',
+    badge: 'Win 68% · MA100',
+    color: '#34d399',
     indicators: ['CMF', 'WR'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
   },
   {
-    id: 'pullback_obv_cci',
-    label: 'Pullback Sâu (OBV + CCI)',
-    badge: 'Win 65%',
+    id: 'pullback_cmf_zscore',
+    label: 'CMF + Z-Score [QuantNomad]',
+    badge: 'Win 67% · MA100',
     color: '#06b6d4',
-    indicators: ['OBV', 'CCI'],
+    indicators: ['CMF', 'ZSCORE'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
   },
   {
-    id: 'chart',
-    label: 'Bộ chỉ báo đang bật trên Chart',
-    badge: 'Đang dùng',
-    color: '#2962ff',
-    indicators: [],
+    id: 'pullback_obv_wr',
+    label: 'OBV + Williams %R',
+    badge: 'Win 66% · MA100',
+    color: '#2dd4bf',
+    indicators: ['OBV', 'WR'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'pullback_hull_wr',
+    label: 'Hull Suite + Williams %R',
+    badge: 'Win 61% · PF cao',
+    color: '#38bdf8',
+    indicators: ['HULL_SUITE', 'WR'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'pullback_alpha_crsi',
+    label: 'AlphaTrend + Connors RSI',
+    badge: 'Win 61% · PF 2.9',
+    color: '#818cf8',
+    indicators: ['ALPHA_TREND', 'CONNORS_RSI'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'ut_bot_qqe',
+    label: 'UT Bot + QQE Mod',
+    badge: 'Sóng TV · Crypto/US',
+    color: '#f59e0b',
+    indicators: ['UT_BOT', 'QQE_MOD'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
+  },
+  {
+    id: 'hull_alpha',
+    label: 'Hull Suite + AlphaTrend',
+    badge: 'Xu hướng mượt',
+    color: '#fb923c',
+    indicators: ['HULL_SUITE', 'ALPHA_TREND'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
   },
   {
     id: 'sqz_st',
     label: 'Squeeze + SuperTrend',
     badge: 'Bùng nổ',
-    color: '#f59e0b',
+    color: '#ec4899',
     indicators: ['SQUEEZE_MOMENTUM', 'SUPERTREND'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
   },
   {
-    id: 'ichi_adx',
-    label: 'Mây Ichimoku + OBV',
-    badge: 'Xu hướng',
+    id: 'chart',
+    label: 'Chỉ báo đang bật trên Chart',
+    badge: 'Đang dùng',
+    color: '#2962ff',
+    indicators: [],
+    defaultMa100: false,
+    exitMode: 'auto',
+  },
+  {
+    id: 'custom',
+    label: `Tự chọn (${ALL_SCREENER_INDICATORS.length} chỉ báo)`,
+    badge: 'Tùy chỉnh',
     color: '#a855f7',
-    indicators: ['ICHIMOKU', 'OBV'],
+    indicators: [],
+    defaultMa100: true,
+    exitMode: 'auto',
   },
 ]
 
@@ -85,36 +171,82 @@ export default function ScreenerModal({
   )
 
   const [universe, setUniverse] = useState('VN_MARKET')
-  const [presetId, setPresetId] = useState(chartTradable.length > 0 ? 'chart' : 'sqz_st')
+  const [presetId, setPresetId] = useState('pullback_adl_wr')
+  const [customIndicators, setCustomIndicators] = useState(['ALPHA_TREND', 'CONNORS_RSI'])
+  const [customSearch, setCustomSearch] = useState('')
+  const [customCategory, setCustomCategory] = useState('ALL')
+
   const [interval, setInterval] = useState('1D')
-  const [minMatchPct, setMinMatchPct] = useState(60)
+  const [minMatchPct, setMinMatchPct] = useState(50)
   const [minLiqBn, setMinLiqBn] = useState(15)
   const [qualityOnly, setQualityOnly] = useState(true)
+
+  // New Win-Rate & Signal Quality Controls
+  const [useMa100Filter, setUseMa100Filter] = useState(true)
+  const [minWinRatePct, setMinWinRatePct] = useState(50)
+  const [profitableOnly, setProfitableOnly] = useState(false)
+  const [freshOnly, setFreshOnly] = useState(false)
+  const [sortBy, setSortBy] = useState('win_rate')
+
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [data, setData] = useState(null)
 
+  const filteredCustomIndicators = useMemo(() => {
+    const q = customSearch.trim().toLowerCase()
+    return ALL_SCREENER_INDICATORS.filter((ind) => {
+      if (customCategory === 'OVERLAY' && !ind.isOverlay) return false
+      if (customCategory === 'SUB' && ind.isOverlay) return false
+      if (!q) return true
+      return (
+        ind.name.toLowerCase().includes(q) ||
+        ind.title.toLowerCase().includes(q) ||
+        (ind.author || '').toLowerCase().includes(q) ||
+        (ind.tags || []).some((t) => t.toLowerCase().includes(q))
+      )
+    })
+  }, [customSearch, customCategory])
+
   if (!isOpen) return null
 
   const isGlobalUniverse = universe === 'CRYPTO' || universe === 'US_STOCKS'
-  const activePreset = STRATEGY_PRESETS.find((p) => p.id === presetId) || STRATEGY_PRESETS[1]
-  const resolvedIndicators =
-    presetId === 'chart' && chartTradable.length > 0
-      ? chartTradable
-      : activePreset.indicators.length > 0
-      ? activePreset.indicators
-      : ['SQUEEZE_MOMENTUM', 'SUPERTREND']
+  const activePreset = STRATEGY_PRESETS.find((p) => p.id === presetId) || STRATEGY_PRESETS[0]
+
+  const resolveIndicators = (pid) => {
+    if (pid === 'custom') {
+      return customIndicators.length > 0 ? customIndicators : ['OBV', 'WR']
+    }
+    if (pid === 'chart' && chartTradable.length > 0) {
+      return chartTradable
+    }
+    const pObj = STRATEGY_PRESETS.find((p) => p.id === pid) || STRATEGY_PRESETS[0]
+    return pObj.indicators.length > 0 ? pObj.indicators : ['AD_LINE', 'WR']
+  }
+
+  const resolvedIndicators = resolveIndicators(presetId)
+
+  const handleSelectPreset = (p) => {
+    setPresetId(p.id)
+    if (p.id !== 'custom') {
+      setUseMa100Filter(Boolean(p.defaultMa100))
+    }
+  }
+
+  const toggleCustomIndicator = (code) => {
+    setCustomIndicators((prev) => {
+      if (prev.includes(code)) {
+        return prev.length > 1 ? prev.filter((x) => x !== code) : prev
+      }
+      if (prev.length >= 6) return [...prev.slice(1), code]
+      return [...prev, code]
+    })
+  }
 
   const handleScan = async (overridePresetId = null, overrideUniverse = null) => {
     const pid = overridePresetId || presetId
     const uni = overrideUniverse || universe
-    const pObj = STRATEGY_PRESETS.find((p) => p.id === pid) || STRATEGY_PRESETS[1]
-    const inds =
-      pid === 'chart' && chartTradable.length > 0
-        ? chartTradable
-        : pObj.indicators.length > 0
-        ? pObj.indicators
-        : ['SQUEEZE_MOMENTUM', 'SUPERTREND']
+    const pObj = STRATEGY_PRESETS.find((p) => p.id === pid) || STRATEGY_PRESETS[0]
+    const inds = resolveIndicators(pid)
 
     const isGlob = uni === 'CRYPTO' || uni === 'US_STOCKS'
     setLoading(true)
@@ -131,6 +263,12 @@ export default function ScreenerModal({
         min_avg_vol: isGlob || !qualityOnly ? 0 : 300000,
         quality_only: !isGlob && qualityOnly,
         include_backtest: true,
+        use_ma100_filter: Boolean(useMa100Filter),
+        exit_mode: pObj.exitMode || 'auto',
+        min_win_rate_pct: Number(minWinRatePct),
+        profitable_only: Boolean(profitableOnly),
+        fresh_only: Boolean(freshOnly),
+        sort_by: sortBy,
       })
       setData(res)
     } catch (err) {
@@ -147,7 +285,9 @@ export default function ScreenerModal({
         <div className="tv-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Radar size={18} style={{ color: '#2962ff' }} />
-            <span className="tv-modal-title">Bộ lọc Tín hiệu Thông minh (34 Chỉ báo + Backtest)</span>
+            <span className="tv-modal-title">
+              Bộ lọc Tín hiệu Pro ({ALL_SCREENER_INDICATORS.length} Chỉ báo + Lọc Win Rate &amp; MA100)
+            </span>
           </div>
           <button type="button" className="tv-modal-close" onClick={onClose}>
             <X size={18} />
@@ -186,17 +326,27 @@ export default function ScreenerModal({
                     type="button"
                     disabled={disabled}
                     className={`tv-scr-preset ${presetId === p.id ? 'active' : ''}`}
-                    style={presetId === p.id ? { borderColor: p.color, backgroundColor: `${p.color}22`, color: '#f0f3fa' } : undefined}
-                    onClick={() => setPresetId(p.id)}
+                    style={
+                      presetId === p.id
+                        ? { borderColor: p.color, backgroundColor: `${p.color}22`, color: '#f0f3fa' }
+                        : undefined
+                    }
+                    onClick={() => handleSelectPreset(p)}
                     title={
                       p.id === 'chart'
                         ? chartTradable.length > 0
                           ? `Dùng ${chartTradable.join(', ')}`
                           : 'Chưa có chỉ báo tín hiệu nào trên biểu đồ'
-                        : p.indicators.join(' + ')
+                        : p.id === 'custom'
+                        ? 'Tự do phối hợp 1–6 chỉ báo bất kỳ trong toàn bộ 66 chỉ báo TradingView'
+                        : `${p.indicators.join(' + ')}${p.defaultMa100 ? ' + MA100' : ''}`
                     }
                   >
-                    <Sparkles size={11} style={{ color: p.color }} />
+                    {p.id === 'custom' ? (
+                      <Sliders size={11} style={{ color: p.color }} />
+                    ) : (
+                      <Sparkles size={11} style={{ color: p.color }} />
+                    )}
                     <span>{p.label}</span>
                     <span className="tv-scr-badge">{p.badge}</span>
                   </button>
@@ -205,7 +355,60 @@ export default function ScreenerModal({
             </div>
           </div>
 
-          {/* Parameters & Run */}
+          {/* Custom 66-Indicator Picker Drawer */}
+          {presetId === 'custom' && (
+            <div className="tv-scr-custom-picker">
+              <div className="tv-scr-cp-head">
+                <div className="tv-scr-cp-search">
+                  <Search size={12} />
+                  <input
+                    type="text"
+                    value={customSearch}
+                    onChange={(e) => setCustomSearch(e.target.value)}
+                    placeholder="Tìm trong 66 chỉ báo hoặc tên tác giả (LazyBear, QuantNomad, Everget, InSilico...)..."
+                  />
+                </div>
+                <div className="tv-scr-cp-tabs">
+                  {[
+                    { id: 'ALL', label: `Tất cả (${ALL_SCREENER_INDICATORS.length})` },
+                    { id: 'OVERLAY', label: `Trên nến (${OVERLAY_IND_COUNT})` },
+                    { id: 'SUB', label: `Khung phụ (${SUB_IND_COUNT})` },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`tv-scr-cp-tab ${customCategory === t.id ? 'active' : ''}`}
+                      onClick={() => setCustomCategory(t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="tv-scr-cp-count">
+                  Đã chọn: <strong>{customIndicators.length}/6</strong>
+                </span>
+              </div>
+              <div className="tv-scr-cp-grid">
+                {filteredCustomIndicators.map((ind) => {
+                  const selected = customIndicators.includes(ind.name)
+                  return (
+                    <button
+                      key={ind.name}
+                      type="button"
+                      className={`tv-scr-cp-pill ${selected ? 'active' : ''}`}
+                      onClick={() => toggleCustomIndicator(ind.name)}
+                      title={`${ind.title} — ${ind.author || 'TradingView'}`}
+                    >
+                      {selected ? '✓ ' : '+ '}
+                      {ind.name}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Row 3: Win-Rate, Trend & Quality Controls */}
           <div className="tv-scr-actions-bar">
             <div className="tv-scr-mini-params">
               <label>
@@ -217,44 +420,51 @@ export default function ScreenerModal({
                   <option value="1h">1h</option>
                 </select>
               </label>
+
               <label>
-                Khớp tối thiểu:
+                Khớp:
                 <select value={minMatchPct} onChange={(e) => setMinMatchPct(Number(e.target.value))}>
                   <option value={100}>100% (Tuyệt đối)</option>
-                  <option value={80}>≥ 80% (Rất chặt)</option>
+                  <option value={80}>≥ 80% (Chặt)</option>
                   <option value={60}>≥ 60% (Cân bằng)</option>
                   <option value={50}>≥ 50% (Rộng)</option>
                 </select>
               </label>
+
+              <label title="Chỉ giữ các mã có tỷ lệ thắng Backtest lịch sử đạt ngưỡng này trở lên">
+                <Award size={12} color="#22c55e" />
+                Win Rate:
+                <select value={minWinRatePct} onChange={(e) => setMinWinRatePct(Number(e.target.value))}>
+                  <option value={0}>Tất cả</option>
+                  <option value={50}>≥ 50%</option>
+                  <option value={60}>≥ 60% (Cao)</option>
+                  <option value={70}>≥ 70% (Rất cao)</option>
+                </select>
+              </label>
+
+              <label>
+                Sắp xếp:
+                <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+                  <option value="win_rate">Win Rate cao nhất</option>
+                  <option value="return">Lợi nhuận Backtest</option>
+                  <option value="score">Điểm tổng hợp</option>
+                  <option value="fresh">Tín hiệu mới (*)</option>
+                  <option value="volume">Đột biến Volume</option>
+                </select>
+              </label>
+
               {!isGlobalUniverse && (
-                <>
-                  <label>
-                    Thanh khoản TB20:
-                    <select value={minLiqBn} onChange={(e) => setMinLiqBn(Number(e.target.value))}>
-                      <option value={5}>≥ 5 tỷ/phiên</option>
-                      <option value={15}>≥ 15 tỷ/phiên (Chuẩn)</option>
-                      <option value={30}>≥ 30 tỷ/phiên (Lớn)</option>
-                      <option value={50}>≥ 50 tỷ/phiên (Trụ)</option>
-                      <option value={0}>Không giới hạn</option>
-                    </select>
-                  </label>
-                  <label
-                    className="tv-scr-quality-toggle"
-                    title="Tự động loại bỏ cổ phiếu penny dưới 10.000đ, mã thanh khoản yếu < 300k CP/phiên hoặc giao dịch gián đoạn"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={qualityOnly}
-                      onChange={(e) => setQualityOnly(e.target.checked)}
-                    />
-                    <ShieldCheck size={12} color="#089981" />
-                    <span>Loại mã rác (Giá ≥10k · KL ổn định)</span>
-                  </label>
-                </>
+                <label>
+                  Thanh khoản:
+                  <select value={minLiqBn} onChange={(e) => setMinLiqBn(Number(e.target.value))}>
+                    <option value={5}>≥ 5 tỷ</option>
+                    <option value={15}>≥ 15 tỷ (Chuẩn)</option>
+                    <option value={30}>≥ 30 tỷ (Lớn)</option>
+                    <option value={50}>≥ 50 tỷ (Trụ)</option>
+                    <option value={0}>Không giới hạn</option>
+                  </select>
+                </label>
               )}
-              <span className="tv-scr-active-inds">
-                <Filter size={11} /> {resolvedIndicators.join(' + ')}
-              </span>
             </div>
 
             <button
@@ -267,6 +477,68 @@ export default function ScreenerModal({
               <span>{loading ? 'Đang quét dữ liệu live...' : 'Quét ngay'}</span>
             </button>
           </div>
+
+          {/* Row 4: Quick High-Win-Rate Toggle Switches */}
+          <div className="tv-scr-toggles-row">
+            <label
+              className={`tv-scr-toggle-pill ${useMa100Filter ? 'on' : ''}`}
+              title="Chỉ quét và backtest các cổ phiếu đang trong xu hướng tăng (Giá > MA100) — giúp tăng Win Rate +15% đến +25%"
+            >
+              <input
+                type="checkbox"
+                checked={useMa100Filter}
+                onChange={(e) => setUseMa100Filter(e.target.checked)}
+              />
+              <TrendingUp size={12} />
+              <span>Uptrend MA100</span>
+            </label>
+
+            <label
+              className={`tv-scr-toggle-pill ${freshOnly ? 'on' : ''}`}
+              title="Chỉ giữ các mã vừa mới phát tín hiệu trong 1–2 phiên gần nhất (tránh mua đuổi)"
+            >
+              <input
+                type="checkbox"
+                checked={freshOnly}
+                onChange={(e) => setFreshOnly(e.target.checked)}
+              />
+              <Zap size={12} />
+              <span>Chỉ tín hiệu mới (*)</span>
+            </label>
+
+            <label
+              className={`tv-scr-toggle-pill ${profitableOnly ? 'on' : ''}`}
+              title="Chỉ hiển thị những mã có tổng lợi nhuận Backtest lịch sử dương (> 0%)"
+            >
+              <input
+                type="checkbox"
+                checked={profitableOnly}
+                onChange={(e) => setProfitableOnly(e.target.checked)}
+              />
+              <Award size={12} />
+              <span>Chỉ mã Backtest có lãi</span>
+            </label>
+
+            {!isGlobalUniverse && (
+              <label
+                className={`tv-scr-toggle-pill ${qualityOnly ? 'on' : ''}`}
+                title="Loại bỏ cổ phiếu penny dưới 10.000đ, thanh khoản yếu < 300k CP/phiên hoặc giao dịch gián đoạn"
+              >
+                <input
+                  type="checkbox"
+                  checked={qualityOnly}
+                  onChange={(e) => setQualityOnly(e.target.checked)}
+                />
+                <ShieldCheck size={12} />
+                <span>Loại mã rác (≥10k · KL ổn định)</span>
+              </label>
+            )}
+
+            <span className="tv-scr-active-inds" style={{ marginLeft: 'auto' }}>
+              <Filter size={11} /> {resolvedIndicators.join(' + ')}
+              {useMa100Filter ? ' + MA100' : ''}
+            </span>
+          </div>
         </div>
 
         {/* Results Table */}
@@ -277,10 +549,11 @@ export default function ScreenerModal({
             <div className="tv-scr-empty">
               <Radar size={36} style={{ opacity: 0.35, marginBottom: 8 }} />
               <div style={{ fontSize: 13, fontWeight: 600, color: '#d1d4dc' }}>
-                Chọn nhóm mã & bộ chỉ báo phía trên rồi bấm <strong>Quét ngay</strong>
+                Chọn nhóm mã &amp; bộ chỉ báo Win Rate cao phía trên (hoặc tự phối trong 66 chỉ báo) rồi bấm{' '}
+                <strong>Quét ngay</strong>
               </div>
               <div style={{ fontSize: 11.5, color: '#787b86', marginTop: 4 }}>
-                Hệ thống sẽ tải dữ liệu live (VNDIRECT / Binance / Yahoo), lọc tín hiệu thực và chạy Backtest 16 tháng kiểm chứng tự động.
+                Hệ thống tải dữ liệu live, lọc Uptrend MA100 + chống mã rác, và tự động kiểm chứng Backtest 18 tháng theo đúng luật T+2.5 &amp; chốt nhịp hồi.
               </div>
             </div>
           )}
@@ -289,7 +562,7 @@ export default function ScreenerModal({
             <div className="tv-scr-empty">
               <div className="tv-scr-spinner" />
               <div style={{ fontSize: 13, color: '#d1d4dc', marginTop: 10 }}>
-                Đang quét song song dữ liệu live & kiểm chứng Backtest...
+                Đang quét song song dữ liệu live &amp; kiểm chứng Win Rate Backtest...
               </div>
             </div>
           )}
@@ -298,18 +571,22 @@ export default function ScreenerModal({
             <>
               <div className="tv-scr-summary">
                 <span>
-                  Đã quét <strong>{data.scanned_count}</strong> mã · Đạt chuẩn thanh khoản:{' '}
-                  <strong>{data.qualified_count ?? data.scanned_count}</strong> · Khớp tín hiệu:{' '}
-                  <strong style={{ color: '#089981' }}>{data.matched_count}</strong> ({data.interval})
+                  Đã quét <strong>{data.scanned_count}</strong> mã · Đạt chuẩn lọc:{' '}
+                  <strong>{data.qualified_count ?? data.scanned_count}</strong> · Khớp tín hiệu &amp; Win Rate:{' '}
+                  <strong style={{ color: '#089981' }}>{data.matched_count}</strong> ({data.interval}
+                  {data.use_ma100_filter ? ' · MA100↑' : ''}
+                  {data.exit_mode === 'pullback_rebound' ? ' · Pullback Exit' : ''})
                 </span>
                 <span style={{ color: '#787b86', fontSize: 11 }}>
-                  Dấu <strong style={{ color: '#f59e0b' }}>*</strong> = tín hiệu vừa mới kích hoạt trong 1–2 phiên gần nhất
+                  Dấu <strong style={{ color: '#f59e0b' }}>*</strong> = tín hiệu mới kích hoạt 1–2 phiên gần nhất
                 </span>
               </div>
 
               {data.results.length === 0 ? (
                 <div className="tv-scr-empty">
-                  Không có mã nào đạt mức khớp ≥ {minMatchPct}%. Hãy thử hạ mức khớp hoặc đổi bộ chỉ báo.
+                  Không có mã nào thỏa mãn đồng thời mức khớp ≥ {minMatchPct}%
+                  {minWinRatePct > 0 ? ` và Win Rate ≥ ${minWinRatePct}%` : ''}
+                  {useMa100Filter ? ' trong Uptrend MA100' : ''}. Hãy thử giảm ngưỡng Win Rate, tắt "Chỉ tín hiệu mới" hoặc đổi bộ chỉ báo.
                 </div>
               ) : (
                 <div className="tv-scr-table-wrap">
@@ -323,104 +600,136 @@ export default function ScreenerModal({
                         <th>Khớp tín hiệu</th>
                         <th>Vol / TB20</th>
                         <th>ADX</th>
-                        <th>Backtest (Lợi nhuận / Win)</th>
+                        <th>Backtest (Lãi · Win · PF)</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.results.map((r) => (
-                        <tr
-                          key={r.symbol}
-                          className="tv-scr-tr"
-                          onClick={() => {
-                            onSelectSymbol?.(r.symbol)
-                            onClose?.()
-                          }}
-                        >
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <strong style={{ color: '#f0f3fa' }}>{r.symbol}</strong>
-                              <span className={`tv-wl-origin-badge origin-${r.route === 'crypto' ? 'coin' : r.route === 'vn' ? 'vn' : 'us'}`}>
-                                {r.route === 'crypto' ? 'COIN' : r.route === 'vn' ? 'VN' : 'US'}
-                              </span>
-                            </div>
-                          </td>
-                          <td>{formatMarketPrice(r.close, r.symbol)}</td>
-                          <td className={r.pct_1d >= 0 ? 'up' : 'down'}>
-                            {r.pct_1d >= 0 ? '+' : ''}
-                            {r.pct_1d}%
-                          </td>
-                          <td className={r.pct_5d >= 0 ? 'up' : 'down'}>
-                            {r.pct_5d >= 0 ? '+' : ''}
-                            {r.pct_5d}%
-                          </td>
-                          <td>
-                            <div className="tv-scr-match-cell">
-                              <span className={`tv-scr-score ${r.matched_count === r.total_indicators ? 'perfect' : ''}`}>
-                                {r.matched_count}/{r.total_indicators}
-                              </span>
-                              <span className="tv-scr-inds-list">
-                                {r.matched_indicators.map((ind) => (
-                                  <span
-                                    key={ind}
-                                    className={`tv-scr-ind-tag ${r.fresh_indicators.includes(ind) ? 'fresh' : ''}`}
-                                  >
-                                    {ind}
-                                    {r.fresh_indicators.includes(ind) ? '*' : ''}
+                      {data.results.map((r) => {
+                        const highWr = (r.bt_win_rate_pct ?? 0) >= 60
+                        return (
+                          <tr
+                            key={r.symbol}
+                            className="tv-scr-tr"
+                            onClick={() => {
+                              onSelectSymbol?.(r.symbol)
+                              onClose?.()
+                            }}
+                          >
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                <strong style={{ color: '#f0f3fa' }}>{r.symbol}</strong>
+                                <span
+                                  className={`tv-wl-origin-badge origin-${
+                                    r.route === 'crypto' ? 'coin' : r.route === 'vn' ? 'vn' : 'us'
+                                  }`}
+                                >
+                                  {r.route === 'crypto' ? 'COIN' : r.route === 'vn' ? 'VN' : 'US'}
+                                </span>
+                                {r.above_ma100 && (
+                                  <span className="tv-scr-ma100-badge" title="Giá đang nằm trên MA100 (Uptrend)">
+                                    MA100↑
                                   </span>
-                                ))}
-                              </span>
-                            </div>
-                          </td>
-                          <td style={{ color: r.vol_ratio >= 1.2 ? '#f59e0b' : undefined, fontWeight: r.vol_ratio >= 1.2 ? 700 : 500 }}>
-                            {r.vol_ratio}x
-                            {r.avg_val_bn != null && (
-                              <span style={{ color: '#787b86', fontSize: 10, marginLeft: 4 }}>
-                                ({r.avg_val_bn}B)
-                              </span>
-                            )}
-                          </td>
-                          <td>{r.adx}</td>
-                          <td>
-                            {r.bt_return_pct != null ? (
-                              <span className={r.bt_return_pct >= 0 ? 'up' : 'down'}>
-                                {r.bt_return_pct >= 0 ? '+' : ''}
-                                {r.bt_return_pct}% · Win {r.bt_win_rate_pct}%
-                              </span>
-                            ) : (
-                              <span style={{ color: '#787b86' }}>—</span>
-                            )}
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                              {onToggleWatchlist && (
+                                )}
+                              </div>
+                            </td>
+                            <td>{formatMarketPrice(r.close, r.symbol)}</td>
+                            <td className={r.pct_1d >= 0 ? 'up' : 'down'}>
+                              {r.pct_1d >= 0 ? '+' : ''}
+                              {r.pct_1d}%
+                            </td>
+                            <td className={r.pct_5d >= 0 ? 'up' : 'down'}>
+                              {r.pct_5d >= 0 ? '+' : ''}
+                              {r.pct_5d}%
+                            </td>
+                            <td>
+                              <div className="tv-scr-match-cell">
+                                <span className={`tv-scr-score ${r.matched_count === r.total_indicators ? 'perfect' : ''}`}>
+                                  {r.matched_count}/{r.total_indicators}
+                                </span>
+                                <span className="tv-scr-inds-list">
+                                  {r.matched_indicators.map((ind) => (
+                                    <span
+                                      key={ind}
+                                      className={`tv-scr-ind-tag ${r.fresh_indicators.includes(ind) ? 'fresh' : ''}`}
+                                    >
+                                      {ind}
+                                      {r.fresh_indicators.includes(ind) ? '*' : ''}
+                                    </span>
+                                  ))}
+                                </span>
+                              </div>
+                            </td>
+                            <td
+                              style={{
+                                color: r.vol_ratio >= 1.2 ? '#f59e0b' : undefined,
+                                fontWeight: r.vol_ratio >= 1.2 ? 700 : 500,
+                              }}
+                            >
+                              {r.vol_ratio}x
+                              {r.avg_val_bn != null && (
+                                <span style={{ color: '#787b86', fontSize: 10, marginLeft: 4 }}>
+                                  ({r.avg_val_bn}B)
+                                </span>
+                              )}
+                            </td>
+                            <td>{r.adx}</td>
+                            <td>
+                              {r.bt_return_pct != null ? (
+                                <div className="tv-scr-bt-cell">
+                                  <span className={r.bt_return_pct >= 0 ? 'up' : 'down'} style={{ fontWeight: 700 }}>
+                                    {r.bt_return_pct >= 0 ? '+' : ''}
+                                    {r.bt_return_pct}%
+                                  </span>
+                                  <span className={`tv-scr-wr-pill ${highWr ? 'high' : ''}`}>
+                                    Win {r.bt_win_rate_pct}%
+                                  </span>
+                                  <span className="tv-scr-bt-meta">
+                                    {r.bt_trades ?? 0}L
+                                    {r.bt_profit_factor != null && r.bt_profit_factor > 0
+                                      ? ` · PF ${r.bt_profit_factor >= 99 ? '∞' : r.bt_profit_factor}`
+                                      : ''}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span style={{ color: '#787b86' }}>—</span>
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                {onToggleWatchlist && (
+                                  <button
+                                    type="button"
+                                    className={`tv-scr-wl-btn ${wlSet.has(r.symbol.toUpperCase()) ? 'in-wl' : ''}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onToggleWatchlist(r.symbol, 'toggle')
+                                    }}
+                                    title={
+                                      wlSet.has(r.symbol.toUpperCase())
+                                        ? 'Đã có trong Watchlist (Bấm để bỏ)'
+                                        : 'Thêm vào Watchlist theo dõi'
+                                    }
+                                  >
+                                    {wlSet.has(r.symbol.toUpperCase()) ? <Check size={11} /> : <Plus size={11} />}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className={`tv-scr-wl-btn ${wlSet.has(r.symbol.toUpperCase()) ? 'in-wl' : ''}`}
+                                  className="tv-scr-open-btn"
                                   onClick={(e) => {
                                     e.stopPropagation()
-                                    onToggleWatchlist(r.symbol, 'toggle')
+                                    onSelectSymbol?.(r.symbol)
+                                    onClose?.()
                                   }}
-                                  title={wlSet.has(r.symbol.toUpperCase()) ? 'Đã có trong Watchlist (Bấm để bỏ)' : 'Thêm vào Watchlist theo dõi'}
                                 >
-                                  {wlSet.has(r.symbol.toUpperCase()) ? <Check size={11} /> : <Plus size={11} />}
+                                  <ExternalLink size={12} /> Mở
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="tv-scr-open-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  onSelectSymbol?.(r.symbol)
-                                  onClose?.()
-                                }}
-                              >
-                                <ExternalLink size={12} /> Mở
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>

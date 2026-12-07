@@ -1000,7 +1000,7 @@ export default function BottomBacktestDock({
           <div className="tv-tab-trades">
             <div className="tv-bt-trades-bar">
               <span>
-                Xếp hạng 12 chiến lược tốt nhất cho <strong>{form.symbol}</strong> ({form.interval}, {form.start_date} → {form.end_date})
+                Xếp hạng 16 chiến lược tốt nhất cho <strong>{form.symbol}</strong> ({form.interval}, {form.start_date} → {form.end_date})
               </span>
               <button
                 type="button"
@@ -1008,11 +1008,11 @@ export default function BottomBacktestDock({
                 disabled={rankLoading}
                 onClick={handleRankStrategies}
               >
-                <Trophy size={12} /> {rankLoading ? 'Đang chạy xếp hạng...' : 'Quét lại 12 chiến lược'}
+                <Trophy size={12} /> {rankLoading ? 'Đang chạy xếp hạng...' : 'Quét lại 16 chiến lược'}
               </button>
             </div>
             {rankLoading ? (
-              <div className="tv-empty-prompt">Đang chạy Backtest song song 12 chiến lược trên {form.symbol}...</div>
+              <div className="tv-empty-prompt">Đang chạy Backtest song song 16 chiến lược trên {form.symbol}...</div>
             ) : rankData?.rankings?.length > 0 ? (
               <table className="tv-table">
                 <thead>
@@ -1065,7 +1065,7 @@ export default function BottomBacktestDock({
                 </tbody>
               </table>
             ) : (
-              <div className="tv-empty-prompt">Bấm "Quét lại 12 chiến lược" để tìm bộ chỉ báo hiệu quả nhất cho {form.symbol}.</div>
+              <div className="tv-empty-prompt">Bấm "Quét lại 16 chiến lược" để tìm bộ chỉ báo hiệu quả nhất cho {form.symbol}.</div>
             )}
           </div>
         )}

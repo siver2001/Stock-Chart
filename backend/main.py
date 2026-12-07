@@ -17,7 +17,7 @@ from screener import run_signal_screener, rank_strategies_for_symbol
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
     version="2.0.0",
-    description="Vietnam & Global OHLCV Datafeed + 34 TradingView Indicators + Screener + Accurate Backtest Engine",
+    description="Vietnam & Global OHLCV Datafeed + 66 TradingView Indicators + Pro Screener + Accurate Backtest Engine",
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -292,7 +292,7 @@ def post_backtest(req: BacktestRequest):
 class ScreenerRequest(BaseModel):
     symbols: List[str] = Field(default_factory=list)
     universe: str = Field(default="VN_MARKET")
-    indicators: List[str] = Field(default_factory=lambda: ["SQUEEZE_MOMENTUM", "SUPERTREND"])
+    indicators: List[str] = Field(default_factory=lambda: ["OBV", "WR"])
     interval: str = Field(default="1D")
     min_match_pct: float = Field(default=60.0, ge=0, le=100)
     min_liquidity_bn: float = Field(default=15.0, ge=0)
@@ -300,6 +300,12 @@ class ScreenerRequest(BaseModel):
     min_avg_vol: float = Field(default=300000.0, ge=0)
     quality_only: bool = Field(default=True)
     include_backtest: bool = Field(default=True)
+    use_ma100_filter: bool = Field(default=False)
+    exit_mode: str = Field(default="auto")
+    min_win_rate_pct: float = Field(default=0.0, ge=0, le=100)
+    profitable_only: bool = Field(default=False)
+    fresh_only: bool = Field(default=False)
+    sort_by: str = Field(default="score")
 
 
 class RankStrategiesRequest(BaseModel):
@@ -324,6 +330,12 @@ def post_screener(req: ScreenerRequest):
             min_avg_vol=req.min_avg_vol,
             quality_only=req.quality_only,
             include_backtest=req.include_backtest,
+            use_ma100_filter=req.use_ma100_filter,
+            exit_mode=req.exit_mode,
+            min_win_rate_pct=req.min_win_rate_pct,
+            profitable_only=req.profitable_only,
+            fresh_only=req.fresh_only,
+            sort_by=req.sort_by,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

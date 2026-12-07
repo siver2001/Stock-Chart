@@ -5022,8 +5022,8 @@ body.theme-light .tv-multi-sym-input {
 
 /* Signal Screener Modal */
 .tv-screener-modal {
-  width: min(1040px, 94vw);
-  max-height: 86vh;
+  width: min(1140px, 95vw);
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
 }
@@ -5140,6 +5140,192 @@ body.theme-light .tv-scr-mini-params select {
   font-size: 11px;
   color: #60a5fa;
   font-weight: 600;
+}
+.tv-scr-custom-picker {
+  background-color: #131722;
+  border: 1px solid #2a2e39;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+body.theme-light .tv-scr-custom-picker {
+  background-color: #ffffff;
+  border-color: #d8dce6;
+}
+.tv-scr-cp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tv-scr-cp-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 220px;
+  background-color: #1b1f2c;
+  border: 1px solid #2a2e39;
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: #9598a1;
+}
+.tv-scr-cp-search input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f0f3fa;
+  font-size: 11.5px;
+}
+body.theme-light .tv-scr-cp-search {
+  background-color: #f4f6fb;
+  border-color: #d8dce6;
+}
+body.theme-light .tv-scr-cp-search input {
+  color: #131722;
+}
+.tv-scr-cp-tabs {
+  display: flex;
+  gap: 4px;
+}
+.tv-scr-cp-tab {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid #2a2e39;
+  background-color: #191d27;
+  color: #9598a1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tv-scr-cp-tab.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff;
+}
+.tv-scr-cp-count {
+  font-size: 11px;
+  color: #9598a1;
+}
+.tv-scr-cp-count strong {
+  color: #a855f7;
+}
+.tv-scr-cp-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.tv-scr-cp-pill {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid #2a2e39;
+  background-color: #191d27;
+  color: #b2b5be;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.tv-scr-cp-pill:hover {
+  border-color: #5d606b;
+  color: #ffffff;
+}
+.tv-scr-cp-pill.active {
+  background-color: rgba(168, 85, 247, 0.22);
+  border-color: #a855f7;
+  color: #e9d5ff;
+}
+body.theme-light .tv-scr-cp-pill {
+  background-color: #f8f9fd;
+  border-color: #d8dce6;
+  color: #434651;
+}
+body.theme-light .tv-scr-cp-pill.active {
+  background-color: rgba(168, 85, 247, 0.14);
+  border-color: #9333ea;
+  color: #6b21a8;
+}
+.tv-scr-toggles-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+.tv-scr-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #2a2e39;
+  background-color: #191d27;
+  color: #9598a1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: all 0.12s;
+}
+.tv-scr-toggle-pill input {
+  margin: 0;
+  accent-color: #089981;
+}
+.tv-scr-toggle-pill.on {
+  border-color: rgba(8, 153, 129, 0.65);
+  background-color: rgba(8, 153, 129, 0.15);
+  color: #34d399;
+}
+body.theme-light .tv-scr-toggle-pill {
+  background-color: #ffffff;
+  border-color: #d8dce6;
+  color: #434651;
+}
+body.theme-light .tv-scr-toggle-pill.on {
+  background-color: rgba(8, 153, 129, 0.12);
+  border-color: #089981;
+  color: #047857;
+}
+.tv-scr-ma100-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background-color: rgba(8, 153, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(8, 153, 129, 0.4);
+}
+.tv-scr-bt-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tv-scr-wr-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+.tv-scr-wr-pill.high {
+  background-color: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+body.theme-light .tv-scr-wr-pill.high {
+  color: #15803d;
+}
+.tv-scr-bt-meta {
+  font-size: 10.5px;
+  color: #787b86;
 }
 .tv-scr-body {
   flex: 1;
