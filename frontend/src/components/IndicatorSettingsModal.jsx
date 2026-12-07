@@ -169,7 +169,11 @@ export default function IndicatorSettingsModal({
         chartInstance.applyNewData(chartInstance._chartStore.getDataList())
       }
     } else {
-      const validParams = calcParams.map((p) => Math.max(1, Math.round(Number(p))))
+      const validParams = calcParams.map((p) => {
+        const num = Number(p)
+        if (!Number.isFinite(num) || num <= 0) return 1
+        return Number.isInteger(num) ? Math.max(1, Math.round(num)) : Number(num.toFixed(4))
+      })
       try {
         const raw = localStorage.getItem('vn_indicator_calc_params')
         const pMap = raw ? JSON.parse(raw) : {}
@@ -670,6 +674,7 @@ export default function IndicatorSettingsModal({
                       <div className="tv-setting-input-group">
                         <input
                           type="number"
+                          step="any"
                           className="tv-setting-input"
                           value={p}
                           onChange={(e) => handleParamChange(idx, e.target.value)}

@@ -814,4 +814,417 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         vwap_s = pd.Series(vwap, index=df.index)
         signals["VWAP"] = _pack((close_s > vwap_s) & (vwap_s >= vwap_s.shift(1)), close_s < vwap_s)
 
+    # =========================================================================
+    # 32 OPEN-SOURCE TRADINGVIEW COMMUNITY INDICATORS (Exact Parity with JS)
+    # =========================================================================
+    def _wma(s: pd.Series, period: int) -> pd.Series:
+        w = np.arange(1, period + 1, dtype=float)
+        denom = w.sum()
+        return s.rolling(period, min_periods=period).apply(lambda x: float(np.dot(x, w) / denom), raw=True)
+
+    def _rma(s: pd.Series, period: int) -> pd.Series:
+        return s.ewm(alpha=1.0 / period, adjust=False, min_periods=period).mean()
+
+    def _adl_series() -> pd.Series:
+        hl_rng = (high_s - low_s).replace(0, np.nan)
+        mfm = (((close_s - low_s) - (high_s - close_s)) / hl_rng).fillna(0.0)
+        return (mfm * vol_s).cumsum()
+
+    # --- 12 Community Overlays ---
+    if "HULL_SUITE" in names:
+        # Hull Suite [InSilico] (len=55)
+        w1 = _wma(close_s, 28)
+        w2 = _wma(close_s, 55)
+        hma = _wma(2.0 * w1 - w2, 7)
+        shull = hma.shift(2)
+        signals["HULL_SUITE"] = _pack(hma > shull, hma < shull)
+
+    if "UT_BOT" in names:
+        # UT Bot Alerts [QuantNomad] (keyValue=1.0, atrPeriod=10)
+        atr10 = _rma(tr_s, 10).to_numpy(dtype=float)
+        c_arr = close_s.to_numpy(dtype=float)
+        ut_bull = np.zeros(n, dtype=bool)
+        ut_bear = np.zeros(n, dtype=bool)
+        stop = np.nan
+        pos = 1
+        for i in range(n):
+            a = atr10[i]
+            if np.isnan(a):
+                continue
+            n_loss = 1.0 * a
+            c_cur = c_arr[i]
+            c_prv = c_arr[i - 1] if i > 0 else c_cur
+            if np.isnan(stop):
+                stop = c_cur - n_loss
+            elif c_cur > stop and c_prv > stop:
+                stop = max(stop, c_cur - n_loss)
+            elif c_cur < stop and c_prv < stop:
+                stop = min(stop, c_cur + n_loss)
+            elif c_cur > stop:
+                stop = c_cur - n_loss
+            else:
+                stop = c_cur + n_loss
+            if c_cur > stop:
+                pos = 1
+            elif c_cur < stop:
+                pos = -1
+            ut_bull[i] = pos == 1
+            ut_bear[i] = pos == -1
+        signals["UT_BOT"] = (ut_bull, ut_bear)
+
+    if "HALF_TREND" in names:
+        # HalfTrend [Everget] (amplitude=2)
+        amp = 2
+        h_arr = high_s.to_numpy(dtype=float)
+        l_arr = low_s.to_numpy(dtype=float)
+        c_arr = close_s.to_numpy(dtype=float)
+        h_ma = calc_sma(high_s, amp).to_numpy(dtype=float)
+        l_ma = calc_sma(low_s, amp).to_numpy(dtype=float)
+        ht_bull = np.zeros(n, dtype=bool)
+        ht_bear = np.zeros(n, dtype=bool)
+        trend = 0
+        next_trend = 0
+        max_low = l_arr[0] if n > 0 else 0.0
+        min_high = h_arr[0] if n > 0 else 0.0
+        for i in range(n):
+            if np.isnan(h_ma[i]) or np.isnan(l_ma[i]):
+                continue
+            lo_idx = max(0, i - amp + 1)
+            hi_p = float(np.max(h_arr[lo_idx : i + 1]))
+            lo_p = float(np.min(l_arr[lo_idx : i + 1]))
+            if next_trend == 1:
+                max_low = max(lo_p, max_low)
+                if h_ma[i] < max_low and c_arr[i] < (l_arr[i - 1] if i > 0 else l_arr[i]):
+                    trend = 1
+                    next_trend = 0
+                    min_high = hi_p
+            else:
+                min_high = min(hi_p, min_high)
+                if l_ma[i] > min_high and c_arr[i] > (h_arr[i - 1] if i > 0 else h_arr[i]):
+                    trend = 0
+                    next_trend = 1
+                    max_low = lo_p
+            ht_bull[i] = trend == 0
+            ht_bear[i] = trend == 1
+        signals["HALF_TREND"] = (ht_bull, ht_bear)
+
+    if "ALPHA_TREND" in names:
+        # AlphaTrend [KivancOzbilgic] (coeff=1.0, AP=14)
+        ap = 14
+        atr_ap = calc_sma(tr_s, ap).to_numpy(dtype=float)
+        tp = (high_s + low_s + close_s) / 3.0
+        has_vol = bool((vol_s > 0).any())
+        if has_vol:
+            rmf = tp * vol_s
+            pos_mf = pd.Series(np.where(tp > tp.shift(1), rmf, 0.0), index=df.index).rolling(ap, min_periods=ap).sum()
+            neg_mf = pd.Series(np.where(tp < tp.shift(1), rmf, 0.0), index=df.index).rolling(ap, min_periods=ap).sum()
+            cond_arr = ((100.0 - 100.0 / (1.0 + pos_mf / neg_mf.replace(0, np.nan))).fillna(100.0) >= 50.0).to_numpy(dtype=bool)
+        else:
+            cond_arr = (_wilder_rsi(close_s, ap).fillna(50.0) >= 50.0).to_numpy(dtype=bool)
+        h_arr = high_s.to_numpy(dtype=float)
+        l_arr = low_s.to_numpy(dtype=float)
+        c_arr = close_s.to_numpy(dtype=float)
+        at = np.full(n, np.nan, dtype=float)
+        for i in range(n):
+            if np.isnan(atr_ap[i]):
+                continue
+            up_t = l_arr[i] - atr_ap[i]
+            dn_t = h_arr[i] + atr_ap[i]
+            prev_at = at[i - 1] if (i > 0 and not np.isnan(at[i - 1])) else c_arr[i]
+            at[i] = max(up_t, prev_at) if cond_arr[i] else min(dn_t, prev_at)
+        at_s = pd.Series(at, index=df.index)
+        signals["ALPHA_TREND"] = _pack(at_s > at_s.shift(2), at_s < at_s.shift(2))
+
+    if "KELTNER" in names:
+        basis = calc_ema(close_s, 20)
+        signals["KELTNER"] = _pack((close_s > basis) & (basis >= basis.shift(1)), close_s < basis)
+
+    if "DONCHIAN" in names:
+        hi20 = high_s.rolling(20, min_periods=20).max()
+        lo20 = low_s.rolling(20, min_periods=20).min()
+        mid20 = (hi20 + lo20) / 2.0
+        signals["DONCHIAN"] = _pack(
+            (close_s >= hi20.shift(1)) | ((close_s > mid20) & (close_s.shift(1) <= mid20.shift(1))),
+            close_s < mid20,
+        )
+
+    if "SSL_CHANNEL" in names:
+        sma_h = calc_sma(high_s, 10).to_numpy(dtype=float)
+        sma_l = calc_sma(low_s, 10).to_numpy(dtype=float)
+        c_arr = close_s.to_numpy(dtype=float)
+        ssl_bull = np.zeros(n, dtype=bool)
+        ssl_bear = np.zeros(n, dtype=bool)
+        hlv = 1
+        for i in range(n):
+            if np.isnan(sma_h[i]) or np.isnan(sma_l[i]):
+                continue
+            if c_arr[i] > sma_h[i]:
+                hlv = 1
+            elif c_arr[i] < sma_l[i]:
+                hlv = -1
+            ssl_bull[i] = hlv == 1
+            ssl_bear[i] = hlv == -1
+        signals["SSL_CHANNEL"] = (ssl_bull, ssl_bear)
+
+    if "TEMA" in names:
+        def _tema(s, p):
+            e1 = calc_ema(s, p)
+            e2 = calc_ema(e1, p)
+            e3 = calc_ema(e2, p)
+            return 3.0 * e1 - 3.0 * e2 + e3
+        t20 = _tema(close_s, 20)
+        t50 = _tema(close_s, 50)
+        signals["TEMA"] = _pack((t20 > t50) & (close_s > t20), t20 < t50)
+
+    if "DEMA" in names:
+        def _dema(s, p):
+            e1 = calc_ema(s, p)
+            e2 = calc_ema(e1, p)
+            return 2.0 * e1 - e2
+        d20 = _dema(close_s, 20)
+        d50 = _dema(close_s, 50)
+        signals["DEMA"] = _pack((d20 > d50) & (close_s > d20), d20 < d50)
+
+    if "ZLMA" in names:
+        lag = 9
+        adj = close_s + (close_s - close_s.shift(lag))
+        zl = calc_ema(adj.fillna(close_s), 20)
+        e20 = calc_ema(close_s, 20)
+        signals["ZLMA"] = _pack((zl > e20) & (close_s > zl), zl < e20)
+
+    if "MCGINLEY" in names:
+        c_arr = close_s.to_numpy(dtype=float)
+        md = np.full(n, np.nan, dtype=float)
+        cur = np.nan
+        for i in range(n):
+            c_cur = c_arr[i]
+            if np.isnan(cur) or cur <= 0:
+                cur = c_cur
+            else:
+                ratio = max(0.5, min(2.0, c_cur / cur))
+                cur = cur + (c_cur - cur) / (0.6 * 14.0 * (ratio ** 4))
+            md[i] = cur
+        md_s = pd.Series(md, index=df.index)
+        signals["MCGINLEY"] = _pack((close_s > md_s) & (md_s >= md_s.shift(1)), close_s < md_s)
+
+    if "ALLIGATOR" in names:
+        hl2 = (high_s + low_s) / 2.0
+        jaw = _rma(hl2, 13)
+        teeth = _rma(hl2, 8)
+        lips = _rma(hl2, 5)
+        signals["ALLIGATOR"] = _pack((lips > teeth) & (teeth > jaw) & (close_s > lips), (lips < teeth) | (close_s < teeth))
+
+    # --- 20 Community Sub-Pane Indicators ---
+    if "QQE_MOD" in names:
+        rsi6 = _wilder_rsi(close_s, 6)
+        rsi_ma = calc_ema(rsi6, 5)
+        atr_rsi = (rsi_ma - rsi_ma.shift(1)).abs()
+        dar = calc_ema(calc_ema(atr_rsi, 11), 11) * 3.0
+        r_arr = rsi_ma.to_numpy(dtype=float)
+        d_arr = dar.to_numpy(dtype=float)
+        qb = np.zeros(n, dtype=bool)
+        qs = np.zeros(n, dtype=bool)
+        lb, sb, trd = 0.0, 0.0, 1
+        for i in range(n):
+            if np.isnan(r_arr[i]) or np.isnan(d_arr[i]):
+                continue
+            r_cur = r_arr[i]
+            r_prv = r_arr[i - 1] if (i > 0 and not np.isnan(r_arr[i - 1])) else r_cur
+            nl = r_cur - d_arr[i]
+            ns = r_cur + d_arr[i]
+            lb = max(lb, nl) if (r_prv > lb and r_cur > lb) else nl
+            sb = min(sb, ns) if (r_prv < sb and r_cur < sb) else ns
+            if r_cur > sb:
+                trd = 1
+            elif r_cur < lb:
+                trd = -1
+            fast_t = lb if trd == 1 else sb
+            qb[i] = (r_cur > 50.0) and (r_cur > fast_t)
+            qs[i] = (r_cur < 50.0) or (r_cur < fast_t)
+        signals["QQE_MOD"] = (qb, qs)
+
+    if "WAE" in names:
+        macd20_40 = calc_ema(close_s, 20) - calc_ema(close_s, 40)
+        t1 = (macd20_40 - macd20_40.shift(1)) * 150.0
+        exp_line = 4.0 * close_s.rolling(20, min_periods=20).std(ddof=0)
+        signals["WAE"] = _pack(t1 > exp_line, (t1 < 0) & ((-t1) > exp_line * 0.5))
+
+    if "FISHER" in names:
+        hl2 = (high_s + low_s) / 2.0
+        hi9 = hl2.rolling(9, min_periods=9).max().to_numpy(dtype=float)
+        lo9 = hl2.rolling(9, min_periods=9).min().to_numpy(dtype=float)
+        hl_arr = hl2.to_numpy(dtype=float)
+        fish = np.full(n, np.nan, dtype=float)
+        trig = np.full(n, np.nan, dtype=float)
+        v_cur, f_cur = 0.0, 0.0
+        for i in range(n):
+            if np.isnan(hi9[i]) or np.isnan(lo9[i]):
+                continue
+            norm = ((hl_arr[i] - lo9[i]) / (hi9[i] - lo9[i]) - 0.5) if hi9[i] > lo9[i] else 0.0
+            v_cur = max(-0.999, min(0.999, 0.66 * norm + 0.67 * v_cur))
+            prev_f = f_cur
+            f_cur = 0.5 * np.log((1.0 + v_cur) / (1.0 - v_cur)) + 0.5 * prev_f
+            fish[i] = f_cur
+            trig[i] = prev_f
+        f_s = pd.Series(fish, index=df.index)
+        t_s = pd.Series(trig, index=df.index)
+        signals["FISHER"] = _pack((f_s > t_s) & (f_s < 2.0), (f_s < t_s) & (f_s > -2.0))
+
+    if "COPPOCK" in names:
+        roc14 = (close_s - close_s.shift(14)) / close_s.shift(14).replace(0, np.nan) * 100.0
+        roc11 = (close_s - close_s.shift(11)) / close_s.shift(11).replace(0, np.nan) * 100.0
+        copp = _wma(roc14 + roc11, 10)
+        signals["COPPOCK"] = _pack((copp > 0.0) & (copp >= copp.shift(1)), (copp < 0.0) | ((copp < copp.shift(1)) & (copp.shift(1) < copp.shift(2))))
+
+    if "CHAIKIN_OSC" in names:
+        adl = _adl_series()
+        cosc = calc_ema(adl, 3) - calc_ema(adl, 10)
+        signals["CHAIKIN_OSC"] = _pack((cosc > 0.0) & (cosc >= cosc.shift(1)), cosc < 0.0)
+
+    if "KVO" in names:
+        hlc = high_s + low_s + close_s
+        direction = np.where(hlc >= hlc.shift(1), 1.0, -1.0)
+        vf = pd.Series(direction, index=df.index) * vol_s * ((high_s - low_s) / close_s.replace(0, np.nan)).clip(lower=0.01) * 100.0
+        kvo = calc_ema(vf, 34) - calc_ema(vf, 55)
+        kvo_sig = calc_ema(kvo, 13)
+        signals["KVO"] = _pack(kvo > kvo_sig, kvo < kvo_sig)
+
+    if "PPO" in names:
+        e12 = calc_ema(close_s, 12)
+        e26 = calc_ema(close_s, 26)
+        ppo = (e12 - e26) / e26.replace(0, np.nan) * 100.0
+        ppo_sig = calc_ema(ppo, 9)
+        signals["PPO"] = _pack((ppo > ppo_sig) & (ppo >= ppo.shift(1)), ppo < ppo_sig)
+
+    if "DPO" in names:
+        sma20 = calc_sma(close_s, 20)
+        dpo = close_s.shift(11) - sma20
+        signals["DPO"] = _pack((dpo > 0.0) & (dpo >= dpo.shift(1)), dpo < 0.0)
+
+    if "AROON" in names:
+        h_arr = high_s.to_numpy(dtype=float)
+        l_arr = low_s.to_numpy(dtype=float)
+        a_up = np.full(n, np.nan, dtype=float)
+        a_dn = np.full(n, np.nan, dtype=float)
+        length = 14
+        for i in range(length, n):
+            win_h = h_arr[i - length : i + 1]
+            win_l = l_arr[i - length : i + 1]
+            hi_pos = int(np.argmax(win_h))
+            lo_pos = int(np.argmin(win_l))
+            a_up[i] = (hi_pos / length) * 100.0
+            a_dn[i] = (lo_pos / length) * 100.0
+        up_s = pd.Series(a_up, index=df.index)
+        dn_s = pd.Series(a_dn, index=df.index)
+        signals["AROON"] = _pack((up_s > dn_s) & (up_s >= 50.0), dn_s > up_s)
+
+    if "BOP" in names:
+        raw_bop = ((close_s - open_s) / (high_s - low_s).replace(0, np.nan)).fillna(0.0)
+        bop = calc_sma(raw_bop, 14)
+        signals["BOP"] = _pack((bop > 0.0) & (bop >= bop.shift(1)), bop < 0.0)
+
+    if "MASS_INDEX" in names:
+        span = (high_s - low_s).clip(lower=1e-6)
+        e1 = calc_ema(span, 9)
+        e2 = calc_ema(e1, 9)
+        mi = (e1 / e2.replace(0, np.nan)).rolling(25, min_periods=25).sum()
+        ema9 = calc_ema(close_s, 9)
+        bulge_done = (mi.shift(1) >= 26.5) & (mi < 26.5)
+        signals["MASS_INDEX"] = _pack(
+            (bulge_done & (close_s > ema9)) | ((mi < 26.5) & (close_s > ema9) & (ema9 > ema9.shift(1))),
+            close_s < ema9,
+        )
+
+    if "EOM" in names:
+        hl2 = (high_s + low_s) / 2.0
+        dm = hl2 - hl2.shift(1)
+        hl = (high_s - low_s).clip(lower=1e-6)
+        raw_eom = (dm * hl * 1e6) / vol_s.clip(lower=1.0)
+        eom = calc_sma(raw_eom, 14)
+        signals["EOM"] = _pack((eom > 0.0) & (eom >= eom.shift(1)), eom < 0.0)
+
+    if "CONNORS_RSI" in names:
+        # Connors RSI [Larry Connors / Everget] (3, 2, 100) -> Pullback timing!
+        rsi3 = _wilder_rsi(close_s, 3)
+        c_arr = close_s.to_numpy(dtype=float)
+        streak = np.zeros(n, dtype=float)
+        for i in range(1, n):
+            if c_arr[i] > c_arr[i - 1]:
+                streak[i] = streak[i - 1] + 1.0 if streak[i - 1] >= 0 else 1.0
+            elif c_arr[i] < c_arr[i - 1]:
+                streak[i] = streak[i - 1] - 1.0 if streak[i - 1] <= 0 else -1.0
+        rsi_st = _wilder_rsi(pd.Series(streak, index=df.index), 2)
+        roc1 = ((close_s - close_s.shift(1)) / close_s.shift(1).replace(0, np.nan) * 100.0).fillna(0.0).to_numpy(dtype=float)
+        prank = np.full(n, np.nan, dtype=float)
+        for i in range(20, n):
+            win = min(i, 100)
+            prank[i] = float(np.sum(roc1[i - win : i] < roc1[i])) / win * 100.0
+        crsi = (rsi3 + rsi_st + pd.Series(prank, index=df.index)) / 3.0
+        signals["CONNORS_RSI"] = _pack(crsi <= 30.0, crsi >= 70.0)
+
+    if "SMI" in names:
+        hh10 = high_s.rolling(10, min_periods=10).max()
+        ll10 = low_s.rolling(10, min_periods=10).min()
+        d_rel = close_s - (hh10 + ll10) / 2.0
+        hl_d = hh10 - ll10
+        num = calc_ema(calc_ema(d_rel, 3), 3)
+        den = calc_ema(calc_ema(hl_d, 3), 3)
+        smi = num / (den / 2.0).replace(0, np.nan) * 100.0
+        smi_sig = calc_ema(smi, 10)
+        signals["SMI"] = _pack((smi > smi_sig) & (smi < 40.0), (smi < smi_sig) & (smi > -40.0))
+
+    if "RMI" in names:
+        diff5 = close_s - close_s.shift(5)
+        up5 = diff5.clip(lower=0.0)
+        dn5 = (-diff5).clip(lower=0.0)
+        au = _rma(up5, 14)
+        ad = _rma(dn5, 14)
+        rmi = 100.0 - 100.0 / (1.0 + au / ad.replace(0, np.nan))
+        signals["RMI"] = _pack(((rmi > 50.0) & (rmi < 75.0)) | ((rmi > 30.0) & (rmi.shift(1) <= 30.0)), (rmi < 45.0) | ((rmi < 70.0) & (rmi.shift(1) >= 70.0)))
+
+    if "AC_OSC" in names:
+        hl2 = (high_s + low_s) / 2.0
+        ao = calc_sma(hl2, 5) - calc_sma(hl2, 34)
+        ac = ao - calc_sma(ao, 5)
+        signals["AC_OSC"] = _pack((ac > 0.0) & (ac > ac.shift(1)), (ac < 0.0) & (ac < ac.shift(1)))
+
+    if "PMO" in names:
+        roc1 = ((close_s - close_s.shift(1)) / close_s.shift(1).replace(0, np.nan) * 100.0).fillna(0.0).to_numpy(dtype=float)
+        k1, k2 = 2.0 / 35.0, 2.0 / 20.0
+        sm1 = np.full(n, np.nan, dtype=float)
+        pmo_arr = np.full(n, np.nan, dtype=float)
+        for i in range(1, n):
+            sm1[i] = roc1[i] * 10.0 if np.isnan(sm1[i - 1]) else sm1[i - 1] + k1 * (roc1[i] * 10.0 - sm1[i - 1])
+            pmo_arr[i] = sm1[i] if np.isnan(pmo_arr[i - 1]) else pmo_arr[i - 1] + k2 * (sm1[i] - pmo_arr[i - 1])
+        pmo_s = pd.Series(pmo_arr, index=df.index)
+        pmo_sig = calc_ema(pmo_s, 10)
+        signals["PMO"] = _pack(pmo_s > pmo_sig, pmo_s < pmo_sig)
+
+    if "LINREG_SLOPE" in names:
+        length = 20
+        x = np.arange(length, dtype=float)
+        xm = x.mean()
+        xvar = float(np.sum((x - xm) ** 2))
+        c_arr = close_s.to_numpy(dtype=float)
+        slp = np.full(n, np.nan, dtype=float)
+        for i in range(length - 1, n):
+            y = c_arr[i - length + 1 : i + 1]
+            if c_arr[i] > 0:
+                ym = float(np.mean(y))
+                slp[i] = (float(np.dot(x - xm, y - ym)) / xvar) / c_arr[i] * 100.0
+        slp_s = pd.Series(slp, index=df.index)
+        slp_sig = calc_ema(slp_s, 5)
+        signals["LINREG_SLOPE"] = _pack((slp_s > 0.0) & (slp_s > slp_sig), (slp_s < 0.0) | (slp_s < slp_sig))
+
+    if "ZSCORE" in names:
+        sma20 = calc_sma(close_s, 20)
+        sd20 = close_s.rolling(20, min_periods=20).std(ddof=0).replace(0, np.nan)
+        z = (close_s - sma20) / sd20
+        signals["ZSCORE"] = _pack(z <= -1.5, z >= 1.5)
+
+    if "AD_LINE" in names:
+        adl = _adl_series()
+        adl_ema = calc_ema(adl, 20)
+        signals["AD_LINE"] = _pack(adl > adl_ema, adl < adl_ema)
+
     return signals

@@ -127,7 +127,10 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     trades: List[Dict[str, Any]] = []
     equity_curve: List[Dict[str, Any]] = []
 
-    needs_long_warmup = any(x in extra_list for x in ("STC", "WILLIAMS_VIX_FIX", "TSI", "TRIX", "AO", "ICHIMOKU", "MA"))
+    needs_long_warmup = any(
+        x in extra_list
+        for x in ("STC", "WILLIAMS_VIX_FIX", "TSI", "TRIX", "AO", "ICHIMOKU", "MA", "HULL_SUITE", "TEMA", "DEMA", "KVO", "PMO", "CONNORS_RSI", "AC_OSC", "MASS_INDEX")
+    )
     warmup = max(
         config.macd_slow + config.macd_signal,
         config.adx_length * 2,
@@ -342,7 +345,7 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
 
         has_core_trend = config.use_macd or config.use_adx or config.use_supertrend or config.use_squeeze or config.use_wavetrend
         pullback_osc_exit = None
-        for osc_name in ("WR", "CCI"):
+        for osc_name in ("WR", "CCI", "CONNORS_RSI", "ZSCORE"):
             if osc_name in extra_list:
                 sp = extra_signals.get(osc_name)
                 if sp is not None and bool(sp[1][i]):

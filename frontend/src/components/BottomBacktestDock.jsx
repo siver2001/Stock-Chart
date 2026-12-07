@@ -89,13 +89,25 @@ function EquitySparkline({ curve, currency = 'VND' }) {
   )
 }
 
-// 100% of all 34 tradable chart indicators grouped cleanly
+// 100% of all 66 tradable chart indicators grouped cleanly
 export const BACKTEST_OVERLAY_INDICATORS = [
   { id: 'SUPERTREND', label: 'SuperTrend (ATR)', kind: 'core', field: 'use_supertrend' },
+  { id: 'UT_BOT', label: 'UT Bot [QuantNomad]', kind: 'extra' },
+  { id: 'HULL_SUITE', label: 'Hull Suite [InSilico]', kind: 'extra' },
+  { id: 'ALPHA_TREND', label: 'AlphaTrend [Kivanc]', kind: 'extra' },
+  { id: 'HALF_TREND', label: 'HalfTrend [Everget]', kind: 'extra' },
+  { id: 'SSL_CHANNEL', label: 'SSL Channel', kind: 'extra' },
   { id: 'ICHIMOKU', label: 'Mây Ichimoku', kind: 'extra' },
+  { id: 'KELTNER', label: 'Keltner Channels', kind: 'extra' },
+  { id: 'DONCHIAN', label: 'Donchian (Turtle)', kind: 'extra' },
   { id: 'VWAP', label: 'VWAP', kind: 'extra' },
   { id: 'MA', label: 'MA (20 / 50)', kind: 'extra' },
   { id: 'EMA', label: 'EMA (12 / 26)', kind: 'extra' },
+  { id: 'TEMA', label: 'TEMA (20 / 50)', kind: 'extra' },
+  { id: 'DEMA', label: 'DEMA (20 / 50)', kind: 'extra' },
+  { id: 'ZLMA', label: 'Zero-Lag MA', kind: 'extra' },
+  { id: 'MCGINLEY', label: 'McGinley Dynamic', kind: 'extra' },
+  { id: 'ALLIGATOR', label: 'Williams Alligator', kind: 'extra' },
   { id: 'BOLL', label: 'Bollinger Bands', kind: 'extra' },
   { id: 'SAR', label: 'Parabolic SAR', kind: 'extra' },
 ]
@@ -109,6 +121,26 @@ export const BACKTEST_CORE_SUB_INDICATORS = [
 ]
 
 export const BACKTEST_EXTRA_INDICATORS = [
+  { id: 'QQE_MOD', label: 'QQE Mod [Mihkel00]' },
+  { id: 'WAE', label: 'Waddah Attar [LazyBear]' },
+  { id: 'CONNORS_RSI', label: 'Connors RSI [Pullback]' },
+  { id: 'ZSCORE', label: 'Z-Score [QuantNomad]' },
+  { id: 'FISHER', label: 'Fisher Transform [Ehlers]' },
+  { id: 'COPPOCK', label: 'Coppock Curve' },
+  { id: 'CHAIKIN_OSC', label: 'Chaikin Osc' },
+  { id: 'KVO', label: 'Klinger Vol (KVO)' },
+  { id: 'PPO', label: 'PPO (12/26/9)' },
+  { id: 'DPO', label: 'Detrended (DPO)' },
+  { id: 'AROON', label: 'Aroon Up/Down' },
+  { id: 'BOP', label: 'Balance of Power' },
+  { id: 'MASS_INDEX', label: 'Mass Index' },
+  { id: 'EOM', label: 'Ease of Movement' },
+  { id: 'SMI', label: 'Stoch Mom (SMI)' },
+  { id: 'RMI', label: 'Relative Mom (RMI)' },
+  { id: 'AC_OSC', label: 'Accelerator (AC)' },
+  { id: 'PMO', label: 'DecisionPoint PMO' },
+  { id: 'LINREG_SLOPE', label: 'LinReg Slope' },
+  { id: 'AD_LINE', label: 'A/D Line [Chaikin]' },
   { id: 'STOCH_RSI', label: 'StochRSI' },
   { id: 'WILLIAMS_VIX_FIX', label: 'CM VixFix (Bắt đáy)' },
   { id: 'STC', label: 'Schaff Trend Cycle' },
@@ -239,6 +271,51 @@ const STRATEGY_PRESETS = [
     desc: 'Xác nhận sóng + dòng tiền mạnh',
     color: '#60a5fa',
     patch: { use_macd: true, use_adx: true, use_weis_wave: true, use_ma100_filter: false, exit_mode: 'macd_or_di' },
+  },
+  {
+    id: 'ut_bot_qqe',
+    title: 'UT Bot + QQE Mod',
+    tag: 'Community Top',
+    desc: 'Bộ đôi nổi tiếng TradingView (QuantNomad + Mihkel00) bám sóng cực mượt',
+    color: '#2dd4bf',
+    patch: {
+      extra_indicators: ['UT_BOT', 'QQE_MOD'],
+      use_ma100_filter: false,
+      exit_mode: 'selected_bearish',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 8,
+      take_profit_pct: 0,
+    },
+  },
+  {
+    id: 'pullback_connors_rsi',
+    title: 'MA100 + OBV + Connors RSI',
+    tag: 'Pullback Pro',
+    desc: 'Bắt đáy ngắn hạn theo Larry Connors trong xu hướng tăng có dòng tiền OBV',
+    color: '#34d399',
+    patch: {
+      extra_indicators: ['OBV', 'CONNORS_RSI'],
+      use_ma100_filter: true,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 0,
+      take_profit_pct: 0,
+    },
+  },
+  {
+    id: 'hull_alpha',
+    title: 'Hull Suite + AlphaTrend',
+    tag: 'Xu hướng TV',
+    desc: 'Kết hợp InSilico Hull Suite & KivancOzbilgic AlphaTrend chống nhiễu sideway',
+    color: '#fb923c',
+    patch: {
+      extra_indicators: ['HULL_SUITE', 'ALPHA_TREND'],
+      use_ma100_filter: false,
+      exit_mode: 'selected_bearish',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 8,
+      take_profit_pct: 0,
+    },
   },
   {
     id: 'vix_fix',
@@ -823,7 +900,7 @@ export default function BottomBacktestDock({
             ) : (
               <div className="tv-bt-quickstart">
                 <div className="tv-bt-qs-header">
-                  <span>Chọn nhanh 1 chiến lược bên dưới để chạy Backtest ngay cho <strong>{form.symbol}</strong> (hỗ trợ đầy đủ 34 chỉ báo + Cổ phiếu VN, Mỹ, Forex, Crypto):</span>
+                  <span>Chọn nhanh 1 chiến lược bên dưới để chạy Backtest ngay cho <strong>{form.symbol}</strong> (hỗ trợ đầy đủ {BACKTEST_OVERLAY_INDICATORS.length + BACKTEST_CORE_SUB_INDICATORS.length + BACKTEST_EXTRA_INDICATORS.length} chỉ báo + Cổ phiếu VN, Mỹ, Forex, Crypto):</span>
                 </div>
                 <div className="tv-bt-qs-grid">
                   {STRATEGY_PRESETS.slice(0, 6).map((preset) => (
@@ -993,7 +1070,7 @@ export default function BottomBacktestDock({
           </div>
         )}
 
-        {/* TAB 4: SETTINGS & ALL 34 INDICATORS */}
+        {/* TAB 4: SETTINGS & ALL 66 INDICATORS */}
         {activeTab === 'SETTINGS' && (
           <div className="tv-tab-settings">
             {/* Step 1: One-click Strategy Presets */}
@@ -1024,18 +1101,18 @@ export default function BottomBacktestDock({
               </div>
             </div>
 
-            {/* Step 2: All 34 Indicators Grouped & Searchable */}
+            {/* Step 2: All 66 Indicators Grouped & Searchable */}
             <div className="tv-bt-section">
               <div className="tv-bt-sec-head">
                 <span>
-                  2. Chọn Chỉ báo vào Chiến lược ({activeStrategyLabels.length}/34 đang bật)
+                  2. Chọn Chỉ báo vào Chiến lược ({activeStrategyLabels.length}/{BACKTEST_OVERLAY_INDICATORS.length + BACKTEST_CORE_SUB_INDICATORS.length + BACKTEST_EXTRA_INDICATORS.length} đang bật)
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div className="tv-bt-search-mini">
                     <Search size={12} />
                     <input
                       type="text"
-                      placeholder="Lọc tên chỉ báo..."
+                      placeholder="Lọc tên chỉ báo hoặc tác giả..."
                       value={indSearch}
                       onChange={(e) => setIndSearch(e.target.value)}
                     />
@@ -1048,10 +1125,10 @@ export default function BottomBacktestDock({
                 </div>
               </div>
 
-              {/* Group A: 7 Overlay Indicators */}
+              {/* Group A: Overlay Indicators */}
               {filterBySearch(BACKTEST_OVERLAY_INDICATORS).length > 0 && (
                 <div className="tv-bt-ind-group">
-                  <div className="tv-bt-group-label">Chỉ báo Xu hướng &amp; Overlay trên nến (7)</div>
+                  <div className="tv-bt-group-label">Chỉ báo Xu hướng &amp; Overlay trên nến ({BACKTEST_OVERLAY_INDICATORS.length})</div>
                   <div className="tv-bt-chip-wrap">
                     {filterBySearch(BACKTEST_OVERLAY_INDICATORS).map((ind) => {
                       const selected =
@@ -1099,10 +1176,10 @@ export default function BottomBacktestDock({
                 </div>
               )}
 
-              {/* Group C: 22 TradingView Sub-pane Indicators */}
+              {/* Group C: TradingView & Community Sub-pane Indicators */}
               {filterBySearch(BACKTEST_EXTRA_INDICATORS).length > 0 && (
                 <div className="tv-bt-ind-group">
-                  <div className="tv-bt-group-label">22 Chỉ báo phụ TradingView</div>
+                  <div className="tv-bt-group-label">{BACKTEST_EXTRA_INDICATORS.length} Chỉ báo phụ &amp; Cộng đồng TradingView</div>
                   <div className="tv-bt-chip-wrap">
                     {filterBySearch(BACKTEST_EXTRA_INDICATORS).map((ind) => {
                       const selected = (form.extra_indicators || []).includes(ind.id)

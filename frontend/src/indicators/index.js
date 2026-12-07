@@ -11,6 +11,8 @@ import { mfiIndicator } from './mfi'
 import { squeezeMomentumIndicator } from './squeezeMomentum'
 import { waveTrendIndicator } from './waveTrend'
 import { TRADINGVIEW_SUB_INDICATORS } from './tradingViewSubIndicators'
+import { COMMUNITY_OVERLAY_INDICATORS } from './communityOverlays'
+import { COMMUNITY_SUB_INDICATORS } from './communitySubIndicators'
 import { registerCustomOverlays } from './customOverlays'
 
 let registered = false
@@ -31,6 +33,8 @@ export function registerAllCustomIndicators() {
   registerIndicator(squeezeMomentumIndicator)
   registerIndicator(waveTrendIndicator)
   TRADINGVIEW_SUB_INDICATORS.forEach((ind) => registerIndicator(ind))
+  COMMUNITY_OVERLAY_INDICATORS.forEach((ind) => registerIndicator(ind))
+  COMMUNITY_SUB_INDICATORS.forEach((ind) => registerIndicator(ind))
   registerCustomOverlays()
   registered = true
 }
