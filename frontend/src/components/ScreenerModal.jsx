@@ -37,87 +37,157 @@ const UNIVERSES = [
   { id: 'US_STOCKS', label: 'Cổ phiếu Mỹ Top 20' },
 ]
 
+const PRESET_SORT_OPTIONS = [
+  { id: 'win_rate', label: 'Win Rate ↓' },
+  { id: 'profit', label: 'Lợi nhuận / PF ↓' },
+  { id: 'low_dd', label: 'An toàn (DD thấp)' },
+  { id: 'balanced', label: 'Cân bằng (Điểm TB)' },
+]
+
+// Benchmark-backed 1D strategies across 68 liquid VN stocks (2Y, T+2.5 + fees/tax)
 const STRATEGY_PRESETS = [
-  {
-    id: 'supertrend_pure',
-    label: 'SuperTrend ATR (Gồng sóng)',
-    badge: '#1 Lãi · PF 1.37',
-    color: '#10b981',
-    indicators: ['SUPERTREND'],
-    defaultMa100: false,
-    exitMode: 'supertrend',
-  },
   {
     id: 'pullback_alpha_crsi',
     label: 'AlphaTrend + Connors RSI',
-    badge: '#1 Win 61% · DD thấp',
     color: '#22c55e',
     indicators: ['ALPHA_TREND', 'CONNORS_RSI'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
+    benchWinRate: 60.6,
+    benchPF: 1.00,
+    benchAvgRet: 0.0,
+    benchMaxDD: 13.8,
+    benchTrades: 505,
   },
   {
-    id: 'ichimoku_pure',
-    label: 'Mây Ichimoku Cloud',
-    badge: '#2 Lãi · PF 1.27',
-    color: '#06b6d4',
-    indicators: ['ICHIMOKU'],
-    defaultMa100: false,
-    exitMode: 'selected_bearish',
-  },
-  {
-    id: 'alphatrend_pure',
-    label: 'AlphaTrend [KivancOzbilgic]',
-    badge: '#3 Lãi · PF 1.22',
+    id: 'pullback_obv_crsi',
+    label: 'OBV + Connors RSI',
     color: '#34d399',
-    indicators: ['ALPHA_TREND'],
-    defaultMa100: false,
-    exitMode: 'selected_bearish',
-  },
-  {
-    id: 'st_cmf_ma100',
-    label: 'SuperTrend + CMF',
-    badge: 'PF 1.22 · MA100',
-    color: '#38bdf8',
-    indicators: ['SUPERTREND', 'CMF'],
-    defaultMa100: true,
-    exitMode: 'supertrend',
-  },
-  {
-    id: 'pullback_adl_zscore',
-    label: 'A/D Line + Z-Score [QuantNomad]',
-    badge: 'DD 9.7% · MA100',
-    color: '#2dd4bf',
-    indicators: ['AD_LINE', 'ZSCORE'],
+    indicators: ['OBV', 'CONNORS_RSI'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
+    benchWinRate: 56.8,
+    benchPF: 0.86,
+    benchAvgRet: -4.9,
+    benchMaxDD: 21.0,
+    benchTrades: 997,
   },
   {
     id: 'pullback_adl_wr',
     label: 'A/D Line + Williams %R',
-    badge: 'Win 51% · DD 11%',
-    color: '#818cf8',
+    color: '#10b981',
     indicators: ['AD_LINE', 'WR'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
+    benchWinRate: 50.6,
+    benchPF: 0.86,
+    benchAvgRet: -1.5,
+    benchMaxDD: 11.1,
+    benchTrades: 81,
+  },
+  {
+    id: 'pullback_adl_zscore',
+    label: 'A/D Line + Z-Score [QuantNomad]',
+    color: '#2dd4bf',
+    indicators: ['AD_LINE', 'ZSCORE'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+    benchWinRate: 50.0,
+    benchPF: 0.99,
+    benchAvgRet: -0.1,
+    benchMaxDD: 9.7,
+    benchTrades: 46,
+  },
+  {
+    id: 'pullback_hull_wr',
+    label: 'Hull Suite + Williams %R',
+    color: '#38bdf8',
+    indicators: ['HULL_SUITE', 'WR'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+    benchWinRate: 48.0,
+    benchPF: 0.85,
+    benchAvgRet: -2.7,
+    benchMaxDD: 16.9,
+    benchTrades: 248,
+  },
+  {
+    id: 'supertrend_pure',
+    label: 'SuperTrend ATR (Gồng sóng)',
+    color: '#089981',
+    indicators: ['SUPERTREND'],
+    defaultMa100: false,
+    exitMode: 'supertrend',
+    benchWinRate: 33.5,
+    benchPF: 1.37,
+    benchAvgRet: 12.7,
+    benchMaxDD: 26.1,
+    benchTrades: 394,
+  },
+  {
+    id: 'alphatrend_pure',
+    label: 'AlphaTrend [KivancOzbilgic]',
+    color: '#06b6d4',
+    indicators: ['ALPHA_TREND'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
+    benchWinRate: 33.5,
+    benchPF: 1.22,
+    benchAvgRet: 8.7,
+    benchMaxDD: 30.7,
+    benchTrades: 499,
+  },
+  {
+    id: 'ichimoku_pure',
+    label: 'Mây Ichimoku Cloud',
+    color: '#60a5fa',
+    indicators: ['ICHIMOKU'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
+    benchWinRate: 31.6,
+    benchPF: 1.27,
+    benchAvgRet: 8.4,
+    benchMaxDD: 26.2,
+    benchTrades: 656,
+  },
+  {
+    id: 'st_cmf_ma100',
+    label: 'SuperTrend + CMF',
+    color: '#818cf8',
+    indicators: ['SUPERTREND', 'CMF'],
+    defaultMa100: true,
+    exitMode: 'supertrend',
+    benchWinRate: 31.5,
+    benchPF: 1.22,
+    benchAvgRet: 6.4,
+    benchMaxDD: 26.1,
+    benchTrades: 375,
   },
   {
     id: 'hull_alpha',
     label: 'Hull Suite + AlphaTrend',
-    badge: 'PF 1.10 · Xu hướng',
     color: '#fb923c',
     indicators: ['HULL_SUITE', 'ALPHA_TREND'],
     defaultMa100: true,
     exitMode: 'selected_bearish',
+    benchWinRate: 29.8,
+    benchPF: 1.10,
+    benchAvgRet: 3.0,
+    benchMaxDD: 26.7,
+    benchTrades: 426,
   },
   {
     id: 'ut_bot_qqe',
-    label: 'UT Bot + QQE Mod',
-    badge: 'Sóng Crypto/US',
+    label: 'UT Bot + QQE Mod (Crypto/US)',
     color: '#f59e0b',
     indicators: ['UT_BOT', 'QQE_MOD'],
     defaultMa100: false,
     exitMode: 'selected_bearish',
+    benchWinRate: 28.5,
+    benchPF: 0.87,
+    benchAvgRet: -6.5,
+    benchMaxDD: 30.2,
+    benchTrades: 1051,
   },
   {
     id: 'chart',
@@ -127,6 +197,7 @@ const STRATEGY_PRESETS = [
     indicators: [],
     defaultMa100: false,
     exitMode: 'auto',
+    isUtility: true,
   },
   {
     id: 'custom',
@@ -136,8 +207,25 @@ const STRATEGY_PRESETS = [
     indicators: [],
     defaultMa100: true,
     exitMode: 'auto',
+    isUtility: true,
   },
 ]
+
+function getPresetBadge(p, sortMode) {
+  if (p.isUtility) return p.badge
+  if (sortMode === 'profit') {
+    const retTxt = `${p.benchAvgRet >= 0 ? '+' : ''}${p.benchAvgRet.toFixed(1)}%`
+    return `PF ${p.benchPF.toFixed(2)} · ${retTxt}`
+  }
+  if (sortMode === 'low_dd') {
+    return `DD ${p.benchMaxDD.toFixed(1)}% · Win ${p.benchWinRate.toFixed(0)}%`
+  }
+  if (sortMode === 'balanced') {
+    return `Win ${p.benchWinRate.toFixed(0)}% · PF ${p.benchPF.toFixed(2)}`
+  }
+  // Default: win_rate
+  return `Win ${p.benchWinRate.toFixed(1)}%`
+}
 
 export default function ScreenerModal({
   isOpen,
@@ -164,6 +252,7 @@ export default function ScreenerModal({
 
   const [universe, setUniverse] = useState('VN_MARKET')
   const [presetId, setPresetId] = useState('pullback_alpha_crsi')
+  const [presetSortMode, setPresetSortMode] = useState('win_rate')
   const [customIndicators, setCustomIndicators] = useState(['ALPHA_TREND', 'CONNORS_RSI'])
   const [customSearch, setCustomSearch] = useState('')
   const [customCategory, setCustomCategory] = useState('ALL')
@@ -183,6 +272,24 @@ export default function ScreenerModal({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [data, setData] = useState(null)
+
+  const sortedPresets = useMemo(() => {
+    const core = STRATEGY_PRESETS.filter((p) => !p.isUtility)
+    const utils = STRATEGY_PRESETS.filter((p) => p.isUtility)
+    const copy = [...core]
+    if (presetSortMode === 'profit') {
+      copy.sort((a, b) => b.benchPF - a.benchPF || b.benchAvgRet - a.benchAvgRet)
+    } else if (presetSortMode === 'low_dd') {
+      copy.sort((a, b) => a.benchMaxDD - b.benchMaxDD || b.benchWinRate - a.benchWinRate)
+    } else if (presetSortMode === 'balanced') {
+      const score = (x) => x.benchPF * 30 + x.benchWinRate * 0.65 + x.benchAvgRet * 1.4 - x.benchMaxDD * 0.55
+      copy.sort((a, b) => score(b) - score(a))
+    } else {
+      // Default: Win Rate descending, tie-break by PF
+      copy.sort((a, b) => b.benchWinRate - a.benchWinRate || b.benchPF - a.benchPF)
+    }
+    return [...copy, ...utils]
+  }, [presetSortMode])
 
   const filteredCustomIndicators = useMemo(() => {
     const q = customSearch.trim().toLowerCase()
@@ -328,12 +435,30 @@ export default function ScreenerModal({
             </div>
           </div>
 
-          {/* Strategy Preset Chips */}
-          <div className="tv-scr-row">
+          {/* Strategy Preset Chips + Sort Selector */}
+          <div className="tv-scr-row tv-scr-preset-header-row">
             <span className="tv-scr-lbl">Bộ chỉ báo:</span>
+            <div className="tv-scr-preset-sortbar">
+              <span className="tv-scr-sort-hint">Xếp chiến lược theo:</span>
+              {PRESET_SORT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`tv-scr-sort-pill ${presetSortMode === opt.id ? 'active' : ''}`}
+                  onClick={() => setPresetSortMode(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="tv-scr-row">
+            <span className="tv-scr-lbl" />
             <div className="tv-scr-chips">
-              {STRATEGY_PRESETS.map((p) => {
+              {sortedPresets.map((p) => {
                 const disabled = p.id === 'chart' && chartTradable.length === 0
+                const badgeText = getPresetBadge(p, presetSortMode)
                 return (
                   <button
                     key={p.id}
@@ -353,7 +478,7 @@ export default function ScreenerModal({
                           : 'Chưa có chỉ báo tín hiệu nào trên biểu đồ'
                         : p.id === 'custom'
                         ? 'Tự do phối hợp 1–6 chỉ báo bất kỳ trong toàn bộ 66 chỉ báo TradingView'
-                        : `${p.indicators.join(' + ')}${p.defaultMa100 ? ' + MA100' : ''}`
+                        : `${p.indicators.join(' + ')}${p.defaultMa100 ? ' + MA100' : ''} | Benchmark 68 mã VN (1D, 2Y): Win ${p.benchWinRate}% · PF ${p.benchPF} · Lãi TB ${p.benchAvgRet >= 0 ? '+' : ''}${p.benchAvgRet}% · Max DD ${p.benchMaxDD}% (${p.benchTrades} lệnh)`
                     }
                   >
                     {p.id === 'custom' ? (
@@ -362,7 +487,7 @@ export default function ScreenerModal({
                       <Sparkles size={11} style={{ color: p.color }} />
                     )}
                     <span>{p.label}</span>
-                    <span className="tv-scr-badge">{p.badge}</span>
+                    <span className="tv-scr-badge">{badgeText}</span>
                   </button>
                 )
               })}
