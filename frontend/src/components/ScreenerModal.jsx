@@ -14,10 +14,19 @@ import {
   TrendingUp,
   Zap,
   Award,
+  BookmarkPlus,
+  Star,
+  Wand2,
 } from 'lucide-react'
 import { runSignalScreener } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
 import { AVAILABLE_INDICATORS } from './IndicatorsModal'
+import {
+  loadSavedScreenerTemplates,
+  saveScreenerTemplate,
+  deleteScreenerTemplate,
+  generateStrategyNameSuggestions,
+} from '../utils/strategyPresetsStorage'
 
 const NON_TRADABLE = new Set(['VOL', 'VOLUME_PROFILE', 'ADX_DI_BO', 'MACD'])
 
@@ -273,6 +282,13 @@ export default function ScreenerModal({
   const [error, setError] = useState(null)
   const [data, setData] = useState(null)
 
+  // User-saved custom strategy templates
+  const [savedTemplates, setSavedTemplates] = useState(() => loadSavedScreenerTemplates())
+  const [activeSavedId, setActiveSavedId] = useState(null)
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false)
+  const [templateNameDraft, setTemplateNameDraft] = useState('')
+  const [saveToast, setSaveToast] = useState('')
+
   const sortedPresets = useMemo(() => {
     const core = STRATEGY_PRESETS.filter((p) => !p.isUtility)
     const utils = STRATEGY_PRESETS.filter((p) => p.isUtility)
@@ -326,9 +342,76 @@ export default function ScreenerModal({
 
   const handleSelectPreset = (p) => {
     setPresetId(p.id)
+    setActiveSavedId(null)
     if (p.id !== 'custom') {
       setUseMa100Filter(Boolean(p.defaultMa100))
     }
+  }
+
+  const nameSuggestions = generateStrategyNameSuggestions({
+    indicators: resolvedIndicators,
+    useMa100: useMa100Filter,
+    exitMode: activePreset?.exitMode || 'auto',
+    interval,
+    universe,
+    minWinRatePct,
+  })
+
+  const handleOpenSaveTemplate = () => {
+    const firstSuggested = nameSuggestions[0] || `Chiến lược ${resolvedIndicators.join(' + ')}`
+    setTemplateNameDraft(firstSuggested)
+    setIsSavingTemplate(true)
+  }
+
+  const handleConfirmSaveTemplate = () => {
+    const name = templateNameDraft.trim() || nameSuggestions[0] || 'Mẫu chiến lược của tôi'
+    const updated = saveScreenerTemplate({
+      name,
+      indicators: [...resolvedIndicators],
+      universe,
+      interval,
+      useMa100Filter,
+      exitMode: activePreset?.exitMode || 'auto',
+      minMatchPct,
+      minWinRatePct,
+      profitableOnly,
+      freshOnly,
+      sortBy,
+      minLiqBn,
+      qualityOnly,
+    })
+    setSavedTemplates(updated)
+    const savedObj = updated.find((t) => t.name.toLowerCase() === name.toLowerCase())
+    if (savedObj) setActiveSavedId(savedObj.id)
+    setIsSavingTemplate(false)
+    setSaveToast(`Đã lưu mẫu "${name}"`)
+    setTimeout(() => setSaveToast(''), 2600)
+  }
+
+  const handleLoadSavedTemplate = (tpl) => {
+    if (!tpl) return
+    setActiveSavedId(tpl.id)
+    setPresetId('custom')
+    if (Array.isArray(tpl.indicators) && tpl.indicators.length > 0) {
+      setCustomIndicators([...tpl.indicators])
+    }
+    if (tpl.universe) setUniverse(tpl.universe)
+    if (tpl.interval) setInterval(tpl.interval)
+    if (typeof tpl.useMa100Filter === 'boolean') setUseMa100Filter(tpl.useMa100Filter)
+    if (tpl.minMatchPct != null) setMinMatchPct(Number(tpl.minMatchPct))
+    if (tpl.minWinRatePct != null) setMinWinRatePct(Number(tpl.minWinRatePct))
+    if (typeof tpl.profitableOnly === 'boolean') setProfitableOnly(tpl.profitableOnly)
+    if (typeof tpl.freshOnly === 'boolean') setFreshOnly(tpl.freshOnly)
+    if (tpl.sortBy) setSortBy(tpl.sortBy)
+    if (tpl.minLiqBn != null) setMinLiqBn(Number(tpl.minLiqBn))
+    if (typeof tpl.qualityOnly === 'boolean') setQualityOnly(tpl.qualityOnly)
+  }
+
+  const handleDeleteSavedTemplate = (e, id) => {
+    e.stopPropagation()
+    const updated = deleteScreenerTemplate(id)
+    setSavedTemplates(updated)
+    if (activeSavedId === id) setActiveSavedId(null)
   }
 
   const toggleCustomIndicator = (code) => {
@@ -494,6 +577,43 @@ export default function ScreenerModal({
             </div>
           </div>
 
+          {/* User-Saved Strategy Templates Row */}
+          {savedTemplates.length > 0 && (
+            <div className="tv-scr-row">
+              <span className="tv-scr-lbl" style={{ color: '#fbbf24' }}>
+                Mẫu đã lưu:
+              </span>
+              <div className="tv-scr-chips">
+                {savedTemplates.map((tpl) => {
+                  const isSelected = activeSavedId === tpl.id
+                  return (
+                    <div
+                      key={tpl.id}
+                      className={`tv-scr-saved-chip ${isSelected ? 'active' : ''}`}
+                      onClick={() => handleLoadSavedTemplate(tpl)}
+                      title={`${(tpl.indicators || []).join(' + ')}${tpl.useMa100Filter ? ' + MA100' : ''} · ${tpl.interval || '1D'} · Win≥${tpl.minWinRatePct || 0}%`}
+                    >
+                      <Star size={11} style={{ color: '#f59e0b', flexShrink: 0 }} />
+                      <span>{tpl.name}</span>
+                      <span className="tv-scr-badge">
+                        {tpl.interval || '1D'}
+                        {tpl.useMa100Filter ? ' · MA100' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        className="tv-scr-saved-del"
+                        onClick={(e) => handleDeleteSavedTemplate(e, tpl.id)}
+                        title="Xóa mẫu đã lưu này"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Custom 66-Indicator Picker Drawer */}
           {presetId === 'custom' && (
             <div className="tv-scr-custom-picker">
@@ -606,16 +726,73 @@ export default function ScreenerModal({
               )}
             </div>
 
-            <button
-              type="button"
-              className="tv-bt-run-btn"
-              disabled={loading}
-              onClick={() => handleScan()}
-            >
-              <Play size={13} />
-              <span>{loading ? 'Đang quét dữ liệu live...' : 'Quét ngay'}</span>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className={`tv-scr-save-btn ${isSavingTemplate ? 'active' : ''}`}
+                onClick={() => (isSavingTemplate ? setIsSavingTemplate(false) : handleOpenSaveTemplate())}
+                title="Lưu bộ chỉ báo & cài đặt lọc hiện tại thành mẫu chiến lược riêng"
+              >
+                <BookmarkPlus size={13} />
+                <span>Lưu mẫu</span>
+              </button>
+
+              <button
+                type="button"
+                className="tv-bt-run-btn"
+                disabled={loading}
+                onClick={() => handleScan()}
+              >
+                <Play size={13} />
+                <span>{loading ? 'Đang quét dữ liệu live...' : 'Quét ngay'}</span>
+              </button>
+            </div>
           </div>
+
+          {/* Inline Save Strategy Template Panel with Smart Name Suggestions */}
+          {isSavingTemplate && (
+            <div className="tv-save-tpl-box">
+              <div className="tv-save-tpl-top">
+                <BookmarkPlus size={14} color="#f59e0b" />
+                <span className="tv-save-tpl-title">Lưu mẫu chiến lược hiện tại:</span>
+                <input
+                  type="text"
+                  className="tv-save-tpl-input"
+                  value={templateNameDraft}
+                  onChange={(e) => setTemplateNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConfirmSaveTemplate()
+                    if (e.key === 'Escape') setIsSavingTemplate(false)
+                  }}
+                  placeholder="Nhập tên mẫu chiến lược..."
+                  autoFocus
+                />
+                <button type="button" className="tv-save-tpl-confirm" onClick={handleConfirmSaveTemplate}>
+                  <Check size={12} /> Lưu ngay
+                </button>
+                <button type="button" className="tv-save-tpl-cancel" onClick={() => setIsSavingTemplate(false)}>
+                  Hủy
+                </button>
+              </div>
+              <div className="tv-save-tpl-sugg-row">
+                <span className="tv-save-tpl-sugg-lbl">
+                  <Wand2 size={11} /> Gợi ý tên:
+                </span>
+                {nameSuggestions.map((sugg) => (
+                  <button
+                    key={sugg}
+                    type="button"
+                    className={`tv-save-tpl-sugg-chip ${templateNameDraft === sugg ? 'active' : ''}`}
+                    onClick={() => setTemplateNameDraft(sugg)}
+                  >
+                    {sugg}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {saveToast && <div className="tv-save-tpl-toast">✓ {saveToast}</div>}
 
           {/* Row 4: Quick High-Win-Rate Toggle Switches */}
           <div className="tv-scr-toggles-row">

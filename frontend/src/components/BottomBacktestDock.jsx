@@ -16,9 +16,19 @@ import {
   Trophy,
   Download,
   MapPin,
+  BookmarkPlus,
+  Check,
+  Wand2,
+  Star,
 } from 'lucide-react'
 import { executeBacktest, rankBacktestStrategies } from '../api/stockApi'
 import { isGlobalSymbol, isCryptoSymbol, getPricePrecision } from '../utils/marketMeta'
+import {
+  loadSavedBacktestTemplates,
+  saveBacktestTemplate,
+  deleteBacktestTemplate,
+  generateStrategyNameSuggestions,
+} from '../utils/strategyPresetsStorage'
 
 function formatMoney(val, currency = 'VND') {
   const num = Number(val || 0)
@@ -390,6 +400,12 @@ export default function BottomBacktestDock({
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
 
+  // User-saved Backtest strategy templates
+  const [savedBtTemplates, setSavedBtTemplates] = useState(() => loadSavedBacktestTemplates())
+  const [isSavingBtTpl, setIsSavingBtTpl] = useState(false)
+  const [btTplDraft, setBtTplDraft] = useState('')
+  const [btSaveToast, setBtSaveToast] = useState('')
+
   const currentIsGlobal = isGlobalSymbol(form.symbol)
   const currentCurrency = isCryptoSymbol(form.symbol) ? 'USDT' : currentIsGlobal ? 'USD' : 'VND'
 
@@ -407,6 +423,83 @@ export default function BottomBacktestDock({
       return { ...prev, ...patch }
     })
   }, [activeSymbol])
+
+  const activeIndicatorCodes = useMemo(() => {
+    const codes = []
+    if (form.use_supertrend) codes.push('SUPERTREND')
+    if (form.use_squeeze) codes.push('SQUEEZE_MOMENTUM')
+    if (form.use_wavetrend) codes.push('WAVETREND')
+    if (form.use_macd) codes.push('CM_MACD_MTF')
+    if (form.use_adx) codes.push('ADX_DI')
+    if (form.use_weis_wave) codes.push('WEIS_WAVE')
+    ;(form.extra_indicators || []).forEach((id) => {
+      if (id && !codes.includes(id)) codes.push(id)
+    })
+    return codes
+  }, [form])
+
+  const btNameSuggestions = useMemo(
+    () =>
+      generateStrategyNameSuggestions({
+        indicators: activeIndicatorCodes,
+        useMa100: Boolean(form.use_ma100_filter),
+        exitMode: form.exit_mode,
+        interval: form.interval,
+        stopLossPct: Number(form.stop_loss_pct) || 0,
+        trailingStopPct: Number(form.trailing_stop_pct) || 0,
+      }),
+    [activeIndicatorCodes, form.use_ma100_filter, form.exit_mode, form.interval, form.stop_loss_pct, form.trailing_stop_pct]
+  )
+
+  const handleOpenSaveBtTpl = () => {
+    setBtTplDraft(btNameSuggestions[0] || `Chiến lược ${activeStrategyLabels.join(' + ')}`)
+    setIsSavingBtTpl(true)
+  }
+
+  const handleConfirmSaveBtTpl = () => {
+    const name = btTplDraft.trim() || btNameSuggestions[0] || 'Mẫu chiến lược Backtest'
+    const patch = {
+      interval: form.interval,
+      use_macd: Boolean(form.use_macd),
+      use_adx: Boolean(form.use_adx),
+      use_weis_wave: Boolean(form.use_weis_wave),
+      use_supertrend: Boolean(form.use_supertrend),
+      use_squeeze: Boolean(form.use_squeeze),
+      use_wavetrend: Boolean(form.use_wavetrend),
+      extra_indicators: [...(form.extra_indicators || [])],
+      use_ma100_filter: Boolean(form.use_ma100_filter),
+      exit_mode: form.exit_mode,
+      combine_mode: form.combine_mode,
+      stop_loss_pct: Number(form.stop_loss_pct),
+      take_profit_pct: Number(form.take_profit_pct),
+      trailing_stop_pct: Number(form.trailing_stop_pct),
+      sl_on_close: Boolean(form.sl_on_close),
+      adx_threshold: Number(form.adx_threshold),
+    }
+    const updated = saveBacktestTemplate({
+      name,
+      indicators: [...activeIndicatorCodes],
+      patch,
+    })
+    setSavedBtTemplates(updated)
+    setIsSavingBtTpl(false)
+    setBtSaveToast(`Đã lưu mẫu "${name}"`)
+    setTimeout(() => setBtSaveToast(''), 2600)
+  }
+
+  const handleLoadBtTpl = (tpl) => {
+    if (!tpl?.patch) return
+    setForm((prev) => ({
+      ...prev,
+      ...tpl.patch,
+      extra_indicators: [...(tpl.patch.extra_indicators || [])],
+    }))
+  }
+
+  const handleDeleteBtTpl = (e, id) => {
+    e.stopPropagation()
+    setSavedBtTemplates(deleteBacktestTemplate(id))
+  }
 
   // Summary of all currently enabled indicators in the strategy
   const activeStrategyLabels = useMemo(() => {
@@ -1073,18 +1166,98 @@ export default function BottomBacktestDock({
         {/* TAB 4: SETTINGS & ALL 66 INDICATORS */}
         {activeTab === 'SETTINGS' && (
           <div className="tv-tab-settings">
-            {/* Step 1: One-click Strategy Presets */}
+            {/* Step 1: One-click Strategy Presets + User Saved Templates */}
             <div className="tv-bt-section">
               <div className="tv-bt-sec-head">
                 <span>1. Chiến lược mẫu (Bấm để nạp ngay)</span>
-                <button
-                  type="button"
-                  className="tv-bt-link-btn"
-                  onClick={() => syncFromActiveChart(false)}
-                >
-                  <Sparkles size={12} /> Nạp theo biểu đồ ({activeIndicators.length})
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`tv-bt-link-btn tv-bt-save-tpl-trigger ${isSavingBtTpl ? 'active' : ''}`}
+                    onClick={() => (isSavingBtTpl ? setIsSavingBtTpl(false) : handleOpenSaveBtTpl())}
+                    disabled={activeStrategyLabels.length === 0}
+                    title="Lưu tổ hợp chỉ báo & tham số quản trị rủi ro hiện tại thành mẫu riêng"
+                  >
+                    <BookmarkPlus size={12} /> Lưu mẫu hiện tại
+                  </button>
+                  <button
+                    type="button"
+                    className="tv-bt-link-btn"
+                    onClick={() => syncFromActiveChart(false)}
+                  >
+                    <Sparkles size={12} /> Nạp theo biểu đồ ({activeIndicators.length})
+                  </button>
+                </div>
               </div>
+
+              {isSavingBtTpl && (
+                <div className="tv-save-tpl-box" style={{ marginBottom: 8 }}>
+                  <div className="tv-save-tpl-top">
+                    <BookmarkPlus size={14} color="#f59e0b" />
+                    <span className="tv-save-tpl-title">Lưu mẫu Backtest:</span>
+                    <input
+                      type="text"
+                      className="tv-save-tpl-input"
+                      value={btTplDraft}
+                      onChange={(e) => setBtTplDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleConfirmSaveBtTpl()
+                        if (e.key === 'Escape') setIsSavingBtTpl(false)
+                      }}
+                      placeholder="Nhập tên mẫu chiến lược..."
+                      autoFocus
+                    />
+                    <button type="button" className="tv-save-tpl-confirm" onClick={handleConfirmSaveBtTpl}>
+                      <Check size={12} /> Lưu ngay
+                    </button>
+                    <button type="button" className="tv-save-tpl-cancel" onClick={() => setIsSavingBtTpl(false)}>
+                      Hủy
+                    </button>
+                  </div>
+                  <div className="tv-save-tpl-sugg-row">
+                    <span className="tv-save-tpl-sugg-lbl">
+                      <Wand2 size={11} /> Gợi ý tên:
+                    </span>
+                    {btNameSuggestions.map((sugg) => (
+                      <button
+                        key={sugg}
+                        type="button"
+                        className={`tv-save-tpl-sugg-chip ${btTplDraft === sugg ? 'active' : ''}`}
+                        onClick={() => setBtTplDraft(sugg)}
+                      >
+                        {sugg}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {btSaveToast && <div className="tv-save-tpl-toast" style={{ marginBottom: 6 }}>✓ {btSaveToast}</div>}
+
+              {savedBtTemplates.length > 0 && (
+                <div className="tv-bt-chip-wrap" style={{ marginBottom: 6 }}>
+                  {savedBtTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="tv-scr-saved-chip"
+                      onClick={() => handleLoadBtTpl(tpl)}
+                      title={`${(tpl.indicators || []).join(' + ')}${tpl.patch?.use_ma100_filter ? ' + MA100' : ''} · SL ${tpl.patch?.stop_loss_pct ?? 5}%`}
+                    >
+                      <Star size={11} style={{ color: '#f59e0b', flexShrink: 0 }} />
+                      <span>{tpl.name}</span>
+                      <button
+                        type="button"
+                        className="tv-scr-saved-del"
+                        onClick={(e) => handleDeleteBtTpl(e, tpl.id)}
+                        title="Xóa mẫu đã lưu"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="tv-bt-chip-wrap">
                 {STRATEGY_PRESETS.map((preset) => (
                   <button

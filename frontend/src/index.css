@@ -5127,6 +5127,205 @@ body.theme-light .tv-scr-controls {
   border-color: rgba(34, 197, 94, 0.65);
   color: #4ade80;
 }
+.tv-scr-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+.tv-scr-save-btn:hover,
+.tv-scr-save-btn.active {
+  background-color: rgba(245, 158, 11, 0.24);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+body.theme-light .tv-scr-save-btn {
+  background-color: rgba(245, 158, 11, 0.1);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.45);
+}
+.tv-bt-save-tpl-trigger {
+  color: #fbbf24 !important;
+  border-color: rgba(245, 158, 11, 0.45) !important;
+}
+.tv-bt-save-tpl-trigger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.tv-scr-saved-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.tv-scr-saved-chip:hover,
+.tv-scr-saved-chip.active {
+  background-color: rgba(245, 158, 11, 0.22);
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+body.theme-light .tv-scr-saved-chip {
+  background-color: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+.tv-scr-saved-del {
+  background: transparent;
+  border: none;
+  color: #9ca3af;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.tv-scr-saved-del:hover {
+  color: #f23645;
+  background-color: rgba(242, 54, 69, 0.15);
+}
+.tv-save-tpl-box {
+  background-color: rgba(245, 158, 11, 0.07);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+body.theme-light .tv-save-tpl-box {
+  background-color: #fffbeb;
+  border-color: #fbbf24;
+}
+.tv-save-tpl-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.tv-save-tpl-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+body.theme-light .tv-save-tpl-title {
+  color: #b45309;
+}
+.tv-save-tpl-input {
+  flex: 1;
+  min-width: 220px;
+  background-color: #131722;
+  border: 1px solid #363a45;
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: #f0f3fa;
+  font-size: 12px;
+  outline: none;
+}
+.tv-save-tpl-input:focus {
+  border-color: #f59e0b;
+}
+body.theme-light .tv-save-tpl-input {
+  background-color: #ffffff;
+  border-color: #d1d4dc;
+  color: #131722;
+}
+.tv-save-tpl-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: none;
+  background-color: #089981;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tv-save-tpl-confirm:hover {
+  background-color: #067a67;
+}
+.tv-save-tpl-cancel {
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid #363a45;
+  background: transparent;
+  color: #9598a1;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.tv-save-tpl-cancel:hover {
+  color: #f0f3fa;
+  border-color: #5d606b;
+}
+.tv-save-tpl-sugg-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.tv-save-tpl-sugg-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #9598a1;
+  font-weight: 600;
+}
+.tv-save-tpl-sugg-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #2a2e39;
+  background-color: #191d27;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.tv-save-tpl-sugg-chip:hover,
+.tv-save-tpl-sugg-chip.active {
+  border-color: #f59e0b;
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+body.theme-light .tv-save-tpl-sugg-chip {
+  background-color: #ffffff;
+  border-color: #d8dce6;
+  color: #374151;
+}
+body.theme-light .tv-save-tpl-sugg-chip.active {
+  background-color: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+.tv-save-tpl-toast {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #34d399;
+  background-color: rgba(8, 153, 129, 0.14);
+  border: 1px solid rgba(8, 153, 129, 0.4);
+  border-radius: 6px;
+  padding: 4px 10px;
+  align-self: flex-start;
+}
 body.theme-light .tv-scr-sort-pill {
   background-color: #ffffff;
   border-color: #d8dce6;
