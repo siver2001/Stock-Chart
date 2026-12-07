@@ -3,7 +3,7 @@ import { init, dispose } from 'klinecharts'
 import { registerAllCustomIndicators } from './indicators'
 import { VNStockDatafeed } from './datafeed/vnDatafeed'
 import { getBucketTimestamp } from './api/stockApi'
-import { getPricePrecision } from './utils/marketMeta'
+import { getPricePrecision, formatMarketPrice } from './utils/marketMeta'
 import {
   loadAlerts,
   saveAlerts,
@@ -334,6 +334,7 @@ export default function App() {
   alertsRef.current = alerts
   const [alertToasts, setAlertToasts] = useState([])
   const [showBacktestMarkers, setShowBacktestMarkers] = useState(false)
+  const [activeScreenerSetup, setActiveScreenerSetup] = useState(null)
   const [chartLayout, setChartLayout] = useState('1') // '1', '2v', '2h', '4'
 
   // Bar Replay & Paper Trading state
@@ -468,7 +469,8 @@ export default function App() {
             inst.points.length > 0 &&
             inst.id !== inProgressOverlayIdRef.current &&
             inst.groupId !== 'backtest_markers' &&
-            inst.groupId !== 'alert_lines'
+            inst.groupId !== 'alert_lines' &&
+            inst.groupId !== 'screener_setup'
         )
         .map((inst) => ({
           id: inst.id,
@@ -2077,6 +2079,103 @@ export default function App() {
     } catch {}
   }, [activeSymbol, activePeriod])
 
+  // --- PRO FEATURE 2b: Auto-plot Screener Trade Setup (Entry Zone / SL / TP1 / TP2) on Chart ---
+  const handleOpenFromScreener = useCallback(
+    async (payload) => {
+      if (!payload?.symbol) return
+      const targetSym = String(payload.symbol).toUpperCase()
+      const periodMap = {
+        '1D': { multiplier: 1, timespan: 'day', text: '1D' },
+        '1W': { multiplier: 1, timespan: 'week', text: '1W' },
+        '4h': { multiplier: 4, timespan: 'hour', text: '4h' },
+        '1h': { multiplier: 1, timespan: 'hour', text: '1h' },
+      }
+      const nextPeriod = periodMap[payload.interval]
+      setActiveScreenerSetup({ ...payload, symbol: targetSym })
+      if (nextPeriod && activePeriodRef.current?.text !== nextPeriod.text) {
+        await handlePeriodChange(nextPeriod)
+      }
+      if (targetSym !== String(activeSymbolRef.current || '').toUpperCase()) {
+        await handleSelectSymbol(targetSym)
+      }
+    },
+    [handlePeriodChange, handleSelectSymbol]
+  )
+
+  const clearScreenerSetupOverlay = useCallback(() => {
+    setActiveScreenerSetup(null)
+    try {
+      chartInstanceRef.current?.removeOverlay({ groupId: 'screener_setup' })
+    } catch {}
+  }, [])
+
+  // Clear setup automatically when user manually navigates to a different symbol
+  useEffect(() => {
+    if (
+      activeScreenerSetup?.symbol &&
+      activeScreenerSetup.symbol.toUpperCase() !== String(activeSymbol || '').toUpperCase()
+    ) {
+      clearScreenerSetupOverlay()
+    }
+  }, [activeSymbol, activeScreenerSetup, clearScreenerSetupOverlay])
+
+  // Render Entry Zone, Stop Loss, TP1, TP2 directly on KLineChart whenever chart data is ready
+  useEffect(() => {
+    const chart = chartInstanceRef.current
+    if (!chart) return
+    try {
+      chart.removeOverlay({ groupId: 'screener_setup' })
+    } catch {}
+
+    if (
+      !activeScreenerSetup?.trade_setup ||
+      isChartLoading ||
+      activeScreenerSetup.symbol.toUpperCase() !== String(activeSymbol || '').toUpperCase()
+    ) {
+      return
+    }
+
+    const ts = activeScreenerSetup.trade_setup
+    const sym = activeScreenerSetup.symbol
+    const dataList = chart.getDataList?.() || []
+    if (dataList.length === 0) return
+
+    const lastBar = dataList[dataList.length - 1]
+    const anchorBar = dataList[Math.max(0, dataList.length - 26)]
+    const anchorTs = Number(anchorBar?.timestamp || lastBar?.timestamp)
+
+    const eHi = Number(ts.entry_high)
+    const eLo = Number(ts.entry_low)
+    const slV = Number(ts.stop_loss)
+    const tp1V = Number(ts.tp1)
+    const tp2V = Number(ts.tp2)
+    if (![eHi, eLo, slV, tp1V, tp2V].every((v) => Number.isFinite(v) && v > 0)) return
+
+    try {
+      chart.createOverlay(
+        {
+          name: 'screenerTradeSetup',
+          groupId: 'screener_setup',
+          lock: true,
+          points: [
+            { timestamp: anchorTs, value: eHi },
+            { timestamp: anchorTs, value: eLo },
+            { timestamp: anchorTs, value: slV },
+            { timestamp: anchorTs, value: tp1V },
+            { timestamp: anchorTs, value: tp2V },
+          ],
+          extendData: {
+            entryLabel: `▲ MUA ${formatMarketPrice(eLo, sym)}–${formatMarketPrice(eHi, sym)} (${ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'})`,
+            slLabel: `✕ SL ĐÓNG NẾN ${formatMarketPrice(slV, sym)} (-${ts.sl_pct}%)`,
+            tp1Label: `★ TP1 ${formatMarketPrice(tp1V, sym)} (+${ts.tp1_pct}%)`,
+            tp2Label: `🎯 TP2 ${formatMarketPrice(tp2V, sym)} (+${ts.tp2_pct}% · 1:${ts.rr_tp2})`,
+          },
+        },
+        'candle_pane'
+      )
+    } catch {}
+  }, [activeScreenerSetup, activeSymbol, isChartLoading, latestBar?.timestamp])
+
   // --- PRO FEATURE 3: Price & % Alerts Engine + Alert Lines on Chart ---
   const triggerAlertEvaluation = useCallback((quotesMap) => {
     if (!alertsRef.current || alertsRef.current.length === 0) return
@@ -2427,6 +2526,39 @@ export default function App() {
                 onToggleLock={handleToggleOverlayLock}
               />
 
+              {/* Active Screener Trade Setup HUD Banner */}
+              {activeScreenerSetup?.trade_setup &&
+                activeScreenerSetup.symbol.toUpperCase() === String(activeSymbol || '').toUpperCase() && (
+                  <div className="tv-setup-hud-banner">
+                    <span className={`tv-setup-hud-status ${activeScreenerSetup.trade_setup.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
+                      {activeScreenerSetup.trade_setup.status_label}
+                    </span>
+                    <span className="tv-setup-hud-strat" title={activeScreenerSetup.trade_setup.note}>
+                      {activeScreenerSetup.strategyLabel}
+                    </span>
+                    <span className="tv-setup-hud-kv entry">
+                      MUA: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.entry_low, activeSymbol)}–{formatMarketPrice(activeScreenerSetup.trade_setup.entry_high, activeSymbol)}</strong>
+                    </span>
+                    <span className="tv-setup-hud-kv sl">
+                      SL: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.stop_loss, activeSymbol)}</strong> (-{activeScreenerSetup.trade_setup.sl_pct}%)
+                    </span>
+                    <span className="tv-setup-hud-kv tp">
+                      TP1: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.tp1, activeSymbol)}</strong> (+{activeScreenerSetup.trade_setup.tp1_pct}%)
+                    </span>
+                    <span className="tv-setup-hud-kv tp">
+                      TP2: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.tp2, activeSymbol)}</strong> (1:{activeScreenerSetup.trade_setup.rr_tp2})
+                    </span>
+                    <button
+                      type="button"
+                      className="tv-setup-hud-close"
+                      onClick={clearScreenerSetupOverlay}
+                      title="Ẩn các đường điểm mua / SL / TP trên biểu đồ"
+                    >
+                      ✕ Ẩn
+                    </button>
+                  </div>
+                )}
+
               {/* Top Seamless Loading Bar */}
               {isChartLoading && <div className="tv-chart-top-loader" />}
 
@@ -2613,6 +2745,7 @@ export default function App() {
             watchlistSymbols={watchlistSymbols}
             activeChartIndicators={activeIndicators}
             onSelectSymbol={handleSelectSymbol}
+            onApplyTradeSetup={handleOpenFromScreener}
             onToggleWatchlist={(sym, action) => {
               if (watchlistToggleRef.current) {
                 watchlistToggleRef.current(sym, action)

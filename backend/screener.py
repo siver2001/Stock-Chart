@@ -31,9 +31,6 @@ PULLBACK_OSCILLATORS = {
     "CCI",
     "CONNORS_RSI",
     "ZSCORE",
-    "STOCH_RSI",
-    "RSI",
-    "WILLIAMS_VIX_FIX",
 }
 NON_TRADABLE = {"VOL", "VOLUME_PROFILE"}
 INDEX_SKIP = {"VNINDEX", "VN30", "HNXINDEX", "HNX30", "UPCOMINDEX", "SPX", "NDX", "DJI", "DXY"}
@@ -185,10 +182,10 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
         "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["ICHIMOKU"], trailing_stop_pct=0.08),
     },
     {
-        "id": "vixfix_wt",
-        "name": "CM VixFix + WaveTrend (Bắt đáy)",
-        "indicators": ["WILLIAMS_VIX_FIX", "WAVETREND"],
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_wavetrend=True, extra_indicators=["WILLIAMS_VIX_FIX"], trailing_stop_pct=0.08),
+        "id": "alphatrend_only",
+        "name": "AlphaTrend [KivancOzbilgic] (PF 1.22 · +8.7%)",
+        "indicators": ["ALPHA_TREND"],
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["ALPHA_TREND"], exit_mode="selected_bearish", trailing_stop_pct=0.08),
     },
     {
         "id": "macd_adx_ww",
@@ -228,6 +225,130 @@ def _resolve_exit_settings(target_inds: List[str], exit_mode: str = "auto") -> t
     if mode in ("supertrend", "macd_or_di", "selected_bearish", "consensus"):
         return mode, 0.08
     return "selected_bearish", 0.08
+
+
+def _round_px(val: float, is_global: bool) -> float:
+    if not np.isfinite(val) or val <= 0:
+        return 0.0
+    if is_global:
+        return round(float(val), 4 if val < 20 else 2)
+    # Vietnam exchange tick-size rounding (HOSE/HNX clean steps)
+    if val >= 50000:
+        return float(round(val / 100.0) * 100)
+    if val >= 10000:
+        return float(round(val / 50.0) * 50)
+    return float(round(val / 10.0) * 10)
+
+
+def _build_trade_setup(
+    df: pd.DataFrame,
+    target_inds: List[str],
+    resolved_exit: str,
+    fresh_count: int,
+    is_global: bool,
+) -> Dict[str, Any]:
+    """Compute realistic strategy-specific Entry Zone, Stop Loss, TP1/TP2, and R:R for chart plotting."""
+    c = df["close"].astype(float)
+    h = df["high"].astype(float)
+    l = df["low"].astype(float)
+    last_c = float(c.iloc[-1])
+    ma20 = float(c.rolling(20, min_periods=10).mean().iloc[-1])
+    ma50 = float(c.rolling(50, min_periods=20).mean().iloc[-1])
+    ma100 = float(c.rolling(100, min_periods=50).mean().iloc[-1]) if len(df) >= 50 else ma50
+    hi20 = float(h.tail(20).max())
+    hi60 = float(h.tail(60).max())
+    lo10 = float(l.tail(10).min())
+    lo20 = float(l.tail(20).min())
+
+    tr = pd.concat([(h - l), (h - c.shift(1)).abs(), (l - c.shift(1)).abs()], axis=1).max(axis=1)
+    atr14 = float(tr.ewm(alpha=1.0 / 14.0, adjust=False).mean().iloc[-1])
+    if not np.isfinite(atr14) or atr14 <= 0:
+        atr14 = last_c * 0.025
+
+    is_pullback = resolved_exit == "pullback_rebound"
+    dist_ma20_pct = ((last_c - ma20) / ma20 * 100.0) if ma20 > 0 else 0.0
+
+    if is_pullback:
+        # Pullback strategies buy near support (MA20/MA50/Lo10), never chase extended rallies
+        if dist_ma20_pct <= 1.5:
+            status = "BUY_ZONE"
+            status_label = "Vùng mua Pullback"
+            e_low = max(lo10 * 0.995, last_c - 0.75 * atr14)
+            e_high = min(last_c * 1.005, max(last_c, ma20))
+            if e_low > e_high:
+                e_low = e_high * 0.985
+        else:
+            status = "WAIT_PULLBACK"
+            status_label = "Chờ chỉnh về MA20"
+            e_low = max(ma50, ma20 - 0.5 * atr14)
+            e_high = ma20 * 1.005
+            if e_low > e_high:
+                e_low = e_high * 0.98
+        entry_mid = (e_low + e_high) / 2.0
+        # Stop loss: technical support (below Lo20/MA100) clamped to [3.8%, 6.5%] risk
+        tech_sl = min(lo20 * 0.99, entry_mid - 1.5 * atr14)
+        sl = min(entry_mid * 0.962, max(entry_mid * 0.935, tech_sl))
+        risk = max(entry_mid - sl, entry_mid * 0.03)
+        tp1 = max(min(hi20, entry_mid + 2.2 * risk), entry_mid + 1.5 * risk)
+        tp2 = max(tp1 + 0.8 * risk, min(hi60, entry_mid + 3.2 * risk))
+        note = "Canh mua vùng hỗ trợ; cắt lỗ đóng nến dưới SL; chốt dần khi WR/Connors/Z-Score hồi quá mua."
+    else:
+        # Trend / Breakout strategies (SuperTrend, Ichimoku, AlphaTrend, Hull Suite, UT Bot...)
+        st_line = float(df["st_line"].iloc[-1]) if ("st_line" in df.columns and not np.isnan(df["st_line"].iloc[-1]) and df["st_line"].iloc[-1] < last_c) else 0.0
+        if fresh_count > 0 or dist_ma20_pct <= 4.5:
+            status = "BUY_ZONE"
+            status_label = "Điểm mua Xu hướng" if fresh_count == 0 else "Mới bật tín hiệu*"
+            e_low = max(st_line if st_line > 0 else ma20 * 0.99, last_c - 0.65 * atr14)
+            e_high = last_c * 1.006
+            if e_low > e_high:
+                e_low = last_c * 0.985
+        else:
+            status = "WAIT_PULLBACK"
+            status_label = "Đã kéo xa — chờ test MA20"
+            e_low = ma20 * 0.995
+            e_high = ma20 + 0.55 * atr14
+        entry_mid = (e_low + e_high) / 2.0
+        tech_sl = st_line * 0.992 if (st_line > 0 and st_line < entry_mid * 0.97) else min(lo10 * 0.99, entry_mid - 1.7 * atr14)
+        sl = min(entry_mid * 0.955, max(entry_mid * 0.935, tech_sl))
+        risk = max(entry_mid - sl, entry_mid * 0.035)
+        tp1 = max(min(hi20 * 1.02, entry_mid + 2.4 * risk), entry_mid + 1.8 * risk)
+        tp2 = max(tp1 + 1.0 * risk, min(hi60 * 1.02, entry_mid + 3.8 * risk))
+        note = "Bám xu hướng theo nến 1D; SL đóng nến 6% & gồng sóng theo SuperTrend / AlphaTrend / Trailing 8%."
+
+    e_low_r = _round_px(e_low, is_global)
+    e_high_r = _round_px(e_high, is_global)
+    if e_low_r > e_high_r:
+        e_low_r, e_high_r = e_high_r, e_low_r
+    mid_r = (e_low_r + e_high_r) / 2.0
+    sl_r = _round_px(sl, is_global)
+    tp1_r = _round_px(tp1, is_global)
+    tp2_r = _round_px(tp2, is_global)
+
+    risk_pct = round((mid_r - sl_r) / mid_r * 100.0, 1) if mid_r > 0 else 6.0
+    tp1_pct = round((tp1_r - mid_r) / mid_r * 100.0, 1) if mid_r > 0 else 8.0
+    tp2_pct = round((tp2_r - mid_r) / mid_r * 100.0, 1) if mid_r > 0 else 15.0
+    rr_tp1 = round(tp1_pct / risk_pct, 2) if risk_pct > 0 else 1.5
+    rr_tp2 = round(tp2_pct / risk_pct, 2) if risk_pct > 0 else 2.5
+
+    return {
+        "status": status,
+        "status_label": status_label,
+        "style": "PULLBACK" if is_pullback else "TREND",
+        "entry_low": e_low_r,
+        "entry_high": e_high_r,
+        "stop_loss": sl_r,
+        "sl_pct": risk_pct,
+        "tp1": tp1_r,
+        "tp1_pct": tp1_pct,
+        "tp2": tp2_r,
+        "tp2_pct": tp2_pct,
+        "rr_tp1": rr_tp1,
+        "rr_tp2": rr_tp2,
+        "ma20": _round_px(ma20, is_global),
+        "ma50": _round_px(ma50, is_global),
+        "ma100": _round_px(ma100, is_global),
+        "note": note,
+    }
 
 
 def _eval_symbol(
@@ -319,6 +440,7 @@ def _eval_symbol(
 
     currency = "USDT" if route == "crypto" else ("USD" if is_global else "VND")
     resolved_exit, resolved_ts = _resolve_exit_settings(target_inds, exit_mode)
+    trade_setup = _build_trade_setup(df, target_inds, resolved_exit, len(fresh_list), is_global)
     item: Dict[str, Any] = {
         "symbol": sym,
         "route": route,
@@ -338,6 +460,7 @@ def _eval_symbol(
         "matched_indicators": matched,
         "fresh_indicators": fresh_list,
         "fresh_count": len(fresh_list),
+        "trade_setup": trade_setup,
         "bt_return_pct": None,
         "bt_win_rate_pct": None,
         "bt_profit_factor": None,

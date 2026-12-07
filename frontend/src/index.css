@@ -5022,7 +5022,7 @@ body.theme-light .tv-multi-sym-input {
 
 /* Signal Screener Modal */
 .tv-screener-modal {
-  width: min(1140px, 95vw);
+  width: min(1240px, 96vw);
   max-height: 88vh;
   display: flex;
   flex-direction: column;
@@ -5326,6 +5326,106 @@ body.theme-light .tv-scr-wr-pill.high {
 .tv-scr-bt-meta {
   font-size: 10.5px;
   color: #787b86;
+}
+.tv-scr-setup-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+}
+.tv-scr-setup-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.tv-scr-setup-tag.buy {
+  background-color: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.tv-scr-setup-tag.wait {
+  background-color: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.tv-scr-setup-entry {
+  color: #38bdf8;
+  font-weight: 700;
+}
+.tv-scr-setup-sl {
+  color: #f87171;
+  font-size: 10.5px;
+}
+.tv-scr-setup-tp {
+  color: #4ade80;
+  font-size: 10.5px;
+}
+
+/* Screener Trade Setup Floating HUD Banner on Chart */
+.tv-setup-hud-banner {
+  position: absolute;
+  bottom: 34px;
+  left: 12px;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background-color: rgba(19, 23, 34, 0.9);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  font-size: 11px;
+  color: #d1d4dc;
+}
+body.theme-light .tv-setup-hud-banner {
+  background-color: rgba(255, 255, 255, 0.94);
+  border-color: rgba(41, 98, 255, 0.35);
+  color: #131722;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+.tv-setup-hud-status {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.tv-setup-hud-status.buy {
+  background-color: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+}
+.tv-setup-hud-status.wait {
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+.tv-setup-hud-strat {
+  font-weight: 700;
+  color: #f0f3fa;
+}
+body.theme-light .tv-setup-hud-strat {
+  color: #131722;
+}
+.tv-setup-hud-kv.entry strong { color: #38bdf8; }
+.tv-setup-hud-kv.sl strong { color: #f23645; }
+.tv-setup-hud-kv.tp strong { color: #089981; }
+.tv-setup-hud-close {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid #2a2e39;
+  color: #b2b5be;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tv-setup-hud-close:hover {
+  background-color: rgba(242, 54, 69, 0.2);
+  border-color: #f23645;
+  color: #f87171;
 }
 .tv-scr-body {
   flex: 1;

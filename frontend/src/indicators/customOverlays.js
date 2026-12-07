@@ -812,33 +812,41 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 14. Simple Text Annotation (Ghi chú chữ)
+  // 14. Simple Text Annotation (Ghi chú chữ - hỗ trợ custom text từ extendData)
   registerOverlay({
     name: 'simpleAnnotation',
     totalStep: 2,
     needDefaultPointFigure: true,
-    createPointFigures: ({ coordinates }) => {
+    createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length > 0) {
         const { x, y } = coordinates[0]
+        const customText =
+          typeof overlay?.extendData === 'string' && overlay.extendData.trim()
+            ? overlay.extendData
+            : overlay?.extendData?.text || 'Ghi chú kỹ thuật (Bấm đúp để sửa)'
+        const bg = overlay?.styles?.text?.backgroundColor || 'rgba(30, 34, 45, 0.9)'
+        const fg = overlay?.styles?.text?.color || '#f0f3fa'
+        const sz = overlay?.styles?.text?.size || 11
         return [
           {
             type: 'text',
             attrs: {
               x,
               y: y - 10,
-              text: 'Ghi chú kỹ thuật (Bấm đúp để sửa)',
+              text: customText,
               align: 'left',
               baseline: 'middle',
             },
             styles: {
-              color: '#f0f3fa',
-              backgroundColor: 'rgba(30, 34, 45, 0.9)',
+              color: fg,
+              backgroundColor: bg,
               paddingLeft: 6,
               paddingRight: 6,
               paddingTop: 3,
               paddingBottom: 3,
-              borderRadius: 3,
-              size: 12,
+              borderRadius: 4,
+              size: sz,
+              weight: 'bold',
             },
           },
         ]
@@ -2340,6 +2348,177 @@ export function registerCustomOverlays() {
         ]
       }
       return []
+    },
+  })
+
+  // 42. Screener Auto-Plotted Trade Setup (Vùng Mua / SL / TP1 / TP2 kiểu TradingView)
+  registerOverlay({
+    name: 'screenerTradeSetup',
+    totalStep: 6,
+    needDefaultPointFigure: false,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 5) return []
+      // points: [entryHigh, entryLow, sl, tp1, tp2]
+      const [cEntryHi, cEntryLo, cSl, cTp1, cTp2] = coordinates
+      const xStart = Math.max(20, Math.min(cEntryHi.x, bounding.width - 260))
+      const xEnd = bounding.width
+      const meta = overlay?.extendData || {}
+
+      const figures = [
+        // Profit zone fill (Entry High -> TP2)
+        {
+          type: 'polygon',
+          attrs: {
+            coordinates: [
+              { x: xStart, y: cTp2.y },
+              { x: xEnd, y: cTp2.y },
+              { x: xEnd, y: cEntryHi.y },
+              { x: xStart, y: cEntryHi.y },
+            ],
+          },
+          styles: { style: 'fill', color: 'rgba(8, 153, 129, 0.11)' },
+        },
+        // Entry zone fill (Entry High -> Entry Low)
+        {
+          type: 'polygon',
+          attrs: {
+            coordinates: [
+              { x: xStart, y: cEntryHi.y },
+              { x: xEnd, y: cEntryHi.y },
+              { x: xEnd, y: cEntryLo.y },
+              { x: xStart, y: cEntryLo.y },
+            ],
+          },
+          styles: { style: 'fill', color: 'rgba(56, 189, 248, 0.22)' },
+        },
+        // Stop-Loss risk zone fill (Entry Low -> SL)
+        {
+          type: 'polygon',
+          attrs: {
+            coordinates: [
+              { x: xStart, y: cEntryLo.y },
+              { x: xEnd, y: cEntryLo.y },
+              { x: xEnd, y: cSl.y },
+              { x: xStart, y: cSl.y },
+            ],
+          },
+          styles: { style: 'fill', color: 'rgba(242, 54, 69, 0.13)' },
+        },
+        // TP2 line & tag
+        {
+          type: 'line',
+          attrs: { coordinates: [{ x: xStart, y: cTp2.y }, { x: xEnd, y: cTp2.y }] },
+          styles: { color: '#10b981', size: 1.6, style: 'dashed', dashedValue: [6, 4] },
+        },
+        {
+          type: 'text',
+          attrs: {
+            x: xStart + 6,
+            y: cTp2.y - 10,
+            text: meta.tp2Label || 'TP2',
+            align: 'left',
+            baseline: 'middle',
+          },
+          styles: {
+            color: '#ffffff',
+            backgroundColor: '#059669',
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            size: 10.5,
+            weight: 'bold',
+          },
+        },
+        // TP1 line & tag
+        {
+          type: 'line',
+          attrs: { coordinates: [{ x: xStart, y: cTp1.y }, { x: xEnd, y: cTp1.y }] },
+          styles: { color: '#22c55e', size: 1.5, style: 'dashed', dashedValue: [4, 4] },
+        },
+        {
+          type: 'text',
+          attrs: {
+            x: xStart + 6,
+            y: cTp1.y - 10,
+            text: meta.tp1Label || 'TP1',
+            align: 'left',
+            baseline: 'middle',
+          },
+          styles: {
+            color: '#ffffff',
+            backgroundColor: '#16a34a',
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            size: 10.5,
+            weight: 'bold',
+          },
+        },
+        // Entry High & Entry Low lines & tag
+        {
+          type: 'line',
+          attrs: { coordinates: [{ x: xStart, y: cEntryHi.y }, { x: xEnd, y: cEntryHi.y }] },
+          styles: { color: '#38bdf8', size: 2, style: 'solid' },
+        },
+        {
+          type: 'line',
+          attrs: { coordinates: [{ x: xStart, y: cEntryLo.y }, { x: xEnd, y: cEntryLo.y }] },
+          styles: { color: '#2962ff', size: 1.5, style: 'dashed', dashedValue: [3, 3] },
+        },
+        {
+          type: 'text',
+          attrs: {
+            x: xStart + 6,
+            y: cEntryHi.y - 11,
+            text: meta.entryLabel || '▲ VÙNG MUA',
+            align: 'left',
+            baseline: 'middle',
+          },
+          styles: {
+            color: '#ffffff',
+            backgroundColor: '#0284c7',
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            size: 11,
+            weight: 'bold',
+          },
+        },
+        // SL line & tag
+        {
+          type: 'line',
+          attrs: { coordinates: [{ x: xStart, y: cSl.y }, { x: xEnd, y: cSl.y }] },
+          styles: { color: '#f23645', size: 1.8, style: 'dashed', dashedValue: [5, 4] },
+        },
+        {
+          type: 'text',
+          attrs: {
+            x: xStart + 6,
+            y: cSl.y + 11,
+            text: meta.slLabel || '✕ SL',
+            align: 'left',
+            baseline: 'middle',
+          },
+          styles: {
+            color: '#ffffff',
+            backgroundColor: '#dc2626',
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            size: 10.5,
+            weight: 'bold',
+          },
+        },
+      ]
+      return figures
     },
   })
 

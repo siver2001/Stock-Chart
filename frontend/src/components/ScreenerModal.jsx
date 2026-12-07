@@ -39,92 +39,83 @@ const UNIVERSES = [
 
 const STRATEGY_PRESETS = [
   {
-    id: 'pullback_obv_zscore',
-    label: 'OBV + Z-Score [QuantNomad]',
-    badge: 'Win 88% · MA100',
+    id: 'supertrend_pure',
+    label: 'SuperTrend ATR (Gồng sóng)',
+    badge: '#1 Lãi · PF 1.37',
     color: '#10b981',
-    indicators: ['OBV', 'ZSCORE'],
+    indicators: ['SUPERTREND'],
+    defaultMa100: false,
+    exitMode: 'supertrend',
+  },
+  {
+    id: 'pullback_alpha_crsi',
+    label: 'AlphaTrend + Connors RSI',
+    badge: '#1 Win 61% · DD thấp',
+    color: '#22c55e',
+    indicators: ['ALPHA_TREND', 'CONNORS_RSI'],
+    defaultMa100: true,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'ichimoku_pure',
+    label: 'Mây Ichimoku Cloud',
+    badge: '#2 Lãi · PF 1.27',
+    color: '#06b6d4',
+    indicators: ['ICHIMOKU'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
+  },
+  {
+    id: 'alphatrend_pure',
+    label: 'AlphaTrend [KivancOzbilgic]',
+    badge: '#3 Lãi · PF 1.22',
+    color: '#34d399',
+    indicators: ['ALPHA_TREND'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
+  },
+  {
+    id: 'st_cmf_ma100',
+    label: 'SuperTrend + CMF',
+    badge: 'PF 1.22 · MA100',
+    color: '#38bdf8',
+    indicators: ['SUPERTREND', 'CMF'],
+    defaultMa100: true,
+    exitMode: 'supertrend',
+  },
+  {
+    id: 'pullback_adl_zscore',
+    label: 'A/D Line + Z-Score [QuantNomad]',
+    badge: 'DD 9.7% · MA100',
+    color: '#2dd4bf',
+    indicators: ['AD_LINE', 'ZSCORE'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
   },
   {
     id: 'pullback_adl_wr',
     label: 'A/D Line + Williams %R',
-    badge: 'Win 68% · MA100',
-    color: '#22c55e',
+    badge: 'Win 51% · DD 11%',
+    color: '#818cf8',
     indicators: ['AD_LINE', 'WR'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
   },
   {
-    id: 'pullback_cmf_wr',
-    label: 'CMF + Williams %R',
-    badge: 'Win 68% · MA100',
-    color: '#34d399',
-    indicators: ['CMF', 'WR'],
+    id: 'hull_alpha',
+    label: 'Hull Suite + AlphaTrend',
+    badge: 'PF 1.10 · Xu hướng',
+    color: '#fb923c',
+    indicators: ['HULL_SUITE', 'ALPHA_TREND'],
     defaultMa100: true,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_cmf_zscore',
-    label: 'CMF + Z-Score [QuantNomad]',
-    badge: 'Win 67% · MA100',
-    color: '#06b6d4',
-    indicators: ['CMF', 'ZSCORE'],
-    defaultMa100: true,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_obv_wr',
-    label: 'OBV + Williams %R',
-    badge: 'Win 66% · MA100',
-    color: '#2dd4bf',
-    indicators: ['OBV', 'WR'],
-    defaultMa100: true,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_hull_wr',
-    label: 'Hull Suite + Williams %R',
-    badge: 'Win 61% · PF cao',
-    color: '#38bdf8',
-    indicators: ['HULL_SUITE', 'WR'],
-    defaultMa100: true,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_alpha_crsi',
-    label: 'AlphaTrend + Connors RSI',
-    badge: 'Win 61% · PF 2.9',
-    color: '#818cf8',
-    indicators: ['ALPHA_TREND', 'CONNORS_RSI'],
-    defaultMa100: true,
-    exitMode: 'pullback_rebound',
+    exitMode: 'selected_bearish',
   },
   {
     id: 'ut_bot_qqe',
     label: 'UT Bot + QQE Mod',
-    badge: 'Sóng TV · Crypto/US',
+    badge: 'Sóng Crypto/US',
     color: '#f59e0b',
     indicators: ['UT_BOT', 'QQE_MOD'],
-    defaultMa100: false,
-    exitMode: 'selected_bearish',
-  },
-  {
-    id: 'hull_alpha',
-    label: 'Hull Suite + AlphaTrend',
-    badge: 'Xu hướng mượt',
-    color: '#fb923c',
-    indicators: ['HULL_SUITE', 'ALPHA_TREND'],
-    defaultMa100: false,
-    exitMode: 'selected_bearish',
-  },
-  {
-    id: 'sqz_st',
-    label: 'Squeeze + SuperTrend',
-    badge: 'Bùng nổ',
-    color: '#ec4899',
-    indicators: ['SQUEEZE_MOMENTUM', 'SUPERTREND'],
     defaultMa100: false,
     exitMode: 'selected_bearish',
   },
@@ -154,6 +145,7 @@ export default function ScreenerModal({
   watchlistSymbols = [],
   activeChartIndicators = [],
   onSelectSymbol,
+  onApplyTradeSetup,
   onToggleWatchlist,
 }) {
   const chartTradable = useMemo(() => {
@@ -171,7 +163,7 @@ export default function ScreenerModal({
   )
 
   const [universe, setUniverse] = useState('VN_MARKET')
-  const [presetId, setPresetId] = useState('pullback_adl_wr')
+  const [presetId, setPresetId] = useState('pullback_alpha_crsi')
   const [customIndicators, setCustomIndicators] = useState(['ALPHA_TREND', 'CONNORS_RSI'])
   const [customSearch, setCustomSearch] = useState('')
   const [customCategory, setCustomCategory] = useState('ALL')
@@ -276,6 +268,28 @@ export default function ScreenerModal({
     } finally {
       setLoading(false)
     }
+  }
+
+  const openWithSetup = (r) => {
+    const stratLabel =
+      presetId === 'custom'
+        ? resolvedIndicators.join(' + ')
+        : activePreset?.label || resolvedIndicators.join(' + ')
+    if (onApplyTradeSetup && r.trade_setup) {
+      onApplyTradeSetup({
+        symbol: r.symbol,
+        interval: data?.interval || interval,
+        strategyLabel: stratLabel,
+        indicators: data?.indicators || resolvedIndicators,
+        useMa100: Boolean(data?.use_ma100_filter ?? useMa100Filter),
+        trade_setup: r.trade_setup,
+        bt_win_rate_pct: r.bt_win_rate_pct,
+        bt_return_pct: r.bt_return_pct,
+      })
+    } else {
+      onSelectSymbol?.(r.symbol)
+    }
+    onClose?.()
   }
 
   return (
@@ -598,8 +612,8 @@ export default function ScreenerModal({
                         <th>% 1D</th>
                         <th>% 5D</th>
                         <th>Khớp tín hiệu</th>
+                        <th>Điểm mua gợi ý (MUA · SL · TP)</th>
                         <th>Vol / TB20</th>
-                        <th>ADX</th>
                         <th>Backtest (Lãi · Win · PF)</th>
                         <th></th>
                       </tr>
@@ -607,14 +621,13 @@ export default function ScreenerModal({
                     <tbody>
                       {data.results.map((r) => {
                         const highWr = (r.bt_win_rate_pct ?? 0) >= 60
+                        const ts = r.trade_setup
                         return (
                           <tr
                             key={r.symbol}
                             className="tv-scr-tr"
-                            onClick={() => {
-                              onSelectSymbol?.(r.symbol)
-                              onClose?.()
-                            }}
+                            onClick={() => openWithSetup(r)}
+                            title="Bấm để mở mã và tự động vẽ Vùng Mua / SL / TP lên biểu đồ"
                           >
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -660,6 +673,26 @@ export default function ScreenerModal({
                                 </span>
                               </div>
                             </td>
+                            <td>
+                              {ts ? (
+                                <div className="tv-scr-setup-cell" title={ts.note}>
+                                  <span className={`tv-scr-setup-tag ${ts.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
+                                    {ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'}
+                                  </span>
+                                  <span className="tv-scr-setup-entry">
+                                    {formatMarketPrice(ts.entry_low, r.symbol)}–{formatMarketPrice(ts.entry_high, r.symbol)}
+                                  </span>
+                                  <span className="tv-scr-setup-sl">
+                                    SL {formatMarketPrice(ts.stop_loss, r.symbol)}
+                                  </span>
+                                  <span className="tv-scr-setup-tp">
+                                    TP {formatMarketPrice(ts.tp1, r.symbol)} (1:{ts.rr_tp2})
+                                  </span>
+                                </div>
+                              ) : (
+                                <span style={{ color: '#787b86' }}>—</span>
+                              )}
+                            </td>
                             <td
                               style={{
                                 color: r.vol_ratio >= 1.2 ? '#f59e0b' : undefined,
@@ -673,7 +706,6 @@ export default function ScreenerModal({
                                 </span>
                               )}
                             </td>
-                            <td>{r.adx}</td>
                             <td>
                               {r.bt_return_pct != null ? (
                                 <div className="tv-scr-bt-cell">
@@ -719,11 +751,11 @@ export default function ScreenerModal({
                                   className="tv-scr-open-btn"
                                   onClick={(e) => {
                                     e.stopPropagation()
-                                    onSelectSymbol?.(r.symbol)
-                                    onClose?.()
+                                    openWithSetup(r)
                                   }}
+                                  title="Mở biểu đồ và vẽ trực tiếp Vùng Mua / Cắt Lỗ / Chốt Lời"
                                 >
-                                  <ExternalLink size={12} /> Mở
+                                  <ExternalLink size={12} /> Vẽ Chart
                                 </button>
                               </div>
                             </td>
