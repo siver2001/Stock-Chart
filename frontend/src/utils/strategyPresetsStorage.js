@@ -184,6 +184,16 @@ export function deleteScreenerTemplate(id) {
   return next
 }
 
+export function renameScreenerTemplate(id, newName) {
+  const trimmed = String(newName || '').trim()
+  if (!trimmed) return loadSavedScreenerTemplates()
+  const next = loadSavedScreenerTemplates().map((x) =>
+    x.id === id ? { ...x, name: trimmed, updatedAt: Date.now() } : x
+  )
+  safeWrite(SCREENER_TEMPLATES_KEY, next)
+  return next
+}
+
 export function loadSavedBacktestTemplates() {
   return safeRead(BACKTEST_TEMPLATES_KEY)
 }

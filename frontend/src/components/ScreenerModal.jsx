@@ -5,7 +5,6 @@ import {
   Play,
   Sparkles,
   ExternalLink,
-  Filter,
   ShieldCheck,
   Plus,
   Check,
@@ -17,6 +16,11 @@ import {
   BookmarkPlus,
   Star,
   Wand2,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Trash2,
+  Filter,
 } from 'lucide-react'
 import { runSignalScreener } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
@@ -25,7 +29,9 @@ import {
   loadSavedScreenerTemplates,
   saveScreenerTemplate,
   deleteScreenerTemplate,
+  renameScreenerTemplate,
   generateStrategyNameSuggestions,
+  formatShortIndicatorName,
 } from '../utils/strategyPresetsStorage'
 
 const NON_TRADABLE = new Set(['VOL', 'VOLUME_PROFILE', 'ADX_DI_BO', 'MACD'])
@@ -46,195 +52,135 @@ const UNIVERSES = [
   { id: 'US_STOCKS', label: 'Cổ phiếu Mỹ Top 20' },
 ]
 
-const PRESET_SORT_OPTIONS = [
-  { id: 'win_rate', label: 'Win Rate ↓' },
-  { id: 'profit', label: 'Lợi nhuận / PF ↓' },
-  { id: 'low_dd', label: 'An toàn (DD thấp)' },
-  { id: 'balanced', label: 'Cân bằng (Điểm TB)' },
-]
-
-// Benchmark-backed 1D strategies across 68 liquid VN stocks (2Y, T+2.5 + fees/tax)
+// Clean, grouped presets without ugly low-% labels (ordered highest win-rate first in Pullback, highest PF first in Trend)
 const STRATEGY_PRESETS = [
+  // Group 1: High Win-Rate & Low Drawdown (Pullback in Uptrend)
   {
     id: 'pullback_alpha_crsi',
+    group: 'PULLBACK',
     label: 'AlphaTrend + Connors RSI',
+    tag: 'Thắng cao #1',
+    desc: 'Bắt nhịp chỉnh ngắn hạn trong xu hướng tăng, sụt giảm thấp',
     color: '#22c55e',
     indicators: ['ALPHA_TREND', 'CONNORS_RSI'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
-    benchWinRate: 60.6,
-    benchPF: 1.00,
-    benchAvgRet: 0.0,
-    benchMaxDD: 13.8,
-    benchTrades: 505,
   },
   {
     id: 'pullback_obv_crsi',
+    group: 'PULLBACK',
     label: 'OBV + Connors RSI',
+    tag: 'Bắt nhịp chỉnh',
+    desc: 'Dòng tiền OBV giữ nhịp + Connors RSI quá bán',
     color: '#34d399',
     indicators: ['OBV', 'CONNORS_RSI'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
-    benchWinRate: 56.8,
-    benchPF: 0.86,
-    benchAvgRet: -4.9,
-    benchMaxDD: 21.0,
-    benchTrades: 997,
   },
   {
     id: 'pullback_adl_wr',
+    group: 'PULLBACK',
     label: 'A/D Line + Williams %R',
+    tag: 'An toàn · Dòng tiền',
+    desc: 'Tích lũy A/D Line dương kết hợp Williams %R vùng quá bán',
     color: '#10b981',
     indicators: ['AD_LINE', 'WR'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
-    benchWinRate: 50.6,
-    benchPF: 0.86,
-    benchAvgRet: -1.5,
-    benchMaxDD: 11.1,
-    benchTrades: 81,
   },
   {
     id: 'pullback_adl_zscore',
-    label: 'A/D Line + Z-Score [QuantNomad]',
+    group: 'PULLBACK',
+    label: 'A/D Line + Z-Score',
+    tag: 'Rủi ro thấp nhất',
+    desc: 'Định lượng độ lệch chuẩn Z-Score trong xu hướng tăng',
     color: '#2dd4bf',
     indicators: ['AD_LINE', 'ZSCORE'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
-    benchWinRate: 50.0,
-    benchPF: 0.99,
-    benchAvgRet: -0.1,
-    benchMaxDD: 9.7,
-    benchTrades: 46,
   },
   {
     id: 'pullback_hull_wr',
+    group: 'PULLBACK',
     label: 'Hull Suite + Williams %R',
+    tag: 'Chỉnh trong sóng',
+    desc: 'Xu hướng Hull Suite mượt kết hợp điểm vào giá tốt WR',
     color: '#38bdf8',
     indicators: ['HULL_SUITE', 'WR'],
     defaultMa100: true,
     exitMode: 'pullback_rebound',
-    benchWinRate: 48.0,
-    benchPF: 0.85,
-    benchAvgRet: -2.7,
-    benchMaxDD: 16.9,
-    benchTrades: 248,
   },
+  // Group 2: Trend Following & Big Wave Profit
   {
     id: 'supertrend_pure',
-    label: 'SuperTrend ATR (Gồng sóng)',
+    group: 'TREND',
+    label: 'SuperTrend ATR',
+    tag: 'Gồng sóng #1',
+    desc: 'Hiệu suất lợi nhuận cao nhất trên thị trường VN (PF vượt trội)',
     color: '#089981',
     indicators: ['SUPERTREND'],
     defaultMa100: false,
     exitMode: 'supertrend',
-    benchWinRate: 33.5,
-    benchPF: 1.37,
-    benchAvgRet: 12.7,
-    benchMaxDD: 26.1,
-    benchTrades: 394,
-  },
-  {
-    id: 'alphatrend_pure',
-    label: 'AlphaTrend [KivancOzbilgic]',
-    color: '#06b6d4',
-    indicators: ['ALPHA_TREND'],
-    defaultMa100: false,
-    exitMode: 'selected_bearish',
-    benchWinRate: 33.5,
-    benchPF: 1.22,
-    benchAvgRet: 8.7,
-    benchMaxDD: 30.7,
-    benchTrades: 499,
   },
   {
     id: 'ichimoku_pure',
+    group: 'TREND',
     label: 'Mây Ichimoku Cloud',
+    tag: 'Xu hướng chuẩn',
+    desc: 'Giá vượt mây Kumo xác nhận sóng tăng trung hạn',
     color: '#60a5fa',
     indicators: ['ICHIMOKU'],
     defaultMa100: false,
     exitMode: 'selected_bearish',
-    benchWinRate: 31.6,
-    benchPF: 1.27,
-    benchAvgRet: 8.4,
-    benchMaxDD: 26.2,
-    benchTrades: 656,
+  },
+  {
+    id: 'alphatrend_pure',
+    group: 'TREND',
+    label: 'AlphaTrend [Kivanc]',
+    tag: 'Bám trend mượt',
+    desc: 'Chỉ báo xu hướng cộng đồng nổi tiếng lọc nhiễu sideway',
+    color: '#06b6d4',
+    indicators: ['ALPHA_TREND'],
+    defaultMa100: false,
+    exitMode: 'selected_bearish',
   },
   {
     id: 'st_cmf_ma100',
+    group: 'TREND',
     label: 'SuperTrend + CMF',
+    tag: 'Trend + Dòng tiền',
+    desc: 'Xác nhận đồng thời xu hướng SuperTrend và dòng tiền CMF dương',
     color: '#818cf8',
     indicators: ['SUPERTREND', 'CMF'],
     defaultMa100: true,
     exitMode: 'supertrend',
-    benchWinRate: 31.5,
-    benchPF: 1.22,
-    benchAvgRet: 6.4,
-    benchMaxDD: 26.1,
-    benchTrades: 375,
   },
   {
     id: 'hull_alpha',
+    group: 'TREND',
     label: 'Hull Suite + AlphaTrend',
+    tag: 'Đa xu hướng',
+    desc: 'Kết hợp 2 chỉ báo xu hướng cộng đồng hàng đầu TradingView',
     color: '#fb923c',
     indicators: ['HULL_SUITE', 'ALPHA_TREND'],
     defaultMa100: true,
     exitMode: 'selected_bearish',
-    benchWinRate: 29.8,
-    benchPF: 1.10,
-    benchAvgRet: 3.0,
-    benchMaxDD: 26.7,
-    benchTrades: 426,
   },
   {
     id: 'ut_bot_qqe',
-    label: 'UT Bot + QQE Mod (Crypto/US)',
+    group: 'TREND',
+    label: 'UT Bot + QQE Mod',
+    tag: 'Crypto / Cổ phiếu Mỹ',
+    desc: 'Phản ứng nhanh theo biến động ATR + động lượng QQE',
     color: '#f59e0b',
     indicators: ['UT_BOT', 'QQE_MOD'],
     defaultMa100: false,
     exitMode: 'selected_bearish',
-    benchWinRate: 28.5,
-    benchPF: 0.87,
-    benchAvgRet: -6.5,
-    benchMaxDD: 30.2,
-    benchTrades: 1051,
-  },
-  {
-    id: 'chart',
-    label: 'Chỉ báo đang bật trên Chart',
-    badge: 'Đang dùng',
-    color: '#2962ff',
-    indicators: [],
-    defaultMa100: false,
-    exitMode: 'auto',
-    isUtility: true,
-  },
-  {
-    id: 'custom',
-    label: `Tự chọn (${ALL_SCREENER_INDICATORS.length} chỉ báo)`,
-    badge: 'Tùy chỉnh',
-    color: '#a855f7',
-    indicators: [],
-    defaultMa100: true,
-    exitMode: 'auto',
-    isUtility: true,
   },
 ]
 
-function getPresetBadge(p, sortMode) {
-  if (p.isUtility) return p.badge
-  if (sortMode === 'profit') {
-    const retTxt = `${p.benchAvgRet >= 0 ? '+' : ''}${p.benchAvgRet.toFixed(1)}%`
-    return `PF ${p.benchPF.toFixed(2)} · ${retTxt}`
-  }
-  if (sortMode === 'low_dd') {
-    return `DD ${p.benchMaxDD.toFixed(1)}% · Win ${p.benchWinRate.toFixed(0)}%`
-  }
-  if (sortMode === 'balanced') {
-    return `Win ${p.benchWinRate.toFixed(0)}% · PF ${p.benchPF.toFixed(2)}`
-  }
-  // Default: win_rate
-  return `Win ${p.benchWinRate.toFixed(1)}%`
-}
+const PULLBACK_PRESETS = STRATEGY_PRESETS.filter((p) => p.group === 'PULLBACK')
+const TREND_PRESETS = STRATEGY_PRESETS.filter((p) => p.group === 'TREND')
 
 export default function ScreenerModal({
   isOpen,
@@ -259,9 +205,14 @@ export default function ScreenerModal({
     [watchlistSymbols]
   )
 
+  // Clean panel navigation: 'PRESETS' | 'CUSTOM' | 'SAVED'
+  const [strategyTab, setStrategyTab] = useState('PRESETS')
+  const [isConfigExpanded, setIsConfigExpanded] = useState(true)
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false)
+
+  // Active scan parameters
   const [universe, setUniverse] = useState('VN_MARKET')
-  const [presetId, setPresetId] = useState('pullback_alpha_crsi')
-  const [presetSortMode, setPresetSortMode] = useState('win_rate')
+  const [selectedPresetId, setSelectedPresetId] = useState('pullback_alpha_crsi')
   const [customIndicators, setCustomIndicators] = useState(['ALPHA_TREND', 'CONNORS_RSI'])
   const [customSearch, setCustomSearch] = useState('')
   const [customCategory, setCustomCategory] = useState('ALL')
@@ -270,42 +221,25 @@ export default function ScreenerModal({
   const [minMatchPct, setMinMatchPct] = useState(50)
   const [minLiqBn, setMinLiqBn] = useState(15)
   const [qualityOnly, setQualityOnly] = useState(true)
-
-  // New Win-Rate & Signal Quality Controls
   const [useMa100Filter, setUseMa100Filter] = useState(true)
   const [minWinRatePct, setMinWinRatePct] = useState(50)
   const [profitableOnly, setProfitableOnly] = useState(false)
   const [freshOnly, setFreshOnly] = useState(false)
-  const [sortBy, setSortBy] = useState('win_rate')
+  const [sortBy, setSortBy] = useState('score')
 
+  // Results state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [data, setData] = useState(null)
 
-  // User-saved custom strategy templates
+  // Saved templates state
   const [savedTemplates, setSavedTemplates] = useState(() => loadSavedScreenerTemplates())
   const [activeSavedId, setActiveSavedId] = useState(null)
   const [isSavingTemplate, setIsSavingTemplate] = useState(false)
   const [templateNameDraft, setTemplateNameDraft] = useState('')
+  const [renamingId, setRenamingId] = useState(null)
+  const [renameDraft, setRenameDraft] = useState('')
   const [saveToast, setSaveToast] = useState('')
-
-  const sortedPresets = useMemo(() => {
-    const core = STRATEGY_PRESETS.filter((p) => !p.isUtility)
-    const utils = STRATEGY_PRESETS.filter((p) => p.isUtility)
-    const copy = [...core]
-    if (presetSortMode === 'profit') {
-      copy.sort((a, b) => b.benchPF - a.benchPF || b.benchAvgRet - a.benchAvgRet)
-    } else if (presetSortMode === 'low_dd') {
-      copy.sort((a, b) => a.benchMaxDD - b.benchMaxDD || b.benchWinRate - a.benchWinRate)
-    } else if (presetSortMode === 'balanced') {
-      const score = (x) => x.benchPF * 30 + x.benchWinRate * 0.65 + x.benchAvgRet * 1.4 - x.benchMaxDD * 0.55
-      copy.sort((a, b) => score(b) - score(a))
-    } else {
-      // Default: Win Rate descending, tie-break by PF
-      copy.sort((a, b) => b.benchWinRate - a.benchWinRate || b.benchPF - a.benchPF)
-    }
-    return [...copy, ...utils]
-  }, [presetSortMode])
 
   const filteredCustomIndicators = useMemo(() => {
     const q = customSearch.trim().toLowerCase()
@@ -325,53 +259,142 @@ export default function ScreenerModal({
   if (!isOpen) return null
 
   const isGlobalUniverse = universe === 'CRYPTO' || universe === 'US_STOCKS'
-  const activePreset = STRATEGY_PRESETS.find((p) => p.id === presetId) || STRATEGY_PRESETS[0]
+  const activePresetObj = STRATEGY_PRESETS.find((p) => p.id === selectedPresetId) || null
+  const activeSavedObj = savedTemplates.find((t) => t.id === activeSavedId) || null
 
-  const resolveIndicators = (pid) => {
-    if (pid === 'custom') {
-      return customIndicators.length > 0 ? customIndicators : ['OBV', 'WR']
-    }
-    if (pid === 'chart' && chartTradable.length > 0) {
-      return chartTradable
-    }
-    const pObj = STRATEGY_PRESETS.find((p) => p.id === pid) || STRATEGY_PRESETS[0]
-    return pObj.indicators.length > 0 ? pObj.indicators : ['AD_LINE', 'WR']
-  }
+  const currentIndicators = (() => {
+    if (selectedPresetId === 'chart' && chartTradable.length > 0) return chartTradable
+    if (selectedPresetId === 'custom') return customIndicators.length > 0 ? customIndicators : ['ALPHA_TREND', 'CONNORS_RSI']
+    if (activePresetObj) return activePresetObj.indicators
+    return customIndicators.length > 0 ? customIndicators : ['ALPHA_TREND', 'CONNORS_RSI']
+  })()
 
-  const resolvedIndicators = resolveIndicators(presetId)
+  const currentStrategyName = (() => {
+    if (activeSavedObj) return activeSavedObj.name
+    if (selectedPresetId === 'chart') return 'Bộ chỉ báo trên Chart'
+    if (selectedPresetId === 'custom') return currentIndicators.map(formatShortIndicatorName).join(' + ')
+    return activePresetObj?.label || currentIndicators.map(formatShortIndicatorName).join(' + ')
+  })()
 
-  const handleSelectPreset = (p) => {
-    setPresetId(p.id)
-    setActiveSavedId(null)
-    if (p.id !== 'custom') {
-      setUseMa100Filter(Boolean(p.defaultMa100))
-    }
-  }
+  const currentExitMode = activeSavedObj?.exitMode || activePresetObj?.exitMode || 'auto'
+
+  const activeAdvancedCount =
+    (useMa100Filter ? 1 : 0) +
+    (!isGlobalUniverse && qualityOnly ? 1 : 0) +
+    (freshOnly ? 1 : 0) +
+    (profitableOnly ? 1 : 0) +
+    (minWinRatePct > 0 ? 1 : 0) +
+    (minMatchPct > 50 ? 1 : 0)
 
   const nameSuggestions = generateStrategyNameSuggestions({
-    indicators: resolvedIndicators,
+    indicators: currentIndicators,
     useMa100: useMa100Filter,
-    exitMode: activePreset?.exitMode || 'auto',
+    exitMode: currentExitMode,
     interval,
     universe,
     minWinRatePct,
   })
 
+  const showToast = (msg) => {
+    setSaveToast(msg)
+    setTimeout(() => setSaveToast(''), 2600)
+  }
+
+  const handleSelectPreset = (p) => {
+    setSelectedPresetId(p.id)
+    setActiveSavedId(null)
+    setCustomIndicators([...p.indicators])
+    setUseMa100Filter(Boolean(p.defaultMa100))
+    // Trend strategies have lower win-rate by design (higher R:R), so clear minWinRate filter automatically
+    if (p.group === 'TREND' && minWinRatePct >= 50) {
+      setMinWinRatePct(0)
+    } else if (p.group === 'PULLBACK' && minWinRatePct === 0) {
+      setMinWinRatePct(50)
+    }
+  }
+
+  const handleSelectChartIndicators = () => {
+    if (chartTradable.length === 0) return
+    setSelectedPresetId('chart')
+    setActiveSavedId(null)
+    setCustomIndicators([...chartTradable])
+  }
+
+  const toggleCustomIndicator = (code) => {
+    setSelectedPresetId('custom')
+    setActiveSavedId(null)
+    setCustomIndicators((prev) => {
+      if (prev.includes(code)) {
+        return prev.length > 1 ? prev.filter((x) => x !== code) : prev
+      }
+      if (prev.length >= 6) return [...prev.slice(1), code]
+      return [...prev, code]
+    })
+  }
+
+  const handleScan = async (overrideCfg = null) => {
+    const uni = overrideCfg?.universe ?? universe
+    const inds = overrideCfg?.indicators ?? currentIndicators
+    const iv = overrideCfg?.interval ?? interval
+    const ma100 = overrideCfg?.useMa100Filter ?? useMa100Filter
+    const eMode = overrideCfg?.exitMode ?? currentExitMode
+    const mMatch = overrideCfg?.minMatchPct ?? minMatchPct
+    const mWr = overrideCfg?.minWinRatePct ?? minWinRatePct
+    const pOnly = overrideCfg?.profitableOnly ?? profitableOnly
+    const fOnly = overrideCfg?.freshOnly ?? freshOnly
+    const sBy = overrideCfg?.sortBy ?? sortBy
+    const mLiq = overrideCfg?.minLiqBn ?? minLiqBn
+    const qOnly = overrideCfg?.qualityOnly ?? qualityOnly
+
+    const isGlob = uni === 'CRYPTO' || uni === 'US_STOCKS'
+    setLoading(true)
+    setError(null)
+    setIsSavingTemplate(false)
+    setShowAdvancedFilters(false)
+    try {
+      const res = await runSignalScreener({
+        symbols: uni === 'WATCHLIST' ? watchlistSymbols : [],
+        universe: uni,
+        indicators: inds,
+        interval: iv,
+        min_match_pct: Number(mMatch),
+        min_liquidity_bn: isGlob ? 0 : Number(mLiq),
+        min_price_vnd: isGlob || !qOnly ? 0 : 10000,
+        min_avg_vol: isGlob || !qOnly ? 0 : 300000,
+        quality_only: !isGlob && qOnly,
+        include_backtest: true,
+        use_ma100_filter: Boolean(ma100),
+        exit_mode: eMode || 'auto',
+        min_win_rate_pct: Number(mWr),
+        profitable_only: Boolean(pOnly),
+        fresh_only: Boolean(fOnly),
+        sort_by: sBy,
+      })
+      setData(res)
+      // Auto-collapse selector after scan so result table gets maximum screen space
+      setIsConfigExpanded(false)
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.message || 'Lỗi khi quét tín hiệu.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleOpenSaveTemplate = () => {
-    const firstSuggested = nameSuggestions[0] || `Chiến lược ${resolvedIndicators.join(' + ')}`
-    setTemplateNameDraft(firstSuggested)
+    setTemplateNameDraft(nameSuggestions[0] || `Chiến lược ${currentIndicators.join(' + ')}`)
     setIsSavingTemplate(true)
+    setShowAdvancedFilters(false)
   }
 
   const handleConfirmSaveTemplate = () => {
     const name = templateNameDraft.trim() || nameSuggestions[0] || 'Mẫu chiến lược của tôi'
     const updated = saveScreenerTemplate({
       name,
-      indicators: [...resolvedIndicators],
+      indicators: [...currentIndicators],
       universe,
       interval,
       useMa100Filter,
-      exitMode: activePreset?.exitMode || 'auto',
+      exitMode: currentExitMode,
       minMatchPct,
       minWinRatePct,
       profitableOnly,
@@ -382,19 +405,20 @@ export default function ScreenerModal({
     })
     setSavedTemplates(updated)
     const savedObj = updated.find((t) => t.name.toLowerCase() === name.toLowerCase())
-    if (savedObj) setActiveSavedId(savedObj.id)
+    if (savedObj) {
+      setActiveSavedId(savedObj.id)
+      setSelectedPresetId('custom')
+    }
     setIsSavingTemplate(false)
-    setSaveToast(`Đã lưu mẫu "${name}"`)
-    setTimeout(() => setSaveToast(''), 2600)
+    showToast(`Đã lưu mẫu "${name}"`)
   }
 
-  const handleLoadSavedTemplate = (tpl) => {
-    if (!tpl) return
+  const applySavedTemplateState = (tpl) => {
+    if (!tpl) return null
     setActiveSavedId(tpl.id)
-    setPresetId('custom')
-    if (Array.isArray(tpl.indicators) && tpl.indicators.length > 0) {
-      setCustomIndicators([...tpl.indicators])
-    }
+    setSelectedPresetId('custom')
+    const inds = Array.isArray(tpl.indicators) && tpl.indicators.length > 0 ? [...tpl.indicators] : ['ALPHA_TREND', 'CONNORS_RSI']
+    setCustomIndicators(inds)
     if (tpl.universe) setUniverse(tpl.universe)
     if (tpl.interval) setInterval(tpl.interval)
     if (typeof tpl.useMa100Filter === 'boolean') setUseMa100Filter(tpl.useMa100Filter)
@@ -405,72 +429,50 @@ export default function ScreenerModal({
     if (tpl.sortBy) setSortBy(tpl.sortBy)
     if (tpl.minLiqBn != null) setMinLiqBn(Number(tpl.minLiqBn))
     if (typeof tpl.qualityOnly === 'boolean') setQualityOnly(tpl.qualityOnly)
+    return {
+      indicators: inds,
+      universe: tpl.universe || universe,
+      interval: tpl.interval || interval,
+      useMa100Filter: typeof tpl.useMa100Filter === 'boolean' ? tpl.useMa100Filter : useMa100Filter,
+      exitMode: tpl.exitMode || 'auto',
+      minMatchPct: tpl.minMatchPct != null ? Number(tpl.minMatchPct) : minMatchPct,
+      minWinRatePct: tpl.minWinRatePct != null ? Number(tpl.minWinRatePct) : minWinRatePct,
+      profitableOnly: typeof tpl.profitableOnly === 'boolean' ? tpl.profitableOnly : profitableOnly,
+      freshOnly: typeof tpl.freshOnly === 'boolean' ? tpl.freshOnly : freshOnly,
+      sortBy: tpl.sortBy || sortBy,
+      minLiqBn: tpl.minLiqBn != null ? Number(tpl.minLiqBn) : minLiqBn,
+      qualityOnly: typeof tpl.qualityOnly === 'boolean' ? tpl.qualityOnly : qualityOnly,
+    }
   }
 
-  const handleDeleteSavedTemplate = (e, id) => {
+  const handleLoadAndScanSaved = (tpl) => {
+    const cfg = applySavedTemplateState(tpl)
+    if (cfg) handleScan(cfg)
+  }
+
+  const handleDeleteSaved = (e, id) => {
     e.stopPropagation()
     const updated = deleteScreenerTemplate(id)
     setSavedTemplates(updated)
     if (activeSavedId === id) setActiveSavedId(null)
   }
 
-  const toggleCustomIndicator = (code) => {
-    setCustomIndicators((prev) => {
-      if (prev.includes(code)) {
-        return prev.length > 1 ? prev.filter((x) => x !== code) : prev
-      }
-      if (prev.length >= 6) return [...prev.slice(1), code]
-      return [...prev, code]
-    })
-  }
-
-  const handleScan = async (overridePresetId = null, overrideUniverse = null) => {
-    const pid = overridePresetId || presetId
-    const uni = overrideUniverse || universe
-    const pObj = STRATEGY_PRESETS.find((p) => p.id === pid) || STRATEGY_PRESETS[0]
-    const inds = resolveIndicators(pid)
-
-    const isGlob = uni === 'CRYPTO' || uni === 'US_STOCKS'
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await runSignalScreener({
-        symbols: uni === 'WATCHLIST' ? watchlistSymbols : [],
-        universe: uni,
-        indicators: inds,
-        interval,
-        min_match_pct: Number(minMatchPct),
-        min_liquidity_bn: isGlob ? 0 : Number(minLiqBn),
-        min_price_vnd: isGlob || !qualityOnly ? 0 : 10000,
-        min_avg_vol: isGlob || !qualityOnly ? 0 : 300000,
-        quality_only: !isGlob && qualityOnly,
-        include_backtest: true,
-        use_ma100_filter: Boolean(useMa100Filter),
-        exit_mode: pObj.exitMode || 'auto',
-        min_win_rate_pct: Number(minWinRatePct),
-        profitable_only: Boolean(profitableOnly),
-        fresh_only: Boolean(freshOnly),
-        sort_by: sortBy,
-      })
-      setData(res)
-    } catch (err) {
-      setError(err?.response?.data?.detail || err?.message || 'Lỗi khi quét tín hiệu.')
-    } finally {
-      setLoading(false)
+  const handleCommitRename = (id) => {
+    if (renameDraft.trim()) {
+      setSavedTemplates(renameScreenerTemplate(id, renameDraft.trim()))
+      showToast(`Đã đổi tên thành "${renameDraft.trim()}"`)
     }
+    setRenamingId(null)
+    setRenameDraft('')
   }
 
   const openWithSetup = (r) => {
-    const stratLabel =
-      presetId === 'custom'
-        ? resolvedIndicators.join(' + ')
-        : activePreset?.label || resolvedIndicators.join(' + ')
     if (onApplyTradeSetup && r.trade_setup) {
       onApplyTradeSetup({
         symbol: r.symbol,
         interval: data?.interval || interval,
-        strategyLabel: stratLabel,
-        indicators: data?.indicators || resolvedIndicators,
+        strategyLabel: currentStrategyName,
+        indicators: data?.indicators || currentIndicators,
         useMa100: Boolean(data?.use_ma100_filter ?? useMa100Filter),
         trade_setup: r.trade_setup,
         bt_win_rate_pct: r.bt_win_rate_pct,
@@ -489,387 +491,607 @@ export default function ScreenerModal({
         <div className="tv-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Radar size={18} style={{ color: '#2962ff' }} />
-            <span className="tv-modal-title">
-              Bộ lọc Tín hiệu Pro ({ALL_SCREENER_INDICATORS.length} Chỉ báo + Lọc Win Rate &amp; MA100)
-            </span>
+            <span className="tv-modal-title">Bộ lọc Tín hiệu Thông minh</span>
+            <span className="tv-scr-hdr-pill">{ALL_SCREENER_INDICATORS.length} chỉ báo</span>
           </div>
           <button type="button" className="tv-modal-close" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
 
-        {/* Filter Controls */}
-        <div className="tv-scr-controls">
-          {/* Universe Chips */}
-          <div className="tv-scr-row">
-            <span className="tv-scr-lbl">Nhóm mã:</span>
-            <div className="tv-scr-chips">
+        {/* Clean Single-Row Main Toolbar */}
+        <div className="tv-scr-topbar">
+          <div className="tv-scr-topbar-left">
+            <select
+              className="tv-scr-select primary"
+              value={universe}
+              onChange={(e) => setUniverse(e.target.value)}
+              title="Nhóm cổ phiếu / Thị trường cần quét"
+            >
               {UNIVERSES.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  className={`tv-scr-chip ${universe === u.id ? 'active' : ''}`}
-                  onClick={() => setUniverse(u.id)}
-                >
+                <option key={u.id} value={u.id}>
                   {u.label}
-                  {u.id === 'WATCHLIST' && ` (${watchlistSymbols.length})`}
-                </button>
+                  {u.id === 'WATCHLIST' ? ` (${watchlistSymbols.length})` : ''}
+                </option>
               ))}
-            </div>
-          </div>
+            </select>
 
-          {/* Strategy Preset Chips + Sort Selector */}
-          <div className="tv-scr-row tv-scr-preset-header-row">
-            <span className="tv-scr-lbl">Bộ chỉ báo:</span>
-            <div className="tv-scr-preset-sortbar">
-              <span className="tv-scr-sort-hint">Xếp chiến lược theo:</span>
-              {PRESET_SORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`tv-scr-sort-pill ${presetSortMode === opt.id ? 'active' : ''}`}
-                  onClick={() => setPresetSortMode(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="tv-scr-row">
-            <span className="tv-scr-lbl" />
-            <div className="tv-scr-chips">
-              {sortedPresets.map((p) => {
-                const disabled = p.id === 'chart' && chartTradable.length === 0
-                const badgeText = getPresetBadge(p, presetSortMode)
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    disabled={disabled}
-                    className={`tv-scr-preset ${presetId === p.id ? 'active' : ''}`}
-                    style={
-                      presetId === p.id
-                        ? { borderColor: p.color, backgroundColor: `${p.color}22`, color: '#f0f3fa' }
-                        : undefined
-                    }
-                    onClick={() => handleSelectPreset(p)}
-                    title={
-                      p.id === 'chart'
-                        ? chartTradable.length > 0
-                          ? `Dùng ${chartTradable.join(', ')}`
-                          : 'Chưa có chỉ báo tín hiệu nào trên biểu đồ'
-                        : p.id === 'custom'
-                        ? 'Tự do phối hợp 1–6 chỉ báo bất kỳ trong toàn bộ 66 chỉ báo TradingView'
-                        : `${p.indicators.join(' + ')}${p.defaultMa100 ? ' + MA100' : ''} | Benchmark 68 mã VN (1D, 2Y): Win ${p.benchWinRate}% · PF ${p.benchPF} · Lãi TB ${p.benchAvgRet >= 0 ? '+' : ''}${p.benchAvgRet}% · Max DD ${p.benchMaxDD}% (${p.benchTrades} lệnh)`
-                    }
-                  >
-                    {p.id === 'custom' ? (
-                      <Sliders size={11} style={{ color: p.color }} />
-                    ) : (
-                      <Sparkles size={11} style={{ color: p.color }} />
-                    )}
-                    <span>{p.label}</span>
-                    <span className="tv-scr-badge">{badgeText}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* User-Saved Strategy Templates Row */}
-          {savedTemplates.length > 0 && (
-            <div className="tv-scr-row">
-              <span className="tv-scr-lbl" style={{ color: '#fbbf24' }}>
-                Mẫu đã lưu:
-              </span>
-              <div className="tv-scr-chips">
-                {savedTemplates.map((tpl) => {
-                  const isSelected = activeSavedId === tpl.id
-                  return (
-                    <div
-                      key={tpl.id}
-                      className={`tv-scr-saved-chip ${isSelected ? 'active' : ''}`}
-                      onClick={() => handleLoadSavedTemplate(tpl)}
-                      title={`${(tpl.indicators || []).join(' + ')}${tpl.useMa100Filter ? ' + MA100' : ''} · ${tpl.interval || '1D'} · Win≥${tpl.minWinRatePct || 0}%`}
-                    >
-                      <Star size={11} style={{ color: '#f59e0b', flexShrink: 0 }} />
-                      <span>{tpl.name}</span>
-                      <span className="tv-scr-badge">
-                        {tpl.interval || '1D'}
-                        {tpl.useMa100Filter ? ' · MA100' : ''}
-                      </span>
-                      <button
-                        type="button"
-                        className="tv-scr-saved-del"
-                        onClick={(e) => handleDeleteSavedTemplate(e, tpl.id)}
-                        title="Xóa mẫu đã lưu này"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Custom 66-Indicator Picker Drawer */}
-          {presetId === 'custom' && (
-            <div className="tv-scr-custom-picker">
-              <div className="tv-scr-cp-head">
-                <div className="tv-scr-cp-search">
-                  <Search size={12} />
-                  <input
-                    type="text"
-                    value={customSearch}
-                    onChange={(e) => setCustomSearch(e.target.value)}
-                    placeholder="Tìm trong 66 chỉ báo hoặc tên tác giả (LazyBear, QuantNomad, Everget, InSilico...)..."
-                  />
-                </div>
-                <div className="tv-scr-cp-tabs">
-                  {[
-                    { id: 'ALL', label: `Tất cả (${ALL_SCREENER_INDICATORS.length})` },
-                    { id: 'OVERLAY', label: `Trên nến (${OVERLAY_IND_COUNT})` },
-                    { id: 'SUB', label: `Khung phụ (${SUB_IND_COUNT})` },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`tv-scr-cp-tab ${customCategory === t.id ? 'active' : ''}`}
-                      onClick={() => setCustomCategory(t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-                <span className="tv-scr-cp-count">
-                  Đã chọn: <strong>{customIndicators.length}/6</strong>
-                </span>
-              </div>
-              <div className="tv-scr-cp-grid">
-                {filteredCustomIndicators.map((ind) => {
-                  const selected = customIndicators.includes(ind.name)
-                  return (
-                    <button
-                      key={ind.name}
-                      type="button"
-                      className={`tv-scr-cp-pill ${selected ? 'active' : ''}`}
-                      onClick={() => toggleCustomIndicator(ind.name)}
-                      title={`${ind.title} — ${ind.author || 'TradingView'}`}
-                    >
-                      {selected ? '✓ ' : '+ '}
-                      {ind.name}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Row 3: Win-Rate, Trend & Quality Controls */}
-          <div className="tv-scr-actions-bar">
-            <div className="tv-scr-mini-params">
-              <label>
-                Khung:
-                <select value={interval} onChange={(e) => setInterval(e.target.value)}>
-                  <option value="1D">1D (Ngày)</option>
-                  <option value="1W">1W (Tuần)</option>
-                  <option value="4h">4h</option>
-                  <option value="1h">1h</option>
-                </select>
-              </label>
-
-              <label>
-                Khớp:
-                <select value={minMatchPct} onChange={(e) => setMinMatchPct(Number(e.target.value))}>
-                  <option value={100}>100% (Tuyệt đối)</option>
-                  <option value={80}>≥ 80% (Chặt)</option>
-                  <option value={60}>≥ 60% (Cân bằng)</option>
-                  <option value={50}>≥ 50% (Rộng)</option>
-                </select>
-              </label>
-
-              <label title="Chỉ giữ các mã có tỷ lệ thắng Backtest lịch sử đạt ngưỡng này trở lên">
-                <Award size={12} color="#22c55e" />
-                Win Rate:
-                <select value={minWinRatePct} onChange={(e) => setMinWinRatePct(Number(e.target.value))}>
-                  <option value={0}>Tất cả</option>
-                  <option value={50}>≥ 50%</option>
-                  <option value={60}>≥ 60% (Cao)</option>
-                  <option value={70}>≥ 70% (Rất cao)</option>
-                </select>
-              </label>
-
-              <label>
-                Sắp xếp:
-                <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                  <option value="win_rate">Win Rate cao nhất</option>
-                  <option value="return">Lợi nhuận Backtest</option>
-                  <option value="score">Điểm tổng hợp</option>
-                  <option value="fresh">Tín hiệu mới (*)</option>
-                  <option value="volume">Đột biến Volume</option>
-                </select>
-              </label>
-
-              {!isGlobalUniverse && (
-                <label>
-                  Thanh khoản:
-                  <select value={minLiqBn} onChange={(e) => setMinLiqBn(Number(e.target.value))}>
-                    <option value={5}>≥ 5 tỷ</option>
-                    <option value={15}>≥ 15 tỷ (Chuẩn)</option>
-                    <option value={30}>≥ 30 tỷ (Lớn)</option>
-                    <option value={50}>≥ 50 tỷ (Trụ)</option>
-                    <option value={0}>Không giới hạn</option>
-                  </select>
-                </label>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button
-                type="button"
-                className={`tv-scr-save-btn ${isSavingTemplate ? 'active' : ''}`}
-                onClick={() => (isSavingTemplate ? setIsSavingTemplate(false) : handleOpenSaveTemplate())}
-                title="Lưu bộ chỉ báo & cài đặt lọc hiện tại thành mẫu chiến lược riêng"
-              >
-                <BookmarkPlus size={13} />
-                <span>Lưu mẫu</span>
-              </button>
-
-              <button
-                type="button"
-                className="tv-bt-run-btn"
-                disabled={loading}
-                onClick={() => handleScan()}
-              >
-                <Play size={13} />
-                <span>{loading ? 'Đang quét dữ liệu live...' : 'Quét ngay'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Inline Save Strategy Template Panel with Smart Name Suggestions */}
-          {isSavingTemplate && (
-            <div className="tv-save-tpl-box">
-              <div className="tv-save-tpl-top">
-                <BookmarkPlus size={14} color="#f59e0b" />
-                <span className="tv-save-tpl-title">Lưu mẫu chiến lược hiện tại:</span>
-                <input
-                  type="text"
-                  className="tv-save-tpl-input"
-                  value={templateNameDraft}
-                  onChange={(e) => setTemplateNameDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleConfirmSaveTemplate()
-                    if (e.key === 'Escape') setIsSavingTemplate(false)
-                  }}
-                  placeholder="Nhập tên mẫu chiến lược..."
-                  autoFocus
-                />
-                <button type="button" className="tv-save-tpl-confirm" onClick={handleConfirmSaveTemplate}>
-                  <Check size={12} /> Lưu ngay
-                </button>
-                <button type="button" className="tv-save-tpl-cancel" onClick={() => setIsSavingTemplate(false)}>
-                  Hủy
-                </button>
-              </div>
-              <div className="tv-save-tpl-sugg-row">
-                <span className="tv-save-tpl-sugg-lbl">
-                  <Wand2 size={11} /> Gợi ý tên:
-                </span>
-                {nameSuggestions.map((sugg) => (
-                  <button
-                    key={sugg}
-                    type="button"
-                    className={`tv-save-tpl-sugg-chip ${templateNameDraft === sugg ? 'active' : ''}`}
-                    onClick={() => setTemplateNameDraft(sugg)}
-                  >
-                    {sugg}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {saveToast && <div className="tv-save-tpl-toast">✓ {saveToast}</div>}
-
-          {/* Row 4: Quick High-Win-Rate Toggle Switches */}
-          <div className="tv-scr-toggles-row">
-            <label
-              className={`tv-scr-toggle-pill ${useMa100Filter ? 'on' : ''}`}
-              title="Chỉ quét và backtest các cổ phiếu đang trong xu hướng tăng (Giá > MA100) — giúp tăng Win Rate +15% đến +25%"
+            <select
+              className="tv-scr-select"
+              value={interval}
+              onChange={(e) => setInterval(e.target.value)}
+              title="Khung thời gian nến"
             >
-              <input
-                type="checkbox"
-                checked={useMa100Filter}
-                onChange={(e) => setUseMa100Filter(e.target.checked)}
-              />
-              <TrendingUp size={12} />
-              <span>Uptrend MA100</span>
-            </label>
-
-            <label
-              className={`tv-scr-toggle-pill ${freshOnly ? 'on' : ''}`}
-              title="Chỉ giữ các mã vừa mới phát tín hiệu trong 1–2 phiên gần nhất (tránh mua đuổi)"
-            >
-              <input
-                type="checkbox"
-                checked={freshOnly}
-                onChange={(e) => setFreshOnly(e.target.checked)}
-              />
-              <Zap size={12} />
-              <span>Chỉ tín hiệu mới (*)</span>
-            </label>
-
-            <label
-              className={`tv-scr-toggle-pill ${profitableOnly ? 'on' : ''}`}
-              title="Chỉ hiển thị những mã có tổng lợi nhuận Backtest lịch sử dương (> 0%)"
-            >
-              <input
-                type="checkbox"
-                checked={profitableOnly}
-                onChange={(e) => setProfitableOnly(e.target.checked)}
-              />
-              <Award size={12} />
-              <span>Chỉ mã Backtest có lãi</span>
-            </label>
+              <option value="1D">Khung 1D</option>
+              <option value="1W">Khung 1W</option>
+              <option value="4h">Khung 4h</option>
+              <option value="1h">Khung 1h</option>
+            </select>
 
             {!isGlobalUniverse && (
-              <label
-                className={`tv-scr-toggle-pill ${qualityOnly ? 'on' : ''}`}
-                title="Loại bỏ cổ phiếu penny dưới 10.000đ, thanh khoản yếu < 300k CP/phiên hoặc giao dịch gián đoạn"
+              <select
+                className="tv-scr-select"
+                value={minLiqBn}
+                onChange={(e) => setMinLiqBn(Number(e.target.value))}
+                title="Thanh khoản trung bình 20 phiên"
               >
-                <input
-                  type="checkbox"
-                  checked={qualityOnly}
-                  onChange={(e) => setQualityOnly(e.target.checked)}
-                />
-                <ShieldCheck size={12} />
-                <span>Loại mã rác (≥10k · KL ổn định)</span>
-              </label>
+                <option value={15}>GTGD ≥ 15 tỷ</option>
+                <option value={30}>GTGD ≥ 30 tỷ</option>
+                <option value={50}>GTGD ≥ 50 tỷ</option>
+                <option value={5}>GTGD ≥ 5 tỷ</option>
+                <option value={0}>Mọi thanh khoản</option>
+              </select>
             )}
 
-            <span className="tv-scr-active-inds" style={{ marginLeft: 'auto' }}>
-              <Filter size={11} /> {resolvedIndicators.join(' + ')}
-              {useMa100Filter ? ' + MA100' : ''}
-            </span>
+            <select
+              className="tv-scr-select"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              title="Cách sắp xếp danh sách mã kết quả"
+            >
+              <option value="score">Xếp: Điểm tổng hợp</option>
+              <option value="return">Xếp: Lợi nhuận cao</option>
+              <option value="win_rate">Xếp: Tỷ lệ thắng cao</option>
+              <option value="fresh">Xếp: Tín hiệu mới (*)</option>
+              <option value="volume">Xếp: Đột biến Volume</option>
+            </select>
+
+            <button
+              type="button"
+              className={`tv-scr-tool-btn ${showAdvancedFilters ? 'active' : ''}`}
+              onClick={() => {
+                setShowAdvancedFilters((v) => !v)
+                setIsSavingTemplate(false)
+              }}
+              title="Tùy chỉnh điều kiện lọc nâng cao (MA100, chống mã rác, tín hiệu mới...)"
+            >
+              <Filter size={12} />
+              <span>Bộ lọc</span>
+              {activeAdvancedCount > 0 && <span className="tv-scr-count-dot">{activeAdvancedCount}</span>}
+            </button>
+          </div>
+
+          <div className="tv-scr-topbar-right">
+            <button
+              type="button"
+              className={`tv-scr-save-btn ${isSavingTemplate ? 'active' : ''}`}
+              onClick={() => (isSavingTemplate ? setIsSavingTemplate(false) : handleOpenSaveTemplate())}
+              title="Lưu chiến lược & điều kiện lọc hiện tại thành mẫu riêng"
+            >
+              <BookmarkPlus size={13} />
+              <span>Lưu mẫu</span>
+            </button>
+
+            <button
+              type="button"
+              className="tv-bt-run-btn"
+              disabled={loading}
+              onClick={() => handleScan()}
+            >
+              <Play size={13} />
+              <span>{loading ? 'Đang quét...' : 'Quét ngay'}</span>
+            </button>
           </div>
         </div>
 
-        {/* Results Table */}
+        {/* Collapsible Advanced Filters Drawer */}
+        {showAdvancedFilters && (
+          <div className="tv-scr-adv-drawer">
+            <div className="tv-scr-toggles-row">
+              <label
+                className={`tv-scr-toggle-pill ${useMa100Filter ? 'on' : ''}`}
+                title="Chỉ quét mã có giá nằm trên đường MA100 (xu hướng tăng)"
+              >
+                <input
+                  type="checkbox"
+                  checked={useMa100Filter}
+                  onChange={(e) => setUseMa100Filter(e.target.checked)}
+                />
+                <TrendingUp size={12} />
+                <span>Uptrend MA100</span>
+              </label>
+
+              <label
+                className={`tv-scr-toggle-pill ${freshOnly ? 'on' : ''}`}
+                title="Chỉ hiện mã vừa bật tín hiệu trong 1–2 phiên gần nhất"
+              >
+                <input
+                  type="checkbox"
+                  checked={freshOnly}
+                  onChange={(e) => setFreshOnly(e.target.checked)}
+                />
+                <Zap size={12} />
+                <span>Chỉ tín hiệu mới (*)</span>
+              </label>
+
+              <label
+                className={`tv-scr-toggle-pill ${profitableOnly ? 'on' : ''}`}
+                title="Chỉ giữ các mã có lịch sử Backtest sinh lãi dương"
+              >
+                <input
+                  type="checkbox"
+                  checked={profitableOnly}
+                  onChange={(e) => setProfitableOnly(e.target.checked)}
+                />
+                <Award size={12} />
+                <span>Backtest có lãi</span>
+              </label>
+
+              {!isGlobalUniverse && (
+                <label
+                  className={`tv-scr-toggle-pill ${qualityOnly ? 'on' : ''}`}
+                  title="Tự động bỏ cổ phiếu dưới 10.000đ hoặc thanh khoản yếu/gián đoạn"
+                >
+                  <input
+                    type="checkbox"
+                    checked={qualityOnly}
+                    onChange={(e) => setQualityOnly(e.target.checked)}
+                  />
+                  <ShieldCheck size={12} />
+                  <span>Loại mã rác (≥10k)</span>
+                </label>
+              )}
+
+              <div className="tv-scr-adv-selects">
+                <label>
+                  Khớp tín hiệu:
+                  <select value={minMatchPct} onChange={(e) => setMinMatchPct(Number(e.target.value))}>
+                    <option value={100}>100%</option>
+                    <option value={80}>≥ 80%</option>
+                    <option value={60}>≥ 60%</option>
+                    <option value={50}>≥ 50%</option>
+                  </select>
+                </label>
+                <label>
+                  Lọc tỷ lệ thắng:
+                  <select value={minWinRatePct} onChange={(e) => setMinWinRatePct(Number(e.target.value))}>
+                    <option value={0}>Không giới hạn</option>
+                    <option value={50}>≥ 50%</option>
+                    <option value={60}>≥ 60%</option>
+                    <option value={70}>≥ 70%</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Save Template Drawer */}
+        {isSavingTemplate && (
+          <div className="tv-save-tpl-box tv-save-tpl-bar">
+            <div className="tv-save-tpl-top">
+              <BookmarkPlus size={14} color="#f59e0b" />
+              <span className="tv-save-tpl-title">Đặt tên mẫu chiến lược:</span>
+              <input
+                type="text"
+                className="tv-save-tpl-input"
+                value={templateNameDraft}
+                onChange={(e) => setTemplateNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleConfirmSaveTemplate()
+                  if (e.key === 'Escape') setIsSavingTemplate(false)
+                }}
+                placeholder="Nhập tên mẫu hoặc chọn gợi ý bên dưới..."
+                autoFocus
+              />
+              <button type="button" className="tv-save-tpl-confirm" onClick={handleConfirmSaveTemplate}>
+                <Check size={12} /> Lưu ngay
+              </button>
+              <button type="button" className="tv-save-tpl-cancel" onClick={() => setIsSavingTemplate(false)}>
+                Hủy
+              </button>
+            </div>
+            <div className="tv-save-tpl-sugg-row">
+              <span className="tv-save-tpl-sugg-lbl">
+                <Wand2 size={11} /> Gợi ý nhanh:
+              </span>
+              {nameSuggestions.map((sugg) => (
+                <button
+                  key={sugg}
+                  type="button"
+                  className={`tv-save-tpl-sugg-chip ${templateNameDraft === sugg ? 'active' : ''}`}
+                  onClick={() => setTemplateNameDraft(sugg)}
+                >
+                  {sugg}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Strategy Tab Strip & Collapse Toggle */}
+        <div className="tv-scr-tabs-bar">
+          <div className="tv-scr-tabs">
+            <button
+              type="button"
+              className={`tv-scr-tab ${strategyTab === 'PRESETS' && isConfigExpanded ? 'active' : ''}`}
+              onClick={() => {
+                setStrategyTab('PRESETS')
+                setIsConfigExpanded(true)
+              }}
+            >
+              <Sparkles size={12} />
+              <span>Chiến lược đề xuất</span>
+            </button>
+            <button
+              type="button"
+              className={`tv-scr-tab ${strategyTab === 'CUSTOM' && isConfigExpanded ? 'active' : ''}`}
+              onClick={() => {
+                setStrategyTab('CUSTOM')
+                setSelectedPresetId('custom')
+                setActiveSavedId(null)
+                setIsConfigExpanded(true)
+              }}
+            >
+              <Sliders size={12} />
+              <span>Tự chọn ({ALL_SCREENER_INDICATORS.length} chỉ báo)</span>
+            </button>
+            <button
+              type="button"
+              className={`tv-scr-tab ${strategyTab === 'SAVED' && isConfigExpanded ? 'active' : ''}`}
+              onClick={() => {
+                setStrategyTab('SAVED')
+                setIsConfigExpanded(true)
+              }}
+            >
+              <Star size={12} style={{ color: '#f59e0b' }} />
+              <span>Mẫu đã lưu ({savedTemplates.length})</span>
+            </button>
+          </div>
+
+          <div className="tv-scr-active-summary">
+            {saveToast ? (
+              <span className="tv-scr-inline-toast">✓ {saveToast}</span>
+            ) : (
+              <span className="tv-scr-cur-badge" title={`Chỉ báo đang chọn: ${currentIndicators.join(' + ')}`}>
+                Đang chọn: <strong>{currentStrategyName}</strong>
+                {useMa100Filter ? ' · MA100↑' : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              className="tv-scr-collapse-btn"
+              onClick={() => setIsConfigExpanded((v) => !v)}
+              title={isConfigExpanded ? 'Thu gọn vùng chọn chiến lược để xem bảng kết quả rộng hơn' : 'Mở vùng chọn chiến lược'}
+            >
+              {isConfigExpanded ? (
+                <>
+                  <span>Thu gọn</span>
+                  <ChevronUp size={13} />
+                </>
+              ) : (
+                <>
+                  <span>Đổi chiến lược</span>
+                  <ChevronDown size={13} />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Clean Collapsible Strategy Workspace (Only 1 Tab Shown at a Time!) */}
+        {isConfigExpanded && (
+          <div className="tv-scr-strategy-panel">
+            {/* TAB 1: Curated Presets grouped cleanly */}
+            {strategyTab === 'PRESETS' && (
+              <div className="tv-scr-preset-groups">
+                <div className="tv-scr-pg-col">
+                  <div className="tv-scr-pg-title pull">
+                    <ShieldCheck size={12} /> Nhóm Tỷ lệ thắng cao &amp; An toàn (Pullback MA100)
+                  </div>
+                  <div className="tv-scr-pg-list">
+                    {PULLBACK_PRESETS.map((p) => {
+                      const active = selectedPresetId === p.id && !activeSavedId
+                      return (
+                        <div
+                          key={p.id}
+                          className={`tv-scr-pcard ${active ? 'active' : ''}`}
+                          style={active ? { borderColor: p.color, backgroundColor: `${p.color}18` } : undefined}
+                          onClick={() => handleSelectPreset(p)}
+                          title={p.desc}
+                        >
+                          <div className="tv-scr-pcard-main">
+                            <span className="tv-scr-pcard-dot" style={{ backgroundColor: p.color }} />
+                            <span className="tv-scr-pcard-name">{p.label}</span>
+                            <span className="tv-scr-pcard-tag">{p.tag}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="tv-scr-pcard-run"
+                            title="Áp dụng & Quét ngay chiến lược này"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleSelectPreset(p)
+                              handleScan({
+                                indicators: p.indicators,
+                                useMa100Filter: Boolean(p.defaultMa100),
+                                exitMode: p.exitMode,
+                                minWinRatePct: minWinRatePct === 0 ? 50 : minWinRatePct,
+                              })
+                            }}
+                          >
+                            <Play size={10} />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="tv-scr-pg-col">
+                  <div className="tv-scr-pg-title trend">
+                    <TrendingUp size={12} /> Nhóm Gồng sóng lớn &amp; Xu hướng (Lợi nhuận cao)
+                  </div>
+                  <div className="tv-scr-pg-list">
+                    {TREND_PRESETS.map((p) => {
+                      const active = selectedPresetId === p.id && !activeSavedId
+                      return (
+                        <div
+                          key={p.id}
+                          className={`tv-scr-pcard ${active ? 'active' : ''}`}
+                          style={active ? { borderColor: p.color, backgroundColor: `${p.color}18` } : undefined}
+                          onClick={() => handleSelectPreset(p)}
+                          title={p.desc}
+                        >
+                          <div className="tv-scr-pcard-main">
+                            <span className="tv-scr-pcard-dot" style={{ backgroundColor: p.color }} />
+                            <span className="tv-scr-pcard-name">{p.label}</span>
+                            <span className="tv-scr-pcard-tag">{p.tag}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="tv-scr-pcard-run"
+                            title="Áp dụng & Quét ngay chiến lược này"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleSelectPreset(p)
+                              handleScan({
+                                indicators: p.indicators,
+                                useMa100Filter: Boolean(p.defaultMa100),
+                                exitMode: p.exitMode,
+                                minWinRatePct: 0,
+                              })
+                            }}
+                          >
+                            <Play size={10} />
+                          </button>
+                        </div>
+                      )
+                    })}
+                    {chartTradable.length > 0 && (
+                      <div
+                        className={`tv-scr-pcard ${selectedPresetId === 'chart' ? 'active' : ''}`}
+                        style={
+                          selectedPresetId === 'chart'
+                            ? { borderColor: '#2962ff', backgroundColor: 'rgba(41,98,255,0.16)' }
+                            : undefined
+                        }
+                        onClick={handleSelectChartIndicators}
+                        title={`Dùng trực tiếp các chỉ báo đang bật trên Chart: ${chartTradable.join(' + ')}`}
+                      >
+                        <div className="tv-scr-pcard-main">
+                          <span className="tv-scr-pcard-dot" style={{ backgroundColor: '#2962ff' }} />
+                          <span className="tv-scr-pcard-name">Theo chỉ báo đang bật trên Chart</span>
+                          <span className="tv-scr-pcard-tag">{chartTradable.length} chỉ báo</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="tv-scr-pcard-run"
+                          title="Quét ngay theo chỉ báo trên Chart"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleSelectChartIndicators()
+                            handleScan({ indicators: chartTradable, exitMode: 'auto' })
+                          }}
+                        >
+                          <Play size={10} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: Custom 66-Indicator Picker */}
+            {strategyTab === 'CUSTOM' && (
+              <div className="tv-scr-custom-picker">
+                <div className="tv-scr-cp-head">
+                  <div className="tv-scr-cp-search">
+                    <Search size={12} />
+                    <input
+                      type="text"
+                      value={customSearch}
+                      onChange={(e) => setCustomSearch(e.target.value)}
+                      placeholder="Tìm trong 66 chỉ báo hoặc tên tác giả (LazyBear, QuantNomad, Everget, InSilico...)..."
+                    />
+                    {customSearch && (
+                      <button type="button" className="tv-scr-clear-x" onClick={() => setCustomSearch('')}>
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  <div className="tv-scr-cp-tabs">
+                    {[
+                      { id: 'ALL', label: `Tất cả (${ALL_SCREENER_INDICATORS.length})` },
+                      { id: 'OVERLAY', label: `Trên nến (${OVERLAY_IND_COUNT})` },
+                      { id: 'SUB', label: `Khung phụ (${SUB_IND_COUNT})` },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={`tv-scr-cp-tab ${customCategory === t.id ? 'active' : ''}`}
+                        onClick={() => setCustomCategory(t.id)}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Currently Selected Indicators Strip */}
+                <div className="tv-scr-cp-selected">
+                  <span className="tv-scr-cp-sel-lbl">Đang phối ({customIndicators.length}/6):</span>
+                  {customIndicators.map((code) => (
+                    <span key={code} className="tv-scr-cp-sel-tag">
+                      {formatShortIndicatorName(code)}
+                      {customIndicators.length > 1 && (
+                        <button type="button" onClick={() => toggleCustomIndicator(code)}>
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    className="tv-scr-cp-save-link"
+                    onClick={handleOpenSaveTemplate}
+                  >
+                    <BookmarkPlus size={11} /> Lưu tổ hợp này thành mẫu
+                  </button>
+                </div>
+
+                <div className="tv-scr-cp-grid">
+                  {filteredCustomIndicators.map((ind) => {
+                    const selected = customIndicators.includes(ind.name)
+                    return (
+                      <button
+                        key={ind.name}
+                        type="button"
+                        className={`tv-scr-cp-pill ${selected ? 'active' : ''}`}
+                        onClick={() => toggleCustomIndicator(ind.name)}
+                        title={`${ind.title} — ${ind.author || 'TradingView'}`}
+                      >
+                        {selected ? '✓ ' : '+ '}
+                        {ind.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: Dedicated Saved Templates Manager */}
+            {strategyTab === 'SAVED' && (
+              <div className="tv-scr-saved-panel">
+                {savedTemplates.length === 0 ? (
+                  <div className="tv-scr-saved-empty">
+                    <Star size={20} color="#f59e0b" style={{ opacity: 0.6 }} />
+                    <span>
+                      Chưa có mẫu chiến lược nào được lưu. Hãy chọn chiến lược hoặc tự phối chỉ báo rồi bấm{' '}
+                      <strong>Lưu mẫu</strong> ở góc trên.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="tv-scr-saved-grid">
+                    {savedTemplates.map((tpl) => {
+                      const isSelected = activeSavedId === tpl.id
+                      const isRenaming = renamingId === tpl.id
+                      return (
+                        <div key={tpl.id} className={`tv-scr-scard ${isSelected ? 'active' : ''}`}>
+                          <div className="tv-scr-scard-top">
+                            <Star size={12} color="#f59e0b" style={{ flexShrink: 0 }} />
+                            {isRenaming ? (
+                              <input
+                                type="text"
+                                className="tv-scr-scard-rename-input"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCommitRename(tpl.id)
+                                  if (e.key === 'Escape') setRenamingId(null)
+                                }}
+                                onBlur={() => handleCommitRename(tpl.id)}
+                                autoFocus
+                              />
+                            ) : (
+                              <span className="tv-scr-scard-name">{tpl.name}</span>
+                            )}
+                          </div>
+                          <div className="tv-scr-scard-meta">
+                            {(tpl.indicators || []).map(formatShortIndicatorName).join(' + ')}
+                            {tpl.useMa100Filter ? ' · MA100↑' : ''} · {tpl.interval || '1D'}
+                          </div>
+                          <div className="tv-scr-scard-actions">
+                            <button
+                              type="button"
+                              className="tv-scr-scard-btn run"
+                              onClick={() => handleLoadAndScanSaved(tpl)}
+                            >
+                              <Play size={10} /> Quét ngay
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-scr-scard-btn"
+                              onClick={() => {
+                                applySavedTemplateState(tpl)
+                                showToast(`Đã nạp mẫu "${tpl.name}"`)
+                              }}
+                            >
+                              Nạp mẫu
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-scr-scard-icon"
+                              title="Đổi tên mẫu"
+                              onClick={() => {
+                                setRenamingId(tpl.id)
+                                setRenameDraft(tpl.name)
+                              }}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-scr-scard-icon danger"
+                              title="Xóa mẫu này"
+                              onClick={(e) => handleDeleteSaved(e, tpl.id)}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Results Table Body (Gets Maximum Height!) */}
         <div className="tv-scr-body">
           {error && <div className="tv-bt-error-banner">{error}</div>}
 
           {!data && !loading && (
             <div className="tv-scr-empty">
-              <Radar size={36} style={{ opacity: 0.35, marginBottom: 8 }} />
+              <Radar size={34} style={{ opacity: 0.35, marginBottom: 8 }} />
               <div style={{ fontSize: 13, fontWeight: 600, color: '#d1d4dc' }}>
-                Chọn nhóm mã &amp; bộ chỉ báo Win Rate cao phía trên (hoặc tự phối trong 66 chỉ báo) rồi bấm{' '}
-                <strong>Quét ngay</strong>
+                Chọn 1 chiến lược phía trên rồi bấm <strong>Quét ngay</strong> (hoặc bấm nút ▶ trên từng thẻ)
               </div>
               <div style={{ fontSize: 11.5, color: '#787b86', marginTop: 4 }}>
-                Hệ thống tải dữ liệu live, lọc Uptrend MA100 + chống mã rác, và tự động kiểm chứng Backtest 18 tháng theo đúng luật T+2.5 &amp; chốt nhịp hồi.
+                Tự động lọc tín hiệu thực, tính sẵn Vùng Mua / SL / TP &amp; bấm vào bất kỳ mã nào để vẽ thẳng lên biểu đồ.
               </div>
             </div>
           )}
@@ -878,7 +1100,7 @@ export default function ScreenerModal({
             <div className="tv-scr-empty">
               <div className="tv-scr-spinner" />
               <div style={{ fontSize: 13, color: '#d1d4dc', marginTop: 10 }}>
-                Đang quét song song dữ liệu live &amp; kiểm chứng Win Rate Backtest...
+                Đang quét song song dữ liệu live &amp; tính điểm mua cho từng mã...
               </div>
             </div>
           )}
@@ -888,21 +1110,19 @@ export default function ScreenerModal({
               <div className="tv-scr-summary">
                 <span>
                   Đã quét <strong>{data.scanned_count}</strong> mã · Đạt chuẩn lọc:{' '}
-                  <strong>{data.qualified_count ?? data.scanned_count}</strong> · Khớp tín hiệu &amp; Win Rate:{' '}
-                  <strong style={{ color: '#089981' }}>{data.matched_count}</strong> ({data.interval}
-                  {data.use_ma100_filter ? ' · MA100↑' : ''}
-                  {data.exit_mode === 'pullback_rebound' ? ' · Pullback Exit' : ''})
+                  <strong>{data.qualified_count ?? data.scanned_count}</strong> · Tìm thấy:{' '}
+                  <strong style={{ color: '#089981' }}>{data.matched_count} mã</strong> ({data.interval}
+                  {data.use_ma100_filter ? ' · MA100↑' : ''})
                 </span>
                 <span style={{ color: '#787b86', fontSize: 11 }}>
-                  Dấu <strong style={{ color: '#f59e0b' }}>*</strong> = tín hiệu mới kích hoạt 1–2 phiên gần nhất
+                  Bấm vào bất kỳ dòng nào để mở biểu đồ &amp; vẽ tự động Vùng Mua / SL / TP · Dấu{' '}
+                  <strong style={{ color: '#f59e0b' }}>*</strong> = tín hiệu mới
                 </span>
               </div>
 
               {data.results.length === 0 ? (
                 <div className="tv-scr-empty">
-                  Không có mã nào thỏa mãn đồng thời mức khớp ≥ {minMatchPct}%
-                  {minWinRatePct > 0 ? ` và Win Rate ≥ ${minWinRatePct}%` : ''}
-                  {useMa100Filter ? ' trong Uptrend MA100' : ''}. Hãy thử giảm ngưỡng Win Rate, tắt "Chỉ tín hiệu mới" hoặc đổi bộ chỉ báo.
+                  Không có mã nào thỏa mãn đồng thời bộ lọc hiện tại. Hãy bấm <strong>Bộ lọc</strong> phía trên để nới điều kiện hoặc đổi chiến lược.
                 </div>
               ) : (
                 <div className="tv-scr-table-wrap">
@@ -916,7 +1136,7 @@ export default function ScreenerModal({
                         <th>Khớp tín hiệu</th>
                         <th>Điểm mua gợi ý (MUA · SL · TP)</th>
                         <th>Vol / TB20</th>
-                        <th>Backtest (Lãi · Win · PF)</th>
+                        <th>Kiểm chứng 18T</th>
                         <th></th>
                       </tr>
                     </thead>
@@ -1015,15 +1235,17 @@ export default function ScreenerModal({
                                     {r.bt_return_pct >= 0 ? '+' : ''}
                                     {r.bt_return_pct}%
                                   </span>
-                                  <span className={`tv-scr-wr-pill ${highWr ? 'high' : ''}`}>
-                                    Win {r.bt_win_rate_pct}%
-                                  </span>
-                                  <span className="tv-scr-bt-meta">
-                                    {r.bt_trades ?? 0}L
-                                    {r.bt_profit_factor != null && r.bt_profit_factor > 0
-                                      ? ` · PF ${r.bt_profit_factor >= 99 ? '∞' : r.bt_profit_factor}`
-                                      : ''}
-                                  </span>
+                                  {r.bt_profit_factor != null && r.bt_profit_factor > 0 && (
+                                    <span className={`tv-scr-wr-pill ${r.bt_profit_factor >= 1.2 ? 'high' : ''}`}>
+                                      PF {r.bt_profit_factor >= 99 ? '∞' : r.bt_profit_factor}
+                                    </span>
+                                  )}
+                                  {highWr && (
+                                    <span className="tv-scr-wr-pill high" title="Tỷ lệ thắng lịch sử cao">
+                                      Thắng {r.bt_win_rate_pct}%
+                                    </span>
+                                  )}
+                                  <span className="tv-scr-bt-meta">{r.bt_trades ?? 0}L</span>
                                 </div>
                               ) : (
                                 <span style={{ color: '#787b86' }}>—</span>
