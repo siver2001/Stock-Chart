@@ -27,6 +27,7 @@ import {
 import { runSignalScreener } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
 import { AVAILABLE_INDICATORS } from './IndicatorsModal'
+import { TvSelect, TvTimeframePicker } from './TvSelect'
 import {
   loadSavedScreenerTemplates,
   saveScreenerTemplate,
@@ -721,41 +722,29 @@ export default function ScreenerModal({
           </div>
 
           {activeMarketGroup === 'VN' && (
-            <select
-              className="tv-scr-select primary"
-              value={universe}
-              onChange={(e) => handleSelectVnSub(e.target.value)}
-              title="Chọn phân nhóm cổ phiếu Việt Nam"
-              style={{ marginLeft: 'auto' }}
-            >
-              {VN_SUB_UNIVERSES.map((u) => (
-                <option key={u.id} value={u.id}>
-                  Nhóm VN: {u.label}
-                </option>
-              ))}
-            </select>
+            <div style={{ marginLeft: 'auto' }}>
+              <TvSelect
+                primary
+                align="right"
+                prefix="Nhóm VN:"
+                value={universe}
+                options={VN_SUB_UNIVERSES.map((u) => ({ value: u.id, label: u.label }))}
+                onChange={(val) => handleSelectVnSub(val)}
+                title="Chọn phân nhóm cổ phiếu Việt Nam"
+              />
+            </div>
           )}
         </div>
 
         {/* Row 2: Compact Control Toolbar */}
         <div className="tv-scr-topbar">
           <div className="tv-scr-topbar-left">
-            <select
-              className="tv-scr-select primary"
+            <TvTimeframePicker
               value={interval}
-              onChange={(e) => handleChangePrimaryInterval(e.target.value)}
+              groups={SCREENER_TIMEFRAME_GROUPS}
+              onChange={(val) => handleChangePrimaryInterval(val)}
               title="Khung thời gian chính để quét & tính điểm mua"
-            >
-              {SCREENER_TIMEFRAME_GROUPS.map((grp) => (
-                <optgroup key={grp.label} label={grp.label}>
-                  {grp.items.map((iv) => (
-                    <option key={iv} value={iv}>
-                      Khung {iv}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            />
 
             <button
               type="button"
@@ -775,32 +764,34 @@ export default function ScreenerModal({
             </button>
 
             {!isGlobalUniverse && (
-              <select
-                className="tv-scr-select"
+              <TvSelect
+                prefix="GTGD:"
                 value={minLiqBn}
-                onChange={(e) => setMinLiqBn(Number(e.target.value))}
+                options={[
+                  { value: 15, label: '≥ 15 tỷ' },
+                  { value: 30, label: '≥ 30 tỷ' },
+                  { value: 50, label: '≥ 50 tỷ' },
+                  { value: 5, label: '≥ 5 tỷ' },
+                  { value: 0, label: 'Tất cả' },
+                ]}
+                onChange={(val) => setMinLiqBn(Number(val))}
                 title="Thanh khoản trung bình 20 phiên"
-              >
-                <option value={15}>GTGD ≥ 15 tỷ</option>
-                <option value={30}>GTGD ≥ 30 tỷ</option>
-                <option value={50}>GTGD ≥ 50 tỷ</option>
-                <option value={5}>GTGD ≥ 5 tỷ</option>
-                <option value={0}>Mọi thanh khoản</option>
-              </select>
+              />
             )}
 
-            <select
-              className="tv-scr-select"
+            <TvSelect
+              prefix="Xếp:"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              options={[
+                { value: 'score', label: 'Điểm tổng hợp' },
+                { value: 'return', label: 'Lợi nhuận cao' },
+                { value: 'win_rate', label: 'Tỷ lệ thắng cao' },
+                { value: 'fresh', label: 'Tín hiệu mới (*)' },
+                { value: 'volume', label: 'Đột biến Volume' },
+              ]}
+              onChange={(val) => setSortBy(val)}
               title="Cách sắp xếp danh sách mã kết quả"
-            >
-              <option value="score">Xếp: Điểm tổng hợp</option>
-              <option value="return">Xếp: Lợi nhuận cao</option>
-              <option value="win_rate">Xếp: Tỷ lệ thắng cao</option>
-              <option value="fresh">Xếp: Tín hiệu mới (*)</option>
-              <option value="volume">Xếp: Đột biến Volume</option>
-            </select>
+            />
 
             <button
               type="button"
@@ -959,24 +950,29 @@ export default function ScreenerModal({
               )}
 
               <div className="tv-scr-adv-selects">
-                <label>
-                  Khớp tín hiệu:
-                  <select value={minMatchPct} onChange={(e) => setMinMatchPct(Number(e.target.value))}>
-                    <option value={100}>100%</option>
-                    <option value={80}>≥ 80%</option>
-                    <option value={60}>≥ 60%</option>
-                    <option value={50}>≥ 50%</option>
-                  </select>
-                </label>
-                <label>
-                  Lọc tỷ lệ thắng:
-                  <select value={minWinRatePct} onChange={(e) => setMinWinRatePct(Number(e.target.value))}>
-                    <option value={0}>Không giới hạn</option>
-                    <option value={50}>≥ 50%</option>
-                    <option value={60}>≥ 60%</option>
-                    <option value={70}>≥ 70%</option>
-                  </select>
-                </label>
+                <TvSelect
+                  prefix="Khớp:"
+                  value={minMatchPct}
+                  options={[
+                    { value: 100, label: '100%' },
+                    { value: 80, label: '≥ 80%' },
+                    { value: 60, label: '≥ 60%' },
+                    { value: 50, label: '≥ 50%' },
+                  ]}
+                  onChange={(val) => setMinMatchPct(Number(val))}
+                />
+                <TvSelect
+                  prefix="Tỷ lệ thắng:"
+                  align="right"
+                  value={minWinRatePct}
+                  options={[
+                    { value: 0, label: 'Không giới hạn' },
+                    { value: 50, label: '≥ 50%' },
+                    { value: 60, label: '≥ 60%' },
+                    { value: 70, label: '≥ 70%' },
+                  ]}
+                  onChange={(val) => setMinWinRatePct(Number(val))}
+                />
                 <button
                   type="button"
                   className="tv-scr-reset-btn"
