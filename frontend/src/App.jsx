@@ -2079,7 +2079,9 @@ export default function App() {
     } catch {}
   }, [activeSymbol, activePeriod])
 
-  // --- PRO FEATURE 2b: Auto-plot Screener Trade Setup (Entry Zone / SL / TP1 / TP2) on Chart ---
+  // --- PRO FEATURE 2b: Auto-plot Screener Trade Setup (Entry Zone / SL / TP1 / TP2) + Prev/Next Navigator ---
+  const pendingScreenerSymRef = useRef(null)
+
   const handleOpenFromScreener = useCallback(
     async (payload) => {
       if (!payload?.symbol) return
@@ -2091,6 +2093,7 @@ export default function App() {
         '1h': { multiplier: 1, timespan: 'hour', text: '1h' },
       }
       const nextPeriod = periodMap[payload.interval]
+      pendingScreenerSymRef.current = targetSym
       setActiveScreenerSetup({ ...payload, symbol: targetSym })
       if (nextPeriod && activePeriodRef.current?.text !== nextPeriod.text) {
         await handlePeriodChange(nextPeriod)
@@ -2102,7 +2105,30 @@ export default function App() {
     [handlePeriodChange, handleSelectSymbol]
   )
 
+  const handleStepScreenerResult = useCallback(
+    (delta) => {
+      if (!activeScreenerSetup?.scanResults?.length) return
+      const list = activeScreenerSetup.scanResults
+      const total = list.length
+      if (total <= 1) return
+      const curIdx = typeof activeScreenerSetup.scanIndex === 'number' ? activeScreenerSetup.scanIndex : 0
+      const nextIdx = (curIdx + delta + total) % total
+      const nextRow = list[nextIdx]
+      if (!nextRow?.symbol) return
+      handleOpenFromScreener({
+        ...activeScreenerSetup,
+        symbol: nextRow.symbol,
+        trade_setup: nextRow.trade_setup,
+        bt_win_rate_pct: nextRow.bt_win_rate_pct,
+        bt_return_pct: nextRow.bt_return_pct,
+        scanIndex: nextIdx,
+      })
+    },
+    [activeScreenerSetup, handleOpenFromScreener]
+  )
+
   const clearScreenerSetupOverlay = useCallback(() => {
+    pendingScreenerSymRef.current = null
     setActiveScreenerSetup(null)
     try {
       chartInstanceRef.current?.removeOverlay({ groupId: 'screener_setup' })
@@ -2111,9 +2137,15 @@ export default function App() {
 
   // Clear setup automatically when user manually navigates to a different symbol
   useEffect(() => {
+    const curSym = String(activeSymbol || '').toUpperCase()
+    if (pendingScreenerSymRef.current && pendingScreenerSymRef.current === curSym) {
+      pendingScreenerSymRef.current = null
+      return
+    }
     if (
       activeScreenerSetup?.symbol &&
-      activeScreenerSetup.symbol.toUpperCase() !== String(activeSymbol || '').toUpperCase()
+      !pendingScreenerSymRef.current &&
+      activeScreenerSetup.symbol.toUpperCase() !== curSym
     ) {
       clearScreenerSetupOverlay()
     }
@@ -2526,10 +2558,33 @@ export default function App() {
                 onToggleLock={handleToggleOverlayLock}
               />
 
-              {/* Active Screener Trade Setup HUD Banner */}
+              {/* Active Screener Trade Setup HUD Banner + Prev/Next Result Navigator */}
               {activeScreenerSetup?.trade_setup &&
                 activeScreenerSetup.symbol.toUpperCase() === String(activeSymbol || '').toUpperCase() && (
                   <div className="tv-setup-hud-banner">
+                    {Array.isArray(activeScreenerSetup.scanResults) && activeScreenerSetup.scanResults.length > 1 && (
+                      <div className="tv-setup-hud-nav">
+                        <button
+                          type="button"
+                          className="tv-setup-nav-btn"
+                          onClick={() => handleStepScreenerResult(-1)}
+                          title="Xem mã trước trong danh sách lọc"
+                        >
+                          ◀
+                        </button>
+                        <span className="tv-setup-nav-idx">
+                          {(activeScreenerSetup.scanIndex ?? 0) + 1}/{activeScreenerSetup.scanResults.length}
+                        </span>
+                        <button
+                          type="button"
+                          className="tv-setup-nav-btn"
+                          onClick={() => handleStepScreenerResult(1)}
+                          title="Xem mã tiếp theo trong danh sách lọc (không cần lọc lại)"
+                        >
+                          ▶
+                        </button>
+                      </div>
+                    )}
                     <span className={`tv-setup-hud-status ${activeScreenerSetup.trade_setup.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
                       {activeScreenerSetup.trade_setup.status_label}
                     </span>
@@ -2548,6 +2603,14 @@ export default function App() {
                     <span className="tv-setup-hud-kv tp">
                       TP2: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.tp2, activeSymbol)}</strong> (1:{activeScreenerSetup.trade_setup.rr_tp2})
                     </span>
+                    <button
+                      type="button"
+                      className="tv-setup-hud-list"
+                      onClick={() => setIsScreenerOpen(true)}
+                      title="Mở lại danh sách kết quả lọc (vẫn giữ nguyên, không cần quét lại)"
+                    >
+                      ☰ Danh sách
+                    </button>
                     <button
                       type="button"
                       className="tv-setup-hud-close"

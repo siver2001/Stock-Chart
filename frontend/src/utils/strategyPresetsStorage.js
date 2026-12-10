@@ -5,6 +5,7 @@
 
 const SCREENER_TEMPLATES_KEY = 'vn_saved_screener_templates_v1'
 const BACKTEST_TEMPLATES_KEY = 'vn_saved_backtest_templates_v1'
+const SCREENER_LAST_SESSION_KEY = 'vn_screener_last_session_v1'
 
 const SHORT_IND_LABELS = {
   SUPERTREND: 'SuperTrend',
@@ -53,6 +54,8 @@ const UNIVERSE_SHORT = {
   TECH_ENERGY: 'CNTT/Dầu khí',
   CRYPTO: 'Crypto',
   US_STOCKS: 'Cổ phiếu Mỹ',
+  FOREX: 'Forex',
+  COMMODITIES: 'Hàng hóa',
 }
 
 export function formatShortIndicatorName(code) {
@@ -192,6 +195,47 @@ export function renameScreenerTemplate(id, newName) {
   )
   safeWrite(SCREENER_TEMPLATES_KEY, next)
   return next
+}
+
+export function clearAllScreenerTemplates() {
+  safeWrite(SCREENER_TEMPLATES_KEY, [])
+  return []
+}
+
+export function loadLastScreenerSession() {
+  try {
+    const raw = localStorage.getItem(SCREENER_LAST_SESSION_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || !parsed.data || !Array.isArray(parsed.data.results)) return null
+    // Expire automatically after 24 hours so stale sessions don't linger forever
+    if (parsed.scannedAt && Date.now() - parsed.scannedAt > 24 * 60 * 60 * 1000) {
+      localStorage.removeItem(SCREENER_LAST_SESSION_KEY)
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export function saveLastScreenerSession(session) {
+  try {
+    if (!session || !session.data) return
+    localStorage.setItem(
+      SCREENER_LAST_SESSION_KEY,
+      JSON.stringify({
+        ...session,
+        scannedAt: session.scannedAt || Date.now(),
+      })
+    )
+  } catch {}
+}
+
+export function clearLastScreenerSession() {
+  try {
+    localStorage.removeItem(SCREENER_LAST_SESSION_KEY)
+  } catch {}
 }
 
 export function loadSavedBacktestTemplates() {

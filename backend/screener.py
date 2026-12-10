@@ -85,6 +85,13 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
         "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AMD", "NFLX", "AVGO",
         "JPM", "TSM", "V", "MA", "COST", "UNH", "XOM", "ORCL", "CRM", "PLTR",
     ],
+    "FOREX": [
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCHF", "USDCAD",
+        "NZDUSD", "EURJPY", "GBPJPY", "EURGBP", "XAUUSD", "XAGUSD",
+    ],
+    "COMMODITIES": [
+        "XAUUSD", "XAGUSD", "CL=F", "BZ=F", "NG=F", "HG=F", "ES=F", "NQ=F",
+    ],
 }
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
@@ -553,7 +560,7 @@ def run_signal_screener(
 
     # Fast pre-filter via batch VPS live quotes (<0.4s) to skip below-par penny stocks BEFORE fetching full OHLCV
     pre_filtered_out = 0
-    if quality_only and min_price_vnd > 0 and u_key not in ("CRYPTO", "US_STOCKS"):
+    if quality_only and min_price_vnd > 0 and u_key not in ("CRYPTO", "US_STOCKS", "FOREX", "COMMODITIES"):
         vn_candidates = [s for s in clean_syms if classify_symbol(s, _VN_KNOWN_TICKERS)[0] == "vn"]
         if len(vn_candidates) >= 20:
             try:
