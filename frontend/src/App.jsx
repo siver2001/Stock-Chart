@@ -2086,13 +2086,18 @@ export default function App() {
     async (payload) => {
       if (!payload?.symbol) return
       const targetSym = String(payload.symbol).toUpperCase()
-      const periodMap = {
-        '1D': { multiplier: 1, timespan: 'day', text: '1D' },
-        '1W': { multiplier: 1, timespan: 'week', text: '1W' },
-        '4h': { multiplier: 4, timespan: 'hour', text: '4h' },
-        '1h': { multiplier: 1, timespan: 'hour', text: '1h' },
+      const parseIntervalToPeriod = (iv) => {
+        const raw = String(iv || '1D').trim()
+        const digits = parseInt(raw.replace(/\D/g, ''), 10) || 1
+        if (raw.endsWith('M')) return { multiplier: digits, timespan: 'month', text: `${digits}M` }
+        const low = raw.toLowerCase()
+        if (low.endsWith('w')) return { multiplier: digits, timespan: 'week', text: `${digits}W` }
+        if (low.endsWith('d')) return { multiplier: digits, timespan: 'day', text: `${digits}D` }
+        if (low.endsWith('h')) return { multiplier: digits, timespan: 'hour', text: `${digits}h` }
+        if (low.endsWith('m')) return { multiplier: digits, timespan: 'minute', text: `${digits}m` }
+        return { multiplier: 1, timespan: 'day', text: '1D' }
       }
-      const nextPeriod = periodMap[payload.interval]
+      const nextPeriod = payload.interval ? parseIntervalToPeriod(payload.interval) : null
       pendingScreenerSymRef.current = targetSym
       setActiveScreenerSetup({ ...payload, symbol: targetSym })
       if (nextPeriod && activePeriodRef.current?.text !== nextPeriod.text) {

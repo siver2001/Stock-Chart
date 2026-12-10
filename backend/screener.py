@@ -514,11 +514,34 @@ def _eval_symbol(
     return item
 
 
+def _lookback_days_for_interval(interval: str) -> int:
+    s = str(interval or "1D").strip()
+    if s.endswith("M"):
+        return 3650
+    low = s.lower()
+    digits = "".join(ch for ch in s if ch.isdigit())
+    mult = int(digits) if digits else 1
+    if low.endswith("w"):
+        return 1460 * min(mult, 2)
+    if low.endswith("d"):
+        return 560 if mult <= 1 else min(1825, 560 * mult)
+    if low.endswith("h"):
+        return 420 if mult >= 6 else 220
+    if low.endswith("m"):
+        if mult <= 3:
+            return 7
+        if mult <= 5:
+            return 21
+        return 55
+    return 560
+
+
 def run_signal_screener(
     symbols: Optional[List[str]] = None,
     universe: str = "VN_MARKET",
     indicators: Optional[List[str]] = None,
     interval: str = "1D",
+    intervals: Optional[List[str]] = None,
     min_match_pct: float = 60.0,
     min_liquidity_bn: float = 15.0,
     min_price_vnd: float = 10000.0,
@@ -540,6 +563,18 @@ def run_signal_screener(
     target_inds = list(dict.fromkeys(raw_inds))
     if not target_inds:
         target_inds = ["OBV", "WR"]
+
+    # Normalize primary + optional multi-timeframe confirmation intervals (up to 3 total)
+    clean_intervals: List[str] = []
+    for iv in (intervals or [interval]):
+        iv_s = str(iv or "").strip()
+        if iv_s and iv_s not in clean_intervals:
+            clean_intervals.append(iv_s)
+    if not clean_intervals:
+        clean_intervals = [str(interval or "1D").strip() or "1D"]
+    clean_intervals = clean_intervals[:3]
+    primary_interval = clean_intervals[0]
+    confirm_intervals = clean_intervals[1:]
 
     resolved_exit, _ = _resolve_exit_settings(target_inds, exit_mode)
     u_key = str(universe or "VN_MARKET").strip().upper()
@@ -579,15 +614,14 @@ def run_signal_screener(
             except Exception:
                 pass
 
-    # Use 560 days on 1D so MA100 + 16-month Backtest has ample warmup & trade count
-    lookback_days = 560 if interval.upper() in ("1D", "D", "1W", "W") else 180
+    lookback_days = _lookback_days_for_interval(primary_interval)
     start_dt = (datetime.now() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
     end_dt = datetime.now().strftime("%Y-%m-%d")
 
     def _fetch(sym: str):
         try:
-            df, origin = fetch_ohlcv(sym, start_date=start_dt, end_date=end_dt, interval=interval)
-            if df is not None and len(df) >= 40 and "demo" not in str(origin).lower():
+            df, origin = fetch_ohlcv(sym, start_date=start_dt, end_date=end_dt, interval=primary_interval)
+            if df is not None and len(df) >= 35 and "demo" not in str(origin).lower():
                 return sym, df, origin
         except Exception:
             pass
@@ -726,6 +760,65 @@ def run_signal_screener(
             reverse=True,
         )
 
+    # Optional Multi-Timeframe Confirmation across secondary intervals
+    if confirm_intervals and rows:
+        top_mtf = rows[:35]
+        extra_needed = [i for i in target_inds if i not in CORE_INDICATORS]
+
+        def _check_mtf(r_item: Dict[str, Any]):
+            sym = r_item["symbol"]
+            mtf_list = [{"interval": primary_interval, "matched": True, "match_pct": r_item["match_pct"]}]
+            mtf_hits = 1
+            for civ in confirm_intervals:
+                c_ok = False
+                c_pct = 0.0
+                try:
+                    c_days = _lookback_days_for_interval(civ)
+                    c_start = (datetime.now() - timedelta(days=c_days)).strftime("%Y-%m-%d")
+                    cdf, corig = fetch_ohlcv(sym, start_date=c_start, end_date=end_dt, interval=civ)
+                    if cdf is not None and len(cdf) >= 35 and "demo" not in str(corig).lower():
+                        cdf_ind = attach_all_indicators(cdf.copy())
+                        cmap = compute_extra_indicator_signals(cdf_ind, extra_needed) if extra_needed else {}
+                        cnt = 0
+                        for ind in target_inds:
+                            if ind in CORE_INDICATORS:
+                                arr = _core_bull_series(cdf_ind, ind).fillna(False).to_numpy(dtype=bool)
+                                if bool(arr[-1]):
+                                    cnt += 1
+                            elif ind in cmap:
+                                arr, _ = cmap[ind]
+                                if bool(arr[-1]):
+                                    cnt += 1
+                        c_pct = round((cnt / len(target_inds)) * 100.0, 0) if target_inds else 0.0
+                        c_ok = c_pct >= min_match_pct
+                        if use_ma100_filter and c_ok:
+                            cc = cdf_ind["close"].astype(float)
+                            cma = cc.rolling(100, min_periods=50).mean().iloc[-1]
+                            if not np.isnan(cma) and float(cc.iloc[-1]) <= float(cma):
+                                c_ok = False
+                except Exception:
+                    pass
+                if c_ok:
+                    mtf_hits += 1
+                mtf_list.append({"interval": civ, "matched": c_ok, "match_pct": c_pct})
+            r_item["mtf_status"] = mtf_list
+            r_item["mtf_matched_count"] = mtf_hits
+            r_item["mtf_total"] = len(clean_intervals)
+
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            list(ex.map(_check_mtf, top_mtf))
+
+        # Prioritize symbols confirmed across multiple timeframes
+        rows.sort(
+            key=lambda r: (
+                r.get("mtf_matched_count", 1),
+                r["matched_count"],
+                r["fresh_count"],
+                r["bt_win_rate_pct"] if r["bt_win_rate_pct"] is not None else -1.0,
+            ),
+            reverse=True,
+        )
+
     return {
         "scanned_count": len(fetched) + pre_filtered_out,
         "qualified_count": qualified_count,
@@ -739,7 +832,8 @@ def run_signal_screener(
         "fresh_only": fresh_only,
         "sort_by": s_key,
         "indicators": target_inds,
-        "interval": interval,
+        "interval": primary_interval,
+        "intervals": clean_intervals,
         "results": rows[:60],
     }
 

@@ -46,6 +46,30 @@ const ALL_SCREENER_INDICATORS = AVAILABLE_INDICATORS.filter((ind) => !NON_TRADAB
 const OVERLAY_IND_COUNT = ALL_SCREENER_INDICATORS.filter((i) => i.isOverlay).length
 const SUB_IND_COUNT = ALL_SCREENER_INDICATORS.length - OVERLAY_IND_COUNT
 
+const SCREENER_TIMEFRAME_GROUPS = [
+  {
+    label: 'Phút (Intraday)',
+    items: ['1m', '5m', '15m', '30m', '45m'],
+  },
+  {
+    label: 'Giờ (Swing ngắn)',
+    items: ['1h', '2h', '3h', '4h', '6h', '8h', '12h'],
+  },
+  {
+    label: 'Ngày / Tuần / Tháng',
+    items: ['1D', '2D', '3D', '1W', '1M'],
+  },
+]
+
+const MTF_QUICK_TIMEFRAMES = ['5m', '15m', '30m', '1h', '2h', '3h', '4h', '6h', '12h', '1D', '1W', '1M']
+const MTF_QUICK_COMBOS = [
+  { label: '15m + 1h', list: ['15m', '1h'] },
+  { label: '1h + 4h', list: ['1h', '4h'] },
+  { label: '4h + 1D', list: ['4h', '1D'] },
+  { label: '1h + 4h + 1D', list: ['1h', '4h', '1D'] },
+  { label: '1D + 1W', list: ['1D', '1W'] },
+]
+
 const VN_SUB_UNIVERSES = [
   { id: 'VN_MARKET', label: 'Toàn VN (Chuẩn)' },
   { id: 'VN30', label: 'VN30' },
@@ -255,6 +279,8 @@ export default function ScreenerModal({
   const [customCategory, setCustomCategory] = useState('ALL')
 
   const [interval, setInterval] = useState(() => initialSession?.interval || '1D')
+  const [confirmIntervals, setConfirmIntervals] = useState(() => initialSession?.confirmIntervals || [])
+  const [showMtfPicker, setShowMtfPicker] = useState(false)
   const [minMatchPct, setMinMatchPct] = useState(() => initialSession?.minMatchPct ?? 50)
   const [minLiqBn, setMinLiqBn] = useState(() => initialSession?.minLiqBn ?? 15)
   const [qualityOnly, setQualityOnly] = useState(() => initialSession?.qualityOnly ?? true)
@@ -419,6 +445,28 @@ export default function ScreenerModal({
     showToast('Đã xóa kết quả lọc')
   }
 
+  const allSelectedIntervals = [interval, ...confirmIntervals.filter((x) => x !== interval)].slice(0, 3)
+
+  const handleChangePrimaryInterval = (nextIv) => {
+    setInterval(nextIv)
+    setConfirmIntervals((prev) => prev.filter((x) => x !== nextIv))
+  }
+
+  const toggleConfirmInterval = (iv) => {
+    if (iv === interval) return
+    setConfirmIntervals((prev) => {
+      if (prev.includes(iv)) return prev.filter((x) => x !== iv)
+      if (prev.length >= 2) return [prev[1], iv]
+      return [...prev, iv]
+    })
+  }
+
+  const applyMtfCombo = (list) => {
+    if (!Array.isArray(list) || list.length === 0) return
+    setInterval(list[0])
+    setConfirmIntervals(list.slice(1, 3))
+  }
+
   const handleScan = async (overrideCfg = null) => {
     const uni = overrideCfg?.universe ?? universe
     const inds = overrideCfg?.indicators ?? currentIndicators
@@ -427,6 +475,8 @@ export default function ScreenerModal({
       return
     }
     const iv = overrideCfg?.interval ?? interval
+    const cIvs = overrideCfg?.confirmIntervals ?? confirmIntervals
+    const multiIvs = [iv, ...(cIvs || []).filter((x) => x !== iv)].slice(0, 3)
     const ma100 = overrideCfg?.useMa100Filter ?? useMa100Filter
     const eMode = overrideCfg?.exitMode ?? currentExitMode
     const mMatch = overrideCfg?.minMatchPct ?? minMatchPct
@@ -442,12 +492,14 @@ export default function ScreenerModal({
     setError(null)
     setIsSavingTemplate(false)
     setShowAdvancedFilters(false)
+    setShowMtfPicker(false)
     try {
       const res = await runSignalScreener({
         symbols: uni === 'WATCHLIST' ? watchlistSymbols : [],
         universe: uni,
         indicators: inds,
         interval: iv,
+        intervals: multiIvs,
         min_match_pct: Number(mMatch),
         min_liquidity_bn: isGlob ? 0 : Number(mLiq),
         min_price_vnd: isGlob || !qOnly ? 0 : 10000,
@@ -472,6 +524,7 @@ export default function ScreenerModal({
         activeSavedId: overrideCfg?.activeSavedId ?? activeSavedId,
         customIndicators: inds,
         interval: iv,
+        confirmIntervals: multiIvs.slice(1),
         minMatchPct: mMatch,
         minLiqBn: mLiq,
         qualityOnly: qOnly,
@@ -506,6 +559,7 @@ export default function ScreenerModal({
       indicators: [...currentIndicators],
       universe,
       interval,
+      confirmIntervals: [...confirmIntervals],
       useMa100Filter,
       exitMode: currentExitMode,
       minMatchPct,
@@ -538,6 +592,7 @@ export default function ScreenerModal({
       if (VN_UNIVERSE_IDS.has(tpl.universe)) setLastVnUniverse(tpl.universe)
     }
     if (tpl.interval) setInterval(tpl.interval)
+    setConfirmIntervals(Array.isArray(tpl.confirmIntervals) ? [...tpl.confirmIntervals] : [])
     if (typeof tpl.useMa100Filter === 'boolean') setUseMa100Filter(tpl.useMa100Filter)
     if (tpl.minMatchPct != null) setMinMatchPct(Number(tpl.minMatchPct))
     if (tpl.minWinRatePct != null) setMinWinRatePct(Number(tpl.minWinRatePct))
@@ -550,6 +605,7 @@ export default function ScreenerModal({
       indicators: inds,
       universe: tpl.universe || universe,
       interval: tpl.interval || interval,
+      confirmIntervals: Array.isArray(tpl.confirmIntervals) ? [...tpl.confirmIntervals] : [],
       useMa100Filter: typeof tpl.useMa100Filter === 'boolean' ? tpl.useMa100Filter : useMa100Filter,
       exitMode: tpl.exitMode || 'auto',
       minMatchPct: tpl.minMatchPct != null ? Number(tpl.minMatchPct) : minMatchPct,
@@ -685,16 +741,38 @@ export default function ScreenerModal({
         <div className="tv-scr-topbar">
           <div className="tv-scr-topbar-left">
             <select
-              className="tv-scr-select"
+              className="tv-scr-select primary"
               value={interval}
-              onChange={(e) => setInterval(e.target.value)}
-              title="Khung thời gian nến"
+              onChange={(e) => handleChangePrimaryInterval(e.target.value)}
+              title="Khung thời gian chính để quét & tính điểm mua"
             >
-              <option value="1D">Khung 1D</option>
-              <option value="1W">Khung 1W</option>
-              <option value="4h">Khung 4h</option>
-              <option value="1h">Khung 1h</option>
+              {SCREENER_TIMEFRAME_GROUPS.map((grp) => (
+                <optgroup key={grp.label} label={grp.label}>
+                  {grp.items.map((iv) => (
+                    <option key={iv} value={iv}>
+                      Khung {iv}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
             </select>
+
+            <button
+              type="button"
+              className={`tv-scr-tool-btn ${showMtfPicker || confirmIntervals.length > 0 ? 'active' : ''}`}
+              onClick={() => {
+                setShowMtfPicker((v) => !v)
+                setShowAdvancedFilters(false)
+                setIsSavingTemplate(false)
+              }}
+              title="Lọc đồng thuận nhiều khung giờ cùng lúc (VD: 1h + 4h + 1D)"
+            >
+              <span>
+                {confirmIntervals.length > 0
+                  ? `Đa khung: ${allSelectedIntervals.join(' + ')}`
+                  : '+ Đa khung'}
+              </span>
+            </button>
 
             {!isGlobalUniverse && (
               <select
@@ -761,6 +839,66 @@ export default function ScreenerModal({
             </button>
           </div>
         </div>
+
+        {/* Multi-Timeframe Confirmation Picker Drawer */}
+        {showMtfPicker && (
+          <div className="tv-scr-adv-drawer">
+            <div className="tv-scr-mtf-wrap">
+              <div className="tv-scr-mtf-row">
+                <span className="tv-scr-mtf-lbl">
+                  Khung chính: <strong>{interval}</strong> · Chọn thêm khung xác nhận (tối đa 3 khung):
+                </span>
+                <div className="tv-scr-mtf-pills">
+                  {MTF_QUICK_TIMEFRAMES.map((iv) => {
+                    const isPrimary = iv === interval
+                    const isPicked = confirmIntervals.includes(iv)
+                    return (
+                      <button
+                        key={iv}
+                        type="button"
+                        className={`tv-scr-mtf-pill ${isPrimary ? 'primary' : isPicked ? 'active' : ''}`}
+                        onClick={() => (isPrimary ? null : toggleConfirmInterval(iv))}
+                        title={
+                          isPrimary
+                            ? `Khung chính hiện tại (${iv})`
+                            : isPicked
+                            ? `Bỏ khung xác nhận ${iv}`
+                            : `Thêm khung ${iv} để lọc đồng thuận đa khung`
+                        }
+                      >
+                        {isPrimary ? `★ ${iv}` : isPicked ? `✓ ${iv}` : iv}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="tv-scr-mtf-row">
+                <span className="tv-scr-mtf-lbl">Bộ khung nhanh:</span>
+                <div className="tv-scr-mtf-pills">
+                  {MTF_QUICK_COMBOS.map((c) => (
+                    <button
+                      key={c.label}
+                      type="button"
+                      className="tv-scr-mtf-combo"
+                      onClick={() => applyMtfCombo(c.list)}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                  {confirmIntervals.length > 0 && (
+                    <button
+                      type="button"
+                      className="tv-scr-danger-link"
+                      onClick={() => setConfirmIntervals([])}
+                    >
+                      Chỉ dùng 1 khung ({interval})
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Collapsible Advanced Filters Drawer */}
         {showAdvancedFilters && (
@@ -1415,6 +1553,20 @@ export default function ScreenerModal({
                                       {r.fresh_indicators.includes(ind) ? '*' : ''}
                                     </span>
                                   ))}
+                                  {Array.isArray(r.mtf_status) && r.mtf_status.length > 1 && (
+                                    <span className="tv-scr-mtf-badges">
+                                      {r.mtf_status.map((st) => (
+                                        <span
+                                          key={st.interval}
+                                          className={`tv-scr-mtf-tag ${st.matched ? 'ok' : 'no'}`}
+                                          title={`Khung ${st.interval}: ${st.matched ? 'Đồng thuận' : 'Chưa khớp'} (${st.match_pct}%)`}
+                                        >
+                                          {st.interval}
+                                          {st.matched ? '✓' : '·'}
+                                        </span>
+                                      ))}
+                                    </span>
+                                  )}
                                 </span>
                               </div>
                             </td>

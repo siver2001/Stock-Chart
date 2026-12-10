@@ -5153,6 +5153,102 @@ body.theme-light .tv-scr-mkt-pill.active {
   background-color: rgba(245, 158, 11, 0.18);
   color: #fbbf24;
 }
+.tv-scr-mtf-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tv-scr-mtf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tv-scr-mtf-lbl {
+  font-size: 11px;
+  color: #9598a1;
+  white-space: nowrap;
+}
+.tv-scr-mtf-lbl strong {
+  color: #38bdf8;
+}
+.tv-scr-mtf-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tv-scr-mtf-pill {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid #2a2e39;
+  background-color: #191d27;
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.tv-scr-mtf-pill:hover {
+  border-color: #5d606b;
+  color: #ffffff;
+}
+.tv-scr-mtf-pill.primary {
+  background-color: rgba(41, 98, 255, 0.22);
+  border-color: #2962ff;
+  color: #93c5fd;
+  cursor: default;
+}
+.tv-scr-mtf-pill.active {
+  background-color: rgba(8, 153, 129, 0.22);
+  border-color: #089981;
+  color: #34d399;
+}
+.tv-scr-mtf-combo {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background-color: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tv-scr-mtf-combo:hover {
+  background-color: rgba(56, 189, 248, 0.22);
+  color: #ffffff;
+}
+.tv-scr-mtf-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+}
+.tv-scr-mtf-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.tv-scr-mtf-tag.ok {
+  background-color: rgba(8, 153, 129, 0.2);
+  color: #34d399;
+  border: 1px solid rgba(8, 153, 129, 0.45);
+}
+.tv-scr-mtf-tag.no {
+  background-color: rgba(148, 163, 184, 0.12);
+  color: #787b86;
+}
+body.theme-light .tv-scr-mtf-pill {
+  background-color: #ffffff;
+  border-color: #d8dce6;
+  color: #434651;
+}
+body.theme-light .tv-scr-mtf-pill.active {
+  background-color: rgba(8, 153, 129, 0.12);
+  border-color: #089981;
+  color: #047857;
+}
 .tv-scr-topbar {
   display: flex;
   align-items: center;

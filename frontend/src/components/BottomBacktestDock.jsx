@@ -860,11 +860,29 @@ export default function BottomBacktestDock({
             onChange={(e) => handleChange('interval', e.target.value)}
             title="Khung thời gian chạy Backtest"
           >
-            <option value="15m">15m</option>
-            <option value="1h">1h</option>
-            <option value="4h">4h</option>
-            <option value="1D">1D (Ngày)</option>
-            <option value="1W">1W (Tuần)</option>
+            <optgroup label="Phút (Intraday)">
+              <option value="1m">1m</option>
+              <option value="5m">5m</option>
+              <option value="15m">15m</option>
+              <option value="30m">30m</option>
+              <option value="45m">45m</option>
+            </optgroup>
+            <optgroup label="Giờ (Swing ngắn)">
+              <option value="1h">1h</option>
+              <option value="2h">2h</option>
+              <option value="3h">3h</option>
+              <option value="4h">4h</option>
+              <option value="6h">6h</option>
+              <option value="8h">8h</option>
+              <option value="12h">12h</option>
+            </optgroup>
+            <optgroup label="Ngày / Tuần / Tháng">
+              <option value="1D">1D (Ngày)</option>
+              <option value="2D">2D</option>
+              <option value="3D">3D</option>
+              <option value="1W">1W (Tuần)</option>
+              <option value="1M">1M (Tháng)</option>
+            </optgroup>
           </select>
 
           <div className="tv-bt-date-pills">

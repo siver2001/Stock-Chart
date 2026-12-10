@@ -294,6 +294,7 @@ class ScreenerRequest(BaseModel):
     universe: str = Field(default="VN_MARKET")
     indicators: List[str] = Field(default_factory=lambda: ["OBV", "WR"])
     interval: str = Field(default="1D")
+    intervals: Optional[List[str]] = Field(default=None)
     min_match_pct: float = Field(default=60.0, ge=0, le=100)
     min_liquidity_bn: float = Field(default=15.0, ge=0)
     min_price_vnd: float = Field(default=10000.0, ge=0)
@@ -324,6 +325,7 @@ def post_screener(req: ScreenerRequest):
             universe=req.universe,
             indicators=req.indicators,
             interval=req.interval,
+            intervals=req.intervals,
             min_match_pct=req.min_match_pct,
             min_liquidity_bn=req.min_liquidity_bn,
             min_price_vnd=req.min_price_vnd,
