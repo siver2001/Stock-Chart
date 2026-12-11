@@ -642,6 +642,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
   const filtered = AVAILABLE_INDICATORS.filter((ind) => {
     const matchesCategory =
       activeCategory === 'ALL' ||
+      (activeCategory === 'OVERLAY' && ind.isOverlay) ||
       (activeCategory === 'CUSTOM_VN' && ind.category === 'CUSTOM_VN') ||
       (activeCategory === 'SUB_PANE' && !ind.isOverlay) ||
       (activeCategory === 'TREND' && ind.category === 'TREND') ||
@@ -693,6 +694,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
           <div className="tv-indicators-sidebar">
             {[
               { id: 'ALL', label: `Tất cả (${AVAILABLE_INDICATORS.length})`, icon: <Star size={14} /> },
+              { id: 'OVERLAY', label: `Trên nến (${AVAILABLE_INDICATORS.filter((i) => i.isOverlay).length})`, icon: <Activity size={14} color="#58a6ff" /> },
               { id: 'SUB_PANE', label: `Chỉ báo phụ (${AVAILABLE_INDICATORS.filter((i) => !i.isOverlay).length})`, icon: <BarChart2 size={14} color="#38bdf8" /> },
               { id: 'CUSTOM_VN', label: 'Chỉ báo Custom VN', icon: <Sparkles size={14} color="#f1e05a" /> },
               { id: 'TREND', label: 'Xu hướng & Biến động', icon: <Activity size={14} /> },
@@ -722,21 +724,25 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
                     <div className="tv-ind-card-title-row">
                       <span className="tv-ind-name">{ind.title}</span>
                       <span className="tv-ind-code">({ind.name})</span>
-                      {isCustom && <span className="tv-tag-custom-vn">🇻🇳 Custom VN</span>}
+                      {isCustom && <span className="tv-tag-custom-vn">VN Custom</span>}
                       {ind.isOverlay ? (
-                        <span className="tv-tag-overlay">Chồng nến (Overlay)</span>
+                        <span className="tv-tag-overlay">Trên nến</span>
                       ) : (
-                        <span className="tv-tag-subpane">Khung phụ (Sub-pane)</span>
+                        <span className="tv-tag-subpane">Khung phụ</span>
                       )}
                     </div>
                     <div className="tv-ind-desc">{ind.description}</div>
-                    <div className="tv-ind-tags">
-                      Tác giả: <b>{ind.author}</b>
-                      {ind.tags.map((tag) => (
-                        <span key={tag} className="tv-mini-tag">
-                          {tag}
-                        </span>
-                      ))}
+                    <div className="tv-ind-meta-row">
+                      <span className="tv-ind-author">
+                        Tác giả: <b>{ind.author}</b>
+                      </span>
+                      <div className="tv-ind-tags">
+                        {ind.tags.map((tag) => (
+                          <span key={tag} className="tv-mini-tag">
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div className="tv-ind-card-action">
