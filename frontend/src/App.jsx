@@ -2627,6 +2627,66 @@ export default function App() {
                   </div>
                 )}
 
+              {/* Active Drawing Tool Live Hint Pill (TradingView-style non-intrusive guidance) */}
+              {activeDrawingTool &&
+                !['crosshair', 'dot', 'arrowCursor'].includes(activeDrawingTool) && (
+                  <div className="tv-draw-hint-pill">
+                    <span className="tv-draw-hint-dot" />
+                    <strong>{ALL_DRAWING_TOOLS_MAP[activeDrawingTool]?.name || activeDrawingTool}:</strong>
+                    <span>
+                      {[
+                        'horizontalStraightLine',
+                        'horizontalRayLine',
+                        'verticalStraightLine',
+                        'crossLine',
+                        'priceLine',
+                        'simpleAnnotation',
+                        'priceNote',
+                        'priceLabel',
+                        'flagMark',
+                        'signpost',
+                        'arrowMarkerUp',
+                        'arrowMarkerDown',
+                        'anchoredVWAP',
+                      ].includes(activeDrawingTool)
+                        ? 'Nhấn 1 điểm trên biểu đồ để đặt'
+                        : ['brush', 'highlighter'].includes(activeDrawingTool)
+                        ? 'Nhấn từng điểm để vẽ nét · Nhấn đúp để kết thúc'
+                        : [
+                            'fibExtension',
+                            'fibChannel',
+                            'priceChannelLine',
+                            'triangle',
+                            'arc',
+                            'trendBasedFibTime',
+                          ].includes(activeDrawingTool)
+                        ? 'Nhấn điểm 1 → kéo điểm 2 → nhấn điểm 3 để hoàn tất'
+                        : [
+                            'headAndShoulders',
+                            'elliottImpulse',
+                            'elliottCorrection',
+                            'abcdPattern',
+                            'xabcdPattern',
+                            'cypherPattern',
+                            'trianglePattern',
+                            'elliottTriangle',
+                            'elliottDoubleCombo',
+                            'threeDrives',
+                          ].includes(activeDrawingTool)
+                        ? 'Nhấn từng đỉnh/đáy (đường dẫn hiện trực tiếp khi kéo)'
+                        : 'Nhấn điểm đầu → di chuyển kéo đường → nhấn điểm cuối'}
+                    </span>
+                    <button
+                      type="button"
+                      className="tv-draw-hint-cancel"
+                      onClick={() => cancelCurrentDrawing()}
+                      title="Hủy công cụ vẽ (Esc)"
+                    >
+                      Esc · Hủy
+                    </button>
+                  </div>
+                )}
+
               {/* Top Seamless Loading Bar */}
               {isChartLoading && <div className="tv-chart-top-loader" />}
 

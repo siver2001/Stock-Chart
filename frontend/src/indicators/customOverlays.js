@@ -10,6 +10,53 @@ const formatNum = (v) =>
       }).format(v)
     : '--'
 
+// TradingView-style circular anchor handle + dashed diagonal drag line
+const makeAnchorHandle = (pt, borderColor = '#2962ff', r = 4.5) => ({
+  type: 'circle',
+  attrs: { x: pt.x, y: pt.y, r },
+  styles: {
+    style: 'stroke_fill',
+    color: '#131722',
+    borderColor,
+    borderSize: 2,
+  },
+})
+
+const makeAnchorDragLine = (p1, p2, color = '#9598a1', handleColor = '#2962ff') => [
+  {
+    type: 'line',
+    attrs: { coordinates: [p1, p2] },
+    styles: { color, size: 1.5, style: 'dashed', dashedValue: [5, 4] },
+  },
+  makeAnchorHandle(p1, handleColor),
+  makeAnchorHandle(p2, handleColor),
+]
+
+const makeProgressivePolyline = (coordinates, labels, color, r = 9) => {
+  const figures = []
+  if (coordinates.length >= 2) {
+    figures.push({
+      type: 'line',
+      attrs: { coordinates },
+      styles: { color, size: 2 },
+    })
+  }
+  coordinates.forEach((pt, idx) => {
+    const lbl = labels[idx] ?? `${idx + 1}`
+    figures.push({
+      type: 'circle',
+      attrs: { x: pt.x, y: pt.y, r },
+      styles: { style: 'stroke_fill', color: '#131722', borderColor: color, borderSize: 1.6 },
+    })
+    figures.push({
+      type: 'text',
+      attrs: { x: pt.x, y: pt.y, text: lbl, align: 'center', baseline: 'middle' },
+      styles: { color: '#ffffff', backgroundColor: 'transparent', size: 10, weight: 'bold' },
+    })
+  })
+  return figures
+}
+
 export function registerCustomOverlays() {
   if (registered) return
 
@@ -75,12 +122,25 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 3. Triangle (Mô hình tam giác)
+  // 3. Triangle (Mô hình tam giác - hiển thị đường kéo ngay từ điểm 1 -> 2)
   registerOverlay({
     name: 'triangle',
     totalStep: 4,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
+      if (coordinates.length === 2) {
+        return [
+          {
+            type: 'line',
+            attrs: { coordinates: [coordinates[0], coordinates[1]] },
+            styles: { color: '#a371f7', size: 1.8 },
+          },
+          makeAnchorHandle(coordinates[0], '#a371f7'),
+          makeAnchorHandle(coordinates[1], '#a371f7'),
+        ]
+      }
       if (coordinates.length > 2) {
         return [
           {
@@ -676,42 +736,45 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 12. Fibonacci Retracement (Fibonacci Thoái lui 7 mức chuẩn TradingView)
+  // 12. Fibonacci Retracement (Chuẩn 100% TradingView: có đường kéo chéo P1->P2, chiều 1->0 & dải màu trực quan)
   registerOverlay({
     name: 'fibonacciLine',
     totalStep: 3,
     needDefaultPointFigure: true,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length > 1) {
         const c1 = coordinates[0]
         const c2 = coordinates[1]
         const p1 = overlay.points?.[0]
         const p2 = overlay.points?.[1]
 
-        const startY = c1.y
-        const diffY = c2.y - c1.y
-        const startVal = p1?.value || 0
-        const diffVal = (p2?.value || 0) - startVal
+        // TradingView convention: P2 = 0 (extreme), P1 = 1 (origin) so retracement from P2 goes 0 -> 0.236 -> 0.382 -> 0.5 -> 0.618 -> 0.786 -> 1
+        const endY = c2.y
+        const diffY = c1.y - c2.y
+        const endVal = p2?.value ?? 0
+        const diffVal = (p1?.value ?? 0) - endVal
 
         const fibLevels = [
-          { ratio: 0.0, color: '#787b86' },
-          { ratio: 0.236, color: '#f23645' },
-          { ratio: 0.382, color: '#e3b341' },
-          { ratio: 0.5, color: '#089981' },
-          { ratio: 0.618, color: '#2962ff' },
-          { ratio: 0.786, color: '#a855f7' },
-          { ratio: 1.0, color: '#787b86' },
+          { ratio: 0, color: '#787b86', fill: '#787b8618' },
+          { ratio: 0.236, color: '#f23645', fill: '#f2364516' },
+          { ratio: 0.382, color: '#f59e0b', fill: '#f59e0b16' },
+          { ratio: 0.5, color: '#089981', fill: '#08998118' },
+          { ratio: 0.618, color: '#2962ff', fill: '#2962ff1c' },
+          { ratio: 0.786, color: '#38bdf8', fill: '#38bdf816' },
+          { ratio: 1, color: '#787b86', fill: '#787b8616' },
         ]
 
         const leftX = Math.min(c1.x, c2.x)
-        const rightX = Math.max(bounding.width, Math.max(c1.x, c2.x) + 100)
+        const rightX = Math.max(Math.max(c1.x, c2.x), leftX + 120)
 
         const figures = []
 
-        // Translucent background bands like TradingView
+        // Translucent colored zone bands between consecutive Fib levels (TradingView style)
         for (let i = 0; i < fibLevels.length - 1; i++) {
-          const yTop = startY + diffY * fibLevels[i].ratio
-          const yBottom = startY + diffY * fibLevels[i + 1].ratio
+          const yTop = endY + diffY * fibLevels[i].ratio
+          const yBottom = endY + diffY * fibLevels[i + 1].ratio
           figures.push({
             type: 'polygon',
             attrs: {
@@ -724,14 +787,16 @@ export function registerCustomOverlays() {
             },
             styles: {
               style: 'fill',
-              color: `${fibLevels[i + 1].color}12`,
+              color: fibLevels[i + 1].fill,
             },
           })
         }
 
+        // Horizontal Fib level lines & TradingView left-aligned labels
         fibLevels.forEach((fib) => {
-          const y = startY + diffY * fib.ratio
-          const val = startVal + diffVal * fib.ratio
+          const y = endY + diffY * fib.ratio
+          const val = endVal + diffVal * fib.ratio
+          const isKey = fib.ratio === 0 || fib.ratio === 0.5 || fib.ratio === 0.618 || fib.ratio === 1
           figures.push({
             type: 'line',
             attrs: {
@@ -742,27 +807,30 @@ export function registerCustomOverlays() {
             },
             styles: {
               color: fib.color,
-              size: 1.2,
-              style: fib.ratio === 0.5 ? 'solid' : 'dashed',
-              dashedValue: [3, 3],
+              size: isKey ? 1.5 : 1.15,
+              style: 'solid',
             },
           })
           figures.push({
             type: 'text',
             attrs: {
-              x: leftX + 4,
-              y: y - 8,
+              x: leftX + 6,
+              y: y - 9,
               text: `${fib.ratio} (${formatNum(val)})`,
               align: 'left',
               baseline: 'middle',
             },
             styles: {
               color: fib.color,
-              size: 10,
-              weight: fib.ratio === 0.618 ? 'bold' : 'normal',
+              backgroundColor: 'transparent',
+              size: 11,
+              weight: fib.ratio === 0.618 || fib.ratio === 0.5 ? 'bold' : '600',
             },
           })
         })
+
+        // TradingView diagonal anchor trendline connecting Point 1 -> Point 2 with crisp circular handles
+        figures.push(...makeAnchorDragLine(c1, c2, '#b2b5be', '#2962ff'))
 
         return figures
       }
@@ -770,12 +838,26 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 13. Parallel Channel (Kênh giá song song)
+  // 13. Parallel Channel (Kênh giá song song - hiển thị đường xu hướng kéo ngay từ bước 1 -> 2)
   registerOverlay({
     name: 'priceChannelLine',
     totalStep: 4,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
+      if (coordinates.length === 2) {
+        const [p1, p2] = coordinates
+        return [
+          {
+            type: 'line',
+            attrs: { coordinates: [p1, p2] },
+            styles: { color: '#2962ff', size: 2 },
+          },
+          makeAnchorHandle(p1, '#2962ff'),
+          makeAnchorHandle(p2, '#2962ff'),
+        ]
+      }
       if (coordinates.length > 2) {
         const [p1, p2, p3] = coordinates
         const dx = p2.x - p1.x
@@ -791,7 +873,7 @@ export function registerCustomOverlays() {
             attrs: { coordinates: [p1, p2, p3, p4] },
             styles: {
               style: 'stroke_fill',
-              color: 'rgba(41, 98, 255, 0.12)',
+              color: 'rgba(41, 98, 255, 0.14)',
               borderColor: '#2962ff',
               borderSize: 1.5,
             },
@@ -801,11 +883,14 @@ export function registerCustomOverlays() {
             attrs: { coordinates: [mid1, mid2] },
             styles: {
               color: '#2962ff',
-              size: 1,
+              size: 1.2,
               style: 'dashed',
               dashedValue: [4, 4],
             },
           },
+          makeAnchorHandle(p1, '#2962ff'),
+          makeAnchorHandle(p2, '#2962ff'),
+          makeAnchorHandle(p3, '#2962ff'),
         ]
       }
       return []
@@ -855,12 +940,46 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 15. Trend-Based Fibonacci Extension (Fibonacci Mở rộng dựa trên xu hướng - 3 điểm)
+  // 15. Trend-Based Fibonacci Extension (Fibonacci Mở rộng 3 điểm - hiện ngay đường kéo P1->P2 từ bước đầu!)
   registerOverlay({
     name: 'fibExtension',
     totalStep: 4,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length === 2) {
+        const [c1, c2] = coordinates
+        const p1 = overlay.points?.[0]
+        const p2 = overlay.points?.[1]
+        const diffVal = (p2?.value ?? 0) - (p1?.value ?? 0)
+        const pct = p1?.value ? (diffVal / p1.value) * 100 : 0
+        const sign = diffVal >= 0 ? '+' : ''
+        return [
+          ...makeAnchorDragLine(c1, c2, '#a855f7', '#a855f7'),
+          {
+            type: 'text',
+            attrs: {
+              x: (c1.x + c2.x) / 2,
+              y: (c1.y + c2.y) / 2 - 12,
+              text: `Sóng 1: ${sign}${pct.toFixed(1)}% · Chọn điểm 3`,
+              align: 'center',
+              baseline: 'middle',
+            },
+            styles: {
+              color: '#ffffff',
+              backgroundColor: 'rgba(168, 85, 247, 0.88)',
+              paddingLeft: 6,
+              paddingRight: 6,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 4,
+              size: 10.5,
+              weight: 'bold',
+            },
+          },
+        ]
+      }
       if (coordinates.length > 2) {
         const [c1, c2, c3] = coordinates
         const p1 = overlay.points?.[0]
@@ -885,23 +1004,9 @@ export function registerCustomOverlays() {
           { ratio: 2.618, color: '#f23645' },
         ]
 
-        const leftX = Math.min(c1.x, c2.x, c3.x)
-        const rightX = Math.max(bounding.width, Math.max(c1.x, c2.x, c3.x) + 120)
+        const rightX = Math.max(c3.x + 200, Math.min(bounding.width - 20, Math.max(c1.x, c2.x, c3.x) + 260))
 
         const figures = []
-
-        // Wave 1 dashed trend line: P1 -> P2
-        figures.push({
-          type: 'line',
-          attrs: { coordinates: [c1, c2] },
-          styles: { color: '#2962ff', size: 1.5, style: 'dashed', dashedValue: [3, 3] },
-        })
-        // Retracement wave line: P2 -> P3
-        figures.push({
-          type: 'line',
-          attrs: { coordinates: [c2, c3] },
-          styles: { color: '#e3b341', size: 1.5, style: 'dashed', dashedValue: [3, 3] },
-        })
 
         // Translucent background bands
         for (let i = 0; i < fibExtLevels.length - 1; i++) {
@@ -919,7 +1024,7 @@ export function registerCustomOverlays() {
             },
             styles: {
               style: 'fill',
-              color: `${fibExtLevels[i + 1].color}12`,
+              color: `${fibExtLevels[i + 1].color}14`,
             },
           })
         }
@@ -933,27 +1038,40 @@ export function registerCustomOverlays() {
             attrs: { coordinates: [{ x: c3.x, y }, { x: rightX, y }] },
             styles: {
               color: fib.color,
-              size: fib.ratio === 1.0 || fib.ratio === 1.618 ? 1.8 : 1.2,
-              style: fib.ratio === 1.0 ? 'solid' : 'dashed',
-              dashedValue: [3, 3],
+              size: fib.ratio === 1.0 || fib.ratio === 1.618 ? 1.7 : 1.15,
+              style: 'solid',
             },
           })
           figures.push({
             type: 'text',
             attrs: {
-              x: c3.x + 4,
-              y: y - 8,
-              text: `Fib ${fib.ratio} (${formatNum(val)})`,
+              x: c3.x + 6,
+              y: y - 9,
+              text: `${fib.ratio} (${formatNum(val)})`,
               align: 'left',
               baseline: 'middle',
             },
             styles: {
               color: fib.color,
-              size: 10,
-              weight: fib.ratio === 1.618 || fib.ratio === 1.0 ? 'bold' : 'normal',
+              backgroundColor: 'transparent',
+              size: 11,
+              weight: fib.ratio === 1.618 || fib.ratio === 1.0 ? 'bold' : '600',
             },
           })
         })
+
+        // Wave 1 & Retracement dashed guide lines + anchor handles on top
+        figures.push({
+          type: 'line',
+          attrs: { coordinates: [c1, c2] },
+          styles: { color: '#a855f7', size: 1.6, style: 'dashed', dashedValue: [5, 4] },
+        })
+        figures.push({
+          type: 'line',
+          attrs: { coordinates: [c2, c3] },
+          styles: { color: '#e3b341', size: 1.6, style: 'dashed', dashedValue: [5, 4] },
+        })
+        figures.push(makeAnchorHandle(c1, '#a855f7'), makeAnchorHandle(c2, '#a855f7'), makeAnchorHandle(c3, '#e3b341'))
 
         return figures
       }
@@ -961,12 +1079,26 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 16. Fibonacci Channel (Kênh Fibonacci - 3 điểm)
+  // 16. Fibonacci Channel (Kênh Fibonacci - 3 điểm, hiển thị đường kéo ngay từ điểm 1 -> 2)
   registerOverlay({
     name: 'fibChannel',
     totalStep: 4,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
+      if (coordinates.length === 2) {
+        const [p1, p2] = coordinates
+        return [
+          {
+            type: 'line',
+            attrs: { coordinates: [p1, p2] },
+            styles: { color: '#089981', size: 2 },
+          },
+          makeAnchorHandle(p1, '#089981'),
+          makeAnchorHandle(p2, '#089981'),
+        ]
+      }
       if (coordinates.length > 2) {
         const [p1, p2, p3] = coordinates
         const dx = p2.x - p1.x
@@ -978,6 +1110,19 @@ export function registerCustomOverlays() {
         const colors = ['#787b86', '#f23645', '#e3b341', '#089981', '#2962ff', '#a855f7', '#f97316']
 
         const figures = []
+        for (let i = 0; i < ratios.length - 1; i++) {
+          const r1 = ratios[i]
+          const r2 = ratios[i + 1]
+          const s1 = { x: p1.x + offsetX * r1, y: p1.y + offsetY * r1 }
+          const e1 = { x: s1.x + dx, y: s1.y + dy }
+          const s2 = { x: p1.x + offsetX * r2, y: p1.y + offsetY * r2 }
+          const e2 = { x: s2.x + dx, y: s2.y + dy }
+          figures.push({
+            type: 'polygon',
+            attrs: { coordinates: [s1, e1, e2, s2] },
+            styles: { style: 'fill', color: `${colors[i + 1]}14` },
+          })
+        }
         for (let i = 0; i < ratios.length; i++) {
           const r = ratios[i]
           const c = colors[i]
@@ -987,37 +1132,41 @@ export function registerCustomOverlays() {
           figures.push({
             type: 'line',
             attrs: { coordinates: [start, end] },
-            styles: { color: c, size: r === 1.0 ? 1.8 : 1.2, style: r === 0.0 || r === 1.0 ? 'solid' : 'dashed', dashedValue: [3, 3] },
+            styles: { color: c, size: r === 1.0 || r === 0 ? 1.6 : 1.2, style: 'solid' },
           })
           figures.push({
             type: 'text',
-            attrs: { x: start.x + 4, y: start.y - 8, text: `Fib ${r}`, align: 'left', baseline: 'middle' },
-            styles: { color: c, size: 10, weight: r === 0.618 || r === 1.0 ? 'bold' : 'normal' },
+            attrs: { x: start.x + 6, y: start.y - 9, text: `${r}`, align: 'left', baseline: 'middle' },
+            styles: { color: c, backgroundColor: 'transparent', size: 10.5, weight: r === 0.618 || r === 1.0 ? 'bold' : '600' },
           })
         }
+        figures.push(...makeAnchorDragLine(p1, p3, '#9598a1', '#089981'))
+        figures.push(makeAnchorHandle(p2, '#089981'))
         return figures
       }
       return []
     },
   })
 
-  // 17. Fibonacci Time Zone (Vùng thời gian Fibonacci - 2 điểm)
+  // 17. Fibonacci Time Zone (Vùng thời gian Fibonacci - 2 điểm + đường kéo neo P1->P2)
   registerOverlay({
     name: 'fibTimeZone',
     totalStep: 3,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
     createPointFigures: ({ coordinates, bounding }) => {
       if (coordinates.length > 1) {
         const [p1, p2] = coordinates
         const stepX = Math.max(Math.abs(p2.x - p1.x), 10)
+        const dir = p2.x >= p1.x ? 1 : -1
         const startX = p1.x
         const fibNumbers = [0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
         const colors = ['#787b86', '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#d946ef', '#ec4899', '#64748b']
 
         const figures = []
         fibNumbers.forEach((f, idx) => {
-          const x = startX + f * stepX
-          if (x >= 0 && x <= bounding.width + 50) {
+          const x = startX + dir * f * stepX
+          if (x >= -20 && x <= bounding.width + 50) {
             const col = colors[idx % colors.length]
             figures.push({
               type: 'line',
@@ -1027,72 +1176,71 @@ export function registerCustomOverlays() {
                   { x, y: bounding.height },
                 ],
               },
-              styles: { color: col, size: 1.2, style: f === 0 ? 'solid' : 'dashed', dashedValue: [3, 3] },
+              styles: { color: col, size: 1.2, style: f === 0 || f === 1 ? 'solid' : 'dashed', dashedValue: [3, 3] },
             })
             figures.push({
               type: 'text',
-              attrs: { x: x + 4, y: 20, text: `F:${f}`, align: 'left', baseline: 'middle' },
-              styles: { color: col, size: 10, weight: 'bold', backgroundColor: 'rgba(30, 34, 45, 0.85)', paddingLeft: 3, paddingRight: 3, paddingTop: 1, paddingBottom: 1, borderRadius: 2 },
+              attrs: { x: x + 4, y: 20, text: `${f}`, align: 'left', baseline: 'middle' },
+              styles: { color: col, size: 10, weight: 'bold', backgroundColor: 'rgba(19, 23, 34, 0.85)', paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 3 },
             })
           }
         })
+        figures.push(...makeAnchorDragLine(p1, p2, '#f59e0b', '#f59e0b'))
         return figures
       }
       return []
     },
   })
 
-  // 18. Fibonacci Speed Resistance Fan (Quạt Fibonacci - 2 điểm)
+  // 18. Fibonacci Speed Resistance Fan (Quạt Fibonacci - 2 điểm + đường kéo chéo chuẩn TV)
   registerOverlay({
     name: 'fibFan',
     totalStep: 3,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates, bounding }) => {
       if (coordinates.length > 1) {
         const [p1, p2] = coordinates
-        const dx = p2.x - p1.x
         const dy = p2.y - p1.y
-        const ratios = [0.382, 0.5, 0.618, 0.786]
-        const colors = ['#f23645', '#e3b341', '#089981', '#2962ff']
+        const ratios = [0.236, 0.382, 0.5, 0.618, 0.786, 1.0]
+        const colors = ['#787b86', '#f23645', '#e3b341', '#089981', '#2962ff', '#a855f7']
 
-        const figures = [
-          {
-            type: 'line',
-            attrs: { coordinates: [p1, p2] },
-            styles: { color: '#787b86', size: 1.5, style: 'dashed', dashedValue: [3, 3] },
-          },
-        ]
-
+        const figures = []
         ratios.forEach((r, idx) => {
           const targetY = p1.y + dy * r
           const targetX = p2.x
-          const slope = (targetY - p1.y) / (targetX - p1.x || 1)
-          const extendX = Math.max(bounding.width, targetX + 200)
+          const dxSafe = targetX - p1.x
+          const extendX = dxSafe >= 0 ? Math.max(bounding.width, targetX + 200) : Math.min(0, targetX - 200)
+          const slope = dxSafe !== 0 ? (targetY - p1.y) / dxSafe : 0
           const extendY = p1.y + slope * (extendX - p1.x)
           const col = colors[idx]
 
           figures.push({
             type: 'line',
             attrs: { coordinates: [p1, { x: extendX, y: extendY }] },
-            styles: { color: col, size: r === 0.618 ? 1.8 : 1.2 },
+            styles: { color: col, size: r === 0.618 || r === 0.5 ? 1.6 : 1.15 },
           })
           figures.push({
             type: 'text',
-            attrs: { x: targetX + 4, y: targetY - 6, text: `Fan ${r}`, align: 'left', baseline: 'middle' },
-            styles: { color: col, size: 10, weight: r === 0.618 ? 'bold' : 'normal' },
+            attrs: { x: targetX + 5, y: targetY - 6, text: `${r}`, align: 'left', baseline: 'middle' },
+            styles: { color: col, backgroundColor: 'transparent', size: 10.5, weight: r === 0.618 ? 'bold' : '600' },
           })
         })
+        figures.push(...makeAnchorDragLine(p1, p2, '#b2b5be', '#ec4899'))
         return figures
       }
       return []
     },
   })
 
-  // 19. Fibonacci Circles (Vòng tròn Fibonacci - 2 điểm)
+  // 19. Fibonacci Circles (Vòng tròn Fibonacci - 2 điểm + đường kéo bán kính P1->P2)
   registerOverlay({
     name: 'fibCircles',
     totalStep: 3,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
       if (coordinates.length > 1) {
         const [p1, p2] = coordinates
@@ -1107,14 +1255,15 @@ export function registerCustomOverlays() {
           figures.push({
             type: 'circle',
             attrs: { ...p1, r: radius },
-            styles: { style: 'stroke', color: col, size: r === 0.618 ? 1.8 : 1.2 },
+            styles: { style: 'stroke', color: col, size: r === 0.618 || r === 1.0 ? 1.6 : 1.15 },
           })
           figures.push({
             type: 'text',
-            attrs: { x: p1.x, y: p1.y - radius - 4, text: `Fib ${r}`, align: 'center', baseline: 'bottom' },
-            styles: { color: col, size: 10, weight: r === 0.618 ? 'bold' : 'normal' },
+            attrs: { x: p1.x, y: p1.y - radius - 4, text: `${r}`, align: 'center', baseline: 'bottom' },
+            styles: { color: col, backgroundColor: 'transparent', size: 10.5, weight: r === 0.618 ? 'bold' : '600' },
           })
         })
+        figures.push(...makeAnchorDragLine(p1, p2, '#b2b5be', '#06b6d4'))
         return figures
       }
       return []
@@ -1279,12 +1428,25 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 24. Arc (Cung hình vòm - 3 điểm)
+  // 24. Arc (Cung hình vòm - 3 điểm, hiện đường kéo dây cung ngay từ điểm 1 -> 2)
   registerOverlay({
     name: 'arc',
     totalStep: 4,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
+      if (coordinates.length === 2) {
+        return [
+          {
+            type: 'line',
+            attrs: { coordinates: [coordinates[0], coordinates[1]] },
+            styles: { color: '#a855f7', size: 2, style: 'dashed', dashedValue: [5, 4] },
+          },
+          makeAnchorHandle(coordinates[0], '#a855f7'),
+          makeAnchorHandle(coordinates[1], '#a855f7'),
+        ]
+      }
       if (coordinates.length > 2) {
         const [p1, p2, p3] = coordinates
         const curvePoints = []
@@ -1293,14 +1455,21 @@ export function registerCustomOverlays() {
           const y = (1 - t) * (1 - t) * p1.y + 2 * (1 - t) * t * p2.y + t * t * p3.y
           curvePoints.push({ x, y })
         }
-        const figures = []
-        for (let i = 0; i < curvePoints.length - 1; i++) {
-          figures.push({
+        const figures = [
+          {
             type: 'line',
-            attrs: { coordinates: [curvePoints[i], curvePoints[i + 1]] },
+            attrs: { coordinates: curvePoints },
             styles: { color: '#a855f7', size: 2 },
-          })
-        }
+          },
+          {
+            type: 'line',
+            attrs: { coordinates: [p1, p2, p3] },
+            styles: { color: 'rgba(168, 85, 247, 0.45)', size: 1, style: 'dashed', dashedValue: [3, 3] },
+          },
+          makeAnchorHandle(p1, '#a855f7'),
+          makeAnchorHandle(p2, '#a855f7'),
+          makeAnchorHandle(p3, '#a855f7'),
+        ]
         return figures
       }
       return []
@@ -1475,153 +1644,102 @@ export function registerCustomOverlays() {
     name: 'headAndShoulders',
     totalStep: 8,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 6) {
-        const [ls, v1, head, v2, rs, nl, nr] = coordinates
-        return [
-          {
-            type: 'line',
-            attrs: { coordinates: [v1, ls, v1, head, v2, rs, v2] },
-            styles: { color: '#a855f7', size: 1.8 },
-          },
-          {
-            type: 'line',
-            attrs: { coordinates: [nl, nr] },
-            styles: { color: '#f23645', size: 2, style: 'dashed', dashedValue: [4, 4] },
-          },
-          {
-            type: 'text',
-            attrs: { x: ls.x, y: ls.y - 12, text: 'Vai Trái (LS)', align: 'center', baseline: 'middle' },
-            styles: { color: '#ffffff', backgroundColor: '#a855f7', paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 2, size: 10, weight: 'bold' },
-          },
-          {
-            type: 'text',
-            attrs: { x: head.x, y: head.y - 14, text: 'ĐẦU (Head)', align: 'center', baseline: 'middle' },
-            styles: { color: '#ffffff', backgroundColor: '#f23645', paddingLeft: 5, paddingRight: 5, paddingTop: 2, paddingBottom: 2, borderRadius: 2, size: 11, weight: 'bold' },
-          },
-          {
-            type: 'text',
-            attrs: { x: rs.x, y: rs.y - 12, text: 'Vai Phải (RS)', align: 'center', baseline: 'middle' },
-            styles: { color: '#ffffff', backgroundColor: '#a855f7', paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 2, size: 10, weight: 'bold' },
-          },
-          {
-            type: 'text',
-            attrs: { x: (nl.x + nr.x) / 2, y: (nl.y + nr.y) / 2 + 12, text: 'Đường Viền Cổ (Neckline)', align: 'center', baseline: 'middle' },
-            styles: { color: '#f23645', size: 10, weight: 'bold' },
-          },
-        ]
+      if (coordinates.length < 2) return []
+      const labels = ['Vai Trái', 'Cổ 1', 'ĐẦU', 'Cổ 2', 'Vai Phải', 'NL1', 'NL2']
+      if (coordinates.length <= 6) {
+        return makeProgressivePolyline(coordinates, labels, '#a855f7', 9)
       }
-      return []
+      const [ls, v1, head, v2, rs, nl, nr] = coordinates
+      return [
+        {
+          type: 'line',
+          attrs: { coordinates: [ls, v1, head, v2, rs] },
+          styles: { color: '#a855f7', size: 2 },
+        },
+        {
+          type: 'line',
+          attrs: { coordinates: [nl, nr] },
+          styles: { color: '#f23645', size: 2, style: 'dashed', dashedValue: [4, 4] },
+        },
+        {
+          type: 'text',
+          attrs: { x: ls.x, y: ls.y - 12, text: 'Vai Trái (LS)', align: 'center', baseline: 'middle' },
+          styles: { color: '#ffffff', backgroundColor: '#a855f7', paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 2, size: 10, weight: 'bold' },
+        },
+        {
+          type: 'text',
+          attrs: { x: head.x, y: head.y - 14, text: 'ĐẦU (Head)', align: 'center', baseline: 'middle' },
+          styles: { color: '#ffffff', backgroundColor: '#f23645', paddingLeft: 5, paddingRight: 5, paddingTop: 2, paddingBottom: 2, borderRadius: 2, size: 11, weight: 'bold' },
+        },
+        {
+          type: 'text',
+          attrs: { x: rs.x, y: rs.y - 12, text: 'Vai Phải (RS)', align: 'center', baseline: 'middle' },
+          styles: { color: '#ffffff', backgroundColor: '#a855f7', paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 2, size: 10, weight: 'bold' },
+        },
+        {
+          type: 'text',
+          attrs: { x: (nl.x + nr.x) / 2, y: (nl.y + nr.y) / 2 + 12, text: 'Đường Viền Cổ (Neckline)', align: 'center', baseline: 'middle' },
+          styles: { color: '#f23645', backgroundColor: 'transparent', size: 10, weight: 'bold' },
+        },
+      ]
     },
   })
 
-  // 30. Elliott Wave Impulse (Sóng đẩy Elliott 12345 - 6 điểm)
+  // 30. Elliott Wave Impulse (Sóng đẩy Elliott 12345 - vẽ trực quan từng sóng ngay khi kéo!)
   registerOverlay({
     name: 'elliottImpulse',
     totalStep: 7,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 5) {
-        const labels = ['(0)', '(1)', '(2)', '(3)', '(4)', '(5)']
-        const figures = [
-          {
-            type: 'line',
-            attrs: { coordinates },
-            styles: { color: '#2962ff', size: 2 },
-          },
-        ]
-        coordinates.forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 10 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#2962ff', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#2962ff', size: 10, weight: 'bold' },
-          })
-        })
-        return figures
-      }
-      return []
+      if (coordinates.length < 2) return []
+      return makeProgressivePolyline(coordinates, ['(0)', '(1)', '(2)', '(3)', '(4)', '(5)'], '#2962ff', 10)
     },
   })
 
-  // 31. Elliott Wave Correction (Sóng điều chỉnh Elliott A-B-C - 4 điểm)
+  // 31. Elliott Wave Correction (Sóng điều chỉnh Elliott A-B-C - vẽ từng sóng trực quan)
   registerOverlay({
     name: 'elliottCorrection',
     totalStep: 5,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 3) {
-        const labels = ['(0)', '(A)', '(B)', '(C)']
-        const figures = [
-          {
-            type: 'line',
-            attrs: { coordinates },
-            styles: { color: '#f23645', size: 2 },
-          },
-        ]
-        coordinates.forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 10 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#f23645', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#f23645', size: 10, weight: 'bold' },
-          })
-        })
-        return figures
-      }
-      return []
+      if (coordinates.length < 2) return []
+      return makeProgressivePolyline(coordinates, ['(0)', '(A)', '(B)', '(C)'], '#f23645', 10)
     },
   })
 
-  // 32. ABCD Pattern (Mô hình ABCD - 4 điểm)
+  // 32. ABCD Pattern (Mô hình ABCD - vẽ từng đoạn trực quan ngay từ A->B)
   registerOverlay({
     name: 'abcdPattern',
     totalStep: 5,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 3) {
-        const [a, b, c, d] = coordinates
-        const labels = ['A', 'B', 'C', 'D']
-        const figures = [
-          {
-            type: 'line',
-            attrs: { coordinates: [a, b, c, d] },
-            styles: { color: '#e3b341', size: 2 },
-          },
-          {
-            type: 'line',
-            attrs: { coordinates: [a, c] },
-            styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
-          },
-          {
-            type: 'line',
-            attrs: { coordinates: [b, d] },
-            styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
-          },
-        ]
-        ;[a, b, c, d].forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 9 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#e3b341', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#e3b341', size: 10, weight: 'bold' },
-          })
+      if (coordinates.length < 2) return []
+      const figures = []
+      if (coordinates.length >= 3) {
+        figures.push({
+          type: 'line',
+          attrs: { coordinates: [coordinates[0], coordinates[2]] },
+          styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
         })
-        return figures
       }
-      return []
+      if (coordinates.length >= 4) {
+        figures.push({
+          type: 'line',
+          attrs: { coordinates: [coordinates[1], coordinates[3]] },
+          styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
+        })
+      }
+      figures.push(...makeProgressivePolyline(coordinates, ['A', 'B', 'C', 'D'], '#e3b341', 9))
+      return figures
     },
   })
 
@@ -1802,138 +1920,116 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 36. XABCD Harmonics Pattern (Mô hình Harmonics 5 điểm)
+  // 36. XABCD Harmonics Pattern (Mô hình Harmonics 5 điểm - vẽ từng nhánh + tỷ lệ Fib trực tiếp khi kéo!)
   registerOverlay({
     name: 'xabcdPattern',
     totalStep: 6,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 4) {
-        const [x, a, b, c, d] = coordinates
-        const labels = ['X', 'A', 'B', 'C', 'D']
-        const figures = []
+      if (coordinates.length < 2) return []
+      const labels = ['X', 'A', 'B', 'C', 'D']
+      const figures = []
+      const [x, a, b, c, d] = coordinates
 
+      if (coordinates.length >= 3) {
         figures.push({
           type: 'polygon',
           attrs: { coordinates: [x, a, b] },
-          styles: { style: 'stroke_fill', color: 'rgba(168, 85, 247, 0.18)', borderColor: '#a855f7', borderSize: 1.5 },
-        })
-        figures.push({
-          type: 'polygon',
-          attrs: { coordinates: [b, c, d] },
-          styles: { style: 'stroke_fill', color: 'rgba(168, 85, 247, 0.18)', borderColor: '#a855f7', borderSize: 1.5 },
+          styles: { style: 'stroke_fill', color: 'rgba(168, 85, 247, 0.16)', borderColor: '#a855f7', borderSize: 1.5 },
         })
         figures.push({
           type: 'line',
           attrs: { coordinates: [x, b] },
-          styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
+          styles: { color: '#9598a1', size: 1, style: 'dashed', dashedValue: [3, 3] },
         })
+        const ratioB = (Math.abs(b.y - a.y) / (Math.abs(a.y - x.y) || 1)).toFixed(3)
+        figures.push({
+          type: 'text',
+          attrs: { x: (x.x + b.x) / 2, y: (x.y + b.y) / 2 - 8, text: ratioB, align: 'center', baseline: 'middle' },
+          styles: { color: '#e3b341', backgroundColor: 'rgba(19, 23, 34, 0.78)', paddingLeft: 4, paddingRight: 4, paddingTop: 1, paddingBottom: 1, borderRadius: 3, size: 10, weight: 'bold' },
+        })
+      }
+      if (coordinates.length >= 4) {
         figures.push({
           type: 'line',
           attrs: { coordinates: [a, c] },
-          styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
+          styles: { color: '#9598a1', size: 1, style: 'dashed', dashedValue: [3, 3] },
+        })
+        const ratioC = (Math.abs(c.y - b.y) / (Math.abs(b.y - a.y) || 1)).toFixed(3)
+        figures.push({
+          type: 'text',
+          attrs: { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 - 8, text: ratioC, align: 'center', baseline: 'middle' },
+          styles: { color: '#e3b341', backgroundColor: 'rgba(19, 23, 34, 0.78)', paddingLeft: 4, paddingRight: 4, paddingTop: 1, paddingBottom: 1, borderRadius: 3, size: 10, weight: 'bold' },
+        })
+      }
+      if (coordinates.length >= 5) {
+        figures.push({
+          type: 'polygon',
+          attrs: { coordinates: [b, c, d] },
+          styles: { style: 'stroke_fill', color: 'rgba(168, 85, 247, 0.16)', borderColor: '#a855f7', borderSize: 1.5 },
         })
         figures.push({
           type: 'line',
           attrs: { coordinates: [x, d] },
-          styles: { color: '#787b86', size: 1, style: 'dashed', dashedValue: [3, 3] },
+          styles: { color: '#9598a1', size: 1, style: 'dashed', dashedValue: [3, 3] },
         })
-
-        const dyXA = Math.abs(a.y - x.y) || 1
-        const dyAB = Math.abs(b.y - a.y) || 1
-        const dyBC = Math.abs(c.y - b.y) || 1
-        const dyCD = Math.abs(d.y - c.y) || 1
-
-        const ratioB = (dyAB / dyXA).toFixed(3)
-        const ratioC = (dyBC / dyAB).toFixed(3)
-        const ratioD = (dyCD / dyBC).toFixed(3)
-
-        const midXB = { x: (x.x + b.x) / 2, y: (x.y + b.y) / 2 }
-        const midAC = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }
-        const midBD = { x: (b.x + d.x) / 2, y: (b.y + d.y) / 2 }
-
+        const ratioD = (Math.abs(d.y - c.y) / (Math.abs(c.y - b.y) || 1)).toFixed(3)
         figures.push({
           type: 'text',
-          attrs: { x: midXB.x, y: midXB.y - 8, text: ratioB, align: 'center', baseline: 'middle' },
-          styles: { color: '#e3b341', size: 10, weight: 'bold' },
+          attrs: { x: (b.x + d.x) / 2, y: (b.y + d.y) / 2 - 8, text: ratioD, align: 'center', baseline: 'middle' },
+          styles: { color: '#e3b341', backgroundColor: 'rgba(19, 23, 34, 0.78)', paddingLeft: 4, paddingRight: 4, paddingTop: 1, paddingBottom: 1, borderRadius: 3, size: 10, weight: 'bold' },
         })
-        figures.push({
-          type: 'text',
-          attrs: { x: midAC.x, y: midAC.y - 8, text: ratioC, align: 'center', baseline: 'middle' },
-          styles: { color: '#e3b341', size: 10, weight: 'bold' },
-        })
-        figures.push({
-          type: 'text',
-          attrs: { x: midBD.x, y: midBD.y - 8, text: ratioD, align: 'center', baseline: 'middle' },
-          styles: { color: '#e3b341', size: 10, weight: 'bold' },
-        })
-
-        ;[x, a, b, c, d].forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 9 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#a855f7', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#ffffff', size: 10, weight: 'bold' },
-          })
-        })
-
-        return figures
       }
-      return []
+
+      figures.push(...makeProgressivePolyline(coordinates, labels, '#a855f7', 9))
+      return figures
     },
   })
 
-  // 37. Cypher Pattern
+  // 37. Cypher Pattern (vẽ từng nhánh trực quan từ X->A->B->C->D)
   registerOverlay({
     name: 'cypherPattern',
     totalStep: 6,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 4) {
-        const [x, a, b, c, d] = coordinates
-        const labels = ['X', 'A', 'B', 'C', 'D']
-        const figures = []
+      if (coordinates.length < 2) return []
+      const [x, a, b, c, d] = coordinates
+      const figures = []
+      if (coordinates.length >= 3) {
         figures.push({
           type: 'polygon',
           attrs: { coordinates: [x, a, b] },
           styles: { style: 'stroke_fill', color: 'rgba(59, 130, 246, 0.16)', borderColor: '#3b82f6', borderSize: 1.5 },
         })
+      }
+      if (coordinates.length >= 5) {
         figures.push({
           type: 'polygon',
           attrs: { coordinates: [b, c, d] },
           styles: { style: 'stroke_fill', color: 'rgba(59, 130, 246, 0.16)', borderColor: '#3b82f6', borderSize: 1.5 },
         })
-        ;[x, a, b, c, d].forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 9 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#3b82f6', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#ffffff', size: 10, weight: 'bold' },
-          })
-        })
-        return figures
       }
-      return []
+      figures.push(...makeProgressivePolyline(coordinates, ['X', 'A', 'B', 'C', 'D'], '#3b82f6', 9))
+      return figures
     },
   })
 
-  // 38. Triangle Pattern (Mô hình tam giác nén giá)
+  // 38. Triangle Pattern (Mô hình tam giác nén giá - vẽ từng cạnh ngay khi kéo)
   registerOverlay({
     name: 'trianglePattern',
     totalStep: 5,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 3) {
+      if (coordinates.length < 2) return []
+      const figures = []
+      if (coordinates.length >= 4) {
         const [a, b, c, d] = coordinates
-        const figures = []
         figures.push({
           type: 'polygon',
           attrs: { coordinates: [a, b, d, c] },
@@ -1949,118 +2045,65 @@ export function registerCustomOverlays() {
           attrs: { coordinates: [b, d] },
           styles: { color: '#089981', size: 2 },
         })
-        ;[a, b, c, d].forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 8 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#089981', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: ['A', 'B', 'C', 'D'][idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#ffffff', size: 9, weight: 'bold' },
-          })
-        })
-        return figures
       }
-      return []
+      figures.push(...makeProgressivePolyline(coordinates, ['A', 'B', 'C', 'D'], '#089981', 8))
+      return figures
     },
   })
 
-  // 39. Elliott Triangle (Sóng tam giác Elliott A-B-C-D-E)
+  // 39. Elliott Triangle (Sóng tam giác Elliott A-B-C-D-E - vẽ trực quan từng bước)
   registerOverlay({
     name: 'elliottTriangle',
     totalStep: 7,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 5) {
-        const [pt0, a, b, c, d, e] = coordinates
-        const labels = ['0', 'A', 'B', 'C', 'D', 'E']
-        const figures = [
-          {
-            type: 'line',
-            attrs: { coordinates: [pt0, a, b, c, d, e] },
-            styles: { color: '#10b981', size: 2 },
-          },
-        ]
-        ;[pt0, a, b, c, d, e].forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 9 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#10b981', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#10b981', size: 10, weight: 'bold' },
-          })
-        })
-        return figures
-      }
-      return []
+      if (coordinates.length < 2) return []
+      return makeProgressivePolyline(coordinates, ['0', 'A', 'B', 'C', 'D', 'E'], '#10b981', 9)
     },
   })
 
-  // 40. Elliott Double Combo (Sóng kết hợp kép W-X-Y)
+  // 40. Elliott Double Combo (Sóng kết hợp kép W-X-Y - vẽ trực quan từng bước)
   registerOverlay({
     name: 'elliottDoubleCombo',
     totalStep: 5,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
-      if (coordinates.length > 3) {
-        const [pt0, w, x, y] = coordinates
-        const labels = ['0', 'W', 'X', 'Y']
-        const figures = [
-          {
-            type: 'line',
-            attrs: { coordinates: [pt0, w, x, y] },
-            styles: { color: '#a855f7', size: 2 },
-          },
-        ]
-        ;[pt0, w, x, y].forEach((pt, idx) => {
-          figures.push({
-            type: 'circle',
-            attrs: { ...pt, r: 9 },
-            styles: { style: 'stroke_fill', color: '#1e222d', borderColor: '#a855f7', borderSize: 1.5 },
-          })
-          figures.push({
-            type: 'text',
-            attrs: { x: pt.x, y: pt.y, text: labels[idx], align: 'center', baseline: 'middle' },
-            styles: { color: '#a855f7', size: 10, weight: 'bold' },
-          })
-        })
-        return figures
-      }
-      return []
+      if (coordinates.length < 2) return []
+      return makeProgressivePolyline(coordinates, ['0', 'W', 'X', 'Y'], '#a855f7', 9)
     },
   })
 
-  // 41. Cycle Lines (Các đường chu kỳ song song)
+  // 41. Cycle Lines (Các đường chu kỳ song song + đường kéo neo khoảng cách P1->P2)
   registerOverlay({
     name: 'cycleLines',
     totalStep: 3,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
     createPointFigures: ({ coordinates, bounding }) => {
       if (coordinates.length > 1) {
         const dx = Math.abs(coordinates[1].x - coordinates[0].x)
-        if (dx < 10) return []
+        const figures = [...makeAnchorDragLine(coordinates[0], coordinates[1], '#f59e0b', '#f59e0b')]
+        if (dx < 8) return figures
         const width = bounding?.width || 1200
         const height = bounding?.height || 600
-        const figures = []
         const baseLeft = Math.min(coordinates[0].x, coordinates[1].x)
 
         for (let x = baseLeft; x <= width; x += dx) {
           figures.push({
             type: 'line',
             attrs: { coordinates: [{ x, y: 0 }, { x, y: height }] },
-            styles: { color: '#f59e0b', size: 1.5, style: 'dashed', dashedValue: [4, 4] },
+            styles: { color: '#f59e0b', size: 1.4, style: 'dashed', dashedValue: [4, 4] },
           })
         }
         for (let x = baseLeft - dx; x >= 0; x -= dx) {
           figures.push({
             type: 'line',
             attrs: { coordinates: [{ x, y: 0 }, { x, y: height }] },
-            styles: { color: '#f59e0b', size: 1.5, style: 'dashed', dashedValue: [4, 4] },
+            styles: { color: '#f59e0b', size: 1.4, style: 'dashed', dashedValue: [4, 4] },
           })
         }
         return figures
@@ -2069,11 +2112,13 @@ export function registerCustomOverlays() {
     },
   })
 
-  // 42. Gann Box (Mô hình hộp Gann)
+  // 42. Gann Box (Mô hình hộp Gann + đường kéo chéo & tay nắm chuẩn TradingView)
   registerOverlay({
     name: 'gannBox',
     totalStep: 3,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
       if (coordinates.length > 1) {
         const [p1, p2] = coordinates
@@ -2107,7 +2152,7 @@ export function registerCustomOverlays() {
             styles: { color: '#3b82f6', size: 1.2 },
           },
         ]
-        ;[0.25, 0.5, 0.75].forEach((ratio) => {
+        ;[0.25, 0.382, 0.5, 0.618, 0.75].forEach((ratio) => {
           const gx = minX + w * ratio
           const gy = minY + h * ratio
           figures.push({
@@ -2121,17 +2166,20 @@ export function registerCustomOverlays() {
             styles: { color: 'rgba(59, 130, 246, 0.5)', size: 1, style: 'dashed', dashedValue: [2, 2] },
           })
         })
+        figures.push(...makeAnchorDragLine(p1, p2, '#b2b5be', '#3b82f6'))
         return figures
       }
       return []
     },
   })
 
-  // 43. Gann Fan (Quạt Gann)
+  // 43. Gann Fan (Quạt Gann + đường kéo chuẩn 1x1 nổi bật)
   registerOverlay({
     name: 'gannFan',
     totalStep: 3,
     needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates }) => {
       if (coordinates.length > 1) {
         const [p1, p2] = coordinates
@@ -2155,14 +2203,15 @@ export function registerCustomOverlays() {
           figures.push({
             type: 'line',
             attrs: { coordinates: [p1, { x: targetX, y: targetY }] },
-            styles: { color: r === 1 ? '#f59e0b' : '#3b82f6', size: r === 1 ? 2 : 1 },
+            styles: { color: r === 1 ? '#f59e0b' : '#3b82f6', size: r === 1 ? 2 : 1.1 },
           })
           figures.push({
             type: 'text',
             attrs: { x: p1.x + dx * 1.5, y: p1.y + dy * r * 1.5, text: label, align: 'left', baseline: 'middle' },
-            styles: { color: '#ffffff', size: 9, backgroundColor: 'rgba(30, 34, 45, 0.8)', paddingLeft: 3, paddingRight: 3 },
+            styles: { color: '#ffffff', size: 9.5, backgroundColor: 'rgba(19, 23, 34, 0.85)', paddingLeft: 3, paddingRight: 3, borderRadius: 2 },
           })
         })
+        figures.push(...makeAnchorDragLine(p1, p2, '#f59e0b', '#f59e0b'))
         return figures
       }
       return []
@@ -2519,6 +2568,222 @@ export function registerCustomOverlays() {
         },
       ]
       return figures
+    },
+  })
+
+  // 49. Trend-Based Fib Time (Thời gian Fib dựa trên xu hướng - 3 điểm, kéo trực quan)
+  registerOverlay({
+    name: 'trendBasedFibTime',
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    createPointFigures: ({ coordinates, bounding }) => {
+      if (coordinates.length === 2) {
+        return makeAnchorDragLine(coordinates[0], coordinates[1], '#06b6d4', '#06b6d4')
+      }
+      if (coordinates.length > 2) {
+        const [p1, p2, p3] = coordinates
+        const baseDx = p2.x - p1.x
+        const ratios = [0, 0.382, 0.5, 0.618, 1, 1.618, 2.618]
+        const colors = ['#787b86', '#f23645', '#e3b341', '#089981', '#06b6d4', '#a855f7', '#f97316']
+        const figures = []
+        ratios.forEach((r, idx) => {
+          const x = p3.x + baseDx * r
+          if (x >= -20 && x <= (bounding?.width || 1600) + 40) {
+            const col = colors[idx % colors.length]
+            figures.push({
+              type: 'line',
+              attrs: { coordinates: [{ x, y: 0 }, { x, y: bounding?.height || 600 }] },
+              styles: { color: col, size: r === 1 || r === 0.618 ? 1.5 : 1.1, style: 'dashed', dashedValue: [4, 3] },
+            })
+            figures.push({
+              type: 'text',
+              attrs: { x: x + 4, y: 22, text: `${r}`, align: 'left', baseline: 'middle' },
+              styles: { color: col, backgroundColor: 'transparent', size: 10.5, weight: 'bold' },
+            })
+          }
+        })
+        figures.push(...makeAnchorDragLine(p1, p2, '#06b6d4', '#06b6d4'))
+        figures.push({
+          type: 'line',
+          attrs: { coordinates: [p2, p3] },
+          styles: { color: '#e3b341', size: 1.4, style: 'dashed', dashedValue: [4, 4] },
+        })
+        figures.push(makeAnchorHandle(p3, '#e3b341'))
+        return figures
+      }
+      return []
+    },
+  })
+
+  // 50. Fib Speed Resistance Arcs (Fib kháng cự dạng cung - 2 điểm + đường kéo chéo)
+  registerOverlay({
+    name: 'fibSpeedResistanceArcs',
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates }) => {
+      if (coordinates.length > 1) {
+        const [p1, p2] = coordinates
+        const baseR = Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2))
+        const ratios = [0.236, 0.382, 0.5, 0.618, 0.786, 1.0]
+        const colors = ['#787b86', '#f23645', '#e3b341', '#089981', '#2962ff', '#a855f7']
+        const dirY = p2.y >= p1.y ? 1 : -1
+        const figures = []
+        ratios.forEach((r, idx) => {
+          const rad = baseR * r
+          const pts = []
+          for (let i = 0; i <= 32; i++) {
+            const ang = (i / 32) * Math.PI
+            pts.push({ x: p2.x - Math.cos(ang) * rad, y: p2.y - dirY * Math.sin(ang) * rad })
+          }
+          figures.push({
+            type: 'line',
+            attrs: { coordinates: pts },
+            styles: { color: colors[idx], size: r === 0.618 ? 1.6 : 1.15 },
+          })
+          figures.push({
+            type: 'text',
+            attrs: { x: p2.x, y: p2.y - dirY * rad - 4, text: `${r}`, align: 'center', baseline: 'middle' },
+            styles: { color: colors[idx], backgroundColor: 'transparent', size: 10.5, weight: '600' },
+          })
+        })
+        figures.push(...makeAnchorDragLine(p1, p2, '#b2b5be', '#e3b341'))
+        return figures
+      }
+      return []
+    },
+  })
+
+  // 51. Fib Spiral (Fib xoắn ốc - 2 điểm + đường kéo tâm)
+  registerOverlay({
+    name: 'fibSpiral',
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    createPointFigures: ({ coordinates }) => {
+      if (coordinates.length > 1) {
+        const [p1, p2] = coordinates
+        const r0 = Math.max(8, Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2)))
+        const a0 = Math.atan2(p2.y - p1.y, p2.x - p1.x)
+        const pts = []
+        const b = Math.log(1.6180339887) / (Math.PI / 2)
+        for (let i = 0; i <= 140; i++) {
+          const t = (i / 25) * Math.PI
+          const r = r0 * 0.15 * Math.exp(b * t * 0.55)
+          if (r > 1200) break
+          pts.push({ x: p1.x + r * Math.cos(a0 + t), y: p1.y + r * Math.sin(a0 + t) })
+        }
+        return [
+          { type: 'line', attrs: { coordinates: pts }, styles: { color: '#ec4899', size: 1.6 } },
+          ...makeAnchorDragLine(p1, p2, '#b2b5be', '#ec4899'),
+        ]
+      }
+      return []
+    },
+  })
+
+  // 52. Gann Square & Gann Square Fixed (Hình vuông Gann + đường kéo chéo chuẩn TV)
+  ;['gannSquare', 'gannSquareFixed'].forEach((sqName, idx) => {
+    const col = idx === 0 ? '#10b981' : '#8b5cf6'
+    registerOverlay({
+      name: sqName,
+      totalStep: 3,
+      needDefaultPointFigure: true,
+      needDefaultXAxisFigure: true,
+      needDefaultYAxisFigure: true,
+      createPointFigures: ({ coordinates }) => {
+        if (coordinates.length > 1) {
+          const [p1, p2] = coordinates
+          const side = sqName === 'gannSquareFixed'
+            ? Math.max(Math.abs(p2.x - p1.x), Math.abs(p2.y - p1.y))
+            : null
+          const x2 = side != null ? p1.x + (p2.x >= p1.x ? side : -side) : p2.x
+          const y2 = side != null ? p1.y + (p2.y >= p1.y ? side : -side) : p2.y
+          const minX = Math.min(p1.x, x2)
+          const maxX = Math.max(p1.x, x2)
+          const minY = Math.min(p1.y, y2)
+          const maxY = Math.max(p1.y, y2)
+          const w = maxX - minX
+          const h = maxY - minY
+          const figures = [
+            {
+              type: 'polygon',
+              attrs: {
+                coordinates: [
+                  { x: minX, y: minY },
+                  { x: maxX, y: minY },
+                  { x: maxX, y: maxY },
+                  { x: minX, y: maxY },
+                ],
+              },
+              styles: { style: 'stroke_fill', color: `${col}14`, borderColor: col, borderSize: 1.5 },
+            },
+            { type: 'line', attrs: { coordinates: [{ x: minX, y: minY }, { x: maxX, y: maxY }] }, styles: { color: col, size: 1.2 } },
+            { type: 'line', attrs: { coordinates: [{ x: minX, y: maxY }, { x: maxX, y: minY }] }, styles: { color: col, size: 1.2 } },
+          ]
+          ;[0.2, 0.4, 0.5, 0.6, 0.8].forEach((r) => {
+            figures.push({
+              type: 'line',
+              attrs: { coordinates: [{ x: minX + w * r, y: minY }, { x: minX + w * r, y: maxY }] },
+              styles: { color: `${col}66`, size: 1, style: 'dashed', dashedValue: [2, 2] },
+            })
+            figures.push({
+              type: 'line',
+              attrs: { coordinates: [{ x: minX, y: minY + h * r }, { x: maxX, y: minY + h * r }] },
+              styles: { color: `${col}66`, size: 1, style: 'dashed', dashedValue: [2, 2] },
+            })
+          })
+          figures.push(...makeAnchorDragLine(p1, p2, '#b2b5be', col))
+          return figures
+        }
+        return []
+      },
+    })
+  })
+
+  // 53. Three Drives Pattern (Mô hình Three Drives 6 điểm - vẽ trực quan từng bước)
+  registerOverlay({
+    name: 'threeDrives',
+    totalStep: 7,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates }) => {
+      if (coordinates.length < 2) return []
+      return makeProgressivePolyline(coordinates, ['0', '1', 'A', '2', 'B', '3'], '#06b6d4', 9)
+    },
+  })
+
+  // 54. Brush & Highlighter (Nét vẽ & Bút đánh dấu nhiều đoạn - vẽ trực quan từng nét, double-click để kết thúc)
+  registerOverlay({
+    name: 'brush',
+    totalStep: 20,
+    needDefaultPointFigure: false,
+    createPointFigures: ({ coordinates }) => {
+      if (coordinates.length < 2) return []
+      return [
+        {
+          type: 'line',
+          attrs: { coordinates },
+          styles: { color: '#f59e0b', size: 2.5 },
+        },
+      ]
+    },
+  })
+  registerOverlay({
+    name: 'highlighter',
+    totalStep: 20,
+    needDefaultPointFigure: false,
+    createPointFigures: ({ coordinates }) => {
+      if (coordinates.length < 2) return []
+      return [
+        {
+          type: 'line',
+          attrs: { coordinates },
+          styles: { color: 'rgba(16, 185, 129, 0.42)', size: 14 },
+        },
+      ]
     },
   })
 
