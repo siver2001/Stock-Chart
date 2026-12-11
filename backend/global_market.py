@@ -72,6 +72,90 @@ GLOBAL_SYMBOLS_CATALOG: List[Dict[str, str]] = [
     {"ticker": "WMT", "name": "Walmart Inc.", "shortName": "WMT", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
     {"ticker": "KO", "name": "The Coca-Cola Company", "shortName": "KO", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
     {"ticker": "DIS", "name": "The Walt Disney Company", "shortName": "DIS", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    # Expanded S&P 100 & Nasdaq 100 US Stocks
+    {"ticker": "ORCL", "name": "Oracle Corporation", "shortName": "ORCL", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "CRM", "name": "Salesforce, Inc.", "shortName": "CRM", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "ADBE", "name": "Adobe Inc.", "shortName": "ADBE", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "QCOM", "name": "Qualcomm Incorporated", "shortName": "QCOM", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "TXN", "name": "Texas Instruments", "shortName": "TXN", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "AMAT", "name": "Applied Materials, Inc.", "shortName": "AMAT", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "LRCX", "name": "Lam Research Corporation", "shortName": "LRCX", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "KLAC", "name": "KLA Corporation", "shortName": "KLAC", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MU", "name": "Micron Technology, Inc.", "shortName": "MU", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "ARM", "name": "Arm Holdings plc", "shortName": "ARM", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SMCI", "name": "Super Micro Computer", "shortName": "SMCI", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "NOW", "name": "ServiceNow, Inc.", "shortName": "NOW", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "INTU", "name": "Intuit Inc.", "shortName": "INTU", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "PANW", "name": "Palo Alto Networks", "shortName": "PANW", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "CRWD", "name": "CrowdStrike Holdings", "shortName": "CRWD", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SNPS", "name": "Synopsys, Inc.", "shortName": "SNPS", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "CDNS", "name": "Cadence Design Systems", "shortName": "CDNS", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "CSCO", "name": "Cisco Systems, Inc.", "shortName": "CSCO", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "IBM", "name": "International Business Machines", "shortName": "IBM", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "UBER", "name": "Uber Technologies, Inc.", "shortName": "UBER", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "ABNB", "name": "Airbnb, Inc.", "shortName": "ABNB", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SHOP", "name": "Shopify Inc.", "shortName": "SHOP", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SNOW", "name": "Snowflake Inc.", "shortName": "SNOW", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "NET", "name": "Cloudflare, Inc.", "shortName": "NET", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "DDOG", "name": "Datadog, Inc.", "shortName": "DDOG", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MSTR", "name": "Strategy (MicroStrategy)", "shortName": "MSTR", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "HOOD", "name": "Robinhood Markets, Inc.", "shortName": "HOOD", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SPOT", "name": "Spotify Technology", "shortName": "SPOT", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "APP", "name": "AppLovin Corporation", "shortName": "APP", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "ANET", "name": "Arista Networks, Inc.", "shortName": "ANET", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MRVL", "name": "Marvell Technology", "shortName": "MRVL", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "BKNG", "name": "Booking Holdings Inc.", "shortName": "BKNG", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MELI", "name": "MercadoLibre, Inc.", "shortName": "MELI", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "TMUS", "name": "T-Mobile US, Inc.", "shortName": "TMUS", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "V", "name": "Visa Inc.", "shortName": "V", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MA", "name": "Mastercard Incorporated", "shortName": "MA", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "BAC", "name": "Bank of America Corp.", "shortName": "BAC", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "WFC", "name": "Wells Fargo & Company", "shortName": "WFC", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "GS", "name": "Goldman Sachs Group", "shortName": "GS", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MS", "name": "Morgan Stanley", "shortName": "MS", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "BLK", "name": "BlackRock, Inc.", "shortName": "BLK", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SCHW", "name": "Charles Schwab Corp.", "shortName": "SCHW", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "AXP", "name": "American Express Company", "shortName": "AXP", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "C", "name": "Citigroup Inc.", "shortName": "C", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "LLY", "name": "Eli Lilly and Company", "shortName": "LLY", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "UNH", "name": "UnitedHealth Group", "shortName": "UNH", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "JNJ", "name": "Johnson & Johnson", "shortName": "JNJ", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "ABBV", "name": "AbbVie Inc.", "shortName": "ABBV", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MRK", "name": "Merck & Co., Inc.", "shortName": "MRK", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "PFE", "name": "Pfizer Inc.", "shortName": "PFE", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "TMO", "name": "Thermo Fisher Scientific", "shortName": "TMO", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "ISRG", "name": "Intuitive Surgical, Inc.", "shortName": "ISRG", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "AMGN", "name": "Amgen Inc.", "shortName": "AMGN", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "GILD", "name": "Gilead Sciences, Inc.", "shortName": "GILD", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "COST", "name": "Costco Wholesale Corp.", "shortName": "COST", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "HD", "name": "The Home Depot, Inc.", "shortName": "HD", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "LOW", "name": "Lowe's Companies, Inc.", "shortName": "LOW", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "PG", "name": "Procter & Gamble Co.", "shortName": "PG", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "PEP", "name": "PepsiCo, Inc.", "shortName": "PEP", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "MCD", "name": "McDonald's Corporation", "shortName": "MCD", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "NKE", "name": "NIKE, Inc.", "shortName": "NKE", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SBUX", "name": "Starbucks Corporation", "shortName": "SBUX", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "XOM", "name": "Exxon Mobil Corporation", "shortName": "XOM", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "CVX", "name": "Chevron Corporation", "shortName": "CVX", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "COP", "name": "ConocoPhillips", "shortName": "COP", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "SLB", "name": "SLB (Schlumberger)", "shortName": "SLB", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "GE", "name": "GE Aerospace", "shortName": "GE", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "CAT", "name": "Caterpillar Inc.", "shortName": "CAT", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "BA", "name": "The Boeing Company", "shortName": "BA", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "RTX", "name": "RTX Corporation", "shortName": "RTX", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "LMT", "name": "Lockheed Martin Corp.", "shortName": "LMT", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "HON", "name": "Honeywell International", "shortName": "HON", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "UNP", "name": "Union Pacific Corp.", "shortName": "UNP", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "UPS", "name": "United Parcel Service", "shortName": "UPS", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "DE", "name": "Deere & Company", "shortName": "DE", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "LIN", "name": "Linde plc", "shortName": "LIN", "exchange": "NASDAQ", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "NEE", "name": "NextEra Energy, Inc.", "shortName": "NEE", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "NEM", "name": "Newmont Corporation", "shortName": "NEM", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "FCX", "name": "Freeport-McMoRan Inc.", "shortName": "FCX", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "VZ", "name": "Verizon Communications", "shortName": "VZ", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "T", "name": "AT&T Inc.", "shortName": "T", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "GM", "name": "General Motors Company", "shortName": "GM", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
+    {"ticker": "F", "name": "Ford Motor Company", "shortName": "F", "exchange": "NYSE", "market": "stocks", "category": "global_stock", "priceCurrency": "USD", "type": "STOCK", "country": "US"},
     {"ticker": "0700.HK", "name": "Tencent Holdings Limited", "shortName": "0700.HK", "exchange": "HKEX", "market": "stocks", "category": "global_stock", "priceCurrency": "HKD", "type": "STOCK", "country": "HK"},
     {"ticker": "9988.HK", "name": "Alibaba Group (HK)", "shortName": "9988.HK", "exchange": "HKEX", "market": "stocks", "category": "global_stock", "priceCurrency": "HKD", "type": "STOCK", "country": "HK"},
     {"ticker": "7203.T", "name": "Toyota Motor Corporation", "shortName": "7203.T", "exchange": "TSE", "market": "stocks", "category": "global_stock", "priceCurrency": "JPY", "type": "STOCK", "country": "JP"},
@@ -80,20 +164,54 @@ GLOBAL_SYMBOLS_CATALOG: List[Dict[str, str]] = [
     {"ticker": "SAP.DE", "name": "SAP SE", "shortName": "SAP.DE", "exchange": "XETRA", "market": "stocks", "category": "global_stock", "priceCurrency": "EUR", "type": "STOCK", "country": "DE"},
     {"ticker": "MC.PA", "name": "LVMH Moët Hennessy", "shortName": "MC.PA", "exchange": "EURONEXT", "market": "stocks", "category": "global_stock", "priceCurrency": "EUR", "type": "STOCK", "country": "FR"},
 
-    # --- FOREX (Ngoại hối & Kim loại quý) ---
+    # --- FOREX (45 cặp: 7 Majors + 21 Crosses G8 + 15 Exotics & Châu Á + Kim loại quý) ---
+    # 7 Majors
     {"ticker": "EURUSD", "name": "Euro / US Dollar", "shortName": "EUR/USD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "USD", "type": "FOREX", "country": "FX", "providerSymbol": "EURUSD=X"},
-    {"ticker": "USDJPY", "name": "US Dollar / Japanese Yen", "shortName": "USD/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "USDJPY=X"},
     {"ticker": "GBPUSD", "name": "British Pound / US Dollar", "shortName": "GBP/USD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "USD", "type": "FOREX", "country": "FX", "providerSymbol": "GBPUSD=X"},
+    {"ticker": "USDJPY", "name": "US Dollar / Japanese Yen", "shortName": "USD/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "USDJPY=X"},
     {"ticker": "AUDUSD", "name": "Australian Dollar / US Dollar", "shortName": "AUD/USD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "USD", "type": "FOREX", "country": "FX", "providerSymbol": "AUDUSD=X"},
-    {"ticker": "USDCHF", "name": "US Dollar / Swiss Franc", "shortName": "USD/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "USDCHF=X"},
-    {"ticker": "USDCAD", "name": "US Dollar / Canadian Dollar", "shortName": "USD/CAD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CAD", "type": "FOREX", "country": "FX", "providerSymbol": "USDCAD=X"},
     {"ticker": "NZDUSD", "name": "New Zealand Dollar / US Dollar", "shortName": "NZD/USD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "USD", "type": "FOREX", "country": "FX", "providerSymbol": "NZDUSD=X"},
-    {"ticker": "EURJPY", "name": "Euro / Japanese Yen", "shortName": "EUR/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "EURJPY=X"},
-    {"ticker": "GBPJPY", "name": "British Pound / Japanese Yen", "shortName": "GBP/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "GBPJPY=X"},
+    {"ticker": "USDCAD", "name": "US Dollar / Canadian Dollar", "shortName": "USD/CAD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CAD", "type": "FOREX", "country": "FX", "providerSymbol": "USDCAD=X"},
+    {"ticker": "USDCHF", "name": "US Dollar / Swiss Franc", "shortName": "USD/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "USDCHF=X"},
+    # 21 Minors / Crosses (complete G8 matrix)
     {"ticker": "EURGBP", "name": "Euro / British Pound", "shortName": "EUR/GBP", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "GBP", "type": "FOREX", "country": "FX", "providerSymbol": "EURGBP=X"},
+    {"ticker": "EURJPY", "name": "Euro / Japanese Yen", "shortName": "EUR/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "EURJPY=X"},
+    {"ticker": "EURAUD", "name": "Euro / Australian Dollar", "shortName": "EUR/AUD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "AUD", "type": "FOREX", "country": "FX", "providerSymbol": "EURAUD=X"},
+    {"ticker": "EURNZD", "name": "Euro / New Zealand Dollar", "shortName": "EUR/NZD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "NZD", "type": "FOREX", "country": "FX", "providerSymbol": "EURNZD=X"},
+    {"ticker": "EURCAD", "name": "Euro / Canadian Dollar", "shortName": "EUR/CAD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CAD", "type": "FOREX", "country": "FX", "providerSymbol": "EURCAD=X"},
+    {"ticker": "EURCHF", "name": "Euro / Swiss Franc", "shortName": "EUR/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "EURCHF=X"},
+    {"ticker": "GBPJPY", "name": "British Pound / Japanese Yen", "shortName": "GBP/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "GBPJPY=X"},
+    {"ticker": "GBPAUD", "name": "British Pound / Australian Dollar", "shortName": "GBP/AUD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "AUD", "type": "FOREX", "country": "FX", "providerSymbol": "GBPAUD=X"},
+    {"ticker": "GBPNZD", "name": "British Pound / New Zealand Dollar", "shortName": "GBP/NZD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "NZD", "type": "FOREX", "country": "FX", "providerSymbol": "GBPNZD=X"},
+    {"ticker": "GBPCAD", "name": "British Pound / Canadian Dollar", "shortName": "GBP/CAD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CAD", "type": "FOREX", "country": "FX", "providerSymbol": "GBPCAD=X"},
+    {"ticker": "GBPCHF", "name": "British Pound / Swiss Franc", "shortName": "GBP/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "GBPCHF=X"},
+    {"ticker": "AUDJPY", "name": "Australian Dollar / Japanese Yen", "shortName": "AUD/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "AUDJPY=X"},
+    {"ticker": "AUDNZD", "name": "Australian Dollar / New Zealand Dollar", "shortName": "AUD/NZD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "NZD", "type": "FOREX", "country": "FX", "providerSymbol": "AUDNZD=X"},
+    {"ticker": "AUDCAD", "name": "Australian Dollar / Canadian Dollar", "shortName": "AUD/CAD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CAD", "type": "FOREX", "country": "FX", "providerSymbol": "AUDCAD=X"},
+    {"ticker": "AUDCHF", "name": "Australian Dollar / Swiss Franc", "shortName": "AUD/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "AUDCHF=X"},
+    {"ticker": "NZDJPY", "name": "New Zealand Dollar / Japanese Yen", "shortName": "NZD/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "NZDJPY=X"},
+    {"ticker": "NZDCAD", "name": "New Zealand Dollar / Canadian Dollar", "shortName": "NZD/CAD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CAD", "type": "FOREX", "country": "FX", "providerSymbol": "NZDCAD=X"},
+    {"ticker": "NZDCHF", "name": "New Zealand Dollar / Swiss Franc", "shortName": "NZD/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "NZDCHF=X"},
+    {"ticker": "CADJPY", "name": "Canadian Dollar / Japanese Yen", "shortName": "CAD/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "CADJPY=X"},
+    {"ticker": "CADCHF", "name": "Canadian Dollar / Swiss Franc", "shortName": "CAD/CHF", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CHF", "type": "FOREX", "country": "FX", "providerSymbol": "CADCHF=X"},
+    {"ticker": "CHFJPY", "name": "Swiss Franc / Japanese Yen", "shortName": "CHF/JPY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "JPY", "type": "FOREX", "country": "FX", "providerSymbol": "CHFJPY=X"},
+    # 15 Exotics & Asia-Pacific
     {"ticker": "USDVND", "name": "US Dollar / Vietnamese Dong", "shortName": "USD/VND", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "VND", "type": "FOREX", "country": "FX", "providerSymbol": "USDVND=X"},
+    {"ticker": "USDSGD", "name": "US Dollar / Singapore Dollar", "shortName": "USD/SGD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "SGD", "type": "FOREX", "country": "FX", "providerSymbol": "USDSGD=X"},
+    {"ticker": "USDHKD", "name": "US Dollar / Hong Kong Dollar", "shortName": "USD/HKD", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "HKD", "type": "FOREX", "country": "FX", "providerSymbol": "USDHKD=X"},
+    {"ticker": "USDTHB", "name": "US Dollar / Thai Baht", "shortName": "USD/THB", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "THB", "type": "FOREX", "country": "FX", "providerSymbol": "USDTHB=X"},
     {"ticker": "USDCNY", "name": "US Dollar / Chinese Yuan", "shortName": "USD/CNY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "CNY", "type": "FOREX", "country": "FX", "providerSymbol": "USDCNY=X"},
+    {"ticker": "USDKRW", "name": "US Dollar / South Korean Won", "shortName": "USD/KRW", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "KRW", "type": "FOREX", "country": "FX", "providerSymbol": "USDKRW=X"},
+    {"ticker": "USDMXN", "name": "US Dollar / Mexican Peso", "shortName": "USD/MXN", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "MXN", "type": "FOREX", "country": "FX", "providerSymbol": "USDMXN=X"},
+    {"ticker": "USDZAR", "name": "US Dollar / South African Rand", "shortName": "USD/ZAR", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "ZAR", "type": "FOREX", "country": "FX", "providerSymbol": "USDZAR=X"},
     {"ticker": "USDTRY", "name": "US Dollar / Turkish Lira", "shortName": "USD/TRY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "TRY", "type": "FOREX", "country": "FX", "providerSymbol": "USDTRY=X"},
+    {"ticker": "USDSEK", "name": "US Dollar / Swedish Krona", "shortName": "USD/SEK", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "SEK", "type": "FOREX", "country": "FX", "providerSymbol": "USDSEK=X"},
+    {"ticker": "USDNOK", "name": "US Dollar / Norwegian Krone", "shortName": "USD/NOK", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "NOK", "type": "FOREX", "country": "FX", "providerSymbol": "USDNOK=X"},
+    {"ticker": "USDPLN", "name": "US Dollar / Polish Zloty", "shortName": "USD/PLN", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "PLN", "type": "FOREX", "country": "FX", "providerSymbol": "USDPLN=X"},
+    {"ticker": "EURSEK", "name": "Euro / Swedish Krona", "shortName": "EUR/SEK", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "SEK", "type": "FOREX", "country": "FX", "providerSymbol": "EURSEK=X"},
+    {"ticker": "EURNOK", "name": "Euro / Norwegian Krone", "shortName": "EUR/NOK", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "NOK", "type": "FOREX", "country": "FX", "providerSymbol": "EURNOK=X"},
+    {"ticker": "EURTRY", "name": "Euro / Turkish Lira", "shortName": "EUR/TRY", "exchange": "FX", "market": "forex", "category": "forex", "priceCurrency": "TRY", "type": "FOREX", "country": "FX", "providerSymbol": "EURTRY=X"},
+    # Precious Metals FX
     {"ticker": "XAUUSD", "name": "Vàng thế giới (Gold / USD)", "shortName": "XAU/USD", "exchange": "COMEX", "market": "forex", "category": "forex", "priceCurrency": "USD", "type": "FOREX", "country": "GOLD", "providerSymbol": "GC=F"},
     {"ticker": "XAGUSD", "name": "Bạc thế giới (Silver / USD)", "shortName": "XAG/USD", "exchange": "COMEX", "market": "forex", "category": "forex", "priceCurrency": "USD", "type": "FOREX", "country": "SILVER", "providerSymbol": "SI=F"},
 
@@ -112,18 +230,41 @@ GLOBAL_SYMBOLS_CATALOG: List[Dict[str, str]] = [
     # --- FUTURES (Hợp đồng tương lai & Hàng hóa) ---
     {"ticker": "GC=F", "name": "Gold Futures (Vàng kỳ hạn)", "shortName": "GC=F", "exchange": "COMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "GOLD", "providerSymbol": "GC=F"},
     {"ticker": "SI=F", "name": "Silver Futures (Bạc kỳ hạn)", "shortName": "SI=F", "exchange": "COMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "SILVER", "providerSymbol": "SI=F"},
+    {"ticker": "HG=F", "name": "Copper Futures (Đồng kỳ hạn)", "shortName": "HG=F", "exchange": "COMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "GOLD", "providerSymbol": "HG=F"},
+    {"ticker": "PL=F", "name": "Platinum Futures (Bạch kim)", "shortName": "PL=F", "exchange": "NYMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "SILVER", "providerSymbol": "PL=F"},
+    {"ticker": "PA=F", "name": "Palladium Futures (Paladi)", "shortName": "PA=F", "exchange": "NYMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "SILVER", "providerSymbol": "PA=F"},
     {"ticker": "CL=F", "name": "Crude Oil WTI Futures (Dầu thô WTI)", "shortName": "CL=F", "exchange": "NYMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "OIL", "providerSymbol": "CL=F"},
     {"ticker": "BZ=F", "name": "Brent Crude Oil Futures (Dầu Brent)", "shortName": "BZ=F", "exchange": "ICE", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "OIL", "providerSymbol": "BZ=F"},
     {"ticker": "NG=F", "name": "Natural Gas Futures (Khí tự nhiên)", "shortName": "NG=F", "exchange": "NYMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "OIL", "providerSymbol": "NG=F"},
-    {"ticker": "HG=F", "name": "Copper Futures (Đồng kỳ hạn)", "shortName": "HG=F", "exchange": "COMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "GOLD", "providerSymbol": "HG=F"},
+    {"ticker": "RB=F", "name": "RBOB Gasoline Futures (Xăng kỳ hạn)", "shortName": "RB=F", "exchange": "NYMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "OIL", "providerSymbol": "RB=F"},
+    {"ticker": "HO=F", "name": "Heating Oil Futures (Dầu sưởi)", "shortName": "HO=F", "exchange": "NYMEX", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "OIL", "providerSymbol": "HO=F"},
+    {"ticker": "ZC=F", "name": "Corn Futures (Ngô kỳ hạn)", "shortName": "ZC=F", "exchange": "CBOT", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "ZC=F"},
+    {"ticker": "ZW=F", "name": "Wheat Futures (Lúa mì kỳ hạn)", "shortName": "ZW=F", "exchange": "CBOT", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "ZW=F"},
+    {"ticker": "ZS=F", "name": "Soybean Futures (Đậu nành kỳ hạn)", "shortName": "ZS=F", "exchange": "CBOT", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "ZS=F"},
+    {"ticker": "KC=F", "name": "Coffee Futures (Cà phê Arabica)", "shortName": "KC=F", "exchange": "ICE", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "KC=F"},
+    {"ticker": "SB=F", "name": "Sugar #11 Futures (Đường kỳ hạn)", "shortName": "SB=F", "exchange": "ICE", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "SB=F"},
+    {"ticker": "CC=F", "name": "Cocoa Futures (Ca cao kỳ hạn)", "shortName": "CC=F", "exchange": "ICE", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "CC=F"},
+    {"ticker": "CT=F", "name": "Cotton Futures (Bông sợi kỳ hạn)", "shortName": "CT=F", "exchange": "ICE", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "AGRI", "providerSymbol": "CT=F"},
     {"ticker": "ES=F", "name": "E-Mini S&P 500 Futures", "shortName": "ES=F", "exchange": "CME", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "US", "providerSymbol": "ES=F"},
     {"ticker": "NQ=F", "name": "E-Mini Nasdaq 100 Futures", "shortName": "NQ=F", "exchange": "CME", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "US", "providerSymbol": "NQ=F"},
+    {"ticker": "YM=F", "name": "Mini Dow Jones Futures", "shortName": "YM=F", "exchange": "CBOT", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "US", "providerSymbol": "YM=F"},
+    {"ticker": "RTY=F", "name": "E-Mini Russell 2000 Futures", "shortName": "RTY=F", "exchange": "CME", "market": "futures", "category": "futures", "priceCurrency": "USD", "type": "FUTURES", "country": "US", "providerSymbol": "RTY=F"},
 
     # --- ETFs / FUNDS (Quỹ ETF) ---
     {"ticker": "SPY", "name": "SPDR S&P 500 ETF Trust", "shortName": "SPY", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
     {"ticker": "QQQ", "name": "Invesco QQQ Trust (Nasdaq 100)", "shortName": "QQQ", "exchange": "NASDAQ", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
     {"ticker": "VOO", "name": "Vanguard S&P 500 ETF", "shortName": "VOO", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "IWM", "name": "iShares Russell 2000 ETF", "shortName": "IWM", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "DIA", "name": "SPDR Dow Jones Industrial ETF", "shortName": "DIA", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
     {"ticker": "GLD", "name": "SPDR Gold Shares ETF", "shortName": "GLD", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "GOLD"},
+    {"ticker": "SLV", "name": "iShares Silver Trust ETF", "shortName": "SLV", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "SILVER"},
+    {"ticker": "TLT", "name": "iShares 20+ Year Treasury Bond ETF", "shortName": "TLT", "exchange": "NASDAQ", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "SMH", "name": "VanEck Semiconductor ETF", "shortName": "SMH", "exchange": "NASDAQ", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "XLF", "name": "Financial Select Sector SPDR", "shortName": "XLF", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "XLK", "name": "Technology Select Sector SPDR", "shortName": "XLK", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "XLE", "name": "Energy Select Sector SPDR", "shortName": "XLE", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "XLV", "name": "Health Care Select Sector SPDR", "shortName": "XLV", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
+    {"ticker": "ARKK", "name": "ARK Innovation ETF", "shortName": "ARKK", "exchange": "NYSE ARCA", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
     {"ticker": "IBIT", "name": "iShares Bitcoin Trust ETF", "shortName": "IBIT", "exchange": "NASDAQ", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "CRYPTO"},
     {"ticker": "NEAR", "name": "iShares Short Duration Bond ETF", "shortName": "NEAR", "exchange": "CBOE", "market": "etf", "category": "etf", "priceCurrency": "USD", "type": "FUND ETF", "country": "US"},
     {"ticker": "E1VFVN30", "name": "Quỹ ETF DCVFMVN30 (VN30)", "shortName": "E1VFVN30", "exchange": "HOSE", "market": "etf", "category": "etf", "priceCurrency": "VND", "type": "FUND ETF", "country": "VN"},
@@ -138,11 +279,88 @@ _VN_EXPLICIT_TICKERS = {
 }
 
 _FX_CCY_CODES = {
-    "USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "CNY", "HKD",
+    "USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "CNY", "CNH", "HKD",
     "SGD", "KRW", "VND", "THB", "TRY", "INR", "MXN", "ZAR", "SEK", "NOK",
+    "PLN", "CZK", "HUF", "DKK", "TWD", "MYR", "IDR", "PHP", "BRL",
 }
 
 _YAHOO_SEARCH_CACHE: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
+_BINANCE_TOP_USDT_CACHE: Dict[str, Any] = {"ts": 0.0, "pairs": []}
+
+_CRYPTO_STABLE_BASES = {
+    "USDC", "FDUSD", "TUSD", "USDP", "BUSD", "DAI", "EUR", "AEUR", "EURI", "EURC",
+    "USD1", "USDE", "BFUSD", "RLUSD", "PYUSD", "XUSD", "USDT", "USDS", "USTC",
+    "U", "USD", "USDG", "USDD", "GUSD", "SUSD", "FRAX", "CRVUSD", "GHO", "PAX",
+}
+
+_CRYPTO_FALLBACK_TOP50: List[str] = [
+    "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "SUIUSDT",
+    "TRXUSDT", "LINKUSDT", "AVAXUSDT", "PEPEUSDT", "LTCUSDT", "TONUSDT", "NEARUSDT", "APTUSDT",
+    "DOTUSDT", "SHIBUSDT", "UNIUSDT", "AAVEUSDT", "TAOUSDT", "RENDERUSDT", "FETUSDT", "WIFUSDT",
+    "BONKUSDT", "FLOKIUSDT", "OPUSDT", "ARBUSDT", "INJUSDT", "SEIUSDT", "TIAUSDT", "ATOMUSDT",
+    "FILUSDT", "ICPUSDT", "ETCUSDT", "BCHUSDT", "XLMUSDT", "HBARUSDT", "ALGOUSDT", "VETUSDT",
+    "STXUSDT", "IMXUSDT", "GRTUSDT", "MKRUSDT", "LDOUSDT", "ENAUSDT", "ONDOUSDT", "PENDLEUSDT",
+    "JUPUSDT", "WLDUSDT",
+]
+
+
+def fetch_binance_top_usdt_symbols(
+    limit: int = 100,
+    min_quote_vol_usd: float = 5_000_000.0,
+) -> Tuple[List[str], int]:
+    """
+    Dynamically fetch all active Binance Spot *USDT pairs ranked by 24h USD quoteVolume.
+    Excludes stablecoin-to-USDT pairs and leveraged tokens (UP/DOWN/BULL/BEAR).
+    Cached for 5 minutes for instant repeat scans.
+    Returns (selected_symbols, total_usdt_pairs_discovered).
+    """
+    now = time.time()
+    cached_pairs: List[Tuple[str, float]] = _BINANCE_TOP_USDT_CACHE.get("pairs") or []
+    if cached_pairs and (now - float(_BINANCE_TOP_USDT_CACHE.get("ts", 0.0))) < 300.0:
+        filtered = [sym for sym, qv in cached_pairs if qv >= min_quote_vol_usd]
+        return filtered[:limit], len(cached_pairs)
+
+    hosts = ("https://data-api.binance.vision", "https://api.binance.com")
+    ranked: List[Tuple[str, float]] = []
+    for host in hosts:
+        try:
+            data = http_get_json(f"{host}/api/v3/ticker/24hr", headers=_HTTP_HEADERS, timeout=8)
+            if not isinstance(data, list) or len(data) < 50:
+                continue
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                sym = str(item.get("symbol") or "").upper()
+                if not sym.endswith("USDT") or len(sym) < 5:
+                    continue
+                base = sym[:-4]
+                if base in _CRYPTO_STABLE_BASES:
+                    continue
+                if base.endswith(("UP", "DOWN", "BULL", "BEAR")) and len(base) > 4:
+                    continue
+                try:
+                    last_px = float(item.get("lastPrice") or 0.0)
+                    qvol = float(item.get("quoteVolume") or 0.0)
+                except Exception:
+                    continue
+                if last_px <= 0.0 or qvol <= 0.0:
+                    continue
+                ranked.append((sym, qvol))
+            if ranked:
+                ranked.sort(key=lambda x: x[1], reverse=True)
+                _BINANCE_TOP_USDT_CACHE["ts"] = now
+                _BINANCE_TOP_USDT_CACHE["pairs"] = ranked
+                break
+        except Exception as e:
+            logger.debug(f"Binance full 24hr universe fetch failed on {host}: {e}")
+
+    if not ranked:
+        return _CRYPTO_FALLBACK_TOP50[:limit], len(_CRYPTO_FALLBACK_TOP50)
+
+    filtered = [sym for sym, qv in ranked if qv >= min_quote_vol_usd]
+    if len(filtered) < min(limit, 20):
+        filtered = [sym for sym, _ in ranked[:limit]]
+    return filtered[:limit], len(ranked)
 
 
 def _precision_for_price(symbol: str, sample_price: float, route: str) -> int:

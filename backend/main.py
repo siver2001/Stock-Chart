@@ -291,7 +291,7 @@ def post_backtest(req: BacktestRequest):
 
 class ScreenerRequest(BaseModel):
     symbols: List[str] = Field(default_factory=list)
-    universe: str = Field(default="VN_MARKET")
+    universe: str = Field(default="VN_ALL")
     indicators: List[str] = Field(default_factory=lambda: ["OBV", "WR"])
     interval: str = Field(default="1D")
     intervals: Optional[List[str]] = Field(default=None)

@@ -582,7 +582,7 @@ export async function executeBacktest(payload) {
 }
 
 export async function runSignalScreener(payload) {
-  const { data } = await api.post('/screener', payload, { timeout: 60000 })
+  const { data } = await api.post('/screener', payload, { timeout: 90000 })
   return data
 }
 

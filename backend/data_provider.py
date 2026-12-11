@@ -21,6 +21,7 @@ import pandas as pd
 
 from http_pool import http_get_json
 from global_market import (
+    GLOBAL_BY_TICKER,
     GLOBAL_SYMBOLS_CATALOG,
     classify_symbol,
     fetch_binance_ohlcv,
@@ -202,6 +203,233 @@ _ENRICHED_VN_SYMBOLS: List[Dict[str, str]] = [
 ]
 
 ALL_CATALOG_SYMBOLS: List[Dict[str, str]] = _ENRICHED_VN_SYMBOLS + GLOBAL_SYMBOLS_CATALOG
+
+_VN_EXCHANGE_CACHE: Dict[str, Any] = {
+    "ts": 0.0,
+    "HOSE": [],
+    "HNX": [],
+    "UPCOM": [],
+    "groups": {},
+    "groups_ts": {},
+}
+_VN_EXCHANGE_TTL = 6 * 3600.0  # 6 hours cache
+
+
+def _load_vn_exchange_listings(force: bool = False) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Fetch complete live stock listings for HOSE, HNX, UPCOM in parallel (~0.7s).
+    Primary: SSI iBoard public exchange API (includes refPrice, tradingStatus, permaHalt).
+    Fallback: Vietcap symbols/getAll API.
+    """
+    now = time.time()
+    if (
+        not force
+        and _VN_EXCHANGE_CACHE.get("HOSE")
+        and (now - float(_VN_EXCHANGE_CACHE.get("ts", 0.0))) < _VN_EXCHANGE_TTL
+    ):
+        return {
+            "HOSE": _VN_EXCHANGE_CACHE["HOSE"],
+            "HNX": _VN_EXCHANGE_CACHE["HNX"],
+            "UPCOM": _VN_EXCHANGE_CACHE["UPCOM"],
+        }
+
+    ssi_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+        "Referer": "https://iboard.ssi.com.vn/",
+    }
+
+    def _fetch_ssi_exchange(ex_key: str) -> Tuple[str, List[Dict[str, Any]]]:
+        out: List[Dict[str, Any]] = []
+        url = f"https://iboard-query.ssi.com.vn/stock/exchange/{ex_key.lower()}?boardId=MAIN"
+        try:
+            payload = http_get_json(url, headers=ssi_headers, timeout=6)
+            items = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(items, list):
+                return ex_key.upper(), out
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                sym = str(it.get("stockSymbol") or "").strip().upper()
+                if len(sym) != 3 or not sym.isalpha():
+                    continue
+                stype = str(it.get("stockType") or "").strip().lower()
+                if stype and stype not in ("s", "stock"):
+                    continue
+                if bool(it.get("permaHalt")):
+                    continue
+                tstat = str(it.get("tradingStatus") or "N").strip().upper()
+                if tstat and tstat not in ("N", "NORMAL", ""):
+                    continue
+                try:
+                    ref_p = float(it.get("refPrice") or it.get("priorClosePrice") or 0.0)
+                except Exception:
+                    ref_p = 0.0
+                out.append({
+                    "symbol": sym,
+                    "exchange": ex_key.upper(),
+                    "ref_price": ref_p,
+                    "name": str(it.get("companyNameVi") or it.get("companyNameEn") or sym),
+                })
+        except Exception as e:
+            logger.debug(f"SSI iBoard {ex_key} listing fetch failed: {e}")
+        return ex_key.upper(), out
+
+    result: Dict[str, List[Dict[str, Any]]] = {"HOSE": [], "HNX": [], "UPCOM": []}
+    try:
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            for k, rows in ex.map(_fetch_ssi_exchange, ("hose", "hnx", "upcom")):
+                result[k] = rows
+    except Exception as e:
+        logger.debug(f"SSI parallel listing failed: {e}")
+
+    # Fallback: Vietcap symbols/getAll if SSI failed
+    if not result["HOSE"]:
+        try:
+            vc = http_get_json(
+                "https://trading.vietcap.com.vn/api/price/symbols/getAll",
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+                timeout=6,
+            )
+            if isinstance(vc, list):
+                for it in vc:
+                    if not isinstance(it, dict):
+                        continue
+                    if str(it.get("type") or "").upper() != "STOCK":
+                        continue
+                    sym = str(it.get("symbol") or "").strip().upper()
+                    board = str(it.get("board") or "").strip().upper()
+                    if len(sym) == 3 and sym.isalpha() and board in result:
+                        result[board].append({
+                            "symbol": sym,
+                            "exchange": board,
+                            "ref_price": 0.0,
+                            "name": str(it.get("organName") or it.get("enOrganName") or sym),
+                        })
+        except Exception as e:
+            logger.debug(f"Vietcap fallback listing failed: {e}")
+
+    if result["HOSE"] or result["HNX"]:
+        _VN_EXCHANGE_CACHE["ts"] = now
+        _VN_EXCHANGE_CACHE["HOSE"] = result["HOSE"]
+        _VN_EXCHANGE_CACHE["HNX"] = result["HNX"]
+        _VN_EXCHANGE_CACHE["UPCOM"] = result["UPCOM"]
+        # Dynamically register discovered VN tickers without hijacking explicit global US/ETF symbols
+        for ex_list in (result["HOSE"], result["HNX"], result["UPCOM"]):
+            for item in ex_list:
+                sym = item["symbol"]
+                if sym not in GLOBAL_BY_TICKER:
+                    _VN_KNOWN_TICKERS.add(sym)
+
+    return result
+
+
+def fetch_vn_index_group(group_name: str) -> List[str]:
+    """Fetch live index constituents from SSI iBoard (VN100, VN30, HNX30). Cached 6h."""
+    g = str(group_name or "").strip().upper()
+    now = time.time()
+    cached_ts = float(_VN_EXCHANGE_CACHE["groups_ts"].get(g, 0.0))
+    if g in _VN_EXCHANGE_CACHE["groups"] and (now - cached_ts) < _VN_EXCHANGE_TTL:
+        return list(_VN_EXCHANGE_CACHE["groups"][g])
+
+    ssi_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+        "Referer": "https://iboard.ssi.com.vn/",
+    }
+    try:
+        payload = http_get_json(f"https://iboard-query.ssi.com.vn/stock/group/{g}", headers=ssi_headers, timeout=6)
+        items = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(items, list) and items:
+            syms = []
+            seen = set()
+            for it in items:
+                sym = str(it.get("stockSymbol") or "").strip().upper() if isinstance(it, dict) else ""
+                if len(sym) == 3 and sym.isalpha() and sym not in seen:
+                    seen.add(sym)
+                    syms.append(sym)
+                    if sym not in GLOBAL_BY_TICKER:
+                        _VN_KNOWN_TICKERS.add(sym)
+            if syms:
+                _VN_EXCHANGE_CACHE["groups"][g] = syms
+                _VN_EXCHANGE_CACHE["groups_ts"][g] = now
+                return list(syms)
+    except Exception as e:
+        logger.debug(f"SSI group {g} fetch failed: {e}")
+    return []
+
+
+def fetch_vn_exchange_universe(
+    scope: str = "VN_ALL",
+    min_price_vnd: float = 0.0,
+    priority_tickers: Optional[List[str]] = None,
+    max_symbols: int = 420,
+) -> Tuple[List[str], int, int]:
+    """
+    Resolve dynamic Vietnam exchange stock universes (VN_ALL, HOSE, HNX, UPCOM, VN100, VN30, HNX30).
+    Uses SSI iBoard reference prices to pre-filter penny stocks below min_price_vnd in <0.1s.
+    Returns (ordered_symbols, total_listed_in_scope, pre_filtered_out).
+    """
+    sc = str(scope or "VN_ALL").strip().upper()
+    prio_list = [str(s).strip().upper() for s in (priority_tickers or []) if s]
+    prio_set = set(prio_list)
+
+    if sc in ("VN100", "VN30", "HNX30"):
+        grp = fetch_vn_index_group(sc)
+        if grp:
+            return grp, len(grp), 0
+        return [], 0, 0
+
+    listings = _load_vn_exchange_listings()
+    hose = listings.get("HOSE") or []
+    hnx = listings.get("HNX") or []
+    upcom = listings.get("UPCOM") or []
+
+    if sc == "HOSE":
+        pool = list(hose)
+    elif sc == "HNX":
+        pool = list(hnx)
+    elif sc == "UPCOM":
+        pool = list(upcom)
+    else:
+        # VN_ALL: All active HOSE + HNX + higher-price/quality UPCOM stocks
+        pool = list(hose) + list(hnx) + [
+            x for x in upcom
+            if x["symbol"] in prio_set or float(x.get("ref_price") or 0.0) >= max(min_price_vnd, 15000.0)
+        ]
+
+    total_listed = len(pool)
+    if total_listed == 0:
+        return [], 0, 0
+
+    by_sym: Dict[str, Dict[str, Any]] = {}
+    for item in pool:
+        sym = item["symbol"]
+        if sym not in by_sym:
+            by_sym[sym] = item
+
+    kept: List[Dict[str, Any]] = []
+    filtered_out = 0
+    for item in by_sym.values():
+        ref_p = float(item.get("ref_price") or 0.0)
+        if min_price_vnd > 0 and ref_p > 0 and ref_p < min_price_vnd:
+            filtered_out += 1
+            continue
+        kept.append(item)
+
+    # Order priority: curated liquid leaders first, then HOSE, then HNX, then UPCOM (by higher ref_price)
+    ex_rank = {"HOSE": 0, "HNX": 1, "UPCOM": 2}
+    prio_idx = {s: idx for idx, s in enumerate(prio_list)}
+    kept.sort(
+        key=lambda x: (
+            0 if x["symbol"] in prio_set else 1,
+            prio_idx.get(x["symbol"], 9999),
+            ex_rank.get(x["exchange"], 3),
+            -float(x.get("ref_price") or 0.0),
+        )
+    )
+    ordered = [x["symbol"] for x in kept[:max_symbols]]
+    return ordered, total_listed, filtered_out
 
 
 def _matches_category(item: Dict[str, str], category: str) -> bool:

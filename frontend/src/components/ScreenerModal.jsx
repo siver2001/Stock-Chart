@@ -71,26 +71,91 @@ const MTF_QUICK_COMBOS = [
   { label: '1D + 1W', list: ['1D', '1W'] },
 ]
 
-const VN_SUB_UNIVERSES = [
-  { id: 'VN_MARKET', label: 'Toàn VN (Chuẩn)' },
-  { id: 'VN30', label: 'VN30' },
-  { id: 'BANKING', label: 'Ngân hàng' },
-  { id: 'SECURITIES', label: 'Chứng khoán' },
-  { id: 'REAL_ESTATE', label: 'Bất động sản' },
-  { id: 'TECH_ENERGY', label: 'CNTT & Dầu khí' },
-]
+const MARKET_SUB_UNIVERSES = {
+  VN: {
+    prefix: 'Sàn / Nhóm VN:',
+    items: [
+      { id: 'VN_ALL', label: 'Toàn thị trường VN (Động)' },
+      { id: 'HOSE', label: 'Toàn sàn HOSE (~400 mã)' },
+      { id: 'HNX', label: 'Toàn sàn HNX (~300 mã)' },
+      { id: 'VN100', label: 'Rổ VN100 (Live)' },
+      { id: 'VN_MARKET', label: 'Rổ Chuẩn VN (152 nhanh)' },
+      { id: 'VN30', label: 'VN30' },
+      { id: 'HNX30', label: 'HNX30' },
+      { id: 'BANKING', label: 'Ngân hàng' },
+      { id: 'SECURITIES', label: 'Chứng khoán' },
+      { id: 'REAL_ESTATE', label: 'Bất động sản' },
+      { id: 'TECH_ENERGY', label: 'CNTT & Dầu khí' },
+    ],
+  },
+  CRYPTO: {
+    prefix: 'Rổ Crypto:',
+    items: [
+      { id: 'CRYPTO_TOP50', label: 'Top 50 Vol 24h (Động)' },
+      { id: 'CRYPTO_TOP100', label: 'Top 100 Vol 24h (Động)' },
+      { id: 'CRYPTO_ALL_LIQUID', label: 'Toàn bộ USDT > $5M (160)' },
+    ],
+  },
+  US_STOCKS: {
+    prefix: 'Rổ Mỹ:',
+    items: [
+      { id: 'US_ALL', label: 'Toàn bộ Top Mỹ (120 mã)' },
+      { id: 'US_TECH', label: 'Nasdaq & Công nghệ (50)' },
+      { id: 'US_BLUECHIP', label: 'Blue-chip & Tài chính (55)' },
+      { id: 'US_ETF', label: 'Quỹ ETF Mỹ (15)' },
+    ],
+  },
+  FOREX: {
+    prefix: 'Rổ Forex:',
+    items: [
+      { id: 'FOREX_ALL', label: 'Tất cả Forex (45 cặp)' },
+      { id: 'FOREX_28', label: '28 cặp Major & Cross chuẩn' },
+      { id: 'FOREX_MAJORS', label: '7 cặp Chính (Majors)' },
+      { id: 'FOREX_EXOTICS', label: 'Exotic · Châu Á · Vàng/Bạc' },
+    ],
+  },
+  COMMODITIES: {
+    prefix: 'Hàng hóa:',
+    items: [
+      { id: 'COMMODITIES_ALL', label: 'Tất cả Hàng hóa & HĐTL (22)' },
+      { id: 'COMMODITIES_METALS_ENERGY', label: 'Kim loại & Năng lượng (10)' },
+      { id: 'COMMODITIES_AGRI', label: 'Nông sản thế giới (7)' },
+    ],
+  },
+}
 
-const VN_UNIVERSE_IDS = new Set(VN_SUB_UNIVERSES.map((x) => x.id))
-const GLOBAL_UNIVERSE_IDS = new Set(['CRYPTO', 'US_STOCKS', 'FOREX', 'COMMODITIES'])
+const UNIVERSE_TO_GROUP = {}
+Object.entries(MARKET_SUB_UNIVERSES).forEach(([grp, cfg]) => {
+  cfg.items.forEach((it) => {
+    UNIVERSE_TO_GROUP[it.id] = grp
+  })
+})
+// Legacy aliases from older saved localStorage sessions
+UNIVERSE_TO_GROUP.CRYPTO = 'CRYPTO'
+UNIVERSE_TO_GROUP.US_STOCKS = 'US_STOCKS'
+UNIVERSE_TO_GROUP.FOREX = 'FOREX'
+UNIVERSE_TO_GROUP.COMMODITIES = 'COMMODITIES'
+UNIVERSE_TO_GROUP.WATCHLIST = 'WATCHLIST'
+
+const GLOBAL_MARKET_GROUPS = new Set(['CRYPTO', 'US_STOCKS', 'FOREX', 'COMMODITIES'])
 
 const MARKET_PILLS = [
-  { id: 'VN', label: 'Cổ phiếu VN', badge: 'HOSE/HNX', defaultUniverse: 'VN_MARKET' },
-  { id: 'CRYPTO', label: 'Crypto', badge: 'Top 20', defaultUniverse: 'CRYPTO' },
-  { id: 'US_STOCKS', label: 'Cổ phiếu Mỹ', badge: 'Top 20', defaultUniverse: 'US_STOCKS' },
-  { id: 'FOREX', label: 'Forex', badge: '12 cặp', defaultUniverse: 'FOREX' },
-  { id: 'COMMODITIES', label: 'Vàng & Dầu', badge: '8 mã', defaultUniverse: 'COMMODITIES' },
+  { id: 'VN', label: 'Cổ phiếu VN', badge: 'Toàn sàn', defaultUniverse: 'VN_ALL' },
+  { id: 'CRYPTO', label: 'Crypto', badge: 'Top 50–160', defaultUniverse: 'CRYPTO_TOP50' },
+  { id: 'US_STOCKS', label: 'Cổ phiếu Mỹ', badge: '120 mã', defaultUniverse: 'US_ALL' },
+  { id: 'FOREX', label: 'Forex', badge: '45 cặp', defaultUniverse: 'FOREX_ALL' },
+  { id: 'COMMODITIES', label: 'Hàng hóa', badge: '22 mã', defaultUniverse: 'COMMODITIES_ALL' },
   { id: 'WATCHLIST', label: 'Watchlist', badge: null, defaultUniverse: 'WATCHLIST' },
 ]
+
+function normalizeLegacyUniverse(u) {
+  if (!u) return 'VN_ALL'
+  if (u === 'CRYPTO') return 'CRYPTO_TOP50'
+  if (u === 'US_STOCKS') return 'US_ALL'
+  if (u === 'FOREX') return 'FOREX_ALL'
+  if (u === 'COMMODITIES') return 'COMMODITIES_ALL'
+  return u
+}
 
 // Clean, grouped presets without ugly low-% labels
 const STRATEGY_PRESETS = [
@@ -266,10 +331,18 @@ export default function ScreenerModal({
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false)
 
   // Active scan parameters (restored from last session automatically!)
-  const [universe, setUniverse] = useState(() => initialSession?.universe || 'VN_MARKET')
-  const [lastVnUniverse, setLastVnUniverse] = useState(() =>
-    VN_UNIVERSE_IDS.has(initialSession?.universe) ? initialSession.universe : 'VN_MARKET'
-  )
+  const [universe, setUniverse] = useState(() => normalizeLegacyUniverse(initialSession?.universe || 'VN_ALL'))
+  const [lastSubByGroup, setLastSubByGroup] = useState(() => {
+    const u = normalizeLegacyUniverse(initialSession?.universe || 'VN_ALL')
+    const grp = UNIVERSE_TO_GROUP[u] || 'VN'
+    return {
+      VN: grp === 'VN' ? u : 'VN_ALL',
+      CRYPTO: grp === 'CRYPTO' ? u : 'CRYPTO_TOP50',
+      US_STOCKS: grp === 'US_STOCKS' ? u : 'US_ALL',
+      FOREX: grp === 'FOREX' ? u : 'FOREX_ALL',
+      COMMODITIES: grp === 'COMMODITIES' ? u : 'COMMODITIES_ALL',
+    }
+  })
   const [selectedPresetId, setSelectedPresetId] = useState(
     () => initialSession?.selectedPresetId || 'pullback_alpha_crsi'
   )
@@ -324,8 +397,9 @@ export default function ScreenerModal({
 
   if (!isOpen) return null
 
-  const activeMarketGroup = VN_UNIVERSE_IDS.has(universe) ? 'VN' : universe
-  const isGlobalUniverse = GLOBAL_UNIVERSE_IDS.has(universe)
+  const activeMarketGroup = UNIVERSE_TO_GROUP[universe] || 'VN'
+  const isGlobalUniverse = GLOBAL_MARKET_GROUPS.has(activeMarketGroup)
+  const activeSubConfig = MARKET_SUB_UNIVERSES[activeMarketGroup] || null
   const activePresetObj = STRATEGY_PRESETS.find((p) => p.id === selectedPresetId) || null
   const activeSavedObj = savedTemplates.find((t) => t.id === activeSavedId) || null
 
@@ -372,19 +446,20 @@ export default function ScreenerModal({
   }
 
   const handleSelectMarketPill = (pill) => {
-    if (pill.id === 'VN') {
-      setUniverse(lastVnUniverse || 'VN_MARKET')
-    } else {
-      setUniverse(pill.defaultUniverse)
-      // Global markets (Crypto/Forex/US/Commodities) work great with Trend & no min-win-rate lock
-      if (GLOBAL_UNIVERSE_IDS.has(pill.defaultUniverse) && minWinRatePct >= 50) {
-        setMinWinRatePct(0)
-      }
+    const nextUni =
+      pill.id === 'WATCHLIST'
+        ? 'WATCHLIST'
+        : lastSubByGroup[pill.id] || pill.defaultUniverse
+    setUniverse(nextUni)
+    // Global markets (Crypto/Forex/US/Commodities) work great with Trend & no min-win-rate lock
+    if (GLOBAL_MARKET_GROUPS.has(pill.id) && minWinRatePct >= 50) {
+      setMinWinRatePct(0)
     }
   }
 
-  const handleSelectVnSub = (subId) => {
-    setLastVnUniverse(subId)
+  const handleSelectSubUniverse = (subId) => {
+    const grp = UNIVERSE_TO_GROUP[subId] || activeMarketGroup
+    setLastSubByGroup((prev) => ({ ...prev, [grp]: subId }))
     setUniverse(subId)
   }
 
@@ -488,7 +563,7 @@ export default function ScreenerModal({
     const mLiq = overrideCfg?.minLiqBn ?? minLiqBn
     const qOnly = overrideCfg?.qualityOnly ?? qualityOnly
 
-    const isGlob = GLOBAL_UNIVERSE_IDS.has(uni)
+    const isGlob = GLOBAL_MARKET_GROUPS.has(UNIVERSE_TO_GROUP[uni] || 'VN')
     setLoading(true)
     setError(null)
     setIsSavingTemplate(false)
@@ -503,8 +578,8 @@ export default function ScreenerModal({
         intervals: multiIvs,
         min_match_pct: Number(mMatch),
         min_liquidity_bn: isGlob ? 0 : Number(mLiq),
-        min_price_vnd: isGlob || !qOnly ? 0 : 10000,
-        min_avg_vol: isGlob || !qOnly ? 0 : 300000,
+        min_price_vnd: isGlob || !qOnly ? 0 : Number(mLiq) <= 5 ? 5000 : 10000,
+        min_avg_vol: isGlob || !qOnly ? 0 : Number(mLiq) <= 5 ? 100000 : 200000,
         quality_only: !isGlob && qOnly,
         include_backtest: true,
         use_ma100_filter: Boolean(ma100),
@@ -589,8 +664,12 @@ export default function ScreenerModal({
       Array.isArray(tpl.indicators) && tpl.indicators.length > 0 ? [...tpl.indicators] : ['ALPHA_TREND', 'CONNORS_RSI']
     setCustomIndicators(inds)
     if (tpl.universe) {
-      setUniverse(tpl.universe)
-      if (VN_UNIVERSE_IDS.has(tpl.universe)) setLastVnUniverse(tpl.universe)
+      const normUni = normalizeLegacyUniverse(tpl.universe)
+      setUniverse(normUni)
+      const grp = UNIVERSE_TO_GROUP[normUni]
+      if (grp && grp !== 'WATCHLIST') {
+        setLastSubByGroup((prev) => ({ ...prev, [grp]: normUni }))
+      }
     }
     if (tpl.interval) setInterval(tpl.interval)
     setConfirmIntervals(Array.isArray(tpl.confirmIntervals) ? [...tpl.confirmIntervals] : [])
@@ -721,16 +800,16 @@ export default function ScreenerModal({
             })}
           </div>
 
-          {activeMarketGroup === 'VN' && (
+          {activeSubConfig && (
             <div style={{ marginLeft: 'auto' }}>
               <TvSelect
                 primary
                 align="right"
-                prefix="Nhóm VN:"
+                prefix={activeSubConfig.prefix}
                 value={universe}
-                options={VN_SUB_UNIVERSES.map((u) => ({ value: u.id, label: u.label }))}
-                onChange={(val) => handleSelectVnSub(val)}
-                title="Chọn phân nhóm cổ phiếu Việt Nam"
+                options={activeSubConfig.items.map((u) => ({ value: u.id, label: u.label }))}
+                onChange={(val) => handleSelectSubUniverse(val)}
+                title={`Chọn phân nhóm chi tiết trong thị trường ${activeMarketGroup}`}
               />
             </div>
           )}
@@ -1453,7 +1532,15 @@ export default function ScreenerModal({
             <>
               <div className="tv-scr-summary">
                 <span>
-                  Đã quét <strong>{data.scanned_count}</strong> mã · Tìm thấy:{' '}
+                  Đã quét <strong>{data.scanned_count}</strong>
+                  {data.universe_total && data.universe_total > data.scanned_count
+                    ? `/${data.universe_total}`
+                    : ''}{' '}
+                  mã
+                  {!isGlobalUniverse && data.qualified_count != null
+                    ? ` (${data.qualified_count} đạt thanh khoản)`
+                    : ''}{' '}
+                  · Tìm thấy:{' '}
                   <strong style={{ color: '#089981' }}>{data.matched_count} mã</strong> ({data.interval}
                   {data.use_ma100_filter ? ' · MA100↑' : ''})
                   {scannedAt && (

@@ -13,8 +13,13 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from data_provider import fetch_ohlcv, fetch_live_quotes, _VN_KNOWN_TICKERS
-from global_market import classify_symbol
+from data_provider import (
+    fetch_ohlcv,
+    fetch_live_quotes,
+    fetch_vn_exchange_universe,
+    _VN_KNOWN_TICKERS,
+)
+from global_market import classify_symbol, fetch_binance_top_usdt_symbols
 from indicators import attach_all_indicators, compute_extra_indicator_signals
 from backtester import BacktestConfig, run_backtest
 
@@ -65,6 +70,57 @@ VN_MARKET_QUALITY_UNIVERSE: List[str] = [
     "ANV", "IDI", "FMC", "TNG", "MSH", "TCM", "PTB", "DHG", "IMP",
 ]
 
+FOREX_MAJORS: List[str] = [
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "USDCHF",
+]
+FOREX_CROSSES: List[str] = [
+    "EURGBP", "EURJPY", "EURAUD", "EURNZD", "EURCAD", "EURCHF",
+    "GBPJPY", "GBPAUD", "GBPNZD", "GBPCAD", "GBPCHF",
+    "AUDJPY", "AUDNZD", "AUDCAD", "AUDCHF",
+    "NZDJPY", "NZDCAD", "NZDCHF",
+    "CADJPY", "CADCHF", "CHFJPY",
+]
+FOREX_28: List[str] = FOREX_MAJORS + FOREX_CROSSES
+FOREX_EXOTICS: List[str] = [
+    "XAUUSD", "XAGUSD",
+    "USDVND", "USDSGD", "USDHKD", "USDTHB", "USDCNY", "USDKRW",
+    "USDMXN", "USDZAR", "USDTRY", "USDSEK", "USDNOK", "USDPLN",
+    "EURSEK", "EURNOK", "EURTRY",
+]
+FOREX_ALL: List[str] = FOREX_28 + FOREX_EXOTICS
+
+US_TECH_UNIVERSE: List[str] = [
+    "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AVGO", "ORCL", "CRM",
+    "AMD", "NFLX", "ADBE", "QCOM", "TXN", "AMAT", "LRCX", "KLAC", "MU", "INTC",
+    "ARM", "SMCI", "NOW", "INTU", "PANW", "CRWD", "SNPS", "CDNS", "CSCO", "IBM",
+    "PLTR", "COIN", "UBER", "ABNB", "SHOP", "SNOW", "NET", "DDOG", "MSTR", "HOOD",
+    "SPOT", "APP", "ANET", "MRVL", "BKNG", "MELI", "ASML", "TSM", "PYPL", "TMUS",
+]
+US_BLUECHIP_UNIVERSE: List[str] = [
+    "BRK-B", "JPM", "V", "MA", "BAC", "WFC", "GS", "MS", "BLK", "SCHW", "AXP", "C",
+    "LLY", "UNH", "JNJ", "ABBV", "MRK", "PFE", "TMO", "ISRG", "AMGN", "GILD",
+    "WMT", "COST", "HD", "LOW", "PG", "KO", "PEP", "MCD", "DIS", "NKE", "SBUX",
+    "XOM", "CVX", "COP", "SLB", "GE", "CAT", "BA", "RTX", "LMT", "HON", "UNP", "UPS",
+    "DE", "LIN", "NEE", "NEM", "FCX", "VZ", "T", "GM", "F", "BABA",
+]
+US_ETF_UNIVERSE: List[str] = [
+    "SPY", "QQQ", "VOO", "IWM", "DIA", "GLD", "SLV", "TLT",
+    "SMH", "XLF", "XLK", "XLE", "XLV", "ARKK", "IBIT",
+]
+US_ALL_UNIVERSE: List[str] = list(dict.fromkeys(US_TECH_UNIVERSE + US_BLUECHIP_UNIVERSE + US_ETF_UNIVERSE))
+
+COMMODITIES_METALS_ENERGY: List[str] = [
+    "XAUUSD", "XAGUSD", "HG=F", "PL=F", "PA=F",
+    "CL=F", "BZ=F", "NG=F", "RB=F", "HO=F",
+]
+COMMODITIES_AGRI: List[str] = [
+    "ZC=F", "ZW=F", "ZS=F", "KC=F", "SB=F", "CC=F", "CT=F",
+]
+COMMODITIES_INDICES: List[str] = [
+    "ES=F", "NQ=F", "YM=F", "RTY=F", "DXY",
+]
+COMMODITIES_ALL: List[str] = COMMODITIES_METALS_ENERGY + COMMODITIES_AGRI + COMMODITIES_INDICES
+
 SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
     "VN_MARKET": VN_MARKET_QUALITY_UNIVERSE,
     "VN30": [
@@ -81,18 +137,72 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
         "LINKUSDT", "SUIUSDT", "TONUSDT", "NEARUSDT", "DOTUSDT", "TRXUSDT", "LTCUSDT", "UNIUSDT",
         "APTUSDT", "ARBUSDT", "OPUSDT", "INJUSDT",
     ],
-    "US_STOCKS": [
-        "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AMD", "NFLX", "AVGO",
-        "JPM", "TSM", "V", "MA", "COST", "UNH", "XOM", "ORCL", "CRM", "PLTR",
-    ],
-    "FOREX": [
-        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCHF", "USDCAD",
-        "NZDUSD", "EURJPY", "GBPJPY", "EURGBP", "XAUUSD", "XAGUSD",
-    ],
-    "COMMODITIES": [
-        "XAUUSD", "XAGUSD", "CL=F", "BZ=F", "NG=F", "HG=F", "ES=F", "NQ=F",
-    ],
+    "US_STOCKS": US_ALL_UNIVERSE,
+    "US_ALL": US_ALL_UNIVERSE,
+    "US_TECH": US_TECH_UNIVERSE,
+    "US_BLUECHIP": US_BLUECHIP_UNIVERSE,
+    "US_ETF": US_ETF_UNIVERSE,
+    "FOREX": FOREX_ALL,
+    "FOREX_ALL": FOREX_ALL,
+    "FOREX_28": FOREX_28,
+    "FOREX_MAJORS": FOREX_MAJORS,
+    "FOREX_EXOTICS": FOREX_EXOTICS,
+    "COMMODITIES": COMMODITIES_ALL,
+    "COMMODITIES_ALL": COMMODITIES_ALL,
+    "COMMODITIES_METALS_ENERGY": COMMODITIES_METALS_ENERGY,
+    "COMMODITIES_AGRI": COMMODITIES_AGRI,
 }
+
+_GLOBAL_UNIVERSE_KEYS = {
+    "CRYPTO", "CRYPTO_TOP50", "CRYPTO_TOP100", "CRYPTO_ALL_LIQUID",
+    "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
+    "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS",
+    "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
+}
+
+
+def _resolve_universe_symbols(
+    u_key: str,
+    symbols: List[str],
+    quality_only: bool,
+    min_price_vnd: float,
+) -> tuple:
+    """
+    Resolve dynamic or preset universe symbols.
+    Returns (symbol_list, universe_total_discovered, pre_filtered_out, used_dynamic_vn_filter).
+    """
+    eff_min_p = float(min_price_vnd) if quality_only else 0.0
+
+    if u_key == "WATCHLIST" and symbols:
+        return list(symbols), len(symbols), 0, False
+
+    # Dynamic Vietnam full-exchange & live index universes (SSI iBoard / Vietcap)
+    if u_key in ("VN_ALL", "HOSE", "HNX", "UPCOM", "VN100", "VN30", "HNX30"):
+        max_cap = 420 if u_key in ("VN_ALL", "HOSE") else (300 if u_key == "HNX" else 220)
+        dyn_syms, total_listed, pre_out = fetch_vn_exchange_universe(
+            scope=u_key,
+            min_price_vnd=eff_min_p,
+            priority_tickers=VN_MARKET_QUALITY_UNIVERSE,
+            max_symbols=max_cap,
+        )
+        if dyn_syms:
+            return dyn_syms, total_listed, pre_out, True
+        fallback = SCREENER_PRESET_UNIVERSES.get(u_key, VN_MARKET_QUALITY_UNIVERSE)
+        return list(fallback), len(fallback), 0, False
+
+    # Dynamic Binance Spot USDT top volume universes
+    if u_key in ("CRYPTO", "CRYPTO_TOP50"):
+        syms, total_u = fetch_binance_top_usdt_symbols(limit=50, min_quote_vol_usd=3_000_000.0)
+        return syms, total_u, 0, False
+    if u_key == "CRYPTO_TOP100":
+        syms, total_u = fetch_binance_top_usdt_symbols(limit=100, min_quote_vol_usd=2_000_000.0)
+        return syms, total_u, 0, False
+    if u_key == "CRYPTO_ALL_LIQUID":
+        syms, total_u = fetch_binance_top_usdt_symbols(limit=160, min_quote_vol_usd=5_000_000.0)
+        return syms, total_u, 0, False
+
+    preset = SCREENER_PRESET_UNIVERSES.get(u_key, symbols or VN_MARKET_QUALITY_UNIVERSE)
+    return list(preset), len(preset), 0, False
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
@@ -358,6 +468,27 @@ def _build_trade_setup(
     }
 
 
+def _daily_vol_scale(interval: str) -> float:
+    """Scale factor to normalize a single bar's volume into daily-equivalent volume for VN liquidity gates."""
+    s = str(interval or "1D").strip()
+    if s.endswith("M") and not s.endswith("min"):
+        return 1.0 / 21.0
+    low = s.lower()
+    digits = "".join(ch for ch in s if ch.isdigit())
+    mult = max(1, int(digits)) if digits else 1
+    if low.endswith("w"):
+        return 1.0 / (5.0 * mult)
+    if low.endswith("d"):
+        return 1.0 / float(mult)
+    if low.endswith("h"):
+        # VN market trades ~4.5 hours/day
+        return max(1.0, 4.5 / float(mult))
+    if low.endswith("m"):
+        # VN market trades ~270 minutes/day
+        return max(1.0, 270.0 / float(mult))
+    return 1.0
+
+
 def _eval_symbol(
     sym: str,
     raw_df: pd.DataFrame,
@@ -370,6 +501,7 @@ def _eval_symbol(
     run_bt: bool,
     use_ma100_filter: bool = False,
     exit_mode: str = "auto",
+    interval: str = "1D",
 ) -> Optional[Dict[str, Any]]:
     route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
     is_global = route != "vn"
@@ -396,7 +528,9 @@ def _eval_symbol(
     above_ma100 = bool(last_ma100 > 0 and last_close > last_ma100)
 
     price_vnd = last_close * 1000.0 if (not is_global and last_close < 500.0) else last_close
-    avg_val_bn = (avg_vol20 * price_vnd) / 1e9 if not is_global else 999.0
+    vol_scale = _daily_vol_scale(interval)
+    daily_eq_vol = avg_vol20 * vol_scale
+    avg_val_bn = (daily_eq_vol * price_vnd) / 1e9 if not is_global else 999.0
 
     # Strict Anti-Junk / Stability Quality Gate for VN stocks
     if not is_global:
@@ -408,7 +542,7 @@ def _eval_symbol(
                 return None
             # 2. Require stable active volume (>= min_avg_vol shares/day, allowing high-priced bluechips >= 60k with >= 15B VND/day)
             is_high_price_bluechip = price_vnd >= 60_000.0 and avg_val_bn >= max(min_liquidity_bn, 15.0)
-            if min_avg_vol > 0 and avg_vol20 < min_avg_vol and not is_high_price_bluechip:
+            if min_avg_vol > 0 and daily_eq_vol < min_avg_vol and not is_high_price_bluechip:
                 return None
             # 3. Require consistent trading activity (>= 19/20 recent sessions with positive volume; no frozen/dead sessions)
             active_days = int((vol_tail20 > 0).sum())
@@ -538,7 +672,7 @@ def _lookback_days_for_interval(interval: str) -> int:
 
 def run_signal_screener(
     symbols: Optional[List[str]] = None,
-    universe: str = "VN_MARKET",
+    universe: str = "VN_ALL",
     indicators: Optional[List[str]] = None,
     interval: str = "1D",
     intervals: Optional[List[str]] = None,
@@ -577,11 +711,9 @@ def run_signal_screener(
     confirm_intervals = clean_intervals[1:]
 
     resolved_exit, _ = _resolve_exit_settings(target_inds, exit_mode)
-    u_key = str(universe or "VN_MARKET").strip().upper()
-    raw_syms = (
-        symbols
-        if (u_key == "WATCHLIST" and symbols)
-        else SCREENER_PRESET_UNIVERSES.get(u_key, symbols or VN_MARKET_QUALITY_UNIVERSE)
+    u_key = str(universe or "VN_ALL").strip().upper()
+    raw_syms, universe_total, dyn_pre_out, used_dyn_vn = _resolve_universe_symbols(
+        u_key, symbols, quality_only, min_price_vnd
     )
 
     clean_syms: List[str] = []
@@ -591,11 +723,16 @@ def run_signal_screener(
         if su and su not in seen and su not in INDEX_SKIP:
             seen.add(su)
             clean_syms.append(su)
-    clean_syms = clean_syms[:180]
+    clean_syms = clean_syms[:450]
 
-    # Fast pre-filter via batch VPS live quotes (<0.4s) to skip below-par penny stocks BEFORE fetching full OHLCV
-    pre_filtered_out = 0
-    if quality_only and min_price_vnd > 0 and u_key not in ("CRYPTO", "US_STOCKS", "FOREX", "COMMODITIES"):
+    # Fast pre-filter via batch VPS live quotes (<0.4s) for static VN lists that weren't already pre-filtered by SSI iBoard
+    pre_filtered_out = dyn_pre_out
+    if (
+        not used_dyn_vn
+        and quality_only
+        and min_price_vnd > 0
+        and u_key not in _GLOBAL_UNIVERSE_KEYS
+    ):
         vn_candidates = [s for s in clean_syms if classify_symbol(s, _VN_KNOWN_TICKERS)[0] == "vn"]
         if len(vn_candidates) >= 20:
             try:
@@ -627,8 +764,16 @@ def run_signal_screener(
             pass
         return sym, None, None
 
+    # Use higher concurrency for fast VNDirect/Binance feeds, conservative concurrency for Yahoo Finance
+    is_yahoo_heavy = u_key in (
+        "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
+        "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS",
+        "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
+    )
+    fetch_workers = 12 if is_yahoo_heavy else 24
+
     fetched: Dict[str, tuple] = {}
-    with ThreadPoolExecutor(max_workers=16) as ex:
+    with ThreadPoolExecutor(max_workers=fetch_workers) as ex:
         futs = [ex.submit(_fetch, s) for s in clean_syms]
         for fut in as_completed(futs):
             sym, df, origin = fut.result()
@@ -651,6 +796,7 @@ def run_signal_screener(
                 run_bt=False,
                 use_ma100_filter=use_ma100_filter,
                 exit_mode=exit_mode,
+                interval=primary_interval,
             )
             if item is not None:
                 qualified_count += 1
@@ -687,6 +833,7 @@ def run_signal_screener(
                 run_bt=True,
                 use_ma100_filter=use_ma100_filter,
                 exit_mode=exit_mode,
+                interval=primary_interval,
             )
             return r_item, updated
 
@@ -820,9 +967,12 @@ def run_signal_screener(
         )
 
     return {
+        "universe": u_key,
+        "universe_total": universe_total,
         "scanned_count": len(fetched) + pre_filtered_out,
         "qualified_count": qualified_count,
         "requested_count": len(clean_syms) + pre_filtered_out,
+        "pre_filtered_out": pre_filtered_out,
         "matched_count": len(rows),
         "quality_only": quality_only,
         "use_ma100_filter": use_ma100_filter,
@@ -834,7 +984,7 @@ def run_signal_screener(
         "indicators": target_inds,
         "interval": primary_interval,
         "intervals": clean_intervals,
-        "results": rows[:60],
+        "results": rows[:80],
     }
 
 
