@@ -206,6 +206,21 @@ def _resolve_universe_symbols(
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
+        "id": "user_5_bb_sar_macd_ww_tsi",
+        "name": "★ Bộ 5 của tôi (BB + SAR + CM MACD MTF + Weis Wave + TSI)",
+        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI"],
+        "use_ma100_filter": False,
+        "cfg": dict(
+            use_macd=True,
+            use_adx=False,
+            use_weis_wave=True,
+            extra_indicators=["BOLL", "SAR", "TSI"],
+            combine_mode="MAJORITY",
+            exit_mode="selected_bearish",
+            trailing_stop_pct=0.08,
+        ),
+    },
+    {
         "id": "pullback_obv_zscore",
         "name": "Pullback Định Lượng Win 88% (MA100 + OBV + Z-Score)",
         "indicators": ["OBV", "ZSCORE"],
@@ -502,6 +517,7 @@ def _eval_symbol(
     use_ma100_filter: bool = False,
     exit_mode: str = "auto",
     interval: str = "1D",
+    bt_combine_mode: str = "AND",
 ) -> Optional[Dict[str, Any]]:
     route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
     is_global = route != "vn"
@@ -609,7 +625,7 @@ def _eval_symbol(
         "bt_max_dd_pct": None,
     }
 
-    if run_bt and match_cnt >= max(1, total_cnt - 1):
+    if run_bt and match_cnt >= 1:
         try:
             cfg = BacktestConfig(
                 initial_capital=10_000.0 if is_global else 100_000_000.0,
@@ -628,7 +644,7 @@ def _eval_symbol(
                 use_wavetrend="WAVETREND" in target_inds,
                 use_ma100_filter=use_ma100_filter,
                 extra_indicators=[i for i in target_inds if i not in CORE_INDICATORS],
-                combine_mode="AND",
+                combine_mode=bt_combine_mode,
                 exit_mode=resolved_exit,
                 stop_loss_pct=0.06,
                 take_profit_pct=0.0,
@@ -821,6 +837,7 @@ def run_signal_screener(
         def _bt_worker(r_item: Dict[str, Any]):
             sym = r_item["symbol"]
             df, origin = fetched[sym]
+            bt_cmode = "MAJORITY" if (len(target_inds) >= 4 and min_match_pct < 100.0) else "AND"
             updated = _eval_symbol(
                 sym,
                 df,
@@ -834,6 +851,7 @@ def run_signal_screener(
                 use_ma100_filter=use_ma100_filter,
                 exit_mode=exit_mode,
                 interval=primary_interval,
+                bt_combine_mode=bt_cmode,
             )
             return r_item, updated
 
@@ -1010,6 +1028,7 @@ def rank_strategies_for_symbol(
         try:
             strat_cfg = dict(strat["cfg"])
             ts_pct = strat_cfg.pop("trailing_stop_pct", 0.08)
+            c_mode = strat_cfg.pop("combine_mode", "AND")
             cfg = BacktestConfig(
                 initial_capital=cap,
                 lot_size=0 if is_global else 100,
@@ -1019,7 +1038,7 @@ def rank_strategies_for_symbol(
                 enforce_t_plus_2=not is_global,
                 is_global=is_global,
                 currency=currency,
-                combine_mode="AND",
+                combine_mode=c_mode,
                 stop_loss_pct=0.06,
                 take_profit_pct=0.0,
                 trailing_stop_pct=ts_pct,
@@ -1033,6 +1052,7 @@ def rank_strategies_for_symbol(
                 "name": strat["name"],
                 "indicators": strat["indicators"],
                 "use_ma100_filter": bool(strat.get("use_ma100_filter", False)),
+                "combine_mode": c_mode,
                 "exit_mode": strat["cfg"].get("exit_mode", "macd_or_di"),
                 "total_return_pct": m["total_return_pct"],
                 "buy_hold_return_pct": m["buy_hold_return_pct"],

@@ -182,6 +182,25 @@ const ALL_EXTRA_IDS = new Set([
 
 const STRATEGY_PRESETS = [
   {
+    id: 'user_5_bb_sar_macd_ww_tsi',
+    title: '★ Bộ 5 của tôi: BB + SAR + CM MACD MTF + Weis Wave + TSI',
+    tag: '5 chỉ báo · Đồng thuận',
+    desc: 'Bộ 5 chỉ báo bạn đang dùng trên biểu đồ (khớp ≥ 4/5 đồng thuận, có thể đổi sang 5/5 AND trong Cài đặt)',
+    color: '#2962ff',
+    patch: {
+      use_macd: true,
+      use_weis_wave: true,
+      extra_indicators: ['BOLL', 'SAR', 'TSI'],
+      combine_mode: 'MAJORITY',
+      use_ma100_filter: false,
+      exit_mode: 'selected_bearish',
+      stop_loss_pct: 6,
+      trailing_stop_pct: 8,
+      take_profit_pct: 0,
+      sl_on_close: true,
+    },
+  },
+  {
     id: 'pullback_obv_wr',
     title: 'MA100 + OBV + Williams %R',
     tag: 'Win 68% · PF 1.8',
@@ -374,17 +393,17 @@ export default function BottomBacktestDock({
     end_date: new Date().toISOString().slice(0, 10),
     initial_capital: initialIsGlobal ? 10000 : 100000000,
     adx_threshold: 20,
-    stop_loss_pct: 5,
+    stop_loss_pct: 6,
     take_profit_pct: 0,
     trailing_stop_pct: 8,
     sl_on_close: true,
     use_ma100_filter: false,
-    exit_mode: 'macd_or_di',
-    combine_mode: 'AND',
-    extra_indicators: [],
+    exit_mode: 'selected_bearish',
+    combine_mode: 'MAJORITY',
+    extra_indicators: ['BOLL', 'SAR', 'TSI'],
     enforce_t_plus_2: !initialIsGlobal,
     use_macd: true,
-    use_adx: true,
+    use_adx: false,
     use_weis_wave: true,
     use_supertrend: false,
     use_squeeze: false,
@@ -604,7 +623,7 @@ export default function BottomBacktestDock({
       use_wavetrend: inds.includes('WAVETREND'),
       extra_indicators: inds.filter((n) => ALL_EXTRA_IDS.has(n)),
       use_ma100_filter: Boolean(strat.use_ma100_filter),
-      combine_mode: 'AND',
+      combine_mode: strat.combine_mode || 'AND',
       exit_mode: strat.exit_mode || (inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode),
     }
     setForm(nextForm)
@@ -1419,7 +1438,8 @@ export default function BottomBacktestDock({
                 <div className="tv-field">
                   <label>Quy tắc gộp chỉ báo</label>
                   <select value={form.combine_mode} onChange={(e) => handleChange('combine_mode', e.target.value)}>
-                    <option value="AND">AND (Khớp TẤT CẢ chỉ báo đang chọn)</option>
+                    <option value="MAJORITY">Đồng thuận đa số (≥ 4/5 hoặc ≥ 3/4 chỉ báo)</option>
+                    <option value="AND">AND (Khớp TẤT CẢ 100% chỉ báo đang chọn)</option>
                     <option value="OR">OR (Chỉ cần 1 chỉ báo báo Mua)</option>
                   </select>
                 </div>

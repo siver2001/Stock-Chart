@@ -217,6 +217,18 @@ const STRATEGY_PRESETS = [
   },
   // Group 2: Trend Following & Big Wave Profit
   {
+    id: 'user_5_bb_sar_macd_ww_tsi',
+    group: 'TREND',
+    label: 'BB + SAR + MACD MTF + Weis Wave + TSI',
+    tag: '★ Bộ 5 của tôi',
+    desc: 'Bộ 5 chỉ báo cá nhân của bạn: Bollinger Bands, Parabolic SAR, CM MACD MTF, Weis Wave và True Strength Index (TSI)',
+    color: '#2962ff',
+    indicators: ['BOLL', 'SAR', 'CM_MACD_MTF', 'WEIS_WAVE', 'TSI'],
+    defaultMa100: false,
+    defaultMinMatchPct: 80,
+    exitMode: 'selected_bearish',
+  },
+  {
     id: 'supertrend_pure',
     group: 'TREND',
     label: 'SuperTrend ATR',
@@ -344,10 +356,10 @@ export default function ScreenerModal({
     }
   })
   const [selectedPresetId, setSelectedPresetId] = useState(
-    () => initialSession?.selectedPresetId || 'pullback_alpha_crsi'
+    () => initialSession?.selectedPresetId || 'user_5_bb_sar_macd_ww_tsi'
   )
   const [customIndicators, setCustomIndicators] = useState(
-    () => initialSession?.customIndicators || ['ALPHA_TREND', 'CONNORS_RSI']
+    () => initialSession?.customIndicators || ['BOLL', 'SAR', 'CM_MACD_MTF', 'WEIS_WAVE', 'TSI']
   )
   const [customSearch, setCustomSearch] = useState('')
   const [customCategory, setCustomCategory] = useState('ALL')
@@ -355,11 +367,11 @@ export default function ScreenerModal({
   const [interval, setInterval] = useState(() => initialSession?.interval || '1D')
   const [confirmIntervals, setConfirmIntervals] = useState(() => initialSession?.confirmIntervals || [])
   const [showMtfPicker, setShowMtfPicker] = useState(false)
-  const [minMatchPct, setMinMatchPct] = useState(() => initialSession?.minMatchPct ?? 50)
+  const [minMatchPct, setMinMatchPct] = useState(() => initialSession?.minMatchPct ?? 80)
   const [minLiqBn, setMinLiqBn] = useState(() => initialSession?.minLiqBn ?? 15)
   const [qualityOnly, setQualityOnly] = useState(() => initialSession?.qualityOnly ?? true)
-  const [useMa100Filter, setUseMa100Filter] = useState(() => initialSession?.useMa100Filter ?? true)
-  const [minWinRatePct, setMinWinRatePct] = useState(() => initialSession?.minWinRatePct ?? 50)
+  const [useMa100Filter, setUseMa100Filter] = useState(() => initialSession?.useMa100Filter ?? false)
+  const [minWinRatePct, setMinWinRatePct] = useState(() => initialSession?.minWinRatePct ?? 0)
   const [profitableOnly, setProfitableOnly] = useState(() => initialSession?.profitableOnly ?? false)
   const [freshOnly, setFreshOnly] = useState(() => initialSession?.freshOnly ?? false)
   const [sortBy, setSortBy] = useState(() => initialSession?.sortBy || 'score')
@@ -468,6 +480,9 @@ export default function ScreenerModal({
     setActiveSavedId(null)
     setCustomIndicators([...p.indicators])
     setUseMa100Filter(Boolean(p.defaultMa100))
+    if (p.defaultMinMatchPct != null) {
+      setMinMatchPct(p.defaultMinMatchPct)
+    }
     if (p.group === 'TREND' && minWinRatePct >= 50) {
       setMinWinRatePct(0)
     } else if (p.group === 'PULLBACK' && minWinRatePct === 0) {
@@ -1263,6 +1278,7 @@ export default function ScreenerModal({
                                 useMa100Filter: Boolean(p.defaultMa100),
                                 exitMode: p.exitMode,
                                 minWinRatePct: 0,
+                                ...(p.defaultMinMatchPct != null ? { minMatchPct: p.defaultMinMatchPct } : {}),
                               })
                             }}
                           >

@@ -303,6 +303,10 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
             buy_signal = False
         elif str(config.combine_mode).upper() == "OR":
             buy_signal = any(active_bulls)
+        elif str(config.combine_mode).upper() == "MAJORITY":
+            # Consensus voting: >= 4/5 for 5 indicators, >= 3/4 for 4, >= 2/3 for 3, >= 2/2 for 2
+            req_cnt = max(1, (len(active_bulls) * 2 + 2) // 3)
+            buy_signal = sum(1 for b in active_bulls if b) >= req_cnt
         else:
             buy_signal = all(active_bulls)
 
