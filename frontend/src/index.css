@@ -7363,3 +7363,32 @@ body.theme-light .tv-draw-hint-pill strong {
   color: #ef4444;
   background-color: rgba(239, 68, 68, 0.12);
 }
+
+/* Screener Signal Legend (Fresh yellow* vs Ongoing gray) */
+.tv-scr-summary-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tv-scr-signal-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid #2a2e39;
+  font-size: 10.5px;
+  color: #9598a1;
+  white-space: nowrap;
+}
+body.theme-light .tv-scr-signal-legend {
+  background-color: #f8fafc;
+  border-color: #e2e8f0;
+  color: #475569;
+}
+.tv-scr-legend-sep {
+  opacity: 0.5;
+  margin: 0 2px;
+}

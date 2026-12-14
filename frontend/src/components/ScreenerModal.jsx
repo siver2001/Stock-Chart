@@ -220,8 +220,8 @@ const STRATEGY_PRESETS = [
     id: 'user_5_bb_sar_macd_ww_tsi',
     group: 'TREND',
     label: 'BB + SAR + MACD MTF + Weis Wave + TSI',
-    tag: '★ Bộ 5 của tôi',
-    desc: 'Bộ 5 chỉ báo cá nhân của bạn: Bollinger Bands, Parabolic SAR, CM MACD MTF, Weis Wave và True Strength Index (TSI)',
+    tag: '5 chỉ báo · Đồng thuận',
+    desc: 'Kết hợp đồng thuận Bollinger Bands, Parabolic SAR, CM MACD MTF, Weis Wave và True Strength Index (TSI)',
     color: '#2962ff',
     indicators: ['BOLL', 'SAR', 'CM_MACD_MTF', 'WEIS_WAVE', 'TSI'],
     defaultMa100: false,
@@ -1565,7 +1565,14 @@ export default function ScreenerModal({
                     </span>
                   )}
                 </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className="tv-scr-summary-right">
+                  <span className="tv-scr-signal-legend" title="Giải thích màu sắc thẻ trong cột Khớp tín hiệu">
+                    <span className="tv-scr-ind-tag fresh">Chỉ báo*</span>
+                    <span>Mới bật 1–2 phiên</span>
+                    <span className="tv-scr-legend-sep">·</span>
+                    <span className="tv-scr-ind-tag">Chỉ báo</span>
+                    <span>Đang duy trì tăng</span>
+                  </span>
                   <button
                     type="button"
                     className="tv-scr-mini-action"
@@ -1643,15 +1650,23 @@ export default function ScreenerModal({
                                   {r.matched_count}/{r.total_indicators}
                                 </span>
                                 <span className="tv-scr-inds-list">
-                                  {r.matched_indicators.map((ind) => (
-                                    <span
-                                      key={ind}
-                                      className={`tv-scr-ind-tag ${r.fresh_indicators.includes(ind) ? 'fresh' : ''}`}
-                                    >
-                                      {ind}
-                                      {r.fresh_indicators.includes(ind) ? '*' : ''}
-                                    </span>
-                                  ))}
+                                  {r.matched_indicators.map((ind) => {
+                                    const isFresh = r.fresh_indicators.includes(ind)
+                                    return (
+                                      <span
+                                        key={ind}
+                                        className={`tv-scr-ind-tag ${isFresh ? 'fresh' : ''}`}
+                                        title={
+                                          isFresh
+                                            ? `${ind}: Tín hiệu MỚI BẬT trong 1–2 phiên gần nhất`
+                                            : `${ind}: Đang duy trì tín hiệu Tăng / Mua từ các phiên trước`
+                                        }
+                                      >
+                                        {ind}
+                                        {isFresh ? '*' : ''}
+                                      </span>
+                                    )
+                                  })}
                                   {Array.isArray(r.mtf_status) && r.mtf_status.length > 1 && (
                                     <span className="tv-scr-mtf-badges">
                                       {r.mtf_status.map((st) => (

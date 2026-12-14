@@ -183,9 +183,9 @@ const ALL_EXTRA_IDS = new Set([
 const STRATEGY_PRESETS = [
   {
     id: 'user_5_bb_sar_macd_ww_tsi',
-    title: '★ Bộ 5 của tôi: BB + SAR + CM MACD MTF + Weis Wave + TSI',
+    title: 'BB + SAR + CM MACD MTF + Weis Wave + TSI',
     tag: '5 chỉ báo · Đồng thuận',
-    desc: 'Bộ 5 chỉ báo bạn đang dùng trên biểu đồ (khớp ≥ 4/5 đồng thuận, có thể đổi sang 5/5 AND trong Cài đặt)',
+    desc: 'Kết hợp 5 chỉ báo xu hướng, động lượng & dòng tiền (mặc định khớp ≥ 4/5, có thể đổi sang 5/5 AND trong Cài đặt)',
     color: '#2962ff',
     patch: {
       use_macd: true,

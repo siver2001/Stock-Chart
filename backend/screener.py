@@ -207,7 +207,7 @@ def _resolve_universe_symbols(
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
         "id": "user_5_bb_sar_macd_ww_tsi",
-        "name": "★ Bộ 5 của tôi (BB + SAR + CM MACD MTF + Weis Wave + TSI)",
+        "name": "BB + SAR + CM MACD MTF + Weis Wave + TSI (Đồng thuận 4/5)",
         "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI"],
         "use_ma100_filter": False,
         "cfg": dict(
