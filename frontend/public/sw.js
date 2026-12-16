@@ -1,5 +1,5 @@
-const CACHE_NAME = 'vn-stock-pro-static-v1'
-const STATIC_ASSETS = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
+const CACHE_NAME = 'vn-stock-pro-static-v2'
+const STATIC_ASSETS = ['/', '/manifest.webmanifest?v=2', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
