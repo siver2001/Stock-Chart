@@ -1,14 +1,12 @@
-import { createClient } from '@supabase/supabase-js'
+// Lazy-loaded Supabase client: keeps @supabase/supabase-js (~230KB) out of the initial critical bundle!
+// Synchronous helpers (isCloudEnabled, getSyncKey, setSyncKey, getDeviceId) remain 0ms instant.
 
-// 1. Đọc thông tin cấu hình từ biến môi trường Vite (.env hoặc .env.local)
-// Kèm giá trị mặc định cho project Supabase của bạn
 const DEFAULT_SUPABASE_URL = 'https://eaxxqgjcxwysftflgqlm.supabase.co'
 const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_f_kD5wsipKmlCCWDkqDyGA_tR8APss_'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY
 
-// Kiểm tra xem người dùng đã điền URL và Anon Key hợp lệ chưa
 export const isCloudEnabled = () => {
   return (
     typeof supabaseUrl === 'string' &&
@@ -20,19 +18,32 @@ export const isCloudEnabled = () => {
   )
 }
 
-// 2. Khởi tạo Supabase Client (nếu cấu hình hợp lệ, ngược lại trả về null để fallback an toàn)
-export const supabase = isCloudEnabled()
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    })
-  : null
+let _clientInstance = null
+let _clientPromise = null
 
-// 3. Quản lý Mã đồng bộ đám mây (Cloud Sync Key / Shared Workspace ID)
-// Mặc định tất cả thiết bị dùng chung 'default_user' để đồng bộ đa thiết bị tức thì 100% không cần đăng ký.
-// Người dùng cũng có thể đặt mã riêng hoặc dán mã từ máy khác vào để liên kết.
+export async function getSupabaseClient() {
+  if (!isCloudEnabled()) return null
+  if (_clientInstance) return _clientInstance
+  if (!_clientPromise) {
+    _clientPromise = import('@supabase/supabase-js')
+      .then(({ createClient }) => {
+        _clientInstance = createClient(supabaseUrl, supabaseAnonKey, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+          },
+        })
+        return _clientInstance
+      })
+      .catch((err) => {
+        console.warn('[Supabase] Lazy load failed:', err)
+        _clientPromise = null
+        return null
+      })
+  }
+  return _clientPromise
+}
+
 export const SYNC_KEY_STORAGE = 'vn_stock_sync_key'
 export const DEFAULT_SYNC_KEY = 'default_user'
 

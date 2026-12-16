@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { runSignalScreener } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
-import { AVAILABLE_INDICATORS } from './IndicatorsModal'
+import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
 import { TvSelect, TvTimeframePicker } from './TvSelect'
 import {
   loadSavedScreenerTemplates,

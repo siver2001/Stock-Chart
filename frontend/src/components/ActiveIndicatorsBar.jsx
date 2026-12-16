@@ -283,10 +283,18 @@ export default function ActiveIndicatorsBar({
   const [mobileExpanded, setMobileExpanded] = useState(false)
 
   useEffect(() => {
-    if (!chartInstance) return
+    // On mobile, floating pills don't render per-tick crosshair numbers -> skip subscribing to keep 60-120fps silky smooth!
+    if (!chartInstance || isMobile) return
 
+    let rafId = null
+    let pendingParam = null
     const handleCrosshair = (param) => {
-      setCrosshairData(param || null)
+      pendingParam = param || null
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        setCrosshairData(pendingParam)
+      })
     }
 
     try {
@@ -294,11 +302,12 @@ export default function ActiveIndicatorsBar({
     } catch {}
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
       try {
         chartInstance.unsubscribeAction('onCrosshairChange', handleCrosshair)
       } catch {}
     }
-  }, [chartInstance])
+  }, [chartInstance, isMobile])
 
   // Track real top coordinate of each sub-pane in KlineCharts
   const [paneTops, setPaneTops] = useState({})

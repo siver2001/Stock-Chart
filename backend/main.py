@@ -5,7 +5,7 @@ Run: uvicorn main:app --reload --port 8000
 
 from typing import Optional, List
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import FastAPI, APIRouter, HTTPException, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
@@ -83,10 +83,12 @@ def health():
 
 @router.get("/symbols")
 def get_symbols(
+    response: Response,
     q: str = Query(default="", description="Search ticker or company name"),
     category: str = Query(default="", description="Market category filter"),
 ):
     """Returns multi-market symbol list matching TradingView Symbol Search."""
+    response.headers["Cache-Control"] = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
     query_val = q if isinstance(q, str) else getattr(q, "default", "")
     cat_val = category if isinstance(category, str) else getattr(category, "default", "")
     return search_symbols(query_val, cat_val)
@@ -94,6 +96,7 @@ def get_symbols(
 
 @router.get("/history")
 def get_history(
+    response: Response,
     symbol: str = Query(default="VNINDEX"),
     interval: str = Query(default="1D"),
     from_time: Optional[int] = Query(default=None, alias="from"),
@@ -107,6 +110,12 @@ def get_history(
         from datetime import datetime
         sym_str = symbol if isinstance(symbol, str) else getattr(symbol, "default", "VNINDEX")
         int_str = interval if isinstance(interval, str) else getattr(interval, "default", "1D")
+        is_dwm = int_str.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
+        response.headers["Cache-Control"] = (
+            "public, max-age=15, s-maxage=30, stale-while-revalidate=120"
+            if is_dwm
+            else "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
+        )
         f_val = from_time if isinstance(from_time, (int, float)) else getattr(from_time, "default", None)
         t_val = to_time if isinstance(to_time, (int, float)) else getattr(to_time, "default", None)
 
@@ -127,6 +136,7 @@ def get_history(
 
 @router.get("/latest")
 def get_latest(
+    response: Response,
     symbol: str = Query(default="VNINDEX"),
     interval: str = Query(default="1D"),
 ):
@@ -134,6 +144,7 @@ def get_latest(
     Returns the latest OHLCV bar for polling in intraday / real-time updates.
     Includes reference price (yesterday's close) and accurate day change / pct_change.
     """
+    response.headers["Cache-Control"] = "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
     try:
         from datetime import datetime, timedelta
         import re
@@ -191,12 +202,16 @@ def get_latest(
 
 
 @router.get("/quotes")
-def get_quotes(symbols: str = Query(default="VNINDEX,VN30,FPT,HPG,VCB,SSI,MWG,TCB")):
+def get_quotes(
+    response: Response,
+    symbols: str = Query(default="VNINDEX,VN30,FPT,HPG,VCB,SSI,MWG,TCB"),
+):
     """
     Returns latest price, open, high, low, volume, change, and pct_change
     relative to reference price (yesterday's close) for multiple symbols in parallel.
     Ultra-fast (<0.8s) and synchronized across all watchlist tickers.
     """
+    response.headers["Cache-Control"] = "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
     sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     if not sym_list:
         return {}
@@ -205,18 +220,34 @@ def get_quotes(symbols: str = Query(default="VNINDEX,VN30,FPT,HPG,VCB,SSI,MWG,TC
 
 @router.get("/klines")
 def get_klines(
+    response: Response,
     symbol: str = Query(default="MWG"),
     interval: str = Query(default="1D"),
     start_date: Optional[str] = Query(default=None),
     end_date: Optional[str] = Query(default=None),
 ):
     try:
+        from data_provider import _VN_KNOWN_TICKERS
+        from global_market import classify_symbol
+
+        is_dwm = interval.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
+        response.headers["Cache-Control"] = (
+            "public, max-age=15, s-maxage=30, stale-while-revalidate=120"
+            if is_dwm
+            else "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
+        )
+        route, _ = classify_symbol(symbol, _VN_KNOWN_TICKERS)
+        is_global = route != "vn"
+        currency = "USDT" if route == "crypto" else ("USD" if is_global else "VND")
+
         df, origin = fetch_ohlcv(symbol=symbol, start_date=start_date, end_date=end_date, interval=interval)
         records = df.to_dict(orient="records")
         return {
             "symbol": symbol.upper(),
             "interval": interval,
             "data_origin": origin,
+            "is_global": is_global,
+            "currency": currency,
             "count": len(records),
             "data": records,
         }

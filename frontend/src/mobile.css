@@ -404,9 +404,7 @@ body.is-mobile-landscape .tv-mob-ind-legend-wrap {
   padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.28);
-  background-color: rgba(19, 23, 34, 0.86);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background-color: rgba(19, 23, 34, 0.92);
   color: #cbd5e1;
   font-size: 11px;
   font-weight: 600;
@@ -427,9 +425,7 @@ body.is-mobile-landscape .tv-mob-ind-legend-wrap {
   padding: 5px 9px;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.28);
-  background-color: rgba(19, 23, 34, 0.86);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background-color: rgba(19, 23, 34, 0.92);
   color: #cbd5e1;
   font-size: 11px;
   font-weight: 600;
@@ -584,9 +580,7 @@ body.theme-light .tv-mob-ind-act {
   padding: 2px 4px 2px 7px;
   border-radius: 6px;
   border: 1px solid rgba(148, 163, 184, 0.22);
-  background-color: rgba(19, 23, 34, 0.78);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background-color: rgba(19, 23, 34, 0.9);
 }
 body.theme-light .tv-mob-subpane-chip {
   background-color: rgba(255, 255, 255, 0.88);
@@ -642,9 +636,7 @@ body.is-mobile-landscape .tv-mob-focus-float {
   padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid rgba(56, 189, 248, 0.45);
-  background-color: rgba(19, 23, 34, 0.88);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background-color: rgba(19, 23, 34, 0.92);
   color: #e2e8f0;
   font-size: 11px;
   font-weight: 700;

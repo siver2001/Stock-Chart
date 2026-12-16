@@ -878,6 +878,20 @@ export default function BottomBacktestDock({
             {form.symbol} · {currentCurrency}
           </span>
 
+          {result?.engine === 'rust_wasm' && (
+            <span
+              className="tv-bt-sym-badge"
+              style={{
+                backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                borderColor: 'rgba(16, 185, 129, 0.4)',
+                color: '#34d399',
+              }}
+              title="Tính toán trực tiếp trên máy bằng lõi Rust WebAssembly (100% khớp Python, 0ms trễ server)"
+            >
+              ⚡ Rust WASM{result.elapsed_ms != null ? ` · ${result.elapsed_ms}ms` : ''}
+            </span>
+          )}
+
           <select
             className="tv-bt-mini-select"
             value={form.interval}

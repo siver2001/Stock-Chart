@@ -25,7 +25,7 @@ import MobileDrawingSheet from './components/MobileDrawingSheet'
 import MobileMoreTab from './components/MobileMoreTab'
 import { useMobileViewport } from './hooks/useMobileViewport'
 import { volumeOverlayConfig } from './indicators/volumeOverlay'
-import { AVAILABLE_INDICATORS } from './components/IndicatorsModal'
+import { AVAILABLE_INDICATORS } from './data/indicatorsCatalog'
 
 // Lazy-loaded heavy modals, docks & multi-chart panes for fast initial load
 const SymbolSearchModal = lazy(() => import('./components/SymbolSearchModal'))

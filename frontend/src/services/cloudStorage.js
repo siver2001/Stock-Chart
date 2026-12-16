@@ -3,7 +3,7 @@
  * Hỗ trợ lưu trữ nét vẽ kỹ thuật (Drawings) và Danh mục theo dõi (Watchlist)
  * Cơ chế: Hybrid Offline-First (localStorage + Cloud Debounce)
  */
-import { supabase, isCloudEnabled, getDeviceId, getSyncKey } from '../lib/supabase'
+import { getSupabaseClient, isCloudEnabled, getDeviceId, getSyncKey } from '../lib/supabase'
 
 // Unique ID per browser tab so we never echo our own Realtime broadcasts back to ourselves
 export const CLIENT_TAB_ID =
@@ -21,7 +21,11 @@ export const CLIENT_TAB_ID =
  * @param {Array} overlays - Mảng các đối tượng nét vẽ JSON từ KlineCharts
  */
 export async function syncDrawingsCloud(symbol, overlays) {
-  if (!isCloudEnabled() || !supabase) {
+  if (!isCloudEnabled()) {
+    return { success: false, reason: 'cloud_disabled' }
+  }
+  const supabase = await getSupabaseClient()
+  if (!supabase) {
     return { success: false, reason: 'cloud_disabled' }
   }
 
@@ -62,7 +66,11 @@ export async function syncDrawingsCloud(symbol, overlays) {
  * @returns {Promise<{ overlays: Array, updatedAt: string } | null>}
  */
 export async function fetchDrawingsCloud(symbol) {
-  if (!isCloudEnabled() || !supabase) {
+  if (!isCloudEnabled()) {
+    return null
+  }
+  const supabase = await getSupabaseClient()
+  if (!supabase) {
     return null
   }
 
@@ -102,7 +110,9 @@ export async function fetchDrawingsCloud(symbol) {
  * Xóa toàn bộ nét vẽ của một mã trên Cloud
  */
 export async function deleteDrawingsCloud(symbol) {
-  if (!isCloudEnabled() || !supabase) return
+  if (!isCloudEnabled()) return
+  const supabase = await getSupabaseClient()
+  if (!supabase) return
 
   const ticker = (symbol || '').toUpperCase()
   try {
@@ -126,7 +136,11 @@ export async function deleteDrawingsCloud(symbol) {
  * Lưu danh mục Watchlist và cờ màu lên Supabase Cloud
  */
 export async function syncWatchlistCloud(symbols, flags = {}) {
-  if (!isCloudEnabled() || !supabase) {
+  if (!isCloudEnabled()) {
+    return { success: false, reason: 'cloud_disabled' }
+  }
+  const supabase = await getSupabaseClient()
+  if (!supabase) {
     return { success: false, reason: 'cloud_disabled' }
   }
 
@@ -160,7 +174,11 @@ export async function syncWatchlistCloud(symbols, flags = {}) {
  * Tải danh mục Watchlist từ Supabase Cloud
  */
 export async function fetchWatchlistCloud() {
-  if (!isCloudEnabled() || !supabase) {
+  if (!isCloudEnabled()) {
+    return null
+  }
+  const supabase = await getSupabaseClient()
+  if (!supabase) {
     return null
   }
 
@@ -208,7 +226,11 @@ export async function syncChartSettingsCloud({
   indicatorParams = {},
   favoritePeriods = ['1m', '5m', '15m', '1H', '1D', '1W'],
 }) {
-  if (!isCloudEnabled() || !supabase) {
+  if (!isCloudEnabled()) {
+    return { success: false, reason: 'cloud_disabled' }
+  }
+  const supabase = await getSupabaseClient()
+  if (!supabase) {
     return { success: false, reason: 'cloud_disabled' }
   }
 
@@ -251,7 +273,11 @@ export async function syncChartSettingsCloud({
  * Tải cấu hình chỉ báo và giao diện biểu đồ từ Cloud
  */
 export async function fetchChartSettingsCloud() {
-  if (!isCloudEnabled() || !supabase) {
+  if (!isCloudEnabled()) {
+    return null
+  }
+  const supabase = await getSupabaseClient()
+  if (!supabase) {
     return null
   }
 
@@ -301,8 +327,10 @@ const _drawingListeners = new Set()
 const _watchlistListeners = new Set()
 const _settingsListeners = new Set()
 
-function ensureRealtimeChannel() {
-  if (!isCloudEnabled() || !supabase) return null
+async function ensureRealtimeChannel() {
+  if (!isCloudEnabled()) return null
+  const supabase = await getSupabaseClient()
+  if (!supabase) return null
   const activeKey = getSyncKey()
 
   if (_rtChannel && _rtChannelKey === activeKey) {
@@ -354,7 +382,8 @@ function ensureRealtimeChannel() {
   return ch
 }
 
-export function reconnectRealtimeSync() {
+export async function reconnectRealtimeSync() {
+  const supabase = await getSupabaseClient()
   if (_rtChannel && supabase) {
     try {
       supabase.removeChannel(_rtChannel)
@@ -367,14 +396,18 @@ export function reconnectRealtimeSync() {
 }
 
 export function subscribeRealtimeSync({ onDrawingSync, onWatchlistSync, onSettingsSync } = {}) {
-  if (!isCloudEnabled() || !supabase) return () => {}
-  ensureRealtimeChannel()
+  if (!isCloudEnabled()) return () => {}
+  // Defer realtime WebSocket initialization slightly so initial chart render is 100% prioritized!
+  const deferTimer = setTimeout(() => {
+    ensureRealtimeChannel()
+  }, 1200)
 
   if (onDrawingSync) _drawingListeners.add(onDrawingSync)
   if (onWatchlistSync) _watchlistListeners.add(onWatchlistSync)
   if (onSettingsSync) _settingsListeners.add(onSettingsSync)
 
   return () => {
+    clearTimeout(deferTimer)
     if (onDrawingSync) _drawingListeners.delete(onDrawingSync)
     if (onWatchlistSync) _watchlistListeners.delete(onWatchlistSync)
     if (onSettingsSync) _settingsListeners.delete(onSettingsSync)
@@ -382,9 +415,9 @@ export function subscribeRealtimeSync({ onDrawingSync, onWatchlistSync, onSettin
 }
 
 async function sendRealtimeBroadcast(event, payload) {
-  if (!isCloudEnabled() || !supabase) return
+  if (!isCloudEnabled()) return
   try {
-    const ch = ensureRealtimeChannel()
+    const ch = await ensureRealtimeChannel()
     if (!ch) return
     await ch.send({
       type: 'broadcast',

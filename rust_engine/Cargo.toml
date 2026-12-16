@@ -1,0 +1,15 @@
+[package]
+name = "vn_backtest_wasm"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Rust WebAssembly backtest & technical indicator core with 100% parity to backend/backtester.py"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'vn-stock-pro-static-v3'
-const STATIC_ASSETS = ['/', '/manifest.webmanifest?v=3', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2']
+const CACHE_NAME = 'vn-stock-pro-static-v4'
+const STATIC_ASSETS = ['/', '/manifest.webmanifest?v=3', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2', '/wasm/vn_backtest_wasm.wasm']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,8 +27,8 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Cache-first for Vite content-hashed static assets
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
+  // Cache-first for Vite content-hashed static assets, icons, and Rust WASM engine
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/') || url.pathname.startsWith('/wasm/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached
