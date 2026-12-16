@@ -23,7 +23,9 @@ import MobileBottomNav from './components/MobileBottomNav'
 import { MobileChartTopBar, MobileChartActionStrip } from './components/MobileChartBar'
 import MobileDrawingSheet from './components/MobileDrawingSheet'
 import MobileMoreTab from './components/MobileMoreTab'
+import AppUpdateBanner from './components/AppUpdateBanner'
 import { useMobileViewport } from './hooks/useMobileViewport'
+import { useAppUpdater } from './hooks/useAppUpdater'
 import { volumeOverlayConfig } from './indicators/volumeOverlay'
 import { AVAILABLE_INDICATORS } from './data/indicatorsCatalog'
 
@@ -362,6 +364,7 @@ export default function App() {
 
   // Mobile App Shell state (TradingView Mobile 5-tab + Landscape Pro + Focus Mode + PWA Install)
   const { isMobile, isLandscapePhone, isStandalone, isIOS } = useMobileViewport()
+  const appUpdater = useAppUpdater()
   const [mobileTab, setMobileTab] = useState('chart') // 'watchlist' | 'chart' | 'screener' | 'backtest' | 'more'
   const [isMobileDrawingOpen, setIsMobileDrawingOpen] = useState(false)
   const [mobileFocusMode, setMobileFocusMode] = useState(false)
@@ -3243,6 +3246,13 @@ export default function App() {
               isIOS={isIOS}
               canInstallPwa={Boolean(deferredInstallPrompt)}
               onInstallPwa={handleInstallPwa}
+              hasUpdate={appUpdater.hasUpdate}
+              currentBuildId={appUpdater.currentBuildId}
+              isCheckingUpdate={appUpdater.isChecking}
+              isUpdatingApp={appUpdater.isUpdating}
+              updateCheckMessage={appUpdater.checkMessage}
+              onCheckForUpdate={appUpdater.checkForUpdate}
+              onApplyUpdate={appUpdater.applyUpdate}
             />
           </div>
         )}
@@ -3275,8 +3285,18 @@ export default function App() {
           onSelectTab={setMobileTab}
           alertsCount={activeAlertsCount}
           watchlistCount={watchlistSymbols.length}
+          hasUpdate={appUpdater.hasUpdate}
         />
       )}
+
+      {/* Over-The-Air (OTA) App Update Floating Banner (1-tap update without reinstalling!) */}
+      <AppUpdateBanner
+        isOpen={appUpdater.showBanner && !(isMobile && mobileTab === 'more')}
+        isUpdating={appUpdater.isUpdating}
+        onUpdate={appUpdater.applyUpdate}
+        onDismiss={appUpdater.dismissUpdate}
+        isMobile={isMobile}
+      />
 
       {/* Mobile Drawing Tools Bottom Sheet */}
       {isMobile && (

@@ -13,6 +13,7 @@ import {
   Share,
   CheckCircle2,
   ChevronRight,
+  RefreshCw,
 } from 'lucide-react'
 
 export default function MobileMoreTab({
@@ -35,6 +36,13 @@ export default function MobileMoreTab({
   isIOS = false,
   canInstallPwa = false,
   onInstallPwa,
+  hasUpdate = false,
+  currentBuildId = '',
+  isCheckingUpdate = false,
+  isUpdatingApp = false,
+  updateCheckMessage = '',
+  onCheckForUpdate,
+  onApplyUpdate,
 }) {
   return (
     <div className="tv-mob-more-page">
@@ -87,6 +95,30 @@ export default function MobileMoreTab({
           <div className="tv-mob-pwa-installed">
             <CheckCircle2 size={15} color="#089981" />
             <span>Đang chạy ở chế độ Ứng dụng toàn màn hình (Standalone App)</span>
+          </div>
+        )}
+
+        {/* OTA In-App Update Card (1-tap update without reinstalling!) */}
+        {hasUpdate && (
+          <div className="tv-mob-update-card">
+            <div className="tv-mob-pwa-head">
+              <Sparkles size={18} color="#34d399" />
+              <div>
+                <div className="tv-mob-pwa-title">Có phiên bản mới sẵn sàng!</div>
+                <div className="tv-mob-pwa-desc">
+                  Cập nhật trực tiếp chỉ 1 chạm — giữ nguyên 100% Watchlist, Nét vẽ &amp; Mẫu lọc.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="tv-mob-update-cta"
+              disabled={isUpdatingApp}
+              onClick={onApplyUpdate}
+            >
+              <RefreshCw size={15} className={isUpdatingApp ? 'tv-spin' : ''} />
+              <span>{isUpdatingApp ? 'Đang cập nhật...' : 'Cập nhật phiên bản mới ngay'}</span>
+            </button>
           </div>
         )}
 
@@ -180,6 +212,27 @@ export default function MobileMoreTab({
             <div className="tv-mob-more-text">
               <span className="tv-mob-more-name">Xóa tất cả nét vẽ ({drawingsCount})</span>
               <span className="tv-mob-more-desc">Dọn sạch Fibo, kênh giá, ghi chú trên mã {activeSymbol}</span>
+            </div>
+            <ChevronRight size={16} className="tv-mob-more-chev" />
+          </button>
+
+          <button
+            type="button"
+            className="tv-mob-more-row"
+            disabled={isCheckingUpdate || isUpdatingApp}
+            onClick={() => (hasUpdate ? onApplyUpdate?.() : onCheckForUpdate?.(true))}
+          >
+            <span className="tv-mob-more-ico green">
+              <RefreshCw size={17} className={isCheckingUpdate || isUpdatingApp ? 'tv-spin' : ''} />
+            </span>
+            <div className="tv-mob-more-text">
+              <span className="tv-mob-more-name">
+                {hasUpdate ? 'Cập nhật phiên bản mới' : 'Kiểm tra cập nhật ứng dụng'}
+              </span>
+              <span className="tv-mob-more-desc">
+                {updateCheckMessage ||
+                  (currentBuildId ? `Phiên bản hiện tại: ${currentBuildId}` : 'Tự động kiểm tra bản nâng cấp mới nhất')}
+              </span>
             </div>
             <ChevronRight size={16} className="tv-mob-more-chev" />
           </button>

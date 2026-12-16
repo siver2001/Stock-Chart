@@ -14,6 +14,7 @@ export default function MobileBottomNav({
   onSelectTab,
   alertsCount = 0,
   watchlistCount = 0,
+  hasUpdate = false,
 }) {
   return (
     <nav className="tv-mob-bottom-nav" aria-label="Điều hướng ứng dụng">
@@ -25,6 +26,7 @@ export default function MobileBottomNav({
             : id === 'watchlist' && watchlistCount > 0
             ? null
             : null
+        const showUpdateDot = id === 'more' && hasUpdate && badge == null
         return (
           <button
             key={id}
@@ -35,6 +37,7 @@ export default function MobileBottomNav({
             <span className="tv-mob-nav-icon">
               <Icon size={20} strokeWidth={active ? 2.2 : 1.8} />
               {badge != null && <span className="tv-mob-nav-badge">{badge}</span>}
+              {showUpdateDot && <span className="tv-mob-nav-update-dot" />}
             </span>
             <span className="tv-mob-nav-lbl">{label}</span>
           </button>
