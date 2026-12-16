@@ -527,6 +527,15 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
                 rsi[i] = 100.0 if avg_l == 0 else 100.0 - 100.0 / (1.0 + avg_g / avg_l)
         return pd.Series(rsi, index=series.index)
 
+    if "MACD" in names:
+        macd_line = calc_ema(close_s, 12) - calc_ema(close_s, 26)
+        macd_sig = calc_ema(macd_line, 9)
+        macd_hist = macd_line - macd_sig
+        signals["MACD"] = _pack(
+            (macd_line > macd_sig) & (macd_hist >= macd_hist.shift(1)),
+            macd_line < macd_sig,
+        )
+
     if "RSI" in names or "STOCH_RSI" in names:
         rsi14 = _wilder_rsi(close_s, 14)
         if "RSI" in names:
