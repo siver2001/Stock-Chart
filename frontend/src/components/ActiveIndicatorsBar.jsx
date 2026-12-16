@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Eye, EyeOff, X, Settings2 } from 'lucide-react'
+import { Eye, EyeOff, X, Settings2, ChevronDown, ChevronUp } from 'lucide-react'
 
 // Friendly indicator names matching TradingView in Vietnam
 const INDICATOR_TITLES = {
@@ -309,14 +309,18 @@ export default function ActiveIndicatorsBar({
     }
   }, [chartInstance, isMobile])
 
-  // Track real top coordinate of each sub-pane in KlineCharts
+  // Track real top coordinate & height of each sub-pane in KlineCharts
   const [paneTops, setPaneTops] = useState({})
+  const [paneHeights, setPaneHeights] = useState({})
+  const [draggingPaneId, setDraggingPaneId] = useState(null)
   const prevTopsRef = useRef({})
+  const prevHeightsRef = useRef({})
 
   const updatePanePositions = useCallback(() => {
     if (!chartInstance) return
 
     const tops = {}
+    const heights = {}
     let changed = false
 
     activeIndicators.forEach((ind) => {
@@ -324,12 +328,14 @@ export default function ActiveIndicatorsBar({
       if (!pid || pid === 'candle_pane') return
 
       let topVal = null
+      let heightVal = null
 
       // 1. Try official chartInstance.getSize(pid)
       try {
         const size = chartInstance.getSize?.(pid)
         if (size && typeof size.top === 'number' && size.top >= 0) {
           topVal = size.top
+          if (typeof size.height === 'number' && size.height > 0) heightVal = size.height
         }
       } catch {}
 
@@ -339,34 +345,130 @@ export default function ActiveIndicatorsBar({
           const dom = chartInstance.getDom?.(pid)
           if (dom && typeof dom.offsetTop === 'number' && dom.offsetTop >= 0) {
             topVal = dom.offsetTop
+            if (typeof dom.offsetHeight === 'number' && dom.offsetHeight > 0) heightVal = dom.offsetHeight
           }
         } catch {}
       }
 
       // 3. Fallback to _drawPanes internal inspection
-      if (topVal == null && Array.isArray(chartInstance._drawPanes)) {
+      if ((topVal == null || heightVal == null) && Array.isArray(chartInstance._drawPanes)) {
         try {
           const p = chartInstance._drawPanes.find((pane) => pane.getId?.() === pid)
           const b = p?.getBounding?.()
-          if (b && typeof b.top === 'number' && b.top >= 0) {
-            topVal = b.top
+          if (b) {
+            if (topVal == null && typeof b.top === 'number' && b.top >= 0) topVal = b.top
+            if (heightVal == null && typeof b.height === 'number' && b.height > 0) heightVal = b.height
           }
         } catch {}
       }
 
       if (topVal != null) {
         tops[pid] = topVal
-        if (prevTopsRef.current[pid] !== topVal) {
-          changed = true
-        }
+        if (prevTopsRef.current[pid] !== topVal) changed = true
+      }
+      if (heightVal != null) {
+        heights[pid] = heightVal
+        if (prevHeightsRef.current[pid] !== heightVal) changed = true
       }
     })
 
     if (changed || Object.keys(tops).length !== Object.keys(prevTopsRef.current).length) {
       prevTopsRef.current = tops
+      prevHeightsRef.current = heights
       setPaneTops(tops)
+      setPaneHeights(heights)
     }
   }, [chartInstance, activeIndicators])
+
+  const getCurrentPaneHeight = useCallback(
+    (paneId) => {
+      if (!chartInstance) return paneHeights[paneId] || 80
+      try {
+        const sz = chartInstance.getSize?.(paneId)
+        if (sz && typeof sz.height === 'number' && sz.height > 0) return sz.height
+      } catch {}
+      try {
+        const p = chartInstance._drawPanes?.find?.((pane) => pane.getId?.() === paneId)
+        const b = p?.getBounding?.()
+        if (b && typeof b.height === 'number' && b.height > 0) return b.height
+      } catch {}
+      return paneHeights[paneId] || 80
+    },
+    [chartInstance, paneHeights]
+  )
+
+  const resizeSubPane = useCallback(
+    (paneId, targetHeight) => {
+      if (!chartInstance || !paneId) return
+      let maxH = 320
+      try {
+        const rootDom = chartInstance.getDom?.()
+        const totalH = rootDom?.clientHeight || window.innerHeight * 0.65
+        maxH = Math.max(120, Math.round(totalH * 0.62))
+      } catch {}
+      const clamped = Math.max(28, Math.min(maxH, Math.round(targetHeight)))
+      try {
+        chartInstance.setPaneOptions({ id: paneId, height: clamped, minHeight: 28 })
+      } catch {}
+      requestAnimationFrame(() => updatePanePositions())
+    },
+    [chartInstance, updatePanePositions]
+  )
+
+  const handleToggleCollapseSubPane = useCallback(
+    (paneId) => {
+      const curH = getCurrentPaneHeight(paneId)
+      const nextH = curH <= 44 ? 84 : 30
+      resizeSubPane(paneId, nextH)
+    },
+    [getCurrentPaneHeight, resizeSubPane]
+  )
+
+  const handleStartDragSubPane = useCallback(
+    (e, paneId) => {
+      if (!chartInstance) return
+      e.preventDefault()
+      e.stopPropagation()
+
+      const targetEl = e.currentTarget
+      const pointerId = e.pointerId
+      try {
+        targetEl?.setPointerCapture?.(pointerId)
+      } catch {}
+
+      const startX = e.clientX
+      const startY = e.clientY
+      const startHeight = getCurrentPaneHeight(paneId)
+      const isCssRotated = document.body.classList.contains('is-css-landscape')
+      setDraggingPaneId(paneId)
+
+      const onMove = (ev) => {
+        if (ev.pointerId !== pointerId) return
+        ev.preventDefault()
+        // Normal mode: dragging down (+dy) shrinks sub-pane & expands candle chart above it.
+        // CSS 90° CW rotated landscape: visual down is screen -X (startX - ev.clientX).
+        const dy = isCssRotated ? startX - ev.clientX : ev.clientY - startY
+        resizeSubPane(paneId, startHeight - dy)
+      }
+
+      const onEnd = (ev) => {
+        if (ev && ev.pointerId !== pointerId) return
+        setDraggingPaneId(null)
+        try {
+          targetEl?.releasePointerCapture?.(pointerId)
+        } catch {}
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onEnd)
+        window.removeEventListener('pointercancel', onEnd)
+        setTimeout(() => updatePanePositions(), 40)
+      }
+
+      window.addEventListener('pointermove', onMove, { passive: false })
+      window.addEventListener('pointerup', onEnd)
+      window.addEventListener('pointercancel', onEnd)
+    },
+    [chartInstance, getCurrentPaneHeight, resizeSubPane, updatePanePositions]
+  )
 
   useEffect(() => {
     updatePanePositions()
@@ -559,56 +661,80 @@ export default function ActiveIndicatorsBar({
           )}
         </div>
 
-        {/* 2. Per-Sub-Pane Mini Header Pill right on EACH Sub-Pane (Tap Name/Gear/Eye/X directly!) */}
+        {/* 2. Per-Sub-Pane Touch Drag-Resize Handle + Mini Header Pill right on EACH Sub-Pane! */}
         {Object.entries(subPanesMap).map(([paneId, indicators]) => {
           const topPx = paneTops[paneId]
           if (typeof topPx !== 'number') return null
+          const curH = paneHeights[paneId] ?? 80
+          const isCollapsed = curH <= 44
+          const isDragging = draggingPaneId === paneId
           return (
-            <div
-              key={paneId}
-              className="tv-mob-subpane-legend"
-              style={{ top: `${topPx + 4}px` }}
-            >
-              {indicators.map((ind) => (
-                <div key={ind.name} className="tv-mob-subpane-chip">
-                  <button
-                    type="button"
-                    className="tv-mob-subpane-name"
-                    onClick={() => onOpenSettings?.(ind)}
-                    title={`Cài đặt ${getIndicatorTitle(ind.name)}`}
-                  >
-                    {getIndicatorTitle(ind.name)}
-                  </button>
-                  <button
-                    type="button"
-                    className="tv-mob-subpane-btn"
-                    onClick={() => onToggleVisibility?.(ind.name)}
-                    aria-label={`Ẩn ${ind.name}`}
-                    title={`Ẩn ${ind.name}`}
-                  >
-                    <Eye size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="tv-mob-subpane-btn"
-                    onClick={() => onOpenSettings?.(ind)}
-                    aria-label={`Cài đặt ${ind.name}`}
-                    title={`Cài đặt ${ind.name}`}
-                  >
-                    <Settings2 size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="tv-mob-subpane-btn danger"
-                    onClick={() => onRemoveIndicator?.(ind.name)}
-                    aria-label={`Xóa ${ind.name}`}
-                    title={`Xóa ${ind.name}`}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
+            <React.Fragment key={paneId}>
+              {/* 24px Touch-Friendly Drag Divider Handle (drag up/down smoothly to resize sub-pane!) */}
+              <div
+                className={`tv-mob-subpane-drag-handle ${isDragging ? 'dragging' : ''}`}
+                style={{ top: `${Math.max(0, topPx - 12)}px` }}
+                onPointerDown={(e) => handleStartDragSubPane(e, paneId)}
+                title="Kéo lên / xuống để thay đổi chiều cao khung chỉ báo phụ"
+                aria-label="Kéo chỉnh chiều cao khung chỉ báo"
+              >
+                <span className="tv-mob-subpane-drag-pill" />
+              </div>
+
+              <div
+                className="tv-mob-subpane-legend"
+                style={{ top: `${topPx + 4}px` }}
+              >
+                {indicators.map((ind) => (
+                  <div key={ind.name} className="tv-mob-subpane-chip">
+                    <button
+                      type="button"
+                      className="tv-mob-subpane-name"
+                      onClick={() => onOpenSettings?.(ind)}
+                      title={`Cài đặt ${getIndicatorTitle(ind.name)}`}
+                    >
+                      {getIndicatorTitle(ind.name)}
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-mob-subpane-btn"
+                      onClick={() => handleToggleCollapseSubPane(paneId)}
+                      aria-label={isCollapsed ? `Mở rộng ${ind.name}` : `Thu nhỏ ${ind.name}`}
+                      title={isCollapsed ? `Mở rộng khung ${ind.name}` : `Thu nhỏ khung ${ind.name}`}
+                    >
+                      {isCollapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-mob-subpane-btn"
+                      onClick={() => onToggleVisibility?.(ind.name)}
+                      aria-label={`Ẩn ${ind.name}`}
+                      title={`Ẩn ${ind.name}`}
+                    >
+                      <Eye size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-mob-subpane-btn"
+                      onClick={() => onOpenSettings?.(ind)}
+                      aria-label={`Cài đặt ${ind.name}`}
+                      title={`Cài đặt ${ind.name}`}
+                    >
+                      <Settings2 size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-mob-subpane-btn danger"
+                      onClick={() => onRemoveIndicator?.(ind.name)}
+                      aria-label={`Xóa ${ind.name}`}
+                      title={`Xóa ${ind.name}`}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </React.Fragment>
           )
         })}
       </>

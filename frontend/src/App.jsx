@@ -1320,7 +1320,7 @@ export default function App() {
             paneId = chart.createIndicator(indName, false, {
               height: paneHeight,
               dragEnabled: true,
-              minHeight: 40,
+              minHeight: 28,
               gap: { top: 0.12, bottom: 0.08 },
             })
           }
@@ -1739,7 +1739,7 @@ export default function App() {
           paneId = chart.createIndicator(indName, false, {
             height: paneHeight,
             dragEnabled: true,
-            minHeight: 40,
+            minHeight: 28,
             gap: { top: 0.12, bottom: 0.08 },
           })
         }
@@ -1872,7 +1872,7 @@ export default function App() {
         paneId = chartInstanceRef.current.createIndicator(indicatorName, false, {
           height: paneHeight,
           dragEnabled: true,
-          minHeight: 40,
+          minHeight: 28,
           gap: { top: 0.12, bottom: 0.08 },
         })
       }
@@ -1934,7 +1934,7 @@ export default function App() {
         newPaneId = chartInstanceRef.current.createIndicator(indicatorName, false, {
           height: paneHeight,
           dragEnabled: true,
-          minHeight: 40,
+          minHeight: 28,
           gap: { top: 0.12, bottom: 0.08 },
         })
       }
@@ -2008,7 +2008,7 @@ export default function App() {
             newPaneId = chartInstanceRef.current.createIndicator(ind.name, false, {
               height: paneHeight,
               dragEnabled: true,
-              minHeight: 40,
+              minHeight: 28,
               gap: { top: 0.12, bottom: 0.08 },
             })
           }
@@ -2052,7 +2052,7 @@ export default function App() {
         paneId = chartInstanceRef.current.createIndicator(name, false, {
           height: h,
           dragEnabled: true,
-          minHeight: 40,
+          minHeight: 28,
           gap: { top: 0.12, bottom: 0.08 },
         })
       }

@@ -561,11 +561,55 @@ body.theme-light .tv-mob-ind-act {
   color: #475569;
 }
 
+/* Touch-Friendly Mobile Sub-Pane Drag-Resize Handle (24px hit area right on top divider!) */
+.tv-mob-subpane-drag-handle {
+  position: absolute;
+  left: 0;
+  right: 54px;
+  height: 24px;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.tv-mob-subpane-drag-handle::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background-color: transparent;
+  transition: background-color 0.12s ease;
+}
+.tv-mob-subpane-drag-handle.dragging::before {
+  height: 2px;
+  background-color: #2962ff;
+}
+.tv-mob-subpane-drag-pill {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background-color: rgba(148, 163, 184, 0.55);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: background-color 0.12s ease, transform 0.12s ease;
+}
+.tv-mob-subpane-drag-handle.dragging .tv-mob-subpane-drag-pill {
+  background-color: #38bdf8;
+  transform: scaleX(1.25);
+}
+body.theme-light .tv-mob-subpane-drag-pill {
+  background-color: rgba(100, 116, 139, 0.5);
+  box-shadow: none;
+}
+
 /* Per-Sub-Pane Mini Indicator Chip on Mobile (Right on top-left of each sub-pane!) */
 .tv-mob-subpane-legend {
   position: absolute;
   left: 6px;
-  z-index: 15;
+  z-index: 17;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
