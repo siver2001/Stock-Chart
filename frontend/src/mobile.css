@@ -496,6 +496,13 @@ body.theme-light .tv-mob-ind-dropdown {
   border-color: #cbd5e1;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
 }
+body.theme-light .tv-mob-ind-drop-head {
+  border-bottom-color: #e2e8f0;
+  color: #475569;
+}
+body.theme-light .tv-mob-ind-item {
+  background-color: #f8fafc;
+}
 .tv-mob-ind-item {
   display: flex;
   align-items: center;
@@ -692,6 +699,16 @@ body.is-mobile-landscape .tv-mob-focus-float {
   border-color: #2962ff;
   color: #ffffff;
 }
+body.theme-light .tv-mob-focus-btn {
+  background-color: rgba(255, 255, 255, 0.94);
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+body.theme-light .tv-mob-focus-btn.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff;
+}
 
 /* Compact Mobile Screener Setup HUD, Bar Replay & Drawing Hint Pill */
 .tv-app-root.is-mobile .tv-setup-hud-banner {
@@ -746,11 +763,26 @@ body.is-mobile-landscape .tv-app-root.is-mobile .tv-setup-hud-banner {
   justify-content: center;
   border-radius: 12px;
 }
-.tv-app-root.is-mobile .tv-selected-overlay-toolbar {
-  top: 6px;
-  left: 50%;
+.tv-app-root.is-mobile .tv-selected-overlay-bar {
+  top: 76px;
+  left: 8px;
+  right: 8px;
+  transform: none;
   max-width: calc(100% - 16px);
   overflow-x: auto;
+  flex-wrap: nowrap;
+  padding: 5px 8px;
+  gap: 6px;
+  -webkit-overflow-scrolling: touch;
+}
+.tv-app-root.is-mobile .tv-selected-overlay-bar > * {
+  flex-shrink: 0;
+}
+.tv-app-root.is-mobile .tv-overlay-info-tag {
+  display: none;
+}
+body.is-mobile-landscape .tv-app-root.is-mobile .tv-selected-overlay-bar {
+  top: 56px;
 }
 .tv-app-root.is-mobile .tv-auto-scale-btn {
   bottom: 8px;
@@ -841,6 +873,10 @@ body.theme-light .tv-mob-sheet-title {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+}
+body.theme-light .tv-mob-sheet-close {
+  background-color: #f1f5f9;
+  color: #475569;
 }
 .tv-mob-sheet-body {
   flex: 1;
@@ -1026,6 +1062,19 @@ body.theme-light .tv-mob-draw-fav-chip {
   border-color: #2962ff;
   color: #ffffff;
 }
+body.theme-light .tv-mob-draw-tabs {
+  border-bottom-color: #e2e8f0;
+}
+body.theme-light .tv-mob-draw-tab {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+body.theme-light .tv-mob-draw-tab.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff;
+}
 .tv-mob-draw-sections {
   display: flex;
   flex-direction: column;
@@ -1089,11 +1138,38 @@ body.theme-light .tv-mob-draw-card {
   border-left: none !important;
 }
 .tv-wl-mobile-embedded .tv-wl-row {
-  min-height: 52px;
-  padding: 8px 12px;
+  min-height: 50px;
+  padding: 6px 10px;
+}
+/* Phones don't support HTML5 drag grip & don't have :hover -> hide grip, ALWAYS show delete button! */
+.tv-wl-mobile-embedded .tv-wl-drag-grip {
+  display: none !important;
+}
+.tv-wl-mobile-embedded .tv-wl-row-delete-btn {
+  position: static !important;
+  transform: none !important;
+  opacity: 0.72 !important;
+  width: 26px;
+  height: 26px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+}
+.tv-wl-mobile-embedded .tv-wl-col-header {
+  padding-right: 38px;
+}
+/* Compact mobile bottom details panel inside Watchlist so more stocks stay visible on 667px phones */
+.tv-wl-mobile-embedded .tv-wl-details {
+  padding: 8px 10px;
+}
+.tv-wl-mobile-embedded .tv-details-grid {
+  gap: 4px 10px;
 }
 
-/* Screener Embedded Mobile Page & Cards */
+/* Screener Embedded Mobile Page & Cards (Unified smooth vertical scroll + Full Light Mode!) */
 .tv-scr-mobile-page {
   flex: 1;
   min-height: 0;
@@ -1103,13 +1179,26 @@ body.theme-light .tv-mob-draw-card {
   overflow: hidden;
   background-color: #131722;
 }
+body.theme-light .tv-scr-mobile-page {
+  background-color: #ffffff;
+}
 .tv-scr-mobile-inner {
   flex: 1;
   min-height: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.tv-scr-mobile-page .tv-scr-body {
+  overflow: visible !important;
+  flex: 0 0 auto !important;
+}
+.tv-scr-mobile-page .tv-scr-custom-panel {
+  max-height: none !important;
+  overflow: visible !important;
 }
 .tv-scr-mobile-page .tv-modal-header {
   padding: 10px 12px;
@@ -1375,8 +1464,27 @@ body.theme-light .tv-scr-mob-setup {
 .tv-dock-mobile-embedded .tv-bt-qs-grid {
   grid-template-columns: 1fr !important;
 }
-.tv-dock-mobile-embedded .tv-settings-grid {
-  grid-template-columns: 1fr !important;
+.tv-dock-mobile-embedded .tv-settings-grid,
+.tv-dock-mobile-embedded .tv-form-grid-3col {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 10px !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+.tv-dock-mobile-embedded .tv-field,
+.tv-dock-mobile-embedded .tv-field input,
+.tv-dock-mobile-embedded .tv-field select {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+.tv-dock-mobile-embedded .tv-save-tpl-top {
+  flex-wrap: wrap;
+}
+.tv-dock-mobile-embedded .tv-save-tpl-input {
+  width: 100%;
+  min-width: 0;
 }
 .tv-dock-mobile-embedded .tv-bt-chip-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -1641,4 +1749,44 @@ body.is-mobile-app .tv-csel-menu {
 }
 body.is-mobile-app .tv-tf-grid-menu {
   width: min(310px, calc(100vw - 24px));
+}
+
+/* Alerts Modal Responsive Form on 375px–430px Phones (Never clip 3rd column!) */
+body.is-mobile-app .tv-alert-form-grid {
+  grid-template-columns: 1fr !important;
+  gap: 8px !important;
+}
+body.is-mobile-app .tv-alert-form-bottom {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+body.is-mobile-app .tv-alert-form-bottom .tv-bt-run-btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 40px;
+}
+
+/* Prevent iOS Safari auto-zoom when focusing text/number inputs on mobile */
+body.is-mobile-app .tv-symbol-input,
+body.is-mobile-app .tv-alert-form input,
+body.is-mobile-app .tv-alert-form select,
+body.is-mobile-app .tv-settings-modal input[type="text"],
+body.is-mobile-app .tv-settings-modal input[type="number"],
+body.is-mobile-app .tv-tab-settings input[type="text"],
+body.is-mobile-app .tv-tab-settings input[type="number"],
+body.is-mobile-app .tv-tab-settings input[type="date"],
+body.is-mobile-app .tv-tab-settings select,
+body.is-mobile-app .tv-scr-mobile-page input[type="text"],
+body.is-mobile-app .tv-wl-note-textarea {
+  font-size: 16px !important;
+}
+
+/* Clean mobile footer inside Symbol Search Modal */
+body.is-mobile-app .tv-gs-footer {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+body.is-mobile-app .tv-gs-footer > span:last-child {
+  display: none;
 }

@@ -83,7 +83,7 @@ export default function SelectedOverlayToolbar({
         title="Xóa hình vẽ này (Nhấn phím Delete hoặc Backspace)"
       >
         <Trash2 size={14} />
-        <span>Xóa [Delete]</span>
+        <span>Xóa</span>
       </button>
     </div>
   )

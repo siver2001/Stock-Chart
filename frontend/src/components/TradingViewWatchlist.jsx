@@ -2024,7 +2024,7 @@ export default function TradingViewWatchlist({
       </div>
 
       {/* 6. Selected Stock Detail Card at Bottom */}
-      {isMatchingLatestBar && latestBar && (
+      {isMatchingLatestBar && latestBar && Number.isFinite(Number(latestBar.close)) && (
         <div className="tv-watchlist-detail-card">
           <div className="tv-detail-title-row">
             <div className="tv-detail-ticker-group">
@@ -2036,8 +2036,9 @@ export default function TradingViewWatchlist({
             </div>
             <span className={`tv-detail-change ${isActiveUp ? 'up' : 'down'}`}>
               {isActiveUp ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
-              {isActiveUp ? '+' : ''}
-              {activePriceChange.toFixed(2)}%
+              {Number.isFinite(activePriceChange)
+                ? `${isActiveUp ? '+' : ''}${activePriceChange.toFixed(2)}%`
+                : '--'}
             </span>
           </div>
 
@@ -2060,7 +2061,9 @@ export default function TradingViewWatchlist({
             </div>
             <div className="tv-detail-item" style={{ gridColumn: 'span 2' }}>
               <span className="tv-detail-lbl">Khối lượng (Volume)</span>
-              <span className="tv-detail-val">{formatVol(latestBar.volume)} CP</span>
+              <span className="tv-detail-val">
+                {Number.isFinite(Number(latestBar.volume)) ? `${formatVol(latestBar.volume)} CP` : '--'}
+              </span>
             </div>
           </div>
 
