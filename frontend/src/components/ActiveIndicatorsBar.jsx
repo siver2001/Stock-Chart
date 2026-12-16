@@ -268,11 +268,15 @@ export default function ActiveIndicatorsBar({
   activeIndicators = [],
   onRemoveIndicator,
   onToggleVisibility,
+  onToggleAllVisibility,
   hiddenIndicators = [],
   onOpenSettings,
   chartInstance,
   latestBar,
   isMobile = false,
+  isDrawingsHidden = false,
+  onToggleHideDrawings,
+  drawingsCount = 0,
 }) {
   // Crosshair state for live synchronization
   const [crosshairData, setCrosshairData] = useState(null)
@@ -412,71 +416,193 @@ export default function ActiveIndicatorsBar({
     return map
   }, [subPaneIndicators])
 
-  if (!activeIndicators || activeIndicators.length === 0) return null
+  if ((!activeIndicators || activeIndicators.length === 0) && !(isMobile && drawingsCount > 0)) return null
 
   if (isMobile) {
     const visibleCount = activeIndicators.filter((i) => !hiddenIndicators.includes(i.name)).length
+    const allHidden = activeIndicators.length > 0 && visibleCount === 0
     return (
-      <div className="tv-mob-ind-legend-wrap">
-        <button
-          type="button"
-          className={`tv-mob-ind-pill ${mobileExpanded ? 'open' : ''}`}
-          onClick={() => setMobileExpanded((v) => !v)}
-        >
-          <span>fx {visibleCount}/{activeIndicators.length} chỉ báo</span>
-          <span>{mobileExpanded ? '▴' : '▾'}</span>
-        </button>
+      <>
+        {/* 1. Compact Main-Pane Quick Bar: Indicator Dropdown + 1-tap Hide All Indicators + 1-tap Hide Drawings */}
+        <div className="tv-mob-ind-legend-wrap">
+          <div className="tv-mob-ind-quick-row">
+            {activeIndicators.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={`tv-mob-ind-pill ${mobileExpanded ? 'open' : ''} ${allHidden ? 'all-hidden' : ''}`}
+                  onClick={() => setMobileExpanded((v) => !v)}
+                >
+                  <span>fx {visibleCount}/{activeIndicators.length} chỉ báo</span>
+                  <span>{mobileExpanded ? '▴' : '▾'}</span>
+                </button>
 
-        {mobileExpanded && (
-          <div className="tv-mob-ind-dropdown">
-            {activeIndicators.map((ind) => {
-              const isHidden = hiddenIndicators.includes(ind.name)
-              return (
-                <div key={ind.name} className={`tv-mob-ind-item ${isHidden ? 'is-hidden' : ''}`}>
-                  <span
-                    className="tv-mob-ind-item-name"
-                    onClick={() => {
-                      setMobileExpanded(false)
-                      onOpenSettings?.(ind)
+                {onToggleAllVisibility && (
+                  <button
+                    type="button"
+                    className={`tv-mob-ind-eye-btn ${allHidden ? 'is-off' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onToggleAllVisibility()
                     }}
+                    title={allHidden ? 'Hiện tất cả chỉ báo' : 'Ẩn nhanh tất cả chỉ báo'}
+                    aria-label={allHidden ? 'Hiện tất cả chỉ báo' : 'Ẩn tất cả chỉ báo'}
+                  >
+                    {allHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                    <span>{allHidden ? 'Hiện' : 'Ẩn'}</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {drawingsCount > 0 && onToggleHideDrawings && (
+              <button
+                type="button"
+                className={`tv-mob-ind-eye-btn ${isDrawingsHidden ? 'is-off' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleHideDrawings()
+                }}
+                title={isDrawingsHidden ? 'Hiện tất cả nét vẽ' : 'Ẩn nhanh tất cả nét vẽ'}
+                aria-label={isDrawingsHidden ? 'Hiện nét vẽ' : 'Ẩn nét vẽ'}
+              >
+                {isDrawingsHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                <span>Nét vẽ ({drawingsCount})</span>
+              </button>
+            )}
+          </div>
+
+          {mobileExpanded && activeIndicators.length > 0 && (
+            <>
+              <div
+                className="tv-mob-ind-backdrop"
+                onClick={() => setMobileExpanded(false)}
+              />
+              <div className="tv-mob-ind-dropdown">
+                <div className="tv-mob-ind-drop-head">
+                  <span>Chỉ báo đang dùng ({visibleCount}/{activeIndicators.length})</span>
+                  {onToggleAllVisibility && (
+                    <button
+                      type="button"
+                      className="tv-mob-ind-toggle-all"
+                      onClick={() => onToggleAllVisibility()}
+                    >
+                      {allHidden ? <Eye size={12} /> : <EyeOff size={12} />}
+                      <span>{allHidden ? 'Hiện hết' : 'Ẩn hết'}</span>
+                    </button>
+                  )}
+                </div>
+                {activeIndicators.map((ind) => {
+                  const isHidden = hiddenIndicators.includes(ind.name)
+                  const isOverlay = ind.isOverlay || ind.paneId === 'candle_pane'
+                  return (
+                    <div key={ind.name} className={`tv-mob-ind-item ${isHidden ? 'is-hidden' : ''}`}>
+                      <div
+                        className="tv-mob-ind-item-info"
+                        onClick={() => {
+                          setMobileExpanded(false)
+                          onOpenSettings?.(ind)
+                        }}
+                      >
+                        <span className="tv-mob-ind-item-name">{getIndicatorTitle(ind.name)}</span>
+                        <span className="tv-mob-ind-item-sub">
+                          {isOverlay ? 'Trên nến' : 'Khung phụ'}
+                          {isHidden ? ' · Đang ẩn' : ''}
+                        </span>
+                      </div>
+                      <div className="tv-mob-ind-item-acts">
+                        <button
+                          type="button"
+                          className={`tv-mob-ind-act ${isHidden ? 'is-off' : ''}`}
+                          onClick={() => onToggleVisibility?.(ind.name)}
+                          aria-label={isHidden ? 'Hiện' : 'Ẩn'}
+                          title={isHidden ? `Hiện ${ind.name}` : `Ẩn ${ind.name}`}
+                        >
+                          {isHidden ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="tv-mob-ind-act"
+                          onClick={() => {
+                            setMobileExpanded(false)
+                            onOpenSettings?.(ind)
+                          }}
+                          aria-label="Cài đặt"
+                          title={`Cài đặt ${ind.name}`}
+                        >
+                          <Settings2 size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="tv-mob-ind-act danger"
+                          onClick={() => onRemoveIndicator?.(ind.name)}
+                          aria-label="Xóa"
+                          title={`Xóa ${ind.name}`}
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* 2. Per-Sub-Pane Mini Header Pill right on EACH Sub-Pane (Tap Name/Gear/Eye/X directly!) */}
+        {Object.entries(subPanesMap).map(([paneId, indicators]) => {
+          const topPx = paneTops[paneId]
+          if (typeof topPx !== 'number') return null
+          return (
+            <div
+              key={paneId}
+              className="tv-mob-subpane-legend"
+              style={{ top: `${topPx + 4}px` }}
+            >
+              {indicators.map((ind) => (
+                <div key={ind.name} className="tv-mob-subpane-chip">
+                  <button
+                    type="button"
+                    className="tv-mob-subpane-name"
+                    onClick={() => onOpenSettings?.(ind)}
+                    title={`Cài đặt ${getIndicatorTitle(ind.name)}`}
                   >
                     {getIndicatorTitle(ind.name)}
-                  </span>
-                  <div className="tv-mob-ind-item-acts">
-                    <button
-                      type="button"
-                      className="tv-mob-ind-act"
-                      onClick={() => onToggleVisibility?.(ind.name)}
-                      aria-label={isHidden ? 'Hiện' : 'Ẩn'}
-                    >
-                      {isHidden ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="tv-mob-ind-act"
-                      onClick={() => {
-                        setMobileExpanded(false)
-                        onOpenSettings?.(ind)
-                      }}
-                      aria-label="Cài đặt"
-                    >
-                      <Settings2 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="tv-mob-ind-act danger"
-                      onClick={() => onRemoveIndicator?.(ind.name)}
-                      aria-label="Xóa"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="tv-mob-subpane-btn"
+                    onClick={() => onToggleVisibility?.(ind.name)}
+                    aria-label={`Ẩn ${ind.name}`}
+                    title={`Ẩn ${ind.name}`}
+                  >
+                    <Eye size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="tv-mob-subpane-btn"
+                    onClick={() => onOpenSettings?.(ind)}
+                    aria-label={`Cài đặt ${ind.name}`}
+                    title={`Cài đặt ${ind.name}`}
+                  >
+                    <Settings2 size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="tv-mob-subpane-btn danger"
+                    onClick={() => onRemoveIndicator?.(ind.name)}
+                    aria-label={`Xóa ${ind.name}`}
+                    title={`Xóa ${ind.name}`}
+                  >
+                    <X size={12} />
+                  </button>
                 </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
+              ))}
+            </div>
+          )
+        })}
+      </>
     )
   }
 

@@ -15,6 +15,10 @@ import {
   Cloud,
   CandlestickChart,
   Maximize2,
+  Minimize2,
+  RotateCw,
+  Eye,
+  EyeOff,
   SlidersHorizontal,
 } from 'lucide-react'
 import { ALL_TIMEFRAME_GROUPS } from './TradingViewHeader'
@@ -36,6 +40,10 @@ export function MobileChartTopBar({
   onOpenAlerts,
   activeAlertsCount = 0,
   isLandscapePhone = false,
+  isRotatedLandscape = false,
+  onToggleLandscape,
+  isFocusMode = false,
+  onToggleFocusMode,
   onBackToTabs,
 }) {
   const meta = getSymbolMeta(activeSymbol)
@@ -80,30 +88,48 @@ export function MobileChartTopBar({
       </div>
 
       <div className="tv-mob-top-actions">
-        <button
-          type="button"
-          className="tv-mob-icon-btn"
-          onClick={onOpenSymbolSearch}
-          aria-label="Tìm mã"
-        >
-          <Search size={17} />
-        </button>
+        {onToggleLandscape && (
+          <button
+            type="button"
+            className={`tv-mob-icon-btn ${isRotatedLandscape ? 'active' : ''}`}
+            onClick={onToggleLandscape}
+            aria-label={isRotatedLandscape ? 'Xoay dọc màn hình' : 'Xoay ngang màn hình'}
+            title={isRotatedLandscape ? 'Xoay về màn hình dọc' : 'Xoay ngang toàn màn hình'}
+          >
+            <RotateCw size={16} />
+          </button>
+        )}
+
+        {onToggleFocusMode && (
+          <button
+            type="button"
+            className={`tv-mob-icon-btn ${isFocusMode ? 'active' : ''}`}
+            onClick={onToggleFocusMode}
+            aria-label={isFocusMode ? 'Hiện thanh công cụ' : 'Ẩn thanh công cụ (Toàn màn hình)'}
+            title={isFocusMode ? 'Hiện thanh công cụ' : 'Ẩn thanh công cụ để xem biểu đồ rộng'}
+          >
+            {isFocusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        )}
+
         <button
           type="button"
           className="tv-mob-icon-btn"
           onClick={onOpenAlerts}
           aria-label="Cảnh báo giá"
+          title="Cảnh báo giá"
         >
-          <Bell size={17} />
+          <Bell size={16} />
           {activeAlertsCount > 0 && <span className="tv-mob-dot-badge">{activeAlertsCount}</span>}
         </button>
-        {isLandscapePhone && onBackToTabs && (
+
+        {(isLandscapePhone || isRotatedLandscape) && onBackToTabs && (
           <button
             type="button"
             className="tv-mob-icon-btn"
             onClick={onBackToTabs}
             aria-label="Mở danh sách"
-            title="Mở Watchlist / Bộ lọc"
+            title="Thoát ngang & mở Watchlist"
           >
             <SlidersHorizontal size={16} />
           </button>
@@ -133,6 +159,14 @@ export function MobileChartActionStrip({
   onOpenCloudSync,
   onAutoScale,
   drawingsCount = 0,
+  isRotatedLandscape = false,
+  onToggleLandscape,
+  isFocusMode = false,
+  onToggleFocusMode,
+  allIndicatorsHidden = false,
+  onToggleAllIndicators,
+  isDrawingsHidden = false,
+  onToggleHideDrawings,
 }) {
   const [showTfSheet, setShowTfSheet] = useState(false)
   const [showToolsSheet, setShowToolsSheet] = useState(false)
@@ -175,9 +209,9 @@ export function MobileChartActionStrip({
 
         <button
           type="button"
-          className={`tv-mob-strip-btn icon-only ${magnetMode !== 'none' ? 'active' : ''}`}
+          className={`tv-mob-strip-btn icon-only ${magnetMode !== 'off' ? 'active' : ''}`}
           onClick={onToggleMagnetMode}
-          title={magnetMode === 'none' ? 'Bật nam châm dính nến' : `Nam châm: ${magnetMode}`}
+          title={magnetMode === 'off' ? 'Bật nam châm dính nến' : `Nam châm: ${magnetMode}`}
           aria-label="Nam châm dính nến"
         >
           <Magnet size={16} />
@@ -250,6 +284,67 @@ export function MobileChartActionStrip({
                 <span>{ct.label}</span>
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="tv-mob-quick-section">
+          <div className="tv-mob-quick-label">Hiển thị &amp; Xoay màn hình</div>
+          <div className="tv-mob-quick-grid-2">
+            {onToggleLandscape && (
+              <button
+                type="button"
+                className={`tv-mob-quick-btn ${isRotatedLandscape ? 'active' : ''}`}
+                onClick={() => {
+                  setShowToolsSheet(false)
+                  onToggleLandscape()
+                }}
+              >
+                <RotateCw size={15} />
+                <span>{isRotatedLandscape ? 'Xoay về dọc' : 'Xoay ngang chart'}</span>
+              </button>
+            )}
+
+            {onToggleFocusMode && (
+              <button
+                type="button"
+                className={`tv-mob-quick-btn ${isFocusMode ? 'active' : ''}`}
+                onClick={() => {
+                  setShowToolsSheet(false)
+                  onToggleFocusMode()
+                }}
+              >
+                {isFocusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                <span>{isFocusMode ? 'Hiện thanh công cụ' : 'Ẩn thanh công cụ'}</span>
+              </button>
+            )}
+
+            {onToggleAllIndicators && activeIndicatorsCount > 0 && (
+              <button
+                type="button"
+                className={`tv-mob-quick-btn ${allIndicatorsHidden ? 'active' : ''}`}
+                onClick={() => {
+                  onToggleAllIndicators()
+                  setShowToolsSheet(false)
+                }}
+              >
+                {allIndicatorsHidden ? <Eye size={15} /> : <EyeOff size={15} />}
+                <span>{allIndicatorsHidden ? 'Hiện hết chỉ báo' : 'Ẩn hết chỉ báo'}</span>
+              </button>
+            )}
+
+            {onToggleHideDrawings && (
+              <button
+                type="button"
+                className={`tv-mob-quick-btn ${isDrawingsHidden ? 'active' : ''}`}
+                onClick={() => {
+                  onToggleHideDrawings()
+                  setShowToolsSheet(false)
+                }}
+              >
+                {isDrawingsHidden ? <Eye size={15} /> : <EyeOff size={15} />}
+                <span>{isDrawingsHidden ? 'Hiện hết nét vẽ' : `Ẩn nét vẽ (${drawingsCount})`}</span>
+              </button>
+            )}
           </div>
         </div>
 

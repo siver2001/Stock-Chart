@@ -360,11 +360,71 @@ export default function App() {
   const [settingsIndicator, setSettingsIndicator] = useState(null)
   const [, setSettingsUpdateTick] = useState(0)
 
-  // Mobile App Shell state (TradingView Mobile 5-tab + Landscape Pro + PWA Install)
+  // Mobile App Shell state (TradingView Mobile 5-tab + Landscape Pro + Focus Mode + PWA Install)
   const { isMobile, isLandscapePhone, isStandalone, isIOS } = useMobileViewport()
   const [mobileTab, setMobileTab] = useState('chart') // 'watchlist' | 'chart' | 'screener' | 'backtest' | 'more'
   const [isMobileDrawingOpen, setIsMobileDrawingOpen] = useState(false)
+  const [mobileFocusMode, setMobileFocusMode] = useState(false)
+  const [cssLandscape, setCssLandscape] = useState(false)
+  const nativeLandscapeLockedRef = useRef(false)
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null)
+  const effectiveLandscape = isLandscapePhone || cssLandscape
+
+  useEffect(() => {
+    document.body.classList.toggle('is-css-landscape', cssLandscape)
+    document.body.classList.toggle('is-mobile-landscape', effectiveLandscape)
+    return () => {
+      document.body.classList.remove('is-css-landscape')
+    }
+  }, [cssLandscape, effectiveLandscape])
+
+  // Exit CSS landscape automatically if user physically rotates phone or leaves mobile breakpoint
+  useEffect(() => {
+    if (!isMobile && cssLandscape) setCssLandscape(false)
+    if (isLandscapePhone && cssLandscape) setCssLandscape(false)
+  }, [isMobile, isLandscapePhone, cssLandscape])
+
+  const handleToggleLandscape = useCallback(async () => {
+    // Turn OFF landscape if currently forced (either CSS 90° or native orientation lock)
+    if (cssLandscape || nativeLandscapeLockedRef.current) {
+      setCssLandscape(false)
+      nativeLandscapeLockedRef.current = false
+      try {
+        window.screen?.orientation?.unlock?.()
+      } catch {}
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen()
+      } catch {}
+      return
+    }
+
+    // Turn ON landscape -> always switch to Chart view first
+    setMobileTab('chart')
+
+    // 1. Try native hardware fullscreen + orientation lock (works natively on unlocked Android Chrome/PWA)
+    let lockedNative = false
+    try {
+      const rootEl = document.documentElement
+      if (!document.fullscreenElement && rootEl?.requestFullscreen) {
+        await rootEl.requestFullscreen()
+      }
+      if (window.screen?.orientation?.lock) {
+        await window.screen.orientation.lock('landscape')
+        await new Promise((r) => setTimeout(r, 120))
+        if (window.innerWidth > window.innerHeight) {
+          nativeLandscapeLockedRef.current = true
+          lockedNative = true
+        }
+      }
+    } catch {
+      lockedNative = false
+    }
+
+    // 2. Fallback for iPhone Safari / iOS PWA / Portrait-Locked phones: smooth CSS 90° Landscape!
+    if (!lockedNative) {
+      setCssLandscape(true)
+    }
+  }, [cssLandscape])
 
   useEffect(() => {
     const onBeforeInstall = (e) => {
@@ -384,17 +444,19 @@ export default function App() {
     setDeferredInstallPrompt(null)
   }, [deferredInstallPrompt])
 
-  // Auto-resize KLineCharts whenever returning to mobile chart tab or rotating screen
+  // Auto-resize KLineCharts whenever returning to mobile chart tab, rotating screen, or toggling Focus mode
   useEffect(() => {
     if (!isMobile || mobileTab === 'chart') {
       const t1 = requestAnimationFrame(() => chartInstanceRef.current?.resize?.())
-      const t2 = setTimeout(() => chartInstanceRef.current?.resize?.(), 140)
+      const t2 = setTimeout(() => chartInstanceRef.current?.resize?.(), 160)
+      const t3 = setTimeout(() => chartInstanceRef.current?.resize?.(), 340)
       return () => {
         cancelAnimationFrame(t1)
         clearTimeout(t2)
+        clearTimeout(t3)
       }
     }
-  }, [isMobile, isLandscapePhone, mobileTab])
+  }, [isMobile, effectiveLandscape, mobileFocusMode, mobileTab])
 
   // Active indicators on chart: array of { name, paneId, isOverlay }
   const [activeIndicators, setActiveIndicators] = useState([])
@@ -412,6 +474,89 @@ export default function App() {
   selectedOverlayRef.current = selectedOverlay
 
   const inProgressOverlayIdRef = useRef(null)
+
+  // Touch coordinate bridge for CSS 90° rotated landscape mode (iOS Safari / Portrait-locked fallback)
+  useEffect(() => {
+    if (!cssLandscape) return
+    const el = chartElRef.current
+    if (!el) return
+
+    let lastY = 0
+    let lastPinchDist = 0
+    let activeTouchCount = 0
+
+    const getDist = (t0, t1) => Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY)
+
+    const onTouchStart = (e) => {
+      activeTouchCount = e.touches.length
+      if (activeTouchCount === 1) {
+        lastY = e.touches[0].clientY
+      } else if (activeTouchCount >= 2) {
+        lastPinchDist = getDist(e.touches[0], e.touches[1])
+      }
+    }
+
+    const onTouchMove = (e) => {
+      const chart = chartInstanceRef.current
+      if (!chart) return
+      // Let active drawing tools or taps pass through cleanly; intercept drag & pinch to remap 90° CW axes
+      const overlayStore = chart._chartStore?.getOverlayStore?.()
+      const isDrawing =
+        Boolean(overlayStore?.getProgressInstanceInfo?.()) ||
+        Boolean(inProgressOverlayIdRef.current) ||
+        (activeDrawingTool && !['crosshair', 'dot', 'arrowCursor'].includes(activeDrawingTool))
+      if (isDrawing) return
+
+      if (e.touches.length === 1 && activeTouchCount === 1) {
+        const curY = e.touches[0].clientY
+        const dy = curY - lastY
+        lastY = curY
+        if (Math.abs(dy) > 0.5) {
+          e.preventDefault()
+          e.stopPropagation()
+          try {
+            chart.scrollByDistance(dy)
+          } catch {}
+        }
+      } else if (e.touches.length >= 2) {
+        const dist = getDist(e.touches[0], e.touches[1])
+        if (lastPinchDist > 8 && dist > 8) {
+          e.preventDefault()
+          e.stopPropagation()
+          const scaleDelta = (dist - lastPinchDist) / lastPinchDist
+          const rect = el.getBoundingClientRect()
+          const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2
+          const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2
+          // 90° CW rotation maps screen (midX, midY) -> local (midY - rect.top, rect.right - midX)
+          const localX = Math.max(0, midY - rect.top)
+          const localY = Math.max(0, rect.right - midX)
+          try {
+            chart.zoomAtCoordinate(scaleDelta * 1.4, { x: localX, y: localY })
+          } catch {}
+        }
+        lastPinchDist = dist
+      }
+    }
+
+    const onTouchEnd = (e) => {
+      activeTouchCount = e.touches.length
+      if (activeTouchCount === 1) {
+        lastY = e.touches[0].clientY
+      }
+      if (activeTouchCount < 2) {
+        lastPinchDist = 0
+      }
+    }
+
+    el.addEventListener('touchstart', onTouchStart, { capture: true, passive: true })
+    el.addEventListener('touchmove', onTouchMove, { capture: true, passive: false })
+    el.addEventListener('touchend', onTouchEnd, { capture: true, passive: true })
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart, { capture: true })
+      el.removeEventListener('touchmove', onTouchMove, { capture: true })
+      el.removeEventListener('touchend', onTouchEnd, { capture: true })
+    }
+  }, [cssLandscape, activeDrawingTool])
 
   // Starred / Favorite Drawing Tools (Persistent in localStorage)
   const [favorites, setFavorites] = useState(() => {
@@ -752,6 +897,7 @@ export default function App() {
     let startX = 0
     let startY = 0
     let hasUnlockedVertical = false
+    const activeTouchPointers = new Set()
 
     // State cho việc kéo chuột co giãn trực tiếp trên thước đo Y
     let isYAxisDragging = false
@@ -760,14 +906,25 @@ export default function App() {
     let yAxisInitialRange = null
 
     const handlePointerDown = (e) => {
-      if (e.button !== 0) return
+      if (e.pointerType === 'touch') {
+        activeTouchPointers.add(e.pointerId)
+        // Multi-touch pinch-to-zoom: immediately yield 100% control to KLineCharts!
+        if (activeTouchPointers.size > 1) {
+          isPointerDown = false
+          isYAxisDragging = false
+          hasUnlockedVertical = false
+          return
+        }
+      }
+      if (e.button !== 0 && e.pointerType !== 'touch') return
       const chart = chartInstanceRef.current
       if (!chart) return
 
       const rect = el.getBoundingClientRect()
       const mouseX = e.clientX - rect.left
       const mouseY = e.clientY - rect.top
-      const isOverYAxis = mouseX >= rect.width - 80
+      const yAxisZone = e.pointerType === 'touch' || window.innerWidth < 768 ? 52 : 80
+      const isOverYAxis = mouseX >= rect.width - yAxisZone
 
       if (isOverYAxis) {
         // Người dùng bấm trực tiếp vào thước đo giá Y (của nến hoặc chỉ báo)
@@ -801,6 +958,7 @@ export default function App() {
     }
 
     const handlePointerMove = (e) => {
+      if (e.pointerType === 'touch' && activeTouchPointers.size > 1) return
       const chart = chartInstanceRef.current
       if (!chart) return
 
@@ -846,13 +1004,16 @@ export default function App() {
       if (isDrawing) return
 
       const rect = el.getBoundingClientRect()
-      const isInsideChartBody = startX < rect.right - 80 // Không phải click trực tiếp trên Y-axis
+      const yAxisZone = e.pointerType === 'touch' || window.innerWidth < 768 ? 52 : 80
+      const isInsideChartBody = startX < rect.right - yAxisZone // Không phải click trực tiếp trên Y-axis
 
       const dy = Math.abs(e.clientY - startY)
       const dx = Math.abs(e.clientX - startX)
+      const isTouch = e.pointerType === 'touch'
+      const verticalIntent = isTouch ? dy > 18 && dy >= dx * 1.15 : dy > 5 && dy >= dx * 0.4
 
-      // Khi người dùng kéo lên/kéo xuống trên thân biểu đồ, mở khóa để KlineCharts pan tự do cả 2 trục X & Y
-      if (isInsideChartBody && !hasUnlockedVertical && dy > 5 && dy >= dx * 0.4) {
+      // Khi người dùng kéo lên/kéo xuống rõ ràng trên thân biểu đồ, mở khóa để KlineCharts pan tự do cả 2 trục X & Y
+      if (isInsideChartBody && !hasUnlockedVertical && verticalIntent) {
         hasUnlockedVertical = true
         const panes = typeof chart.getAllDrawPanes === 'function' ? chart.getAllDrawPanes() : (chart._drawPanes || [])
         panes.forEach((pane) => {
@@ -866,7 +1027,10 @@ export default function App() {
       }
     }
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (e) => {
+      if (e?.pointerType === 'touch') {
+        activeTouchPointers.delete(e.pointerId)
+      }
       isPointerDown = false
       hasUnlockedVertical = false
       isYAxisDragging = false
@@ -966,6 +1130,7 @@ export default function App() {
     el.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', handlePointerUp)
     el.addEventListener('dblclick', handleDblClick)
     el.addEventListener('wheel', handleWheel, { passive: false })
 
@@ -973,6 +1138,7 @@ export default function App() {
       el.removeEventListener('pointerdown', handlePointerDown)
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerUp)
       el.removeEventListener('dblclick', handleDblClick)
       el.removeEventListener('wheel', handleWheel)
     }
@@ -1700,7 +1866,9 @@ export default function App() {
           id: 'candle_pane',
         })
       } else {
-        const paneHeight = indicatorName === 'VOL' ? 95 : 105
+        const paneHeight = isMobile
+          ? (indicatorName === 'VOL' ? 66 : 80)
+          : (indicatorName === 'VOL' ? 95 : 105)
         paneId = chartInstanceRef.current.createIndicator(indicatorName, false, {
           height: paneHeight,
           dragEnabled: true,
@@ -1800,6 +1968,62 @@ export default function App() {
       const nextHidden = [...hiddenIndicators, indicatorName]
       setHiddenIndicators(nextHidden)
       persistActiveIndicators(activeIndicators, nextHidden)
+    }
+  }
+
+  // 1-Tap Hide/Show ALL active indicators on chart (Mobile & Quick Focus)
+  const handleToggleAllIndicatorsVisibility = () => {
+    if (!chartInstanceRef.current || activeIndicators.length === 0) return
+    const visibleCount = activeIndicators.filter((i) => !hiddenIndicators.includes(i.name)).length
+    if (visibleCount > 0) {
+      // Hide every currently visible indicator
+      activeIndicators.forEach((ind) => {
+        if (!hiddenIndicators.includes(ind.name) && ind.paneId) {
+          try {
+            chartInstanceRef.current.removeIndicator(ind.paneId, ind.name)
+          } catch {}
+        }
+      })
+      const allNames = activeIndicators.map((i) => i.name)
+      setHiddenIndicators(allNames)
+      persistActiveIndicators(activeIndicators, allNames)
+    } else {
+      // Restore all indicators cleanly with saved custom params
+      let pMap = null
+      try {
+        const rawP = localStorage.getItem(STORAGE_KEYS.INDICATOR_PARAMS)
+        if (rawP) pMap = JSON.parse(rawP)
+      } catch {}
+      const updated = activeIndicators.map((ind) => {
+        const meta = AVAILABLE_INDICATORS.find((m) => m.name === ind.name)
+        const isOverlay = meta ? meta.isOverlay : ind.isOverlay
+        let newPaneId = null
+        try {
+          if (isOverlay) {
+            newPaneId = chartInstanceRef.current.createIndicator(ind.name, true, { id: 'candle_pane' })
+          } else {
+            const paneHeight = isMobile
+              ? (ind.name === 'VOL' ? 66 : 80)
+              : (ind.name === 'VOL' ? 95 : 105)
+            newPaneId = chartInstanceRef.current.createIndicator(ind.name, false, {
+              height: paneHeight,
+              dragEnabled: true,
+              minHeight: 40,
+              gap: { top: 0.12, bottom: 0.08 },
+            })
+          }
+          if (newPaneId && pMap?.[ind.name] && Array.isArray(pMap[ind.name])) {
+            chartInstanceRef.current.overrideIndicator(
+              { name: ind.name, calcParams: pMap[ind.name] },
+              newPaneId
+            )
+          }
+        } catch {}
+        return { ...ind, paneId: newPaneId || ind.paneId }
+      })
+      setActiveIndicators(updated)
+      setHiddenIndicators([])
+      persistActiveIndicators(updated, [])
     }
   }
 
@@ -2504,7 +2728,9 @@ export default function App() {
   )
 
   return (
-    <div className={`tv-app-root ${isMobile ? 'is-mobile' : ''} ${isLandscapePhone ? 'is-landscape-phone' : ''}`}>
+    <div
+      className={`tv-app-root ${isMobile ? 'is-mobile' : ''} ${effectiveLandscape ? 'is-landscape-phone' : ''} ${cssLandscape ? 'is-css-landscape' : ''} ${mobileFocusMode ? 'is-focus-mode' : ''}`}
+    >
       {/* Top Header: Desktop TradingView Header OR Mobile Compact Chart Top Bar */}
       {!isMobile ? (
         <TradingViewHeader
@@ -2545,7 +2771,7 @@ export default function App() {
           onChangeChartLayout={setChartLayout}
         />
       ) : (
-        mobileTab === 'chart' && (
+        mobileTab === 'chart' && !mobileFocusMode && (
           <MobileChartTopBar
             activeSymbol={activeSymbol}
             latestBar={latestBar}
@@ -2556,7 +2782,16 @@ export default function App() {
             onOpenAlerts={() => setIsAlertsOpen(true)}
             activeAlertsCount={activeAlertsCount}
             isLandscapePhone={isLandscapePhone}
-            onBackToTabs={() => setMobileTab('watchlist')}
+            isRotatedLandscape={effectiveLandscape}
+            onToggleLandscape={handleToggleLandscape}
+            isFocusMode={mobileFocusMode}
+            onToggleFocusMode={() => setMobileFocusMode((f) => !f)}
+            onBackToTabs={() => {
+              if (cssLandscape || nativeLandscapeLockedRef.current) {
+                handleToggleLandscape()
+              }
+              setMobileTab('watchlist')
+            }}
           />
         )
       )}
@@ -2627,17 +2862,43 @@ export default function App() {
                 />
               )}
 
-              {/* Active indicators legend (Collapsible 1-line pill on Mobile so candles are NEVER covered!) */}
+              {/* Active indicators legend (Mobile: Quick Hide All + Dropdown + Per-Sub-Pane Eye/Gear/X!) */}
               <ActiveIndicatorsBar
                 activeIndicators={activeIndicators}
                 onRemoveIndicator={handleRemoveIndicator}
                 onToggleVisibility={handleToggleVisibility}
+                onToggleAllVisibility={handleToggleAllIndicatorsVisibility}
                 hiddenIndicators={hiddenIndicators}
                 onOpenSettings={(ind) => setSettingsIndicator(ind)}
                 chartInstance={chartInstanceRef.current}
                 latestBar={latestBar}
                 isMobile={isMobile}
+                isDrawingsHidden={isDrawingsHidden}
+                onToggleHideDrawings={handleToggleHideDrawings}
+                drawingsCount={drawingsCount}
               />
+
+              {/* Floating Restore Controls in Mobile Focus Mode (when top/bottom bars are hidden) */}
+              {isMobile && mobileTab === 'chart' && mobileFocusMode && (
+                <div className="tv-mob-focus-float">
+                  <button
+                    type="button"
+                    className="tv-mob-focus-btn"
+                    onClick={() => setMobileFocusMode(false)}
+                    title="Hiện lại thanh công cụ"
+                  >
+                    Hiện thanh
+                  </button>
+                  <button
+                    type="button"
+                    className={`tv-mob-focus-btn ${effectiveLandscape ? 'active' : ''}`}
+                    onClick={handleToggleLandscape}
+                    title={effectiveLandscape ? 'Xoay dọc' : 'Xoay ngang'}
+                  >
+                    {effectiveLandscape ? 'Xoay dọc' : 'Xoay ngang'}
+                  </button>
+                </div>
+              )}
 
               {/* Selected Overlay Toolbar (Mini popup with delete button) */}
               <SelectedOverlayToolbar
@@ -2847,7 +3108,7 @@ export default function App() {
           </div>
 
           {/* Mobile Chart Bottom Action Strip (TradingView Mobile style) */}
-          {isMobile && mobileTab === 'chart' && (
+          {isMobile && mobileTab === 'chart' && !mobileFocusMode && (
             <MobileChartActionStrip
               activePeriod={activePeriod}
               onPeriodChange={handlePeriodChange}
@@ -2868,6 +3129,17 @@ export default function App() {
               onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
               onAutoScale={() => resetChartScale(chartInstanceRef.current, true)}
               drawingsCount={drawingsCount}
+              isRotatedLandscape={effectiveLandscape}
+              onToggleLandscape={handleToggleLandscape}
+              isFocusMode={mobileFocusMode}
+              onToggleFocusMode={() => setMobileFocusMode((f) => !f)}
+              allIndicatorsHidden={
+                activeIndicators.length > 0 &&
+                activeIndicators.every((i) => hiddenIndicators.includes(i.name))
+              }
+              onToggleAllIndicators={handleToggleAllIndicatorsVisibility}
+              isDrawingsHidden={isDrawingsHidden}
+              onToggleHideDrawings={handleToggleHideDrawings}
             />
           )}
 
@@ -2996,8 +3268,8 @@ export default function App() {
         )}
       </div>
 
-      {/* Mobile Bottom 5-Tab Navigation Bar (Auto-hidden in Landscape Phone for 92%+ Fullscreen Chart!) */}
-      {isMobile && !isLandscapePhone && (
+      {/* Mobile Bottom 5-Tab Navigation Bar (Auto-hidden in Landscape or Focus Mode for 95%+ Fullscreen Chart!) */}
+      {isMobile && !effectiveLandscape && !mobileFocusMode && (
         <MobileBottomNav
           activeTab={mobileTab}
           onSelectTab={setMobileTab}
