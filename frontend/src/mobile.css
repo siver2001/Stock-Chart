@@ -80,6 +80,8 @@
   flex-direction: column;
   overflow: hidden;
   background-color: #131722;
+}
+body.is-ios-standalone .tv-mob-tab-page {
   padding-top: env(safe-area-inset-top, 0px);
 }
 body.theme-light .tv-mob-tab-page {
@@ -94,12 +96,15 @@ body.theme-light .tv-mob-tab-page {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 46px;
-  padding: env(safe-area-inset-top, 0px) 10px 0 10px;
+  min-height: 44px;
+  padding: 4px 10px;
   background-color: #131722;
   border-bottom: 1px solid #2a2e39;
   flex-shrink: 0;
   z-index: 30;
+}
+body.is-ios-standalone .tv-mob-top-bar {
+  padding-top: calc(4px + env(safe-area-inset-top, 0px));
 }
 .tv-mob-top-bar.landscape {
   min-height: 36px;
@@ -1545,8 +1550,10 @@ body.is-mobile-app .tv-modal-box {
   max-height: 100dvh !important;
   border-radius: 0 !important;
   border: none !important;
-  padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+body.is-ios-standalone .tv-modal-box {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 body.is-mobile-app .tv-indicators-body {
   flex-direction: column;
