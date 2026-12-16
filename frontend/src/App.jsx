@@ -19,6 +19,11 @@ import TradingViewWatchlist from './components/TradingViewWatchlist'
 import ActiveIndicatorsBar from './components/ActiveIndicatorsBar'
 import SelectedOverlayToolbar from './components/SelectedOverlayToolbar'
 import RealtimeMarketBar from './components/RealtimeMarketBar'
+import MobileBottomNav from './components/MobileBottomNav'
+import { MobileChartTopBar, MobileChartActionStrip } from './components/MobileChartBar'
+import MobileDrawingSheet from './components/MobileDrawingSheet'
+import MobileMoreTab from './components/MobileMoreTab'
+import { useMobileViewport } from './hooks/useMobileViewport'
 import { volumeOverlayConfig } from './indicators/volumeOverlay'
 import { AVAILABLE_INDICATORS } from './components/IndicatorsModal'
 
@@ -354,6 +359,42 @@ export default function App() {
   const [showBacktest, setShowBacktest] = useState(false)
   const [settingsIndicator, setSettingsIndicator] = useState(null)
   const [, setSettingsUpdateTick] = useState(0)
+
+  // Mobile App Shell state (TradingView Mobile 5-tab + Landscape Pro + PWA Install)
+  const { isMobile, isLandscapePhone, isStandalone, isIOS } = useMobileViewport()
+  const [mobileTab, setMobileTab] = useState('chart') // 'watchlist' | 'chart' | 'screener' | 'backtest' | 'more'
+  const [isMobileDrawingOpen, setIsMobileDrawingOpen] = useState(false)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null)
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault()
+      setDeferredInstallPrompt(e)
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+  }, [])
+
+  const handleInstallPwa = useCallback(async () => {
+    if (!deferredInstallPrompt) return
+    try {
+      deferredInstallPrompt.prompt()
+      await deferredInstallPrompt.userChoice
+    } catch {}
+    setDeferredInstallPrompt(null)
+  }, [deferredInstallPrompt])
+
+  // Auto-resize KLineCharts whenever returning to mobile chart tab or rotating screen
+  useEffect(() => {
+    if (!isMobile || mobileTab === 'chart') {
+      const t1 = requestAnimationFrame(() => chartInstanceRef.current?.resize?.())
+      const t2 = setTimeout(() => chartInstanceRef.current?.resize?.(), 140)
+      return () => {
+        cancelAnimationFrame(t1)
+        clearTimeout(t2)
+      }
+    }
+  }, [isMobile, isLandscapePhone, mobileTab])
 
   // Active indicators on chart: array of { name, paneId, isOverlay }
   const [activeIndicators, setActiveIndicators] = useState([])
@@ -2446,52 +2487,85 @@ export default function App() {
 
   const activeAlertsCount = alerts.filter((a) => a.active && !a.triggeredAt).length
 
+  const handleMobileSelectSymbol = useCallback(
+    (sym) => {
+      handleSelectSymbol(sym)
+      if (isMobile) setMobileTab('chart')
+    },
+    [handleSelectSymbol, isMobile]
+  )
+
+  const handleMobileOpenFromScreener = useCallback(
+    async (payload) => {
+      await handleOpenFromScreener(payload)
+      if (isMobile) setMobileTab('chart')
+    },
+    [handleOpenFromScreener, isMobile]
+  )
+
   return (
-    <div className="tv-app-root">
-      {/* Top Header */}
-      <TradingViewHeader
-        activeSymbol={activeSymbol}
-        activePeriod={activePeriod}
-        onPeriodChange={handlePeriodChange}
-        chartType={chartType}
-        onChartTypeChange={handleChartTypeChange}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onOpenSymbolSearch={() => {
-          setSymbolModalMode('chart')
-          setIsSymbolModalOpen(true)
-        }}
-        onOpenIndicators={() => setIsIndicatorsModalOpen(true)}
-        activeIndicatorsCount={activeIndicators.length}
-        onApplyPreset={handleApplyPreset}
-        showWatchlist={showWatchlist}
-        onToggleWatchlist={() => {
-          setShowWatchlist((s) => {
-            const next = !s
-            localStorage.setItem(STORAGE_KEYS.SHOW_WATCHLIST, String(next))
-            return next
-          })
-        }}
-        showBacktest={showBacktest}
-        onToggleBacktest={() => setShowBacktest((s) => !s)}
-        onScreenshot={handleScreenshot}
-        drawingsCount={drawingsCount}
-        cloudSyncStatus={cloudSyncStatus}
-        onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
-        onOpenScreener={() => setIsScreenerOpen(true)}
-        onOpenAlerts={() => setIsAlertsOpen(true)}
-        activeAlertsCount={activeAlertsCount}
-        isReplayActive={replayActive}
-        onToggleReplay={handleToggleReplay}
-        chartLayout={chartLayout}
-        onChangeChartLayout={setChartLayout}
-      />
+    <div className={`tv-app-root ${isMobile ? 'is-mobile' : ''} ${isLandscapePhone ? 'is-landscape-phone' : ''}`}>
+      {/* Top Header: Desktop TradingView Header OR Mobile Compact Chart Top Bar */}
+      {!isMobile ? (
+        <TradingViewHeader
+          activeSymbol={activeSymbol}
+          activePeriod={activePeriod}
+          onPeriodChange={handlePeriodChange}
+          chartType={chartType}
+          onChartTypeChange={handleChartTypeChange}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onOpenSymbolSearch={() => {
+            setSymbolModalMode('chart')
+            setIsSymbolModalOpen(true)
+          }}
+          onOpenIndicators={() => setIsIndicatorsModalOpen(true)}
+          activeIndicatorsCount={activeIndicators.length}
+          onApplyPreset={handleApplyPreset}
+          showWatchlist={showWatchlist}
+          onToggleWatchlist={() => {
+            setShowWatchlist((s) => {
+              const next = !s
+              localStorage.setItem(STORAGE_KEYS.SHOW_WATCHLIST, String(next))
+              return next
+            })
+          }}
+          showBacktest={showBacktest}
+          onToggleBacktest={() => setShowBacktest((s) => !s)}
+          onScreenshot={handleScreenshot}
+          drawingsCount={drawingsCount}
+          cloudSyncStatus={cloudSyncStatus}
+          onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
+          onOpenScreener={() => setIsScreenerOpen(true)}
+          onOpenAlerts={() => setIsAlertsOpen(true)}
+          activeAlertsCount={activeAlertsCount}
+          isReplayActive={replayActive}
+          onToggleReplay={handleToggleReplay}
+          chartLayout={chartLayout}
+          onChangeChartLayout={setChartLayout}
+        />
+      ) : (
+        mobileTab === 'chart' && (
+          <MobileChartTopBar
+            activeSymbol={activeSymbol}
+            latestBar={latestBar}
+            onOpenSymbolSearch={() => {
+              setSymbolModalMode('chart')
+              setIsSymbolModalOpen(true)
+            }}
+            onOpenAlerts={() => setIsAlertsOpen(true)}
+            activeAlertsCount={activeAlertsCount}
+            isLandscapePhone={isLandscapePhone}
+            onBackToTabs={() => setMobileTab('watchlist')}
+          />
+        )
+      )}
 
       {/* Alert Toast Notifications */}
       {alertToasts.length > 0 && (
         <div className="tv-alert-toast-stack">
           {alertToasts.map((t) => (
-            <div key={t.id} className="tv-alert-toast" onClick={() => handleSelectSymbol(t.symbol)}>
+            <div key={t.id} className="tv-alert-toast" onClick={() => handleMobileSelectSymbol(t.symbol)}>
               <span className="tv-alert-toast-dot" />
               <span>{t.msg}</span>
             </div>
@@ -2501,50 +2575,59 @@ export default function App() {
 
       {/* Main Workspace */}
       <div className="tv-main-workspace">
-        {/* Left Drawing Toolbar */}
-        <DrawingToolbar
-          activeTool={activeDrawingTool}
-          onSelectTool={setActiveDrawingTool}
-          onSelectOverlay={handleSelectOverlay}
-          onClearOverlays={handleClearOverlays}
-          favorites={favorites}
-          onToggleFavorite={handleToggleFavorite}
-          showFavoriteToolbar={showFavoriteToolbar}
-          onToggleFavoriteToolbar={handleToggleFavoriteToolbar}
-          magnetMode={magnetMode}
-          onToggleMagnetMode={handleToggleMagnetMode}
-          isContinuousDrawing={isContinuousDrawing}
-          onToggleContinuousDrawing={handleToggleContinuousDrawing}
-          isDrawingsLocked={isDrawingsLocked}
-          onToggleLockDrawings={handleToggleLockDrawings}
-          isDrawingsHidden={isDrawingsHidden}
-          onToggleHideDrawings={handleToggleHideDrawings}
-        />
+        {/* Left Drawing Toolbar (Desktop only; Mobile uses bottom Drawing Sheet) */}
+        {!isMobile && (
+          <DrawingToolbar
+            activeTool={activeDrawingTool}
+            onSelectTool={setActiveDrawingTool}
+            onSelectOverlay={handleSelectOverlay}
+            onClearOverlays={handleClearOverlays}
+            favorites={favorites}
+            onToggleFavorite={handleToggleFavorite}
+            showFavoriteToolbar={showFavoriteToolbar}
+            onToggleFavoriteToolbar={handleToggleFavoriteToolbar}
+            magnetMode={magnetMode}
+            onToggleMagnetMode={handleToggleMagnetMode}
+            isContinuousDrawing={isContinuousDrawing}
+            onToggleContinuousDrawing={handleToggleContinuousDrawing}
+            isDrawingsLocked={isDrawingsLocked}
+            onToggleLockDrawings={handleToggleLockDrawings}
+            isDrawingsHidden={isDrawingsHidden}
+            onToggleHideDrawings={handleToggleHideDrawings}
+          />
+        )}
 
-        {/* Center: Chart Workspace (Supports Single & Multi-Chart 2v / 2h / 4 Grid) */}
-        <div className="tv-chart-viewport">
-          <div className={`tv-multi-grid layout-${chartLayout}`}>
+        {/* Center: Chart Workspace (Kept mounted on Mobile for instant 0ms tab switching!) */}
+        <div
+          className="tv-chart-viewport"
+          style={isMobile && mobileTab !== 'chart' ? { display: 'none' } : undefined}
+        >
+          <div className={`tv-multi-grid layout-${isMobile ? '1' : chartLayout}`}>
             <div className="tv-primary-chart-slot">
-              {/* Floating Starred Favorites Toolbar */}
-              <FloatingFavoriteToolbar
-                activeTool={activeDrawingTool}
-                onSelectTool={setActiveDrawingTool}
-                onSelectOverlay={handleSelectOverlay}
-                favorites={favorites}
-                onToggleFavorite={handleToggleFavorite}
-                isOpen={showFavoriteToolbar}
-                onClose={() => setShowFavoriteToolbar(false)}
-                allToolsMap={ALL_DRAWING_TOOLS_MAP}
-              />
+              {/* Floating Starred Favorites Toolbar (Desktop only) */}
+              {!isMobile && (
+                <FloatingFavoriteToolbar
+                  activeTool={activeDrawingTool}
+                  onSelectTool={setActiveDrawingTool}
+                  onSelectOverlay={handleSelectOverlay}
+                  favorites={favorites}
+                  onToggleFavorite={handleToggleFavorite}
+                  isOpen={showFavoriteToolbar}
+                  onClose={() => setShowFavoriteToolbar(false)}
+                  allToolsMap={ALL_DRAWING_TOOLS_MAP}
+                />
+              )}
 
-              {/* Top Realtime Market & Live Ticking Clock Bar */}
-              <RealtimeMarketBar
-                activeSymbol={activeSymbol}
-                activePeriod={activePeriod}
-                latestBar={latestBar}
-              />
+              {/* Top Realtime Market & Live Ticking Clock Bar (Desktop only; Mobile shows price in TopBar) */}
+              {!isMobile && (
+                <RealtimeMarketBar
+                  activeSymbol={activeSymbol}
+                  activePeriod={activePeriod}
+                  latestBar={latestBar}
+                />
+              )}
 
-              {/* Active indicators legend pills with direct [✕] close buttons */}
+              {/* Active indicators legend (Collapsible 1-line pill on Mobile so candles are NEVER covered!) */}
               <ActiveIndicatorsBar
                 activeIndicators={activeIndicators}
                 onRemoveIndicator={handleRemoveIndicator}
@@ -2553,6 +2636,7 @@ export default function App() {
                 onOpenSettings={(ind) => setSettingsIndicator(ind)}
                 chartInstance={chartInstanceRef.current}
                 latestBar={latestBar}
+                isMobile={isMobile}
               />
 
               {/* Selected Overlay Toolbar (Mini popup with delete button) */}
@@ -2611,7 +2695,7 @@ export default function App() {
                     <button
                       type="button"
                       className="tv-setup-hud-list"
-                      onClick={() => setIsScreenerOpen(true)}
+                      onClick={() => (isMobile ? setMobileTab('screener') : setIsScreenerOpen(true))}
                       title="Mở lại danh sách kết quả lọc (vẫn giữ nguyên, không cần quét lại)"
                     >
                       ☰ Danh sách
@@ -2762,8 +2846,33 @@ export default function App() {
             )}
           </div>
 
-          {/* Bottom Dock: Backtest Strategy Tester */}
-          {showBacktest && (
+          {/* Mobile Chart Bottom Action Strip (TradingView Mobile style) */}
+          {isMobile && mobileTab === 'chart' && (
+            <MobileChartActionStrip
+              activePeriod={activePeriod}
+              onPeriodChange={handlePeriodChange}
+              activeIndicatorsCount={activeIndicators.length}
+              onOpenIndicators={() => setIsIndicatorsModalOpen(true)}
+              onOpenDrawingSheet={() => setIsMobileDrawingOpen(true)}
+              activeDrawingTool={activeDrawingTool}
+              magnetMode={magnetMode}
+              onToggleMagnetMode={handleToggleMagnetMode}
+              chartType={chartType}
+              onChartTypeChange={handleChartTypeChange}
+              theme={theme}
+              onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              isReplayActive={replayActive}
+              onToggleReplay={handleToggleReplay}
+              onScreenshot={handleScreenshot}
+              onClearOverlays={handleClearOverlays}
+              onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
+              onAutoScale={() => resetChartScale(chartInstanceRef.current, true)}
+              drawingsCount={drawingsCount}
+            />
+          )}
+
+          {/* Bottom Dock: Backtest Strategy Tester (Desktop Dock only; Mobile uses dedicated Tab 4) */}
+          {!isMobile && showBacktest && (
             <Suspense fallback={null}>
               <BottomBacktestDock
                 activeSymbol={activeSymbol}
@@ -2777,8 +2886,97 @@ export default function App() {
           )}
         </div>
 
-        {/* Right Sidebar: Watchlist */}
-        {showWatchlist && (
+        {/* Mobile Tab 1: Fullscreen Watchlist */}
+        {isMobile && mobileTab === 'watchlist' && (
+          <div className="tv-mob-tab-page">
+            <TradingViewWatchlist
+              activeSymbol={activeSymbol}
+              onSelectSymbol={handleMobileSelectSymbol}
+              onClose={() => setMobileTab('chart')}
+              latestBar={latestBar}
+              onOpenAddSymbolModal={() => {
+                setSymbolModalMode('watchlist')
+                setIsSymbolModalOpen(true)
+              }}
+              onSymbolsChange={setWatchlistSymbols}
+              onQuotesUpdate={triggerAlertEvaluation}
+              toggleSymbolRef={watchlistToggleRef}
+              embeddedMobile
+            />
+          </div>
+        )}
+
+        {/* Mobile Tab 3: Fullscreen Multi-Market Screener */}
+        {isMobile && mobileTab === 'screener' && (
+          <div className="tv-mob-tab-page">
+            <Suspense fallback={<div className="tv-scr-empty">Đang tải Bộ lọc...</div>}>
+              <ScreenerModal
+                isOpen
+                embeddedMobile
+                onClose={() => setMobileTab('chart')}
+                watchlistSymbols={watchlistSymbols}
+                activeChartIndicators={activeIndicators}
+                onSelectSymbol={handleMobileSelectSymbol}
+                onApplyTradeSetup={handleMobileOpenFromScreener}
+                onToggleWatchlist={(sym, action) => {
+                  if (watchlistToggleRef.current) {
+                    watchlistToggleRef.current(sym, action)
+                  }
+                }}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {/* Mobile Tab 4: Fullscreen Backtest Strategy Tester */}
+        {isMobile && mobileTab === 'backtest' && (
+          <div className="tv-mob-tab-page">
+            <Suspense fallback={<div className="tv-scr-empty">Đang tải Backtest...</div>}>
+              <BottomBacktestDock
+                activeSymbol={activeSymbol}
+                isOpen
+                embeddedMobile
+                onClose={() => setMobileTab('chart')}
+                activeIndicators={activeIndicators}
+                showChartMarkers={showBacktestMarkers}
+                onToggleChartMarkers={(trades, sym, enable) => {
+                  handleToggleBacktestMarkers(trades, sym, enable)
+                  if (enable) setMobileTab('chart')
+                }}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {/* Mobile Tab 5: More / Alerts / Cloud / PWA Install */}
+        {isMobile && mobileTab === 'more' && (
+          <div className="tv-mob-tab-page">
+            <MobileMoreTab
+              activeSymbol={activeSymbol}
+              activeAlertsCount={activeAlertsCount}
+              drawingsCount={drawingsCount}
+              activeIndicatorsCount={activeIndicators.length}
+              cloudSyncStatus={cloudSyncStatus}
+              theme={theme}
+              onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              onOpenAlerts={() => setIsAlertsOpen(true)}
+              onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
+              onOpenIndicators={() => setIsIndicatorsModalOpen(true)}
+              onToggleReplay={handleToggleReplay}
+              isReplayActive={replayActive}
+              onScreenshot={handleScreenshot}
+              onClearOverlays={handleClearOverlays}
+              onGoToChart={() => setMobileTab('chart')}
+              isStandalone={isStandalone}
+              isIOS={isIOS}
+              canInstallPwa={Boolean(deferredInstallPrompt)}
+              onInstallPwa={handleInstallPwa}
+            />
+          </div>
+        )}
+
+        {/* Right Sidebar: Watchlist (Desktop only) */}
+        {!isMobile && showWatchlist && (
           <TradingViewWatchlist
             activeSymbol={activeSymbol}
             onSelectSymbol={handleSelectSymbol}
@@ -2798,13 +2996,44 @@ export default function App() {
         )}
       </div>
 
+      {/* Mobile Bottom 5-Tab Navigation Bar (Auto-hidden in Landscape Phone for 92%+ Fullscreen Chart!) */}
+      {isMobile && !isLandscapePhone && (
+        <MobileBottomNav
+          activeTab={mobileTab}
+          onSelectTab={setMobileTab}
+          alertsCount={activeAlertsCount}
+          watchlistCount={watchlistSymbols.length}
+        />
+      )}
+
+      {/* Mobile Drawing Tools Bottom Sheet */}
+      {isMobile && (
+        <MobileDrawingSheet
+          isOpen={isMobileDrawingOpen}
+          onClose={() => setIsMobileDrawingOpen(false)}
+          activeTool={activeDrawingTool}
+          onSelectOverlay={handleSelectOverlay}
+          favorites={favorites}
+          onToggleFavorite={handleToggleFavorite}
+          magnetMode={magnetMode}
+          onToggleMagnetMode={handleToggleMagnetMode}
+          isContinuousDrawing={isContinuousDrawing}
+          onToggleContinuousDrawing={handleToggleContinuousDrawing}
+          isDrawingsLocked={isDrawingsLocked}
+          onToggleLockDrawings={handleToggleLockDrawings}
+          isDrawingsHidden={isDrawingsHidden}
+          onToggleHideDrawings={handleToggleHideDrawings}
+          onClearOverlays={handleClearOverlays}
+        />
+      )}
+
       {/* Lazy-Loaded Modals */}
       <Suspense fallback={null}>
         {isSymbolModalOpen && (
           <SymbolSearchModal
             isOpen={isSymbolModalOpen}
             onClose={() => setIsSymbolModalOpen(false)}
-            onSelect={handleSelectSymbol}
+            onSelect={handleMobileSelectSymbol}
             currentSymbol={activeSymbol}
             mode={symbolModalMode}
             watchlistSymbols={watchlistSymbols}
@@ -2866,7 +3095,7 @@ export default function App() {
           />
         )}
 
-        {isScreenerOpen && (
+        {!isMobile && isScreenerOpen && (
           <ScreenerModal
             isOpen={isScreenerOpen}
             onClose={() => setIsScreenerOpen(false)}

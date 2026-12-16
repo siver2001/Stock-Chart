@@ -272,9 +272,11 @@ export default function ActiveIndicatorsBar({
   onOpenSettings,
   chartInstance,
   latestBar,
+  isMobile = false,
 }) {
   // Crosshair state for live synchronization
   const [crosshairData, setCrosshairData] = useState(null)
+  const [mobileExpanded, setMobileExpanded] = useState(false)
 
   useEffect(() => {
     if (!chartInstance) return
@@ -411,6 +413,72 @@ export default function ActiveIndicatorsBar({
   }, [subPaneIndicators])
 
   if (!activeIndicators || activeIndicators.length === 0) return null
+
+  if (isMobile) {
+    const visibleCount = activeIndicators.filter((i) => !hiddenIndicators.includes(i.name)).length
+    return (
+      <div className="tv-mob-ind-legend-wrap">
+        <button
+          type="button"
+          className={`tv-mob-ind-pill ${mobileExpanded ? 'open' : ''}`}
+          onClick={() => setMobileExpanded((v) => !v)}
+        >
+          <span>fx {visibleCount}/{activeIndicators.length} chỉ báo</span>
+          <span>{mobileExpanded ? '▴' : '▾'}</span>
+        </button>
+
+        {mobileExpanded && (
+          <div className="tv-mob-ind-dropdown">
+            {activeIndicators.map((ind) => {
+              const isHidden = hiddenIndicators.includes(ind.name)
+              return (
+                <div key={ind.name} className={`tv-mob-ind-item ${isHidden ? 'is-hidden' : ''}`}>
+                  <span
+                    className="tv-mob-ind-item-name"
+                    onClick={() => {
+                      setMobileExpanded(false)
+                      onOpenSettings?.(ind)
+                    }}
+                  >
+                    {getIndicatorTitle(ind.name)}
+                  </span>
+                  <div className="tv-mob-ind-item-acts">
+                    <button
+                      type="button"
+                      className="tv-mob-ind-act"
+                      onClick={() => onToggleVisibility?.(ind.name)}
+                      aria-label={isHidden ? 'Hiện' : 'Ẩn'}
+                    >
+                      {isHidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-mob-ind-act"
+                      onClick={() => {
+                        setMobileExpanded(false)
+                        onOpenSettings?.(ind)
+                      }}
+                      aria-label="Cài đặt"
+                    >
+                      <Settings2 size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-mob-ind-act danger"
+                      onClick={() => onRemoveIndicator?.(ind.name)}
+                      aria-label="Xóa"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <>

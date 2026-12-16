@@ -376,6 +376,7 @@ export default function BottomBacktestDock({
   activeIndicators = [],
   showChartMarkers = false,
   onToggleChartMarkers,
+  embeddedMobile = false,
 }) {
   const [windowMode, setWindowMode] = useState('normal') // 'normal', 'minimized', 'maximized'
   const [activeTab, setActiveTab] = useState('OVERVIEW') // 'OVERVIEW', 'TRADES', 'EQUITY', 'RANK', 'SETTINGS'
@@ -730,8 +731,8 @@ export default function BottomBacktestDock({
       ? list
       : list.filter((it) => it.label.toLowerCase().includes(qSearch) || it.id.toLowerCase().includes(qSearch))
 
-  // Minimized Bar View
-  if (windowMode === 'minimized') {
+  // Minimized Bar View (Desktop only)
+  if (!embeddedMobile && windowMode === 'minimized') {
     return (
       <div className="tv-dock-minimized" onClick={() => setWindowMode('normal')}>
         <div className="tv-dock-min-left">
@@ -773,7 +774,7 @@ export default function BottomBacktestDock({
   }
 
   return (
-    <div className={`tv-bottom-dock ${windowMode === 'maximized' ? 'maximized' : ''}`}>
+    <div className={`tv-bottom-dock ${!embeddedMobile && windowMode === 'maximized' ? 'maximized' : ''} ${embeddedMobile ? 'tv-dock-mobile-embedded' : ''}`}>
       {/* Header Bar */}
       <div className="tv-dock-header">
         <div className="tv-dock-tabs">
@@ -816,7 +817,7 @@ export default function BottomBacktestDock({
             }}
           >
             <Trophy size={13} />
-            <span>Tìm chiến lược tốt nhất</span>
+            <span>{embeddedMobile ? 'Xếp hạng' : 'Tìm chiến lược tốt nhất'}</span>
           </button>
 
           <button
@@ -824,7 +825,7 @@ export default function BottomBacktestDock({
             onClick={() => setActiveTab('SETTINGS')}
           >
             <Sliders size={13} />
-            <span>Chọn chỉ báo &amp; Tham số ({activeStrategyLabels.length})</span>
+            <span>{embeddedMobile ? `Tham số (${activeStrategyLabels.length})` : `Chọn chỉ báo & Tham số (${activeStrategyLabels.length})`}</span>
           </button>
         </div>
 
@@ -840,29 +841,33 @@ export default function BottomBacktestDock({
             {loading ? 'Đang tính...' : 'Chạy Backtest'}
           </button>
 
-          <button
-            className="tv-dock-action-btn"
-            onClick={() => setWindowMode('minimized')}
-            title="Thu nhỏ xuống thanh đáy"
-          >
-            <Minus size={14} />
-          </button>
+          {!embeddedMobile && (
+            <>
+              <button
+                className="tv-dock-action-btn"
+                onClick={() => setWindowMode('minimized')}
+                title="Thu nhỏ xuống thanh đáy"
+              >
+                <Minus size={14} />
+              </button>
 
-          <button
-            className="tv-dock-action-btn"
-            onClick={() => setWindowMode(windowMode === 'maximized' ? 'normal' : 'maximized')}
-            title={windowMode === 'maximized' ? 'Khôi phục kích thước' : 'Phóng to toàn màn hình'}
-          >
-            {windowMode === 'maximized' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          </button>
+              <button
+                className="tv-dock-action-btn"
+                onClick={() => setWindowMode(windowMode === 'maximized' ? 'normal' : 'maximized')}
+                title={windowMode === 'maximized' ? 'Khôi phục kích thước' : 'Phóng to toàn màn hình'}
+              >
+                {windowMode === 'maximized' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
 
-          <button
-            className="tv-dock-action-btn tv-dock-close"
-            onClick={onClose}
-            title="Đóng bảng Backtest (✕)"
-          >
-            <X size={15} />
-          </button>
+              <button
+                className="tv-dock-action-btn tv-dock-close"
+                onClick={onClose}
+                title="Đóng bảng Backtest (✕)"
+              >
+                <X size={15} />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1067,46 +1072,71 @@ export default function BottomBacktestDock({
                     <Download size={12} /> Xuất CSV
                   </button>
                 </div>
-                <table className="tv-table">
-                <thead>
-                  <tr>
-                    <th>STT</th>
-                    <th>Ngày Mua</th>
-                    <th>Ngày Bán</th>
-                    <th>Khối Lượng</th>
-                    <th>Giá Mua</th>
-                    <th>Giá Bán</th>
-                    <th>Phí &amp; Thuế</th>
-                    <th>Lãi / Lỗ ({resCurrency})</th>
-                    <th>Tỷ suất %</th>
-                    <th>Thời gian nắm</th>
-                    <th>Lý do thoát lệnh</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.trades.map((t, idx) => (
-                    <tr key={idx}>
-                      <td>#{idx + 1}</td>
-                      <td>{t.entry_date}</td>
-                      <td>{t.exit_date}</td>
-                      <td>{Number(t.shares).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
-                      <td>{formatTradePrice(t.entry_price, result?.symbol || form.symbol)}</td>
-                      <td>{formatTradePrice(t.exit_price, result?.symbol || form.symbol)}</td>
-                      <td>{formatMoney(t.fees_and_tax, resCurrency)}</td>
-                      <td className={t.net_pnl >= 0 ? 'pos' : 'neg'}>
-                        {t.net_pnl > 0 ? '+' : ''}{formatMoney(t.net_pnl, resCurrency)}
-                      </td>
-                      <td className={t.pnl_pct >= 0 ? 'pos' : 'neg'}>
-                        {t.pnl_pct > 0 ? '+' : ''}{t.pnl_pct}%
-                      </td>
-                      <td>{t.holding_bars} nến</td>
-                      <td>
-                        <span className="tv-exit-badge">{t.exit_reason}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                {embeddedMobile ? (
+                  <div className="tv-bt-mob-cards">
+                    {result.trades.map((t, idx) => (
+                      <div key={idx} className="tv-bt-mob-card">
+                        <div className="tv-bt-mob-row">
+                          <strong>Lệnh #{idx + 1} · {t.holding_bars} nến</strong>
+                          <span className={t.pnl_pct >= 0 ? 'pos' : 'neg'} style={{ fontWeight: 700 }}>
+                            {t.pnl_pct > 0 ? '+' : ''}{t.pnl_pct}% ({t.net_pnl > 0 ? '+' : ''}{formatMoney(t.net_pnl, resCurrency)})
+                          </span>
+                        </div>
+                        <div className="tv-bt-mob-grid">
+                          <span>Mua: <b>{t.entry_date}</b> ({formatTradePrice(t.entry_price, result?.symbol || form.symbol)})</span>
+                          <span>Bán: <b>{t.exit_date}</b> ({formatTradePrice(t.exit_price, result?.symbol || form.symbol)})</span>
+                        </div>
+                        <div className="tv-bt-mob-row">
+                          <span className="tv-exit-badge">{t.exit_reason}</span>
+                          <span style={{ fontSize: 11, color: '#787b86' }}>
+                            KL: {Number(t.shares).toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <table className="tv-table">
+                    <thead>
+                      <tr>
+                        <th>STT</th>
+                        <th>Ngày Mua</th>
+                        <th>Ngày Bán</th>
+                        <th>Khối Lượng</th>
+                        <th>Giá Mua</th>
+                        <th>Giá Bán</th>
+                        <th>Phí &amp; Thuế</th>
+                        <th>Lãi / Lỗ ({resCurrency})</th>
+                        <th>Tỷ suất %</th>
+                        <th>Thời gian nắm</th>
+                        <th>Lý do thoát lệnh</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.trades.map((t, idx) => (
+                        <tr key={idx}>
+                          <td>#{idx + 1}</td>
+                          <td>{t.entry_date}</td>
+                          <td>{t.exit_date}</td>
+                          <td>{Number(t.shares).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
+                          <td>{formatTradePrice(t.entry_price, result?.symbol || form.symbol)}</td>
+                          <td>{formatTradePrice(t.exit_price, result?.symbol || form.symbol)}</td>
+                          <td>{formatMoney(t.fees_and_tax, resCurrency)}</td>
+                          <td className={t.net_pnl >= 0 ? 'pos' : 'neg'}>
+                            {t.net_pnl > 0 ? '+' : ''}{formatMoney(t.net_pnl, resCurrency)}
+                          </td>
+                          <td className={t.pnl_pct >= 0 ? 'pos' : 'neg'}>
+                            {t.pnl_pct > 0 ? '+' : ''}{t.pnl_pct}%
+                          </td>
+                          <td>{t.holding_bars} nến</td>
+                          <td>
+                            <span className="tv-exit-badge">{t.exit_reason}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </>
             ) : (
               <div className="tv-empty-prompt">Chưa có lệnh giao dịch nào. Vui lòng chọn chiến lược và bấm "Chạy Backtest".</div>
@@ -1144,56 +1174,87 @@ export default function BottomBacktestDock({
             {rankLoading ? (
               <div className="tv-empty-prompt">Đang chạy Backtest song song 16 chiến lược trên {form.symbol}...</div>
             ) : rankData?.rankings?.length > 0 ? (
-              <table className="tv-table">
-                <thead>
-                  <tr>
-                    <th>Hạng</th>
-                    <th>Chiến lược</th>
-                    <th>Lợi nhuận</th>
-                    <th>Buy &amp; Hold</th>
-                    <th>Win Rate</th>
-                    <th>Max DD</th>
-                    <th>Sharpe</th>
-                    <th>Số lệnh</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
+              embeddedMobile ? (
+                <div className="tv-bt-mob-cards">
                   {rankData.rankings.map((r, idx) => (
-                    <tr key={r.id}>
-                      <td>
-                        <strong style={{ color: idx === 0 ? '#f59e0b' : idx === 1 ? '#93c5fd' : '#787b86' }}>
-                          #{idx + 1}
+                    <div key={r.id} className="tv-bt-mob-card">
+                      <div className="tv-bt-mob-row">
+                        <strong style={{ color: idx === 0 ? '#f59e0b' : idx === 1 ? '#93c5fd' : '#d1d4dc', fontSize: 12.5 }}>
+                          #{idx + 1} {r.name}
                         </strong>
-                      </td>
-                      <td>
-                        <strong>{r.name}</strong>
-                      </td>
-                      <td className={r.total_return_pct >= 0 ? 'pos' : 'neg'}>
-                        {r.total_return_pct > 0 ? '+' : ''}
-                        {r.total_return_pct}%
-                      </td>
-                      <td className={r.buy_hold_return_pct >= 0 ? 'pos' : 'neg'}>
-                        {r.buy_hold_return_pct > 0 ? '+' : ''}
-                        {r.buy_hold_return_pct}%
-                      </td>
-                      <td>{r.win_rate_pct}%</td>
-                      <td className="neg">-{r.max_drawdown_pct}%</td>
-                      <td>{r.sharpe_ratio}</td>
-                      <td>{r.total_trades}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="tv-bt-link-btn"
-                          onClick={() => applyRankedStrategy(r)}
-                        >
-                          Áp dụng &amp; Chạy
-                        </button>
-                      </td>
-                    </tr>
+                        <span className={r.total_return_pct >= 0 ? 'pos' : 'neg'} style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          {r.total_return_pct > 0 ? '+' : ''}{r.total_return_pct}%
+                        </span>
+                      </div>
+                      <div className="tv-bt-mob-meta-row">
+                        <span>Win: <b>{r.win_rate_pct}%</b></span>
+                        <span>MaxDD: <b className="neg">-{r.max_drawdown_pct}%</b></span>
+                        <span>Sharpe: <b>{r.sharpe_ratio}</b></span>
+                        <span>{r.total_trades} lệnh</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="tv-bt-link-btn"
+                        style={{ alignSelf: 'flex-end' }}
+                        onClick={() => applyRankedStrategy(r)}
+                      >
+                        Áp dụng &amp; Chạy
+                      </button>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              ) : (
+                <table className="tv-table">
+                  <thead>
+                    <tr>
+                      <th>Hạng</th>
+                      <th>Chiến lược</th>
+                      <th>Lợi nhuận</th>
+                      <th>Buy &amp; Hold</th>
+                      <th>Win Rate</th>
+                      <th>Max DD</th>
+                      <th>Sharpe</th>
+                      <th>Số lệnh</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rankData.rankings.map((r, idx) => (
+                      <tr key={r.id}>
+                        <td>
+                          <strong style={{ color: idx === 0 ? '#f59e0b' : idx === 1 ? '#93c5fd' : '#787b86' }}>
+                            #{idx + 1}
+                          </strong>
+                        </td>
+                        <td>
+                          <strong>{r.name}</strong>
+                        </td>
+                        <td className={r.total_return_pct >= 0 ? 'pos' : 'neg'}>
+                          {r.total_return_pct > 0 ? '+' : ''}
+                          {r.total_return_pct}%
+                        </td>
+                        <td className={r.buy_hold_return_pct >= 0 ? 'pos' : 'neg'}>
+                          {r.buy_hold_return_pct > 0 ? '+' : ''}
+                          {r.buy_hold_return_pct}%
+                        </td>
+                        <td>{r.win_rate_pct}%</td>
+                        <td className="neg">-{r.max_drawdown_pct}%</td>
+                        <td>{r.sharpe_ratio}</td>
+                        <td>{r.total_trades}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="tv-bt-link-btn"
+                            onClick={() => applyRankedStrategy(r)}
+                          >
+                            Áp dụng &amp; Chạy
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )
             ) : (
               <div className="tv-empty-prompt">Bấm "Quét lại 16 chiến lược" để tìm bộ chỉ báo hiệu quả nhất cho {form.symbol}.</div>
             )}

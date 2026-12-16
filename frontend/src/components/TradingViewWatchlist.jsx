@@ -377,6 +377,7 @@ export default function TradingViewWatchlist({
   onSymbolsChange,
   onQuotesUpdate,
   toggleSymbolRef,
+  embeddedMobile = false,
 }) {
   const [activePresetId, setActivePresetId] = useState(() => {
     return localStorage.getItem(ACTIVE_LIST_KEY) || 'DEFAULT'
@@ -1523,15 +1524,17 @@ export default function TradingViewWatchlist({
 
   return (
     <aside
-      className={`tv-watchlist-drawer ${isExpanded ? 'tv-wl-expanded' : ''} ${isCompact ? 'tv-wl-compact' : ''} ${isResizing ? 'resizing' : ''}`}
-      style={{ width: `${drawerWidth}px` }}
+      className={`tv-watchlist-drawer ${isExpanded ? 'tv-wl-expanded' : ''} ${isCompact ? 'tv-wl-compact' : ''} ${isResizing ? 'resizing' : ''} ${embeddedMobile ? 'tv-wl-mobile-embedded' : ''}`}
+      style={embeddedMobile ? undefined : { width: `${drawerWidth}px` }}
     >
       {/* Draggable border handle on the left edge to shrink or widen drawer */}
-      <div
-        className={`tv-wl-resize-handle ${isResizing ? 'active' : ''}`}
-        onMouseDown={handleResizeStart}
-        title="Kéo sang trái/phải để thu hẹp hoặc mở rộng danh sách"
-      />
+      {!embeddedMobile && (
+        <div
+          className={`tv-wl-resize-handle ${isResizing ? 'active' : ''}`}
+          onMouseDown={handleResizeStart}
+          title="Kéo sang trái/phải để thu hẹp hoặc mở rộng danh sách"
+        />
+      )}
 
       {/* 1. Header Toolbar (TradingView exact styling) */}
       <div className="tv-watchlist-header">
@@ -1584,15 +1587,17 @@ export default function TradingViewWatchlist({
             <Plus size={15} />
           </button>
 
-          {/* Expand / Minimize Width */}
-          <button
-            type="button"
-            className={`tv-wl-header-btn ${isExpanded ? 'active' : ''}`}
-            onClick={handleToggleExpand}
-            title={isExpanded ? 'Thu gọn chiều rộng (330px)' : 'Mở rộng hiển thị đầy đủ các cột (460px)'}
-          >
-            {isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          </button>
+          {/* Expand / Minimize Width (Desktop sidebar only) */}
+          {!embeddedMobile && (
+            <button
+              type="button"
+              className={`tv-wl-header-btn ${isExpanded ? 'active' : ''}`}
+              onClick={handleToggleExpand}
+              title={isExpanded ? 'Thu gọn chiều rộng (330px)' : 'Mở rộng hiển thị đầy đủ các cột (460px)'}
+            >
+              {isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          )}
 
           {/* Three dots (...) Options menu */}
           <div className="tv-wl-options-wrap" ref={optionsMenuRef}>
@@ -1674,15 +1679,17 @@ export default function TradingViewWatchlist({
             )}
           </div>
 
-          {/* Close Watchlist */}
-          <button
-            type="button"
-            className="tv-wl-header-btn"
-            onClick={onClose}
-            title="Đóng thanh theo dõi"
-          >
-            <X size={15} />
-          </button>
+          {/* Close Watchlist (Desktop sidebar only) */}
+          {!embeddedMobile && (
+            <button
+              type="button"
+              className="tv-wl-header-btn"
+              onClick={onClose}
+              title="Đóng thanh theo dõi"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
       </div>
 

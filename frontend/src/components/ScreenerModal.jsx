@@ -320,6 +320,7 @@ export default function ScreenerModal({
   onSelectSymbol,
   onApplyTradeSetup,
   onToggleWatchlist,
+  embeddedMobile = false,
 }) {
   const initialSession = useMemo(() => loadLastScreenerSession(), [])
 
@@ -407,7 +408,7 @@ export default function ScreenerModal({
     })
   }, [customSearch, customCategory])
 
-  if (!isOpen) return null
+  if (!isOpen && !embeddedMobile) return null
 
   const activeMarketGroup = UNIVERSE_TO_GROUP[universe] || 'VN'
   const isGlobalUniverse = GLOBAL_MARKET_GROUPS.has(activeMarketGroup)
@@ -778,19 +779,25 @@ export default function ScreenerModal({
     return { cls: 'origin-us', txt: 'US' }
   }
 
+  const WrapperTag = embeddedMobile ? 'div' : 'div'
+  const outerClass = embeddedMobile ? 'tv-mob-embedded-page tv-scr-mobile-page' : 'tv-modal-backdrop'
+  const innerClass = embeddedMobile ? 'tv-scr-mobile-inner' : 'tv-modal-box tv-screener-modal'
+
   return (
-    <div className="tv-modal-backdrop" onClick={onClose}>
-      <div className="tv-modal-box tv-screener-modal" onClick={(e) => e.stopPropagation()}>
+    <WrapperTag className={outerClass} onClick={embeddedMobile ? undefined : onClose}>
+      <div className={innerClass} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="tv-modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Radar size={18} style={{ color: '#2962ff' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <Radar size={18} style={{ color: '#2962ff', flexShrink: 0 }} />
             <span className="tv-modal-title">Bộ lọc Tín hiệu Đa Thị Trường</span>
             <span className="tv-scr-hdr-pill">{ALL_SCREENER_INDICATORS.length} chỉ báo</span>
           </div>
-          <button type="button" className="tv-modal-close" onClick={onClose}>
-            <X size={18} />
-          </button>
+          {!embeddedMobile && (
+            <button type="button" className="tv-modal-close" onClick={onClose}>
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         {/* Row 1: Clear Market Selector Pills (VN Stock / Crypto / US Stock / Forex / Commodities / Watchlist) */}
@@ -1596,6 +1603,107 @@ export default function ScreenerModal({
                 <div className="tv-scr-empty">
                   Không có mã nào thỏa mãn bộ lọc hiện tại. Hãy bấm <strong>Bộ lọc</strong> phía trên để nới điều kiện hoặc đổi chiến lược.
                 </div>
+              ) : embeddedMobile ? (
+                <div className="tv-scr-mob-cards">
+                  {data.results.map((r, rowIdx) => {
+                    const highWr = (r.bt_win_rate_pct ?? 0) >= 60
+                    const ts = r.trade_setup
+                    const orig = getOriginBadge(r.route)
+                    const inWl = wlSet.has(r.symbol.toUpperCase())
+                    return (
+                      <div
+                        key={r.symbol}
+                        className="tv-scr-mob-card"
+                        onClick={() => openWithSetup(r, rowIdx)}
+                      >
+                        <div className="tv-scr-mob-row1">
+                          <div className="tv-scr-mob-sym-grp">
+                            <strong className="tv-scr-mob-sym">{r.symbol}</strong>
+                            <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
+                            {r.above_ma100 && <span className="tv-scr-ma100-badge">MA100↑</span>}
+                          </div>
+                          <div className="tv-scr-mob-px-grp">
+                            <strong className="tv-scr-mob-px">{formatMarketPrice(r.close, r.symbol)}</strong>
+                            <span className={`tv-scr-mob-chg ${r.pct_1d >= 0 ? 'up' : 'down'}`}>
+                              {r.pct_1d >= 0 ? '+' : ''}
+                              {r.pct_1d}%
+                            </span>
+                            {onToggleWatchlist && (
+                              <button
+                                type="button"
+                                className={`tv-scr-wl-btn ${inWl ? 'in-wl' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onToggleWatchlist(r.symbol, 'toggle')
+                                }}
+                                aria-label="Watchlist"
+                              >
+                                {inWl ? <Check size={12} /> : <Plus size={12} />}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="tv-scr-mob-row2">
+                          <span className={`tv-scr-score ${r.matched_count === r.total_indicators ? 'perfect' : ''}`}>
+                            {r.matched_count}/{r.total_indicators}
+                          </span>
+                          <span className="tv-scr-inds-list">
+                            {r.matched_indicators.map((ind) => {
+                              const isFresh = r.fresh_indicators.includes(ind)
+                              return (
+                                <span key={ind} className={`tv-scr-ind-tag ${isFresh ? 'fresh' : ''}`}>
+                                  {ind}
+                                  {isFresh ? '*' : ''}
+                                </span>
+                              )
+                            })}
+                          </span>
+                        </div>
+
+                        {ts && (
+                          <div className="tv-scr-mob-setup">
+                            <span className={`tv-scr-setup-tag ${ts.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
+                              {ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'}
+                            </span>
+                            <span className="tv-scr-setup-entry">
+                              {formatMarketPrice(ts.entry_low, r.symbol)}–{formatMarketPrice(ts.entry_high, r.symbol)}
+                            </span>
+                            <span className="tv-scr-setup-sl">SL {formatMarketPrice(ts.stop_loss, r.symbol)}</span>
+                            <span className="tv-scr-setup-tp">TP {formatMarketPrice(ts.tp1, r.symbol)}</span>
+                          </div>
+                        )}
+
+                        <div className="tv-scr-mob-row3">
+                          <div className="tv-scr-mob-bt">
+                            {r.bt_return_pct != null ? (
+                              <>
+                                <span className={r.bt_return_pct >= 0 ? 'up' : 'down'} style={{ fontWeight: 700 }}>
+                                  BT {r.bt_return_pct >= 0 ? '+' : ''}
+                                  {r.bt_return_pct}%
+                                </span>
+                                {r.bt_profit_factor != null && r.bt_profit_factor > 0 && (
+                                  <span className={`tv-scr-wr-pill ${r.bt_profit_factor >= 1.2 ? 'high' : ''}`}>
+                                    PF {r.bt_profit_factor >= 99 ? '∞' : r.bt_profit_factor}
+                                  </span>
+                                )}
+                                {highWr && <span className="tv-scr-wr-pill high">Thắng {r.bt_win_rate_pct}%</span>}
+                                <span className="tv-scr-bt-meta">{r.bt_trades ?? 0}L</span>
+                              </>
+                            ) : (
+                              <span style={{ color: '#787b86', fontSize: 11 }}>
+                                Vol {r.vol_ratio > 0 ? `${r.vol_ratio}x` : '—'}
+                              </span>
+                            )}
+                          </div>
+                          <span className="tv-scr-open-btn">
+                            <ExternalLink size={12} /> Xem Chart
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
               ) : (
                 <div className="tv-scr-table-wrap">
                   <table className="tv-trades-table tv-scr-table">
@@ -1783,6 +1891,6 @@ export default function ScreenerModal({
           )}
         </div>
       </div>
-    </div>
+    </WrapperTag>
   )
 }
