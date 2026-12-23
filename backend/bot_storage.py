@@ -227,6 +227,16 @@ def init_bot_db() -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS bot_bar_locks (
+                account_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                last_bar_ts INTEGER NOT NULL DEFAULT 0,
+                cooldown_until_ts INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, symbol),
+                FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
             CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
@@ -234,6 +244,22 @@ def init_bot_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_bot_audit_user ON bot_audit_logs(user_id, created_at DESC);
             """
         )
+        # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
+        acct_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_accounts)").fetchall()}
+        migrations_acct = [
+            ("risk_per_trade_pct", "REAL NOT NULL DEFAULT 2.5"),
+            ("max_same_dir_slots", "INTEGER NOT NULL DEFAULT 3"),
+            ("cooldown_bars", "INTEGER NOT NULL DEFAULT 3"),
+            ("spike_guard_atr", "REAL NOT NULL DEFAULT 2.8"),
+            ("entry_style", "TEXT NOT NULL DEFAULT 'LIMIT_RETEST_CLOSE'"),
+        ]
+        for col_name, col_def in migrations_acct:
+            if col_name not in acct_cols:
+                conn.execute(f"ALTER TABLE bot_accounts ADD COLUMN {col_name} {col_def}")
+
+        pos_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_positions)").fetchall()}
+        if "best_price" not in pos_cols:
+            conn.execute("ALTER TABLE bot_positions ADD COLUMN best_price REAL DEFAULT 0.0")
 
 
 # ---------------------------------------------------------------------------
@@ -475,24 +501,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "Crypto Top-15 · 4h+1D · x2 (Paper)",
-            "exchange": "BINANCE_FUTURES",
-            "mode": "PAPER",
-            "strategy": "bot_crypto_4h1d_2way",
-            "market": "CRYPTO",
-            "timeframe": "4h",
-            "htf_timeframe": "1D",
-            "direction": "BOTH",
-            "capital_usd": 10000.0,
-            "leverage": 2.0,
-            "max_slots": 6,
-            "order_type": "LIMIT_MAKER",
-            "max_funding_rate_8h": 0.0005,
-            "daily_max_loss_pct": 5.0,
-            "max_dd_pct": 15.0,
-        },
-        {
-            "name": "Vàng XAUUSD · 4h+1D · x5 (Paper)",
+            "name": "Vàng & Bạc · 4h+1D Keltner · Risk 2.5% (Paper)",
             "exchange": "FOREX_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
@@ -502,11 +511,38 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "direction": "BOTH",
             "capital_usd": 5000.0,
             "leverage": 5.0,
+            "risk_per_trade_pct": 2.5,
             "max_slots": 2,
+            "max_same_dir_slots": 2,
+            "cooldown_bars": 2,
+            "spike_guard_atr": 0.0,
+            "entry_style": "LIMIT_RETEST_CLOSE",
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
             "daily_max_loss_pct": 5.0,
-            "max_dd_pct": 15.0,
+            "max_dd_pct": 18.0,
+        },
+        {
+            "name": "Crypto Top-15 · 1D ST (Long+Short BTC/ETH · Paper)",
+            "exchange": "BINANCE_FUTURES",
+            "mode": "PAPER",
+            "strategy": "bot_crypto_1d_supertrend",
+            "market": "CRYPTO",
+            "timeframe": "1D",
+            "htf_timeframe": "",
+            "direction": "BOTH",
+            "capital_usd": 10000.0,
+            "leverage": 2.0,
+            "risk_per_trade_pct": 2.5,
+            "max_slots": 5,
+            "max_same_dir_slots": 3,
+            "cooldown_bars": 2,
+            "spike_guard_atr": 2.8,
+            "entry_style": "LIMIT_RETEST_CLOSE",
+            "order_type": "LIMIT_MAKER",
+            "max_funding_rate_8h": 0.0005,
+            "daily_max_loss_pct": 5.0,
+            "max_dd_pct": 20.0,
         },
     ]
     for cfg in defaults:
@@ -559,9 +595,9 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
     acct_id = str(uuid.uuid4())
     now = _utc_iso()
     cap = max(50.0, float(data.get("capital_usd", 10000.0)))
-    strategy = str(data.get("strategy") or "bot_crypto_4h1d_2way")
+    strategy = str(data.get("strategy") or "bot_gold_4h1d_keltner")
     market = str(data.get("market") or ("GOLD" if "gold" in strategy else ("VN_STOCK" if "vn_" in strategy else "CRYPTO")))
-    timeframe = str(data.get("timeframe") or ("1D" if market == "VN_STOCK" else "4h"))
+    timeframe = str(data.get("timeframe") or ("1D" if ("1d" in strategy and "4h" not in strategy) else "4h"))
     htf = str(data.get("htf_timeframe") if data.get("htf_timeframe") is not None else ("1D" if timeframe != "1D" else ""))
     bl = json.dumps(data.get("symbol_blacklist") or [], ensure_ascii=False)
     cs = json.dumps(data.get("custom_symbols") or [], ensure_ascii=False)
@@ -573,9 +609,10 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
                 id, user_id, name, exchange, mode, strategy, market, timeframe, htf_timeframe, direction,
                 capital_usd, equity_usd, peak_equity_usd, daily_start_equity_usd, daily_date,
                 leverage, max_slots, order_type, max_funding_rate_8h, daily_max_loss_pct, max_dd_pct,
+                risk_per_trade_pct, max_same_dir_slots, cooldown_bars, spike_guard_atr, entry_style,
                 is_locked, is_paused, circuit_breaker_reason, symbol_blacklist_json, custom_symbols_json,
                 last_scan_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
             """,
             (
                 acct_id,
@@ -594,11 +631,16 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
                 cap,
                 daily_date or _today_utc(),
                 float(data.get("leverage", 2.0)),
-                int(data.get("max_slots", 6)),
+                int(data.get("max_slots", 5)),
                 str(data.get("order_type") or "LIMIT_MAKER").upper(),
                 float(data.get("max_funding_rate_8h", 0.0005)),
                 float(data.get("daily_max_loss_pct", 5.0)),
-                float(data.get("max_dd_pct", 15.0)),
+                float(data.get("max_dd_pct", 18.0)),
+                float(data.get("risk_per_trade_pct", 2.5)),
+                int(data.get("max_same_dir_slots", 3)),
+                int(data.get("cooldown_bars", 2)),
+                float(data.get("spike_guard_atr", 2.8)),
+                str(data.get("entry_style") or "LIMIT_RETEST_CLOSE").upper(),
                 bl,
                 cs,
                 now,
@@ -649,7 +691,9 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
     allowed = {
         "name", "exchange", "mode", "strategy", "market", "timeframe", "htf_timeframe", "direction",
         "capital_usd", "leverage", "max_slots", "order_type", "max_funding_rate_8h",
-        "daily_max_loss_pct", "max_dd_pct", "is_locked", "is_paused", "circuit_breaker_reason",
+        "daily_max_loss_pct", "max_dd_pct", "risk_per_trade_pct", "max_same_dir_slots",
+        "cooldown_bars", "spike_guard_atr", "entry_style",
+        "is_locked", "is_paused", "circuit_breaker_reason",
     }
     sets = []
     vals = []
@@ -663,7 +707,7 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
         elif k in allowed and v is not None:
             if k in ("is_locked", "is_paused"):
                 vals.append(1 if v else 0)
-            elif k in ("mode", "direction", "order_type"):
+            elif k in ("mode", "direction", "order_type", "entry_style"):
                 vals.append(str(v).upper())
             else:
                 vals.append(v)
