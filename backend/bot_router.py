@@ -21,6 +21,8 @@ from bot_engine import (
     panic_close_accounts,
     run_bot_cycle,
 )
+from bot_binance import test_binance_connection
+from bot_scheduler import get_scheduler_status, set_scheduler_enabled
 from bot_security import (
     build_otpauth_uri,
     check_login_rate_limit,
@@ -799,3 +801,47 @@ def bot_telegram_test(req: TelegramTestRequest, ctx: Dict[str, Any] = Depends(_r
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"ok": True, "message": msg}
+
+
+# ---------------------------------------------------------------------------
+# 5. Binance Testnet / Live Connection Test & 24/7 Auto-Scheduler Control
+# ---------------------------------------------------------------------------
+
+@bot_router.post("/accounts/{account_id}/test-exchange")
+def bot_test_exchange(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    acct = get_account(account_id, ctx["user"]["id"])
+    if not acct:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if not acct.get("credentials", {}).get("configured"):
+        raise HTTPException(status_code=400, detail="Tài khoản chưa gắn API Key trong két sắt mã hóa.")
+    test_mode = "LIVE" if acct["mode"] == "LIVE" else "TESTNET"
+    res = test_binance_connection(account_id, test_mode)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="EXCHANGE_CONNECTION_TEST",
+        severity="WARN" if res.get("withdraw_warning") else ("INFO" if res.get("ok") else "WARN"),
+        ip_address=_client_ip(request),
+        summary=res.get("message", "Test kết nối sàn Binance"),
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("message", "Lỗi kết nối Binance"))
+    return res
+
+
+@bot_router.get("/scheduler")
+def bot_get_scheduler(ctx: Dict[str, Any] = Depends(_require_auth)):
+    return {"scheduler": get_scheduler_status()}
+
+
+@bot_router.post("/scheduler/toggle")
+def bot_toggle_scheduler(enabled: bool = Query(...), request: Request = None, ctx: Dict[str, Any] = Depends(_require_auth)):
+    st = set_scheduler_enabled(enabled)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        event_type="SCHEDULER_TOGGLED",
+        severity="INFO",
+        ip_address=_client_ip(request) if request else "",
+        summary=f"{'Bật' if enabled else 'Tắt'} bộ quét tự động 24/7 theo giờ đóng nến.",
+    )
+    return {"scheduler": st}

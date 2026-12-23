@@ -14,6 +14,7 @@ from data_provider import search_symbols, fetch_ohlcv, fetch_live_quotes
 from backtester import BacktestConfig, run_backtest
 from screener import run_signal_screener, rank_strategies_for_symbol, get_vni_regime_data
 from bot_router import bot_router
+from bot_scheduler import start_bot_scheduler
 
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
@@ -448,6 +449,11 @@ app.include_router(router, prefix="/api")
 app.include_router(router)
 app.include_router(bot_router, prefix="/api")
 app.include_router(bot_router)
+
+
+@app.on_event("startup")
+def _start_background_bot_scheduler():
+    start_bot_scheduler()
 
 
 @app.get("/")

@@ -88,3 +88,9 @@ export const botListAuditLogs = async (limit = 80) => (await botHttp.get('/audit
 // Independent Telegram Channel
 export const botSaveTelegram = async (payload) => (await botHttp.post('/telegram/config', payload)).data
 export const botTestTelegram = async (payload = {}) => (await botHttp.post('/telegram/test', payload)).data
+
+// Phase 3: Binance Testnet/Live Connection Test & 24/7 Auto-Scheduler
+export const botTestExchange = async (accountId) => (await botHttp.post(`/accounts/${accountId}/test-exchange`)).data
+export const botGetScheduler = async () => (await botHttp.get('/scheduler')).data
+export const botToggleScheduler = async (enabled) =>
+  (await botHttp.post('/scheduler/toggle', null, { params: { enabled } })).data

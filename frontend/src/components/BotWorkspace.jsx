@@ -57,6 +57,9 @@ import {
   botListAuditLogs,
   botSaveTelegram,
   botTestTelegram,
+  botTestExchange,
+  botGetScheduler,
+  botToggleScheduler,
 } from '../api/botApi'
 
 const STRATEGY_META = {
@@ -185,6 +188,8 @@ export default function BotWorkspace({
   const [sessions, setSessions] = useState([])
   const [currentSessionId, setCurrentSessionId] = useState('')
   const [isScanning, setIsScanning] = useState(false)
+  const [scheduler, setScheduler] = useState(null)
+  const [testingAcctId, setTestingAcctId] = useState('')
   const [toast, setToast] = useState(null)
 
   // Account Create / Edit / Vault modals
@@ -249,13 +254,15 @@ export default function BotWorkspace({
 
   const loadAllData = useCallback(async () => {
     try {
-      const [ov, sigRes, posRes] = await Promise.all([
+      const [ov, sigRes, posRes, schRes] = await Promise.all([
         botGetOverview(),
         botListSignals(60),
         botListPositions(positionsTab === 'ORDERS' ? 'OPEN' : positionsTab),
+        botGetScheduler().catch(() => null),
       ])
       setOverview(ov)
       setSignals(sigRes.signals || [])
+      if (schRes?.scheduler) setScheduler(schRes.scheduler)
       if (positionsTab !== 'ORDERS') {
         setPositions(posRes.positions || [])
       }
@@ -569,6 +576,29 @@ export default function BotWorkspace({
     }
   }
 
+  const handleTestExchange = async (acct) => {
+    setTestingAcctId(acct.id)
+    try {
+      const res = await botTestExchange(acct.id)
+      notifyToast(res.withdraw_warning ? 'error' : 'success', res.message)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setTestingAcctId('')
+    }
+  }
+
+  const handleToggleScheduler = async () => {
+    const next = !(scheduler?.enabled ?? true)
+    try {
+      const res = await botToggleScheduler(next)
+      setScheduler(res.scheduler)
+      notifyToast('info', next ? 'Đã BẬT quét tự động 24/7 theo giờ đóng nến!' : 'Đã TẠM TẮT quét tự động 24/7.')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
   const handleClosePosition = async (pos) => {
     try {
       const res = await botClosePosition(pos.id)
@@ -869,6 +899,21 @@ export default function BotWorkspace({
         </div>
 
         <div className="tv-bot-topbar-right">
+          {!isMobile && scheduler && (
+            <button
+              type="button"
+              className="tv-bot-mini-btn"
+              onClick={handleToggleScheduler}
+              title={
+                scheduler.running
+                  ? `Auto-Bot 24/7 đang canh nến đóng (Đã chạy ${scheduler.runs_count || 0} chu kỳ). Bấm để Bật/Tắt.`
+                  : 'Auto-Bot chạy nền tự động chỉ bật khi chạy Backend Local / VPS.'
+              }
+            >
+              <Radio size={13} color={scheduler.enabled && scheduler.running ? '#10b981' : '#94a3b8'} />
+              <span>{scheduler.enabled && scheduler.running ? 'Auto 24/7: BẬT' : 'Auto 24/7: TẮT'}</span>
+            </button>
+          )}
           <button
             type="button"
             className="tv-bot-scan-btn"
@@ -1157,9 +1202,20 @@ export default function BotWorkspace({
                         <span>{acct.credentials?.configured ? 'Đổi API Key' : 'Gắn API Key'}</span>
                       </button>
                       {acct.credentials?.configured && (
-                        <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVault(acct)}>
-                          <Trash2 size={13} />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="tv-bot-mini-btn primary"
+                            disabled={testingAcctId === acct.id}
+                            onClick={() => handleTestExchange(acct)}
+                          >
+                            <RefreshCw size={13} className={testingAcctId === acct.id ? 'tv-spin' : ''} />
+                            <span>{testingAcctId === acct.id ? 'Đang test...' : 'Test Binance'}</span>
+                          </button>
+                          <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVault(acct)}>
+                            <Trash2 size={13} />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

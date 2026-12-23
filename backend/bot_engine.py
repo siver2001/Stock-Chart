@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 
 from backtester import _build_htf_trend_masks
+import bot_binance
 from bot_storage import (
     append_audit_log,
     db_conn,
@@ -417,6 +418,16 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     }
 
 
+def _is_live_binance_account(account: Dict[str, Any], symbol: str = "") -> bool:
+    mode = str(account.get("mode") or "").upper()
+    ex = str(account.get("exchange") or "").upper()
+    if mode not in ("TESTNET", "LIVE") or "BINANCE" not in ex:
+        return False
+    if symbol and not bot_binance.is_binance_futures_symbol(symbol):
+        return False
+    return bool(account.get("credentials", {}).get("configured"))
+
+
 def _close_position_internal(
     account: Dict[str, Any],
     pos: Dict[str, Any],
@@ -424,6 +435,13 @@ def _close_position_internal(
     reason: str,
     bar_ts_for_cooldown: Optional[int] = None,
 ) -> Dict[str, Any]:
+    if _is_live_binance_account(account, pos["symbol"]):
+        ex_res = bot_binance.close_futures_position(
+            account["id"], account["mode"], pos["symbol"], pos["side"], float(pos["qty"])
+        )
+        if ex_res.get("ok") and float(ex_res.get("fill_price") or 0.0) > 0:
+            exit_price = float(ex_res["fill_price"])
+
     strat = STRATEGY_CATALOG.get(account["strategy"], STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
     fee_rate = strat["fee_taker"] if any(k in reason.upper() for k in ("HARD", "PANIC", "SL", "TRAIL")) else strat["fee_maker"]
     qty = float(pos["qty"])
@@ -574,6 +592,10 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
             pos = dict(r)
             exit_p = float(pos["current_price"] or pos["entry_price"])
             closed_list.append(_close_position_internal(acct, pos, exit_p, "PANIC_CLOSE_ALL"))
+
+        # Also sweep ANY residual open positions directly on Binance exchange!
+        if _is_live_binance_account(acct):
+            bot_binance.panic_close_all_on_exchange(acct["id"], acct["mode"])
 
         with db_conn() as conn:
             conn.execute(
@@ -862,6 +884,12 @@ def run_bot_cycle(
                             new_hard_sl = min(new_hard_sl, be_sl) if new_hard_sl > 0 else be_sl
                             new_close_sl = min(new_close_sl, be_sl) if new_close_sl > 0 else be_sl
 
+                        # Execute Partial TP 50% + Breakeven SL directly on Binance Testnet/Live!
+                        if _is_live_binance_account(acct, sym):
+                            bot_binance.execute_partial_tp_and_breakeven(
+                                acct["id"], acct["mode"], sym, side, half_qty, new_hard_sl
+                            )
+
                         with db_conn() as conn:
                             conn.execute(
                                 """
@@ -906,15 +934,21 @@ def run_bot_cycle(
                     if trail_allowed:
                         cand_sl = round(best_p - trail_mult * cur_atr, 6)
                         if cand_sl > new_hard_sl:
+                            prev_sl = new_hard_sl
                             new_hard_sl = cand_sl
                             new_close_sl = cand_sl
+                            if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (new_hard_sl - prev_sl) / prev_sl >= 0.0025):
+                                bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
                 else:
                     best_p = min(best_p, eval_l, live_p)
                     if trail_allowed:
                         cand_sl = round(best_p + trail_mult * cur_atr, 6)
                         if new_hard_sl <= 0 or cand_sl < new_hard_sl:
+                            prev_sl = new_hard_sl
                             new_hard_sl = cand_sl
                             new_close_sl = cand_sl
+                            if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (prev_sl - new_hard_sl) / prev_sl >= 0.0025):
+                                bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
 
                 open_symbols[sym] = side
                 existing_notional += notional_now
@@ -948,9 +982,9 @@ def run_bot_cycle(
         if breaker:
             fresh_acct = get_account(aid, uid) or fresh_acct
 
-        # 2. Scan signals & optionally execute new Risk-Sized PAPER entries
+        # 2. Scan signals & optionally execute new Risk-Sized PAPER / BINANCE TESTNET / LIVE entries
         can_auto_trade = (
-            fresh_acct["mode"] == "PAPER"
+            fresh_acct["mode"] in ("PAPER", "TESTNET", "LIVE")
             and not fresh_acct["is_locked"]
             and not fresh_acct["is_paused"]
         )
@@ -996,9 +1030,9 @@ def run_bot_cycle(
             elif fresh_acct["mode"] == "ALERT_ONLY":
                 sig_status = "ALERT_ONLY"
                 note = "Chế độ chỉ cảnh báo (Alert-Only)."
-            elif fresh_acct["mode"] in ("TESTNET", "LIVE"):
-                sig_status = "PENDING_EXECUTION_PHASE3"
-                note = f"Chế độ {fresh_acct['mode']} chờ kích hoạt Executor Phase 3 (đã gửi tín hiệu)."
+            elif fresh_acct["mode"] in ("TESTNET", "LIVE") and not _is_live_binance_account(fresh_acct, sym):
+                sig_status = "ALERT_ONLY_NO_CONNECTOR"
+                note = f"Chế độ {fresh_acct['mode']} cần gắn API Key Binance & mã Futures USDT (đã gửi tín hiệu Telegram)."
             elif sym in open_symbols:
                 sig_status = "SKIPPED_ALREADY_OPEN"
                 note = f"Đang có vị thế mở trên {sym}."
@@ -1039,68 +1073,106 @@ def run_bot_cycle(
                     sig_status = "SKIPPED_RISK_CAP"
                     note = "Đã chạm trần tổng đòn bẩy danh mục hoặc khoảng SL không hợp lệ."
                 else:
-                    fee_rate = strat["fee_maker"] if (entry_style == "LIMIT_RETEST_CLOSE" or fresh_acct["order_type"] == "LIMIT_MAKER") else strat["fee_taker"]
-                    open_fee = notional_usd * fee_rate
-                    pos_id = str(uuid.uuid4())
-                    use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and float(strat.get("partial_tp_r") or 0.0) > 0
-                    sl_dist_open = abs(live_p - sl_ref)
-                    partial_r = float(strat.get("partial_tp_r") or 2.0)
-                    partial_tp_p = (
-                        round(live_p + partial_r * sl_dist_open, 6)
-                        if sig_side == "LONG"
-                        else round(live_p - partial_r * sl_dist_open, 6)
-                    ) if use_partial_open else 0.0
-                    # When Partial TP + Runner is ON, remove fixed hard TP cap so the 50% runner rides the full trend!
-                    final_tp_p = 0.0 if use_partial_open else float(ev["take_profit"])
-                    with db_conn() as conn:
-                        conn.execute(
-                            """
-                            INSERT INTO bot_positions (
-                                id, account_id, symbol, side, strategy, status,
-                                entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
-                                stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
-                                init_sl_dist, partial_tp_price, partial_tp_done, realized_partial_usd,
-                                funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
-                                opened_at, last_funding_at
-                            ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0.0, 0.0, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                pos_id, aid, sym, sig_side, strat_id,
-                                live_p, live_p, live_p, qty, round(notional_usd, 2), round(margin_usd, 2), round(eff_lev, 2),
-                                float(ev["stop_loss"]), float(ev["hard_stop"]), final_tp_p, float(ev["atr"]),
-                                round(sl_dist_open, 6), partial_tp_p,
-                                round(open_fee, 4), round(-open_fee, 2), round((-open_fee / max(margin_usd, 1e-6)) * 100.0, 2),
-                                now_iso, now_iso,
-                            ),
+                    exec_mode = fresh_acct["mode"]
+                    exec_order_type = entry_style
+                    exchange_ok = True
+                    exchange_err = ""
+                    if _is_live_binance_account(fresh_acct, sym):
+                        ex_open = bot_binance.open_futures_position(
+                            account_id=aid,
+                            mode=exec_mode,
+                            symbol=sym,
+                            side=sig_side,
+                            qty=qty,
+                            leverage=max_lev,
+                            entry_style=entry_style,
+                            limit_price=float(ev.get("eval_close") or live_p),
+                            stop_loss_price=sl_ref,
                         )
-                        conn.execute(
-                            """
-                            INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
-                            VALUES (?, ?, ?, ?, ?, 'OPEN', ?, 'PAPER', ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                str(uuid.uuid4()), aid, pos_id, sym, sig_side, entry_style,
-                                live_p, qty, round(notional_usd, 2), round(open_fee, 4),
-                                f"Risk {risk_pct:g}% | {ev.get('score_text', '')}", now_iso,
-                            ),
+                        if not ex_open.get("ok"):
+                            exchange_ok = False
+                            exchange_err = str(ex_open.get("error") or "Binance execution error")
+                        else:
+                            if float(ex_open.get("fill_price") or 0.0) > 0:
+                                live_p = float(ex_open["fill_price"])
+                            if float(ex_open.get("qty") or 0.0) > 0:
+                                qty = float(ex_open["qty"])
+                                notional_usd = qty * live_p
+                                margin_usd = notional_usd / max(1.0, max_lev)
+                            exec_order_type = str(ex_open.get("order_type") or entry_style)
+
+                    if not exchange_ok:
+                        sig_status = "EXCHANGE_ORDER_FAILED"
+                        note = f"Lỗi đặt lệnh {exec_mode}: {exchange_err}"
+                        append_audit_log(
+                            user_id=uid,
+                            account_id=aid,
+                            event_type="EXCHANGE_ORDER_FAILED",
+                            severity="CRITICAL",
+                            summary=f"Lỗi đặt lệnh {exec_mode} {sig_side} {sym}: {exchange_err}",
                         )
-                    open_symbols[sym] = sig_side
-                    existing_notional += notional_usd
-                    total_opened += 1
-                    sig_status = "EXECUTED_PAPER"
-                    note = f"Khớp PAPER {sig_side} · Risk {risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
-                    notify_trade_execution(
-                        user_id=uid,
-                        account_name=fresh_acct["name"],
-                        mode="PAPER",
-                        action="OPEN",
-                        symbol=sym,
-                        side=sig_side,
-                        price=live_p,
-                        qty=qty,
-                        leverage=eff_lev,
-                        reason=f"Risk {risk_pct:g}% · {ev.get('score_text', '')}",
-                    )
+                    else:
+                        fee_rate = strat["fee_maker"] if (entry_style == "LIMIT_RETEST_CLOSE" or fresh_acct["order_type"] == "LIMIT_MAKER") else strat["fee_taker"]
+                        open_fee = notional_usd * fee_rate
+                        pos_id = str(uuid.uuid4())
+                        use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and float(strat.get("partial_tp_r") or 0.0) > 0
+                        sl_dist_open = abs(live_p - sl_ref)
+                        partial_r = float(strat.get("partial_tp_r") or 2.0)
+                        partial_tp_p = (
+                            round(live_p + partial_r * sl_dist_open, 6)
+                            if sig_side == "LONG"
+                            else round(live_p - partial_r * sl_dist_open, 6)
+                        ) if use_partial_open else 0.0
+                        final_tp_p = 0.0 if use_partial_open else float(ev["take_profit"])
+                        with db_conn() as conn:
+                            conn.execute(
+                                """
+                                INSERT INTO bot_positions (
+                                    id, account_id, symbol, side, strategy, status,
+                                    entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
+                                    stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
+                                    init_sl_dist, partial_tp_price, partial_tp_done, realized_partial_usd,
+                                    funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
+                                    opened_at, last_funding_at
+                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0.0, 0.0, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    pos_id, aid, sym, sig_side, strat_id,
+                                    live_p, live_p, live_p, qty, round(notional_usd, 2), round(margin_usd, 2), round(eff_lev, 2),
+                                    float(ev["stop_loss"]), float(ev["hard_stop"]), final_tp_p, float(ev["atr"]),
+                                    round(sl_dist_open, 6), partial_tp_p,
+                                    round(open_fee, 4), round(-open_fee, 2), round((-open_fee / max(margin_usd, 1e-6)) * 100.0, 2),
+                                    now_iso, now_iso,
+                                ),
+                            )
+                            conn.execute(
+                                """
+                                INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
+                                VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    str(uuid.uuid4()), aid, pos_id, sym, sig_side, exec_order_type, exec_mode,
+                                    live_p, qty, round(notional_usd, 2), round(open_fee, 4),
+                                    f"Risk {risk_pct:g}% | {ev.get('score_text', '')}", now_iso,
+                                ),
+                            )
+                        open_symbols[sym] = sig_side
+                        existing_notional += notional_usd
+                        total_opened += 1
+                        sig_status = f"EXECUTED_{exec_mode}"
+                        note = f"Khớp {exec_mode} {sig_side} · Risk {risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
+                        notify_trade_execution(
+                            user_id=uid,
+                            account_name=fresh_acct["name"],
+                            mode=exec_mode,
+                            action="OPEN",
+                            symbol=sym,
+                            side=sig_side,
+                            price=live_p,
+                            qty=qty,
+                            leverage=eff_lev,
+                            reason=f"Risk {risk_pct:g}% · {ev.get('score_text', '')}",
+                        )
             else:
                 sig_status = "ALERT_ONLY"
                 note = "Chỉ ghi nhận tín hiệu."
