@@ -2295,17 +2295,18 @@ export default function App() {
     }
     trades.slice(-60).forEach((t) => {
       try {
+        const isShort = String(t.side || 'LONG').toUpperCase() === 'SHORT'
         if (t.entry_time && t.entry_price) {
           chart.createOverlay(
             {
               name: 'simpleAnnotation',
               groupId: 'backtest_markers',
               lock: true,
-              extendData: `▲ MUA`,
+              extendData: isShort ? `▼ SHORT` : `▲ LONG`,
               points: [{ timestamp: Number(t.entry_time), value: Number(t.entry_price) }],
               styles: {
-                line: { color: '#089981', size: 1 },
-                text: { backgroundColor: '#089981', color: '#ffffff', size: 10, paddingLeft: 4, paddingRight: 4 },
+                line: { color: isShort ? '#f23645' : '#089981', size: 1 },
+                text: { backgroundColor: isShort ? '#f23645' : '#089981', color: '#ffffff', size: 10, paddingLeft: 4, paddingRight: 4 },
               },
             },
             'candle_pane'
@@ -2318,7 +2319,7 @@ export default function App() {
               name: 'simpleAnnotation',
               groupId: 'backtest_markers',
               lock: true,
-              extendData: `▼ BÁN ${pnlTxt}`,
+              extendData: isShort ? `▲ COVER ${pnlTxt}` : `▼ CHỐT ${pnlTxt}`,
               points: [{ timestamp: Number(t.exit_time), value: Number(t.exit_price) }],
               styles: {
                 line: { color: t.pnl_pct >= 0 ? '#2962ff' : '#f23645', size: 1 },
@@ -2456,6 +2457,7 @@ export default function App() {
     const tp2V = Number(ts.tp2)
     if (![eHi, eLo, slV, tp1V, tp2V].every((v) => Number.isFinite(v) && v > 0)) return
 
+    const isShortSetup = String(ts.side || 'LONG').toUpperCase() === 'SHORT'
     try {
       chart.createOverlay(
         {
@@ -2469,12 +2471,19 @@ export default function App() {
             { timestamp: anchorTs, value: tp1V },
             { timestamp: anchorTs, value: tp2V },
           ],
-          extendData: {
-            entryLabel: `▲ MUA ${formatMarketPrice(eLo, sym)}–${formatMarketPrice(eHi, sym)} (${ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'})`,
-            slLabel: `✕ SL ĐÓNG NẾN ${formatMarketPrice(slV, sym)} (-${ts.sl_pct}%)`,
-            tp1Label: `★ TP1 ${formatMarketPrice(tp1V, sym)} (+${ts.tp1_pct}%)`,
-            tp2Label: `🎯 TP2 ${formatMarketPrice(tp2V, sym)} (+${ts.tp2_pct}% · 1:${ts.rr_tp2})`,
-          },
+          extendData: isShortSetup
+            ? {
+                entryLabel: `▼ SHORT ${formatMarketPrice(eLo, sym)}–${formatMarketPrice(eHi, sym)} (Vùng Bán khống)`,
+                slLabel: `✕ SL SHORT (TRÊN) ${formatMarketPrice(slV, sym)} (+${ts.sl_pct}%)`,
+                tp1Label: `★ TP1 SHORT ${formatMarketPrice(tp1V, sym)} (+${ts.tp1_pct}%)`,
+                tp2Label: `🎯 TP2 SHORT ${formatMarketPrice(tp2V, sym)} (+${ts.tp2_pct}% · 1:${ts.rr_tp2})`,
+              }
+            : {
+                entryLabel: `▲ MUA ${formatMarketPrice(eLo, sym)}–${formatMarketPrice(eHi, sym)} (${ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'})`,
+                slLabel: `✕ SL ĐÓNG NẾN ${formatMarketPrice(slV, sym)} (-${ts.sl_pct}%)`,
+                tp1Label: `★ TP1 ${formatMarketPrice(tp1V, sym)} (+${ts.tp1_pct}%)`,
+                tp2Label: `🎯 TP2 ${formatMarketPrice(tp2V, sym)} (+${ts.tp2_pct}% · 1:${ts.rr_tp2})`,
+              },
         },
         'candle_pane'
       )
@@ -2938,17 +2947,25 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    <span className={`tv-setup-hud-status ${activeScreenerSetup.trade_setup.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
+                    <span
+                      className={`tv-setup-hud-status ${activeScreenerSetup.trade_setup.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}
+                      style={
+                        activeScreenerSetup.trade_setup.side === 'SHORT'
+                          ? { background: 'rgba(242,54,69,0.2)', color: '#fb7185', borderColor: 'rgba(242,54,69,0.5)' }
+                          : undefined
+                      }
+                    >
                       {activeScreenerSetup.trade_setup.status_label}
                     </span>
                     <span className="tv-setup-hud-strat" title={activeScreenerSetup.trade_setup.note}>
                       {activeScreenerSetup.strategyLabel}
                     </span>
                     <span className="tv-setup-hud-kv entry">
-                      MUA: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.entry_low, activeSymbol)}–{formatMarketPrice(activeScreenerSetup.trade_setup.entry_high, activeSymbol)}</strong>
+                      {activeScreenerSetup.trade_setup.side === 'SHORT' ? 'SHORT:' : 'MUA:'}{' '}
+                      <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.entry_low, activeSymbol)}–{formatMarketPrice(activeScreenerSetup.trade_setup.entry_high, activeSymbol)}</strong>
                     </span>
                     <span className="tv-setup-hud-kv sl">
-                      SL: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.stop_loss, activeSymbol)}</strong> (-{activeScreenerSetup.trade_setup.sl_pct}%)
+                      SL: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.stop_loss, activeSymbol)}</strong> ({activeScreenerSetup.trade_setup.side === 'SHORT' ? '+' : '-'}{activeScreenerSetup.trade_setup.sl_pct}%)
                     </span>
                     <span className="tv-setup-hud-kv tp">
                       TP1: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.tp1, activeSymbol)}</strong> (+{activeScreenerSetup.trade_setup.tp1_pct}%)

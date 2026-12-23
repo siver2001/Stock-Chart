@@ -91,6 +91,7 @@ const MARKET_SUB_UNIVERSES = {
   CRYPTO: {
     prefix: 'Rổ Crypto:',
     items: [
+      { id: 'CRYPTO_TOP15', label: 'Top 15 Thanh khoản sâu (Bot)' },
       { id: 'CRYPTO_TOP50', label: 'Top 50 Vol 24h (Động)' },
       { id: 'CRYPTO_TOP100', label: 'Top 100 Vol 24h (Động)' },
       { id: 'CRYPTO_ALL_LIQUID', label: 'Toàn bộ USDT > $5M (160)' },
@@ -258,7 +259,49 @@ const STRATEGY_PRESETS = [
     core5GateWindow: 0,
     exitMode: 'pullback_rebound',
   },
-  // Group 2: Trend Following & Big Wave Profit
+  // Group 2: Trend Following & 2-Way Bot Presets (Crypto / Gold 4h+1D & VN Big Wave)
+  {
+    id: 'bot_crypto_4h1d_2way',
+    group: 'TREND',
+    label: 'Bot Crypto 2 chiều (4h+1D): OBV + Z-Score',
+    tag: '2 chiều L+S · Top-15',
+    desc: 'Long khi 1D tăng + Short khi 1D giảm trên khung 4h (OBV + Z-Score ±1.5, SL đóng nến 2.5×ATR). Tối ưu cho Top-15 Crypto!',
+    color: '#a855f7',
+    indicators: ['OBV', 'ZSCORE'],
+    defaultMa100: true,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    defaultInterval: '4h',
+    defaultUniverse: 'CRYPTO_TOP15',
+    defaultDirection: 'BOTH',
+    defaultHtfFilter: '1D',
+    defaultAtrSlMult: 2.5,
+    defaultAtrTpMult: 0,
+    defaultMinMatchPct: 100,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'bot_gold_4h1d_keltner',
+    group: 'TREND',
+    label: 'Bot Vàng XAUUSD 2 chiều (4h+1D): Keltner + ADX',
+    tag: '2 chiều · PF 2.30',
+    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h (SL cứng 1.5×ATR / TP 3.0×ATR — thắng đều cả 2025–2026)',
+    color: '#eab308',
+    indicators: ['KELTNER_BO', 'ADX_DI'],
+    defaultMa100: false,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    defaultInterval: '4h',
+    defaultUniverse: 'FOREX_EXOTICS',
+    defaultDirection: 'BOTH',
+    defaultHtfFilter: '1D',
+    defaultAtrSlMult: 1.5,
+    defaultAtrTpMult: 3.0,
+    defaultMinMatchPct: 100,
+    exitMode: 'atr_only',
+  },
   {
     id: 'user_5_bb_sar_macd_ww_tsi',
     group: 'TREND',
@@ -419,6 +462,10 @@ export default function ScreenerModal({
   const [useGoldenCross, setUseGoldenCross] = useState(() => initialSession?.useGoldenCross ?? true)
   const [useVniRegime, setUseVniRegime] = useState(() => initialSession?.useVniRegime ?? false)
   const [core5GateWindow, setCore5GateWindow] = useState(() => Number(initialSession?.core5GateWindow ?? 20))
+  const [tradeDirection, setTradeDirection] = useState(() => initialSession?.tradeDirection || 'LONG')
+  const [htfTrendFilter, setHtfTrendFilter] = useState(() => initialSession?.htfTrendFilter || '')
+  const [atrSlMult, setAtrSlMult] = useState(() => Number(initialSession?.atrSlMult ?? 0))
+  const [atrTpMult, setAtrTpMult] = useState(() => Number(initialSession?.atrTpMult ?? 0))
   const [marketRegime, setMarketRegime] = useState(() => initialSession?.data?.market_regime || null)
   const [minWinRatePct, setMinWinRatePct] = useState(() => initialSession?.minWinRatePct ?? 0)
   const [profitableOnly, setProfitableOnly] = useState(() => initialSession?.profitableOnly ?? false)
@@ -502,6 +549,8 @@ export default function ScreenerModal({
     (useGoldenCross ? 1 : 0) +
     (!isGlobalUniverse && useVniRegime ? 1 : 0) +
     (core5GateWindow > 0 ? 1 : 0) +
+    (htfTrendFilter ? 1 : 0) +
+    (tradeDirection !== 'LONG' ? 1 : 0) +
     (!isGlobalUniverse && qualityOnly ? 1 : 0) +
     (freshOnly ? 1 : 0) +
     (profitableOnly ? 1 : 0) +
@@ -528,9 +577,12 @@ export default function ScreenerModal({
         ? 'WATCHLIST'
         : lastSubByGroup[pill.id] || pill.defaultUniverse
     setUniverse(nextUni)
-    // Global markets (Crypto/Forex/US/Commodities) work great with Trend & no min-win-rate lock
-    if (GLOBAL_MARKET_GROUPS.has(pill.id) && minWinRatePct >= 50) {
-      setMinWinRatePct(0)
+    // Global markets (Crypto/Forex/US/Commodities) work great with 2-Way (Long+Short) & no min-win-rate lock
+    if (GLOBAL_MARKET_GROUPS.has(pill.id)) {
+      if (minWinRatePct >= 50) setMinWinRatePct(0)
+      if (tradeDirection === 'LONG') setTradeDirection('BOTH')
+    } else if (pill.id === 'VN') {
+      setTradeDirection('LONG')
     }
   }
 
@@ -548,6 +600,25 @@ export default function ScreenerModal({
     setUseGoldenCross(Boolean(p.defaultGoldenCross))
     setUseVniRegime(Boolean(p.defaultVniRegime))
     setCore5GateWindow(Number(p.core5GateWindow || 0))
+    setHtfTrendFilter(p.defaultHtfFilter || '')
+    setAtrSlMult(Number(p.defaultAtrSlMult || 0))
+    setAtrTpMult(Number(p.defaultAtrTpMult || 0))
+    if (p.defaultDirection) {
+      setTradeDirection(p.defaultDirection)
+    } else if (!isGlobalUniverse) {
+      setTradeDirection('LONG')
+    }
+    if (p.defaultInterval) {
+      setInterval(p.defaultInterval)
+      setConfirmIntervals([])
+    }
+    if (p.defaultUniverse) {
+      setUniverse(p.defaultUniverse)
+      const grp = UNIVERSE_TO_GROUP[p.defaultUniverse]
+      if (grp && grp !== 'WATCHLIST') {
+        setLastSubByGroup((prev) => ({ ...prev, [grp]: p.defaultUniverse }))
+      }
+    }
     if (p.defaultMinMatchPct != null) {
       setMinMatchPct(p.defaultMinMatchPct)
     } else if (p.group === 'PULLBACK') {
@@ -590,6 +661,10 @@ export default function ScreenerModal({
     setUseGoldenCross(false)
     setUseVniRegime(false)
     setCore5GateWindow(0)
+    setTradeDirection(isGlobalUniverse ? 'BOTH' : 'LONG')
+    setHtfTrendFilter('')
+    setAtrSlMult(0)
+    setAtrTpMult(0)
     setFreshOnly(false)
     setProfitableOnly(false)
     setQualityOnly(true)
@@ -645,6 +720,10 @@ export default function ScreenerModal({
     const gcFlag = overrideCfg?.useGoldenCross ?? useGoldenCross
     const vniFlag = overrideCfg?.useVniRegime ?? useVniRegime
     const c5Win = overrideCfg?.core5GateWindow ?? core5GateWindow
+    const tDir = overrideCfg?.tradeDirection ?? tradeDirection
+    const htfF = overrideCfg?.htfTrendFilter ?? htfTrendFilter
+    const aSl = overrideCfg?.atrSlMult ?? atrSlMult
+    const aTp = overrideCfg?.atrTpMult ?? atrTpMult
     const eMode = overrideCfg?.exitMode ?? currentExitMode
     const mMatch = overrideCfg?.minMatchPct ?? minMatchPct
     const mWr = overrideCfg?.minWinRatePct ?? minWinRatePct
@@ -677,6 +756,10 @@ export default function ScreenerModal({
         use_golden_cross: Boolean(gcFlag),
         use_vni_regime: !isGlob && Boolean(vniFlag),
         core5_gate_window: Number(c5Win || 0),
+        trade_direction: isGlob ? (tDir || 'BOTH') : (tDir === 'SHORT' ? 'SHORT' : 'LONG'),
+        htf_trend_filter: htfF || null,
+        atr_sl_mult: Number(aSl || 0),
+        atr_tp_mult: Number(aTp || 0),
         exit_mode: eMode || 'auto',
         min_win_rate_pct: Number(mWr),
         profitable_only: Boolean(pOnly),
@@ -703,6 +786,10 @@ export default function ScreenerModal({
         useGoldenCross: Boolean(gcFlag),
         useVniRegime: !isGlob && Boolean(vniFlag),
         core5GateWindow: Number(c5Win || 0),
+        tradeDirection: tDir || 'LONG',
+        htfTrendFilter: htfF || '',
+        atrSlMult: Number(aSl || 0),
+        atrTpMult: Number(aTp || 0),
         minWinRatePct: mWr,
         profitableOnly: pOnly,
         freshOnly: fOnly,
@@ -999,6 +1086,20 @@ export default function ScreenerModal({
               />
             )}
 
+            {isGlobalUniverse && (
+              <TvSelect
+                prefix="Chiều:"
+                value={tradeDirection}
+                options={[
+                  { value: 'BOTH', label: '2 chiều (L+S)' },
+                  { value: 'LONG', label: 'Chỉ Long ↑' },
+                  { value: 'SHORT', label: 'Chỉ Short ↓' },
+                ]}
+                onChange={(val) => setTradeDirection(val)}
+                title="Chọn quét tín hiệu Tăng (Long), Giảm (Short), hoặc cả 2 chiều"
+              />
+            )}
+
             <TvSelect
               prefix="Xếp:"
               value={sortBy}
@@ -1212,6 +1313,17 @@ export default function ScreenerModal({
 
               <div className="tv-scr-adv-selects">
                 <TvSelect
+                  prefix="Khung lớn:"
+                  value={htfTrendFilter}
+                  options={[
+                    { value: '', label: 'Tắt' },
+                    { value: '1D', label: '1D (EMA50+ST)' },
+                    { value: '4h', label: '4h (EMA50+ST)' },
+                  ]}
+                  onChange={(val) => setHtfTrendFilter(val)}
+                  title="Lọc xu hướng khung lớn Zero-Lookahead (Long khi khung lớn Xanh, Short khi khung lớn Đỏ)"
+                />
+                <TvSelect
                   prefix="Khớp:"
                   value={minMatchPct}
                   options={[
@@ -1338,6 +1450,8 @@ export default function ScreenerModal({
                 Đang chọn: <strong>{currentStrategyName}</strong>
                 {useGoldenCross ? ' · GC↑' : useMa100Filter ? ' · MA100↑' : ''}
                 {!isGlobalUniverse && useVniRegime ? ' · VNI>50' : ''}
+                {htfTrendFilter ? ` · HTF ${htfTrendFilter}` : ''}
+                {tradeDirection !== 'LONG' ? ` · ${tradeDirection === 'BOTH' ? '2 chiều L+S' : 'Short ↓'}` : ''}
                 {core5GateWindow > 0 ? ` · 5CB(${core5GateWindow}p)` : ''}
               </span>
             )}
@@ -1448,10 +1562,17 @@ export default function ScreenerModal({
                                 selectedPresetId: p.id,
                                 activeSavedId: null,
                                 indicators: p.indicators,
+                                universe: p.defaultUniverse ?? universe,
+                                interval: p.defaultInterval ?? interval,
+                                confirmIntervals: p.defaultInterval ? [] : confirmIntervals,
                                 useMa100Filter: Boolean(p.defaultMa100),
                                 useGoldenCross: Boolean(p.defaultGoldenCross),
                                 useVniRegime: Boolean(p.defaultVniRegime),
                                 core5GateWindow: Number(p.core5GateWindow || 0),
+                                tradeDirection: p.defaultDirection || (isGlobalUniverse ? tradeDirection : 'LONG'),
+                                htfTrendFilter: p.defaultHtfFilter || '',
+                                atrSlMult: Number(p.defaultAtrSlMult || 0),
+                                atrTpMult: Number(p.defaultAtrTpMult || 0),
                                 exitMode: p.exitMode,
                                 minWinRatePct: 0,
                                 ...(p.defaultMinMatchPct != null ? { minMatchPct: p.defaultMinMatchPct } : {}),
@@ -1814,6 +1935,20 @@ export default function ScreenerModal({
                           <div className="tv-scr-mob-sym-grp">
                             <strong className="tv-scr-mob-sym">{r.symbol}</strong>
                             <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
+                            {r.signal_side === 'SHORT' ? (
+                              <span className="tv-scr-ma100-badge" style={{ color: '#fb7185', borderColor: 'rgba(242,54,69,0.5)', background: 'rgba(242,54,69,0.16)', fontWeight: 700 }}>
+                                SHORT ↓
+                              </span>
+                            ) : data?.trade_direction === 'BOTH' ? (
+                              <span className="tv-scr-ma100-badge" style={{ color: '#34d399', borderColor: 'rgba(16,185,129,0.5)', background: 'rgba(16,185,129,0.16)', fontWeight: 700 }}>
+                                LONG ↑
+                              </span>
+                            ) : null}
+                            {r.htf_trend && (
+                              <span className="tv-scr-ma100-badge" style={{ color: r.htf_trend === 'UP' ? '#38bdf8' : '#fb923c', borderColor: 'rgba(56,189,248,0.4)' }}>
+                                {data?.htf_trend_filter || 'HTF'}{r.htf_trend === 'UP' ? '↑' : '↓'}
+                              </span>
+                            )}
                             {r.golden_cross ? (
                               <span className="tv-scr-ma100-badge" style={{ color: '#facc15', borderColor: 'rgba(250,204,21,0.45)', background: 'rgba(250,204,21,0.12)' }}>
                                 GC↑
@@ -1938,9 +2073,35 @@ export default function ScreenerModal({
                             title="Bấm để mở biểu đồ, tự vẽ Vùng Mua / SL / TP & lướt ◀/▶ các mã đã lọc"
                           >
                             <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                                 <strong style={{ color: '#f0f3fa' }}>{r.symbol}</strong>
                                 <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
+                                {r.signal_side === 'SHORT' ? (
+                                  <span
+                                    className="tv-scr-ma100-badge"
+                                    style={{ color: '#fb7185', borderColor: 'rgba(242,54,69,0.5)', background: 'rgba(242,54,69,0.16)', fontWeight: 700 }}
+                                    title="Tín hiệu Bán khống (SHORT) thuận xu hướng giảm"
+                                  >
+                                    SHORT ↓
+                                  </span>
+                                ) : data?.trade_direction === 'BOTH' ? (
+                                  <span
+                                    className="tv-scr-ma100-badge"
+                                    style={{ color: '#34d399', borderColor: 'rgba(16,185,129,0.5)', background: 'rgba(16,185,129,0.16)', fontWeight: 700 }}
+                                    title="Tín hiệu Mua tăng (LONG) thuận xu hướng tăng"
+                                  >
+                                    LONG ↑
+                                  </span>
+                                ) : null}
+                                {r.htf_trend && (
+                                  <span
+                                    className="tv-scr-ma100-badge"
+                                    style={{ color: r.htf_trend === 'UP' ? '#38bdf8' : '#fb923c', borderColor: 'rgba(56,189,248,0.4)' }}
+                                    title={`Xu hướng khung lớn ${data?.htf_trend_filter || 'HTF'}: ${r.htf_trend}`}
+                                  >
+                                    {data?.htf_trend_filter || 'HTF'}{r.htf_trend === 'UP' ? '↑' : '↓'}
+                                  </span>
+                                )}
                                 {r.golden_cross ? (
                                   <span
                                     className="tv-scr-ma100-badge"

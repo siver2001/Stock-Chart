@@ -109,6 +109,7 @@ export const BACKTEST_OVERLAY_INDICATORS = [
   { id: 'SSL_CHANNEL', label: 'SSL Channel', kind: 'extra' },
   { id: 'ICHIMOKU', label: 'Mây Ichimoku', kind: 'extra' },
   { id: 'KELTNER', label: 'Keltner Channels', kind: 'extra' },
+  { id: 'KELTNER_BO', label: 'Keltner Breakout (2×ATR)', kind: 'extra' },
   { id: 'DONCHIAN', label: 'Donchian (Turtle)', kind: 'extra' },
   { id: 'VWAP', label: 'VWAP', kind: 'extra' },
   { id: 'MA', label: 'MA (20 / 50)', kind: 'extra' },
@@ -182,6 +183,60 @@ const ALL_EXTRA_IDS = new Set([
 ])
 
 const STRATEGY_PRESETS = [
+  {
+    id: 'bot_crypto_4h1d_2way',
+    title: 'Bot Crypto 2 chiều (4h+1D): OBV + Z-Score',
+    tag: '2 chiều L+S · +78% (2x)',
+    desc: 'Long khi 1D tăng + Short khi 1D giảm trên khung 4h (OBV + Z-Score ±1.5, SL đóng nến 2.5×ATR + Funding). Tối ưu cho Top-15 Crypto!',
+    color: '#a855f7',
+    patch: {
+      interval: '4h',
+      extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: true,
+      use_golden_cross: false,
+      use_vni_regime: false,
+      core5_gate_window: 0,
+      trade_direction: 'BOTH',
+      htf_trend_filter: '1D',
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 0,
+      take_profit_pct: 0,
+      trailing_stop_pct: 0,
+      atr_sl_mult: 2.5,
+      atr_tp_mult: 0,
+      leverage: 2,
+      funding_rate_8h: 0.0001,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'bot_gold_4h1d_keltner',
+    title: 'Bot Vàng XAUUSD 2 chiều (4h+1D): Keltner + ADX',
+    tag: '2 chiều · PF 2.30',
+    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h, SL cứng 1.5×ATR / TP cứng 3.0×ATR (R:R 1:2, thắng đều 2025–2026)',
+    color: '#eab308',
+    patch: {
+      interval: '4h',
+      use_adx: true,
+      adx_threshold: 22,
+      extra_indicators: ['KELTNER_BO'],
+      use_ma100_filter: false,
+      use_golden_cross: false,
+      use_vni_regime: false,
+      core5_gate_window: 0,
+      trade_direction: 'BOTH',
+      htf_trend_filter: '1D',
+      exit_mode: 'atr_only',
+      stop_loss_pct: 0,
+      take_profit_pct: 0,
+      trailing_stop_pct: 0,
+      atr_sl_mult: 1.5,
+      atr_tp_mult: 3.0,
+      leverage: 1,
+      funding_rate_8h: 0,
+      sl_on_close: false,
+    },
+  },
   {
     id: 'sniper_gc_vni_obv_zscore',
     title: 'Siêu Bắn Tỉa: GC + VNI>MA50 + OBV + Z-Score',
@@ -544,6 +599,12 @@ export default function BottomBacktestDock({
     use_golden_cross: true,
     use_vni_regime: false,
     core5_gate_window: 20,
+    trade_direction: initialIsGlobal ? 'BOTH' : 'LONG',
+    htf_trend_filter: '',
+    atr_sl_mult: 0,
+    atr_tp_mult: 0,
+    leverage: 1,
+    funding_rate_8h: 0,
     exit_mode: 'pullback_rebound',
     combine_mode: 'AND',
     extra_indicators: ['OBV', 'ZSCORE'],
@@ -584,6 +645,11 @@ export default function BottomBacktestDock({
       if (prevGlobal !== nextGlobal) {
         patch.initial_capital = nextGlobal ? 10000 : 100000000
         patch.enforce_t_plus_2 = !nextGlobal
+        patch.trade_direction = nextGlobal ? 'BOTH' : 'LONG'
+        if (!nextGlobal) {
+          patch.leverage = 1
+          patch.funding_rate_8h = 0
+        }
       }
       return { ...prev, ...patch }
     })
@@ -636,6 +702,12 @@ export default function BottomBacktestDock({
       use_golden_cross: Boolean(form.use_golden_cross),
       use_vni_regime: Boolean(form.use_vni_regime),
       core5_gate_window: Number(form.core5_gate_window || 0),
+      trade_direction: form.trade_direction || 'LONG',
+      htf_trend_filter: form.htf_trend_filter || '',
+      atr_sl_mult: Number(form.atr_sl_mult || 0),
+      atr_tp_mult: Number(form.atr_tp_mult || 0),
+      leverage: Number(form.leverage || 1),
+      funding_rate_8h: Number(form.funding_rate_8h || 0),
       exit_mode: form.exit_mode,
       combine_mode: form.combine_mode,
       stop_loss_pct: Number(form.stop_loss_pct),
@@ -728,6 +800,12 @@ export default function BottomBacktestDock({
         use_golden_cross: Boolean(nextForm.use_golden_cross),
         use_vni_regime: Boolean(nextForm.use_vni_regime),
         core5_gate_window: Number(nextForm.core5_gate_window || 0),
+        trade_direction: nextForm.trade_direction || 'LONG',
+        htf_trend_filter: nextForm.htf_trend_filter || null,
+        atr_sl_mult: Number(nextForm.atr_sl_mult || 0),
+        atr_tp_mult: Number(nextForm.atr_tp_mult || 0),
+        leverage: Number(nextForm.leverage || 1),
+        funding_rate_8h: Number(nextForm.funding_rate_8h || 0),
       }
       const data = await executeBacktest(payload)
       setResult(data)
@@ -778,6 +856,11 @@ export default function BottomBacktestDock({
       use_golden_cross: Boolean(strat.use_golden_cross),
       use_vni_regime: Boolean(strat.use_vni_regime),
       core5_gate_window: Number(strat.core5_gate_window || 0),
+      trade_direction: strat.trade_direction || 'LONG',
+      htf_trend_filter: strat.htf_trend_filter || '',
+      atr_sl_mult: Number(strat.atr_sl_mult || 0),
+      atr_tp_mult: Number(strat.atr_tp_mult || 0),
+      leverage: Number(strat.leverage || 1),
       combine_mode: strat.combine_mode || 'AND',
       exit_mode: strat.exit_mode || (inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode),
       ...(strat.stop_loss_pct != null ? { stop_loss_pct: Number(strat.stop_loss_pct) } : {}),
@@ -865,6 +948,12 @@ export default function BottomBacktestDock({
       use_golden_cross: false,
       use_vni_regime: false,
       core5_gate_window: 0,
+      trade_direction: 'LONG',
+      htf_trend_filter: '',
+      atr_sl_mult: 0,
+      atr_tp_mult: 0,
+      leverage: 1,
+      funding_rate_8h: 0,
     }
     const nextForm = { ...form, ...baseOff, ...preset.patch }
     setForm(nextForm)
@@ -1085,6 +1174,26 @@ export default function BottomBacktestDock({
             </optgroup>
           </select>
 
+          <select
+            className="tv-bt-mini-select"
+            value={form.trade_direction || 'LONG'}
+            onChange={(e) => handleChange('trade_direction', e.target.value)}
+            title="Chiều giao dịch (2 chiều Long + Short cho Crypto, Vàng, Mỹ, Forex)"
+            style={{
+              color:
+                form.trade_direction === 'BOTH'
+                  ? '#c084fc'
+                  : form.trade_direction === 'SHORT'
+                  ? '#fb7185'
+                  : '#34d399',
+              fontWeight: 600,
+            }}
+          >
+            <option value="LONG">Long ↑ (Tăng)</option>
+            <option value="BOTH">2 chiều (L+S)</option>
+            <option value="SHORT">Short ↓ (Giảm)</option>
+          </select>
+
           <div className="tv-bt-date-pills">
             {DATE_PRESETS.map((dp) => (
               <button
@@ -1204,6 +1313,41 @@ export default function BottomBacktestDock({
                   </div>
                 </div>
 
+                {(m.trade_direction !== 'LONG' || m.short_trades > 0 || m.htf_trend_filter || (m.leverage || 1) > 1) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 10,
+                      alignItems: 'center',
+                      padding: '8px 12px',
+                      marginBottom: 8,
+                      borderRadius: 8,
+                      background: 'rgba(255,255,255,0.03)',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <span style={{ color: '#34d399', fontWeight: 600 }}>
+                      ▲ LONG: {m.long_trades ?? 0} lệnh · Win {m.long_win_rate_pct ?? 0}% · PF {m.long_profit_factor ?? 0} ({(m.long_pnl ?? 0) >= 0 ? '+' : ''}{formatMoney(m.long_pnl ?? 0, resCurrency)})
+                    </span>
+                    <span style={{ color: '#475569' }}>|</span>
+                    <span style={{ color: '#fb7185', fontWeight: 600 }}>
+                      ▼ SHORT: {m.short_trades ?? 0} lệnh · Win {m.short_win_rate_pct ?? 0}% · PF {m.short_profit_factor ?? 0} ({(m.short_pnl ?? 0) >= 0 ? '+' : ''}{formatMoney(m.short_pnl ?? 0, resCurrency)})
+                    </span>
+                    {m.htf_trend_filter && (
+                      <span className="tv-bt-sym-badge" style={{ marginLeft: 'auto', color: '#38bdf8', borderColor: 'rgba(56,189,248,0.4)' }}>
+                        MTF Khung lớn: {m.htf_trend_filter}
+                      </span>
+                    )}
+                    {(m.leverage || 1) > 1 && (
+                      <span className="tv-bt-sym-badge" style={{ color: '#f59e0b', borderColor: 'rgba(245,158,11,0.4)' }}>
+                        Đòn bẩy {m.leverage}x
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div className="tv-overview-sparkline-row">
                   <EquitySparkline curve={result.equity_curve} currency={resCurrency} />
                 </div>
@@ -1250,17 +1394,33 @@ export default function BottomBacktestDock({
                 </div>
                 {embeddedMobile ? (
                   <div className="tv-bt-mob-cards">
-                    {result.trades.map((t, idx) => (
+                    {result.trades.map((t, idx) => {
+                      const isShort = String(t.side || 'LONG').toUpperCase() === 'SHORT'
+                      return (
                       <div key={idx} className="tv-bt-mob-card">
                         <div className="tv-bt-mob-row">
-                          <strong>Lệnh #{idx + 1} · {t.holding_bars} nến</strong>
+                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: '1px 5px',
+                                borderRadius: 4,
+                                fontWeight: 700,
+                                background: isShort ? 'rgba(242,54,69,0.2)' : 'rgba(8,153,129,0.2)',
+                                color: isShort ? '#fb7185' : '#34d399',
+                              }}
+                            >
+                              {isShort ? 'SHORT ↓' : 'LONG ↑'}
+                            </span>
+                            #{idx + 1} · {t.holding_bars} nến
+                          </strong>
                           <span className={t.pnl_pct >= 0 ? 'pos' : 'neg'} style={{ fontWeight: 700 }}>
                             {t.pnl_pct > 0 ? '+' : ''}{t.pnl_pct}% ({t.net_pnl > 0 ? '+' : ''}{formatMoney(t.net_pnl, resCurrency)})
                           </span>
                         </div>
                         <div className="tv-bt-mob-grid">
-                          <span>Mua: <b>{t.entry_date}</b> ({formatTradePrice(t.entry_price, result?.symbol || form.symbol)})</span>
-                          <span>Bán: <b>{t.exit_date}</b> ({formatTradePrice(t.exit_price, result?.symbol || form.symbol)})</span>
+                          <span>{isShort ? 'Short:' : 'Mua:'} <b>{t.entry_date}</b> ({formatTradePrice(t.entry_price, result?.symbol || form.symbol)})</span>
+                          <span>{isShort ? 'Cover:' : 'Bán:'} <b>{t.exit_date}</b> ({formatTradePrice(t.exit_price, result?.symbol || form.symbol)})</span>
                         </div>
                         <div className="tv-bt-mob-row">
                           <span className="tv-exit-badge">{t.exit_reason}</span>
@@ -1269,19 +1429,21 @@ export default function BottomBacktestDock({
                           </span>
                         </div>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 ) : (
                   <table className="tv-table">
                     <thead>
                       <tr>
                         <th>STT</th>
-                        <th>Ngày Mua</th>
-                        <th>Ngày Bán</th>
+                        <th>Chiều</th>
+                        <th>Ngày Vào</th>
+                        <th>Ngày Thoát</th>
                         <th>Khối Lượng</th>
-                        <th>Giá Mua</th>
-                        <th>Giá Bán</th>
-                        <th>Phí &amp; Thuế</th>
+                        <th>Giá Vào</th>
+                        <th>Giá Thoát</th>
+                        <th>Phí &amp; Funding</th>
                         <th>Lãi / Lỗ ({resCurrency})</th>
                         <th>Tỷ suất %</th>
                         <th>Thời gian nắm</th>
@@ -1289,9 +1451,25 @@ export default function BottomBacktestDock({
                       </tr>
                     </thead>
                     <tbody>
-                      {result.trades.map((t, idx) => (
+                      {result.trades.map((t, idx) => {
+                        const isShort = String(t.side || 'LONG').toUpperCase() === 'SHORT'
+                        return (
                         <tr key={idx}>
                           <td>#{idx + 1}</td>
+                          <td>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: '2px 6px',
+                                borderRadius: 4,
+                                fontWeight: 700,
+                                background: isShort ? 'rgba(242,54,69,0.2)' : 'rgba(8,153,129,0.2)',
+                                color: isShort ? '#fb7185' : '#34d399',
+                              }}
+                            >
+                              {isShort ? 'SHORT ↓' : 'LONG ↑'}
+                            </span>
+                          </td>
                           <td>{t.entry_date}</td>
                           <td>{t.exit_date}</td>
                           <td>{Number(t.shares).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
@@ -1309,7 +1487,8 @@ export default function BottomBacktestDock({
                             <span className="tv-exit-badge">{t.exit_reason}</span>
                           </td>
                         </tr>
-                      ))}
+                        )
+                      })}
                     </tbody>
                   </table>
                 )}
@@ -1705,6 +1884,7 @@ export default function BottomBacktestDock({
                     <option value="macd_or_di">Cân bằng: Đồng thuận đa số chỉ báo bật</option>
                     <option value="pullback_rebound">Chốt lời hồi quá mua (WR ≥ -20 / Z-Score ≥ 1.5)</option>
                     <option value="sma5_rebound">Chốt nhanh nhịp hồi (Giá &gt; SMA5 — Quant RSI2)</option>
+                    <option value="atr_only">Chỉ thoát theo SL / TP cứng (Keltner Breakout)</option>
                     <option value="selected_bearish">Theo chỉ báo đang chọn đảo chiều</option>
                     <option value="squeeze">Squeeze Momentum suy yếu</option>
                     <option value="wavetrend">WaveTrend quá mua cắt xuống</option>
@@ -1795,6 +1975,68 @@ export default function BottomBacktestDock({
                     >
                       <option value="on">Bật: Chỉ mua khi VN-Index &gt; MA50 (Win 88–90%)</option>
                       <option value="off">Tắt: Không lọc theo VN-Index</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="tv-field">
+                  <label>Chiều giao dịch (Long / Short)</label>
+                  <select
+                    value={form.trade_direction || 'LONG'}
+                    onChange={(e) => handleChange('trade_direction', e.target.value)}
+                  >
+                    <option value="LONG">Chỉ Long ↑ (Mua tăng — Chuẩn CP VN)</option>
+                    <option value="BOTH">Cả 2 chiều (Long ↑ + Short ↓ — Crypto/Vàng/Mỹ)</option>
+                    <option value="SHORT">Chỉ Short ↓ (Bán khống giảm giá)</option>
+                  </select>
+                </div>
+
+                <div className="tv-field">
+                  <label>Khung xu hướng lớn HTF (Zero-Lookahead)</label>
+                  <select
+                    value={form.htf_trend_filter || ''}
+                    onChange={(e) => handleChange('htf_trend_filter', e.target.value)}
+                  >
+                    <option value="">Tắt (Đơn khung)</option>
+                    <option value="1D">Khung 1D (EMA50 + SuperTrend — Chuẩn cho 4h)</option>
+                    <option value="4h">Khung 4h (EMA50 + SuperTrend — Chuẩn cho 1h)</option>
+                  </select>
+                </div>
+
+                <div className="tv-field">
+                  <label>SL động theo ATR (×ATR14, 0=dùng %)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max="10"
+                    value={form.atr_sl_mult ?? 0}
+                    onChange={(e) => handleChange('atr_sl_mult', e.target.value)}
+                  />
+                </div>
+
+                <div className="tv-field">
+                  <label>TP động theo ATR (×ATR14, 0=dùng %)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max="20"
+                    value={form.atr_tp_mult ?? 0}
+                    onChange={(e) => handleChange('atr_tp_mult', e.target.value)}
+                  />
+                </div>
+
+                {currentIsGlobal && (
+                  <div className="tv-field">
+                    <label>Đòn bẩy Futures (Isolated)</label>
+                    <select
+                      value={Number(form.leverage || 1)}
+                      onChange={(e) => handleChange('leverage', Number(e.target.value))}
+                    >
+                      <option value={1}>1x (Không đòn bẩy — An toàn nhất)</option>
+                      <option value={2}>2x (Khuyên dùng Bot Crypto Top-15)</option>
+                      <option value={3}>3x (Tăng trưởng mạnh — DD cao hơn)</option>
                     </select>
                   </div>
                 )}

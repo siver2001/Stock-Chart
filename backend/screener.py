@@ -21,7 +21,7 @@ from data_provider import (
 )
 from global_market import classify_symbol, fetch_binance_top_usdt_symbols
 from indicators import attach_all_indicators, compute_extra_indicator_signals
-from backtester import BacktestConfig, run_backtest
+from backtester import BacktestConfig, run_backtest, _build_htf_trend_masks
 
 CORE_INDICATORS = {
     "CM_MACD_MTF",
@@ -214,10 +214,15 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
     "COMMODITIES_ALL": COMMODITIES_ALL,
     "COMMODITIES_METALS_ENERGY": COMMODITIES_METALS_ENERGY,
     "COMMODITIES_AGRI": COMMODITIES_AGRI,
+    "CRYPTO_TOP15": [
+        "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT",
+        "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT",
+        "TONUSDT", "DOTUSDT", "LTCUSDT", "TRXUSDT", "ATOMUSDT",
+    ],
 }
 
 _GLOBAL_UNIVERSE_KEYS = {
-    "CRYPTO", "CRYPTO_TOP50", "CRYPTO_TOP100", "CRYPTO_ALL_LIQUID",
+    "CRYPTO", "CRYPTO_TOP15", "CRYPTO_TOP50", "CRYPTO_TOP100", "CRYPTO_ALL_LIQUID",
     "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
     "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS",
     "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
@@ -268,6 +273,36 @@ def _resolve_universe_symbols(
     return list(preset), len(preset), 0, False
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
+    {
+        "id": "bot_crypto_4h1d_2way",
+        "name": "Bot Crypto 2 chiều (4h+1D): OBV + Z-Score (Long+Short · SL 2.5×ATR)",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": True,
+        "trade_direction": "BOTH",
+        "htf_trend_filter": "1D",
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_ma100_filter=True, trade_direction="BOTH", htf_trend_filter="1D",
+            exit_mode="pullback_rebound", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
+            atr_sl_mult=2.5, atr_tp_mult=0.0, leverage=1.0, funding_rate_8h=0.0001, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "bot_gold_4h1d_keltner",
+        "name": "Bot Vàng XAUUSD 2 chiều (4h+1D): Keltner Breakout + ADX (SL1.5/TP3.0 ATR)",
+        "indicators": ["KELTNER_BO", "ADX_DI"],
+        "use_ma100_filter": False,
+        "trade_direction": "BOTH",
+        "htf_trend_filter": "1D",
+        "cfg": dict(
+            use_macd=False, use_adx=True, adx_threshold=22.0, use_weis_wave=False,
+            extra_indicators=["KELTNER_BO"],
+            use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1D",
+            exit_mode="atr_only", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
+            atr_sl_mult=1.5, atr_tp_mult=3.0, leverage=1.0, sl_on_close=False,
+        ),
+    },
     {
         "id": "sniper_gc_vni_obv_zscore",
         "name": "Siêu Bắn Tỉa Win 90%: Golden Cross + VNI>MA50 + OBV + Z-Score",
@@ -527,9 +562,27 @@ def _core_bull_series(df: pd.DataFrame, code: str) -> pd.Series:
     return pd.Series(False, index=df.index)
 
 
+def _core_bear_series(df: pd.DataFrame, code: str) -> pd.Series:
+    if code == "CM_MACD_MTF":
+        return (df["cm_macd"] < df["cm_signal"]) & (df["cm_hist"] <= df["cm_hist"].shift(1))
+    if code == "ADX_DI":
+        return (df["di_minus"] > df["di_plus"]) & (df["adx"] >= 18.0)
+    if code == "WEIS_WAVE":
+        return df["ww_wave"] < 0
+    if code == "SUPERTREND":
+        return df["st_trend"] < 0
+    if code == "SQUEEZE_MOMENTUM":
+        return (df["sqz_mom"] < 0) | (df["sqz_color"] == 2)
+    if code == "WAVETREND":
+        return df["wt1"] < df["wt2"]
+    return pd.Series(False, index=df.index)
+
+
 def _resolve_exit_settings(target_inds: List[str], exit_mode: str = "auto") -> tuple[str, float]:
     mode = str(exit_mode or "auto").strip().lower()
     if mode == "auto":
+        if "KELTNER_BO" in target_inds:
+            return "atr_only", 0.0
         if "RSI2" in target_inds:
             return "sma5_rebound", 0.0
         if any(ind in PULLBACK_OSCILLATORS for ind in target_inds):
@@ -537,7 +590,7 @@ def _resolve_exit_settings(target_inds: List[str], exit_mode: str = "auto") -> t
         if target_inds == ["SUPERTREND"]:
             return "supertrend", 0.08
         return "selected_bearish", 0.08
-    if mode in ("pullback_rebound", "sma5_rebound"):
+    if mode in ("pullback_rebound", "sma5_rebound", "atr_only"):
         return mode, 0.0
     if mode in ("supertrend", "macd_or_di", "selected_bearish", "consensus"):
         return mode, 0.08
@@ -563,8 +616,11 @@ def _build_trade_setup(
     resolved_exit: str,
     fresh_count: int,
     is_global: bool,
+    signal_side: str = "LONG",
+    atr_sl_mult: float = 0.0,
+    atr_tp_mult: float = 0.0,
 ) -> Dict[str, Any]:
-    """Compute realistic strategy-specific Entry Zone, Stop Loss, TP1/TP2, and R:R for chart plotting."""
+    """Compute realistic strategy-specific Entry Zone, Stop Loss, TP1/TP2, and R:R for LONG or SHORT plotting."""
     c = df["close"].astype(float)
     h = df["high"].astype(float)
     l = df["low"].astype(float)
@@ -572,10 +628,12 @@ def _build_trade_setup(
     ma20 = float(c.rolling(20, min_periods=10).mean().iloc[-1])
     ma50 = float(c.rolling(50, min_periods=20).mean().iloc[-1])
     ma100 = float(c.rolling(100, min_periods=50).mean().iloc[-1]) if len(df) >= 50 else ma50
+    hi10 = float(h.tail(10).max())
     hi20 = float(h.tail(20).max())
     hi60 = float(h.tail(60).max())
     lo10 = float(l.tail(10).min())
     lo20 = float(l.tail(20).min())
+    lo60 = float(l.tail(60).min())
 
     tr = pd.concat([(h - l), (h - c.shift(1)).abs(), (l - c.shift(1)).abs()], axis=1).max(axis=1)
     atr14 = float(tr.ewm(alpha=1.0 / 14.0, adjust=False).mean().iloc[-1])
@@ -584,6 +642,65 @@ def _build_trade_setup(
 
     is_pullback = resolved_exit in ("pullback_rebound", "sma5_rebound")
     dist_ma20_pct = ((last_c - ma20) / ma20 * 100.0) if ma20 > 0 else 0.0
+    is_short = str(signal_side or "LONG").upper() == "SHORT"
+
+    if is_short:
+        # SHORT setup: sell near resistance, SL ABOVE entry, TP1/TP2 BELOW entry!
+        if is_pullback:
+            status = "SHORT_ZONE"
+            status_label = "Vùng Bán Short (Hồi đỉnh)"
+            e_low = min(last_c * 0.996, ma20)
+            e_high = max(last_c * 1.004, min(hi10 * 1.005, last_c + 0.75 * atr14))
+        else:
+            status = "SHORT_ZONE" if (fresh_count > 0 or dist_ma20_pct >= -4.5) else "WAIT_PULLBACK"
+            status_label = "Mới bật Short*" if fresh_count > 0 else ("Điểm bán Short" if status == "SHORT_ZONE" else "Chờ hồi test MA20")
+            e_low = last_c * 0.995
+            e_high = max(last_c * 1.005, last_c + 0.65 * atr14)
+        if e_low > e_high:
+            e_low, e_high = e_high * 0.992, e_low
+        entry_mid = (e_low + e_high) / 2.0
+        sl_mult = atr_sl_mult if atr_sl_mult > 0 else 2.0
+        tp_mult = atr_tp_mult if atr_tp_mult > 0 else 3.0
+        sl = entry_mid + sl_mult * atr14
+        risk = max(sl - entry_mid, entry_mid * 0.008)
+        tp1 = max(entry_mid * 0.5, entry_mid - max(1.5 * risk, (tp_mult * 0.65) * atr14))
+        tp2 = max(entry_mid * 0.35, min(lo20 if lo20 < tp1 else tp1 - 0.8 * risk, entry_mid - max(2.2 * risk, tp_mult * atr14)))
+        if tp2 >= tp1:
+            tp2 = max(entry_mid * 0.3, tp1 - 0.8 * risk)
+        note = "Bán khống (SHORT) thuận xu hướng giảm; cắt lỗ phía trên SL; chốt lời khi giá giảm về TP1/TP2."
+
+        e_low_r, e_high_r = _round_px(e_low, is_global), _round_px(e_high, is_global)
+        if e_low_r > e_high_r:
+            e_low_r, e_high_r = e_high_r, e_low_r
+        mid_r = (e_low_r + e_high_r) / 2.0
+        sl_r = _round_px(sl, is_global)
+        tp1_r = _round_px(tp1, is_global)
+        tp2_r = _round_px(tp2, is_global)
+        risk_pct = round((sl_r - mid_r) / mid_r * 100.0, 2) if mid_r > 0 else 3.0
+        tp1_pct = round((mid_r - tp1_r) / mid_r * 100.0, 2) if mid_r > 0 else 5.0
+        tp2_pct = round((mid_r - tp2_r) / mid_r * 100.0, 2) if mid_r > 0 else 8.0
+        rr_tp1 = round(tp1_pct / risk_pct, 2) if risk_pct > 0 else 1.5
+        rr_tp2 = round(tp2_pct / risk_pct, 2) if risk_pct > 0 else 2.0
+        return {
+            "side": "SHORT",
+            "status": status,
+            "status_label": status_label,
+            "style": "PULLBACK" if is_pullback else "TREND",
+            "entry_low": e_low_r,
+            "entry_high": e_high_r,
+            "stop_loss": sl_r,
+            "sl_pct": risk_pct,
+            "tp1": tp1_r,
+            "tp1_pct": tp1_pct,
+            "tp2": tp2_r,
+            "tp2_pct": tp2_pct,
+            "rr_tp1": rr_tp1,
+            "rr_tp2": rr_tp2,
+            "ma20": _round_px(ma20, is_global),
+            "ma50": _round_px(ma50, is_global),
+            "ma100": _round_px(ma100, is_global),
+            "note": note,
+        }
 
     if is_pullback:
         # Pullback strategies buy near support (MA20/MA50/Lo10), never chase extended rallies
@@ -648,6 +765,7 @@ def _build_trade_setup(
     rr_tp2 = round(tp2_pct / risk_pct, 2) if risk_pct > 0 else 2.5
 
     return {
+        "side": "LONG",
         "status": status,
         "status_label": status_label,
         "style": "PULLBACK" if is_pullback else "TREND",
@@ -722,6 +840,10 @@ def _eval_symbol(
     use_golden_cross: bool = False,
     use_vni_regime: bool = False,
     vni_regime_map: Optional[Dict[str, bool]] = None,
+    trade_direction: str = "LONG",
+    htf_trend_filter: Optional[str] = None,
+    atr_sl_mult: float = 0.0,
+    atr_tp_mult: float = 0.0,
 ) -> Optional[Dict[str, Any]]:
     route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
     is_global = route != "vn"
@@ -750,7 +872,31 @@ def _eval_symbol(
     last_ma100 = float(ma100_series.iloc[-1]) if not np.isnan(ma100_series.iloc[-1]) else 0.0
     last_ma200 = float(ma200_series.iloc[-1]) if not np.isnan(ma200_series.iloc[-1]) else 0.0
     above_ma100 = bool(last_ma100 > 0 and last_close > last_ma100)
+    below_ma100 = bool(last_ma100 > 0 and last_close < last_ma100)
     golden_cross = bool(last_ma200 > 0 and last_ma50 > 0 and last_close > last_ma200 and last_ma50 > last_ma200)
+    death_cross = bool(last_ma200 > 0 and last_ma50 > 0 and last_close < last_ma200 and last_ma50 < last_ma200)
+
+    # Effective trade direction (VN spot stocks default LONG unless explicitly SHORT)
+    t_dir = str(trade_direction or "LONG").strip().upper()
+    if t_dir not in ("LONG", "SHORT", "BOTH"):
+        t_dir = "LONG"
+    if not is_global and t_dir == "BOTH":
+        t_dir = "LONG"
+
+    # Optional Higher-Timeframe Trend Gate (e.g. 1D for 4h — strictly closed HTF bars!)
+    htf_trend_label = None
+    htf_up_ok = True
+    htf_dn_ok = True
+    if htf_trend_filter:
+        try:
+            ts_arr = df["timestamp"].to_numpy(dtype=np.int64)
+            hu, hd = _build_htf_trend_masks(raw_df, ts_arr, htf_trend_filter)
+            if hu is not None and len(hu) > 0:
+                htf_up_ok = bool(hu[-1])
+                htf_dn_ok = bool(hd[-1])
+                htf_trend_label = "UP" if htf_up_ok else ("DOWN" if htf_dn_ok else "NEUTRAL")
+        except Exception:
+            pass
 
     price_vnd = last_close * 1000.0 if (not is_global and last_close < 500.0) else last_close
     vol_scale = _daily_vol_scale(interval)
@@ -762,52 +908,70 @@ def _eval_symbol(
         if avg_val_bn < min_liquidity_bn:
             return None
         if quality_only:
-            # 1. Exclude penny / below-par stocks
             if min_price_vnd > 0 and price_vnd < min_price_vnd:
                 return None
-            # 2. Require stable active volume (>= min_avg_vol shares/day, allowing high-priced bluechips >= 60k with >= 15B VND/day)
             is_high_price_bluechip = price_vnd >= 60_000.0 and avg_val_bn >= max(min_liquidity_bn, 15.0)
             if min_avg_vol > 0 and daily_eq_vol < min_avg_vol and not is_high_price_bluechip:
                 return None
-            # 3. Require consistent trading activity (>= 19/20 recent sessions with positive volume; no frozen/dead sessions)
             active_days = int((vol_tail20 > 0).sum())
             if len(vol_tail20) >= 15 and active_days < len(vol_tail20) - 1:
                 return None
 
-    # Enforce MA100 / Golden Cross Uptrend gates if requested
-    if use_ma100_filter and not above_ma100:
-        return None
-    if use_golden_cross and not golden_cross:
+    long_gate_ok = (t_dir in ("LONG", "BOTH")) and htf_up_ok
+    short_gate_ok = (t_dir in ("SHORT", "BOTH")) and htf_dn_ok
+    if use_ma100_filter:
+        long_gate_ok = long_gate_ok and above_ma100
+        short_gate_ok = short_gate_ok and below_ma100
+    if use_golden_cross:
+        long_gate_ok = long_gate_ok and golden_cross
+        short_gate_ok = short_gate_ok and death_cross
+    if not long_gate_ok and not short_gate_ok:
         return None
 
     extra_needed = [i for i in target_inds if i not in CORE_INDICATORS]
     extra_map = compute_extra_indicator_signals(df, extra_needed) if extra_needed else {}
 
-    # Optional 2-Stage Core-5 Gate: require >= 4/5 of (BOLL, SAR, CM_MACD_MTF, WEIS_WAVE, TSI) within last N bars
+    # Optional 2-Stage Core-5 Gate (LONG only)
     core5_win = int(core5_gate_window or 0)
     core5_recent_max = None
-    if core5_win > 0:
+    if core5_win > 0 and long_gate_ok:
         core5_recent_max = _compute_core5_recent_max(df, extra_map, core5_win)
         if core5_recent_max < 4:
-            return None
+            long_gate_ok = False
+    if not long_gate_ok and not short_gate_ok:
+        return None
 
-    matched: List[str] = []
-    fresh_list: List[str] = []
-    for ind in target_inds:
-        bull = False
-        fresh = False
-        if ind in CORE_INDICATORS:
-            arr = _core_bull_series(df, ind).fillna(False).to_numpy(dtype=bool)
-            bull = bool(arr[-1])
-            fresh = bool((arr[-1] and not arr[-2]) or (n >= 3 and arr[-1] and arr[-2] and not arr[-3]))
-        elif ind in extra_map:
-            arr, _ = extra_map[ind]
-            bull = bool(arr[-1])
-            fresh = bool((arr[-1] and not arr[-2]) or (n >= 3 and arr[-1] and arr[-2] and not arr[-3]))
-        if bull:
-            matched.append(ind)
-            if fresh:
-                fresh_list.append(ind)
+    def _collect_side(is_short_side: bool):
+        m_list: List[str] = []
+        f_list: List[str] = []
+        for ind in target_inds:
+            hit = False
+            fresh = False
+            if ind in CORE_INDICATORS:
+                arr = (_core_bear_series(df, ind) if is_short_side else _core_bull_series(df, ind)).fillna(False).to_numpy(dtype=bool)
+                hit = bool(arr[-1])
+                fresh = bool((arr[-1] and not arr[-2]) or (n >= 3 and arr[-1] and arr[-2] and not arr[-3]))
+            elif ind in extra_map:
+                bull_arr, bear_arr = extra_map[ind]
+                arr = bear_arr if is_short_side else bull_arr
+                hit = bool(arr[-1])
+                fresh = bool((arr[-1] and not arr[-2]) or (n >= 3 and arr[-1] and arr[-2] and not arr[-3]))
+            if hit:
+                m_list.append(ind)
+                if fresh:
+                    f_list.append(ind)
+        return m_list, f_list
+
+    long_m, long_f = _collect_side(False) if long_gate_ok else ([], [])
+    short_m, short_f = _collect_side(True) if short_gate_ok else ([], [])
+
+    # Pick winning side (LONG or SHORT)
+    if short_gate_ok and (not long_gate_ok or (len(short_m), len(short_f)) > (len(long_m), len(long_f))):
+        signal_side = "SHORT"
+        matched, fresh_list = short_m, short_f
+    else:
+        signal_side = "LONG"
+        matched, fresh_list = long_m, long_f
 
     match_cnt = len(matched)
     total_cnt = len(target_inds)
@@ -816,9 +980,14 @@ def _eval_symbol(
 
     currency = "USDT" if route == "crypto" else ("USD" if is_global else "VND")
     resolved_exit, resolved_ts = _resolve_exit_settings(target_inds, exit_mode)
-    trade_setup = _build_trade_setup(df, target_inds, resolved_exit, len(fresh_list), is_global)
+    trade_setup = _build_trade_setup(
+        df, target_inds, resolved_exit, len(fresh_list), is_global,
+        signal_side=signal_side, atr_sl_mult=atr_sl_mult, atr_tp_mult=atr_tp_mult,
+    )
     item: Dict[str, Any] = {
         "symbol": sym,
+        "signal_side": signal_side,
+        "htf_trend": htf_trend_label,
         "route": route,
         "currency": currency,
         "origin": origin,
@@ -830,7 +999,9 @@ def _eval_symbol(
         "avg_val_bn": round(avg_val_bn, 1) if not is_global else None,
         "adx": round(adx_val, 1),
         "above_ma100": above_ma100,
+        "below_ma100": below_ma100,
         "golden_cross": golden_cross,
+        "death_cross": death_cross,
         "core5_gate_window": core5_win,
         "core5_recent_max": core5_recent_max,
         "matched_count": match_cnt,
@@ -850,6 +1021,7 @@ def _eval_symbol(
     if run_bt and match_cnt >= 1:
         try:
             is_pb_or_hybrid = resolved_exit in ("pullback_rebound", "sma5_rebound") or core5_win > 0
+            use_atr_sl = atr_sl_mult > 0
             cfg = BacktestConfig(
                 initial_capital=10_000.0 if is_global else 100_000_000.0,
                 lot_size=0 if is_global else 100,
@@ -861,6 +1033,7 @@ def _eval_symbol(
                 currency=currency,
                 use_macd="CM_MACD_MTF" in target_inds,
                 use_adx="ADX_DI" in target_inds,
+                adx_threshold=22.0 if "KELTNER_BO" in target_inds else 20.0,
                 use_weis_wave="WEIS_WAVE" in target_inds,
                 use_supertrend="SUPERTREND" in target_inds,
                 use_squeeze="SQUEEZE_MOMENTUM" in target_inds,
@@ -869,13 +1042,18 @@ def _eval_symbol(
                 use_golden_cross=use_golden_cross,
                 use_vni_regime=use_vni_regime,
                 core5_gate_window=core5_win,
+                trade_direction=t_dir,
+                htf_trend_filter=htf_trend_filter,
+                atr_sl_mult=atr_sl_mult,
+                atr_tp_mult=atr_tp_mult,
+                funding_rate_8h=0.0001 if (route == "crypto" and t_dir in ("SHORT", "BOTH")) else 0.0,
                 extra_indicators=[i for i in target_inds if i not in CORE_INDICATORS],
                 combine_mode=bt_combine_mode,
                 exit_mode=resolved_exit,
-                stop_loss_pct=0.07 if (is_pb_or_hybrid or resolved_exit == "supertrend") else 0.06,
-                take_profit_pct=0.20 if is_pb_or_hybrid else 0.0,
+                stop_loss_pct=0.0 if use_atr_sl else (0.07 if (is_pb_or_hybrid or resolved_exit == "supertrend") else 0.06),
+                take_profit_pct=0.0 if atr_tp_mult > 0 else (0.20 if is_pb_or_hybrid else 0.0),
                 trailing_stop_pct=resolved_ts,
-                sl_on_close=True,
+                sl_on_close=False if resolved_exit == "atr_only" else True,
             )
             bt = run_backtest(raw_df, cfg, vni_regime_map=vni_regime_map)
             m = bt["metrics"]
@@ -928,6 +1106,10 @@ def run_signal_screener(
     use_golden_cross: bool = False,
     use_vni_regime: bool = False,
     core5_gate_window: int = 0,
+    trade_direction: str = "LONG",
+    htf_trend_filter: Optional[str] = None,
+    atr_sl_mult: float = 0.0,
+    atr_tp_mult: float = 0.0,
     exit_mode: str = "auto",
     min_win_rate_pct: float = 0.0,
     profitable_only: bool = False,
@@ -1079,6 +1261,10 @@ def run_signal_screener(
                 exit_mode=exit_mode,
                 interval=primary_interval,
                 core5_gate_window=core5_gate_window,
+                trade_direction=trade_direction,
+                htf_trend_filter=htf_trend_filter,
+                atr_sl_mult=atr_sl_mult,
+                atr_tp_mult=atr_tp_mult,
             )
             if item is not None:
                 qualified_count += 1
@@ -1122,6 +1308,10 @@ def run_signal_screener(
                 interval=primary_interval,
                 bt_combine_mode=bt_cmode,
                 core5_gate_window=core5_gate_window,
+                trade_direction=trade_direction,
+                htf_trend_filter=htf_trend_filter,
+                atr_sl_mult=atr_sl_mult,
+                atr_tp_mult=atr_tp_mult,
             )
             return r_item, updated
 
@@ -1269,6 +1459,8 @@ def run_signal_screener(
         "regime_blocked": False,
         "market_regime": market_regime,
         "core5_gate_window": int(core5_gate_window or 0),
+        "trade_direction": str(trade_direction or "LONG").upper(),
+        "htf_trend_filter": htf_trend_filter,
         "exit_mode": resolved_exit,
         "min_win_rate_pct": min_win_rate_pct,
         "profitable_only": profitable_only,
@@ -1334,6 +1526,11 @@ def rank_strategies_for_symbol(
                 "use_golden_cross": bool(strat.get("use_golden_cross", strat_cfg.get("use_golden_cross", False))),
                 "use_vni_regime": bool(strat.get("use_vni_regime", strat_cfg.get("use_vni_regime", False))),
                 "core5_gate_window": int(strat.get("core5_gate_window", strat_cfg.get("core5_gate_window", 0)) or 0),
+                "trade_direction": str(strat.get("trade_direction", strat_cfg.get("trade_direction", "LONG"))),
+                "htf_trend_filter": strat.get("htf_trend_filter", strat_cfg.get("htf_trend_filter", None)),
+                "atr_sl_mult": float(strat_cfg.get("atr_sl_mult", 0.0) or 0.0),
+                "atr_tp_mult": float(strat_cfg.get("atr_tp_mult", 0.0) or 0.0),
+                "leverage": float(strat_cfg.get("leverage", 1.0) or 1.0),
                 "combine_mode": c_mode,
                 "exit_mode": strat["cfg"].get("exit_mode", "macd_or_di"),
                 "stop_loss_pct": round(sl_pct * 100.0, 2),

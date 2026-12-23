@@ -77,6 +77,12 @@ class BacktestRequest(BaseModel):
     use_golden_cross: bool = Field(default=False)
     use_vni_regime: bool = Field(default=False)
     core5_gate_window: int = Field(default=0, ge=0, le=60)
+    trade_direction: str = Field(default="LONG")
+    htf_trend_filter: Optional[str] = Field(default=None)
+    atr_sl_mult: float = Field(default=0.0, ge=0.0, le=10.0)
+    atr_tp_mult: float = Field(default=0.0, ge=0.0, le=20.0)
+    leverage: float = Field(default=1.0, ge=1.0, le=10.0)
+    funding_rate_8h: float = Field(default=0.0, ge=0.0, le=0.01)
 
 
 @router.get("/health")
@@ -322,9 +328,28 @@ def post_backtest(req: BacktestRequest):
             use_golden_cross=req.use_golden_cross,
             use_vni_regime=req.use_vni_regime,
             core5_gate_window=req.core5_gate_window,
+            trade_direction=req.trade_direction,
+            htf_trend_filter=req.htf_trend_filter or None,
+            atr_sl_mult=req.atr_sl_mult,
+            atr_tp_mult=req.atr_tp_mult,
+            leverage=req.leverage,
+            funding_rate_8h=req.funding_rate_8h,
         )
         vni_map = get_vni_regime_data()[0] if (req.use_vni_regime and not is_global) else None
-        result = run_backtest(df, cfg, vni_regime_map=vni_map)
+        htf_df = None
+        if req.htf_trend_filter:
+            try:
+                from datetime import datetime, timedelta
+                sd_dt = datetime.strptime(req.start_date[:10], "%Y-%m-%d") - timedelta(days=120)
+                htf_df, _ = fetch_ohlcv(
+                    symbol=req.symbol,
+                    start_date=sd_dt.strftime("%Y-%m-%d"),
+                    end_date=req.end_date,
+                    interval=req.htf_trend_filter,
+                )
+            except Exception:
+                htf_df = None
+        result = run_backtest(df, cfg, vni_regime_map=vni_map, htf_df=htf_df)
         result["symbol"] = req.symbol.upper()
         result["interval"] = req.interval
         result["data_origin"] = origin
@@ -351,6 +376,10 @@ class ScreenerRequest(BaseModel):
     use_golden_cross: bool = Field(default=False)
     use_vni_regime: bool = Field(default=False)
     core5_gate_window: int = Field(default=0, ge=0, le=60)
+    trade_direction: str = Field(default="LONG")
+    htf_trend_filter: Optional[str] = Field(default=None)
+    atr_sl_mult: float = Field(default=0.0, ge=0.0, le=10.0)
+    atr_tp_mult: float = Field(default=0.0, ge=0.0, le=20.0)
     exit_mode: str = Field(default="auto")
     min_win_rate_pct: float = Field(default=0.0, ge=0, le=100)
     profitable_only: bool = Field(default=False)
@@ -385,6 +414,10 @@ def post_screener(req: ScreenerRequest):
             use_golden_cross=req.use_golden_cross,
             use_vni_regime=req.use_vni_regime,
             core5_gate_window=req.core5_gate_window,
+            trade_direction=req.trade_direction,
+            htf_trend_filter=req.htf_trend_filter or None,
+            atr_sl_mult=req.atr_sl_mult,
+            atr_tp_mult=req.atr_tp_mult,
             exit_mode=req.exit_mode,
             min_win_rate_pct=req.min_win_rate_pct,
             profitable_only=req.profitable_only,

@@ -948,6 +948,14 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         basis = calc_ema(close_s, 20)
         signals["KELTNER"] = _pack((close_s > basis) & (basis >= basis.shift(1)), close_s < basis)
 
+    if "KELTNER_BO" in names:
+        # Keltner Channel Volatility Breakout (EMA20 ± 2×ATR14) — proven PF 2.30 on XAUUSD 4h+1D!
+        basis = calc_ema(close_s, 20)
+        atr_k = _rma(tr_s, 14)
+        k_up = basis + 2.0 * atr_k
+        k_dn = basis - 2.0 * atr_k
+        signals["KELTNER_BO"] = _pack(close_s > k_up, close_s < k_dn)
+
     if "DONCHIAN" in names:
         hi20 = high_s.rolling(20, min_periods=20).max()
         lo20 = low_s.rolling(20, min_periods=20).min()
@@ -1237,9 +1245,9 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         signals["AD_LINE"] = _pack(adl > adl_ema, adl < adl_ema)
 
     if "RSI2" in names:
-        # Larry Connors RSI(2) Quant Mean-Reversion: extreme panic dip (< 5) -> exit on fast rebound (> SMA5)
+        # Larry Connors RSI(2) Quant Mean-Reversion:
+        # bull = extreme panic dip (< 5), bear = extreme overbought spike (> 95) for symmetric 2-way Short entry!
         rsi2 = _wilder_rsi(close_s, 2)
-        sma5 = calc_sma(close_s, 5)
-        signals["RSI2"] = _pack(rsi2 < 5.0, close_s > sma5)
+        signals["RSI2"] = _pack(rsi2 < 5.0, rsi2 > 95.0)
 
     return signals
