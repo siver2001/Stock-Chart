@@ -182,89 +182,150 @@ const ALL_EXTRA_IDS = new Set([
 
 const STRATEGY_PRESETS = [
   {
+    id: 'hybrid_core5_obv_zscore',
+    title: 'Lọc kép #1: 5 chỉ báo (20p) + OBV + Z-Score',
+    tag: 'Win 77% · PF 2.51',
+    desc: 'Lọc kép 2 tầng: 5 chỉ báo đồng thuận ≥4/5 trong 20p + MA100 + dòng tiền OBV + Z-Score quá bán (SL đóng cửa 7%)',
+    color: '#10b981',
+    patch: {
+      extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: true,
+      core5_gate_window: 20,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'hybrid_core5_cmf_wr',
+    title: 'Lọc kép Cân bằng: 5 chỉ báo (20p) + CMF + WR',
+    tag: 'Win 65% · 145 lệnh',
+    desc: 'Lọc kép 2 tầng: 5 chỉ báo ≥4/5 (20p) + MA100 + dòng tiền CMF + Williams %R (SL đóng cửa 7%, cân bằng số lệnh & lãi)',
+    color: '#22c55e',
+    patch: {
+      extra_indicators: ['CMF', 'WR'],
+      use_ma100_filter: true,
+      core5_gate_window: 20,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'hybrid_core5_adl_wr',
+    title: 'Lọc kép An toàn: 5 chỉ báo (20p) + A/D Line + WR',
+    tag: 'Win 66% · DD 11%',
+    desc: 'Lọc kép 2 tầng: 5 chỉ báo ≥4/5 (20p) + MA100 + tích lũy A/D Line + Williams %R (SL đóng cửa 7%)',
+    color: '#34d399',
+    patch: {
+      extra_indicators: ['AD_LINE', 'WR'],
+      use_ma100_filter: true,
+      core5_gate_window: 20,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'pullback_obv_zscore',
+    title: 'MA100 + OBV + Z-Score (SL đóng cửa 7%)',
+    tag: 'Win 76% · PF 2.53',
+    desc: 'Pullback định lượng Z-Score + dòng tiền OBV + MA100 + cắt lỗ đóng cửa 7% (hiệu suất cao nhất sàn VN)',
+    color: '#14b8a6',
+    patch: {
+      extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: true,
+      core5_gate_window: 0,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'pullback_adl_wr',
+    title: 'MA100 + A/D Line + Williams %R',
+    tag: 'Win 67% · PF 1.36',
+    desc: 'Tích lũy A/D Line + bắt nhịp chỉnh Williams %R + cắt lỗ đóng cửa 7%',
+    color: '#06b6d4',
+    patch: {
+      extra_indicators: ['AD_LINE', 'WR'],
+      use_ma100_filter: true,
+      core5_gate_window: 0,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'pullback_cmf_wr',
+    title: 'MA100 + CMF + Williams %R',
+    tag: 'Win 65% · Lãi tốt',
+    desc: 'Dòng tiền CMF dương + bắt nhịp chỉnh Williams %R ≤ -80 + cắt lỗ đóng cửa 7%',
+    color: '#38bdf8',
+    patch: {
+      extra_indicators: ['CMF', 'WR'],
+      use_ma100_filter: true,
+      core5_gate_window: 0,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
     id: 'user_5_bb_sar_macd_ww_tsi',
-    title: 'BB + SAR + CM MACD MTF + Weis Wave + TSI',
-    tag: '5 chỉ báo · Đồng thuận',
-    desc: 'Kết hợp 5 chỉ báo xu hướng, động lượng & dòng tiền (mặc định khớp ≥ 4/5, có thể đổi sang 5/5 AND trong Cài đặt)',
+    title: '5 chỉ báo + SuperTrend + MA100 (Gồng sóng)',
+    tag: 'Thoát SuperTrend',
+    desc: 'BB + SAR + CM MACD MTF + Weis Wave + TSI + SuperTrend — thoát khi SuperTrend đảo chiều để chống bán non 93% lệnh',
     color: '#2962ff',
     patch: {
       use_macd: true,
       use_weis_wave: true,
+      use_supertrend: true,
       extra_indicators: ['BOLL', 'SAR', 'TSI'],
       combine_mode: 'MAJORITY',
-      use_ma100_filter: false,
-      exit_mode: 'selected_bearish',
-      stop_loss_pct: 6,
+      use_ma100_filter: true,
+      core5_gate_window: 0,
+      exit_mode: 'supertrend',
+      stop_loss_pct: 7,
       trailing_stop_pct: 8,
       take_profit_pct: 0,
       sl_on_close: true,
     },
   },
   {
-    id: 'pullback_obv_wr',
-    title: 'MA100 + OBV + Williams %R',
-    tag: 'Win 68% · PF 1.8',
-    desc: 'Bắt nhịp chỉnh sâu trong Uptrend có dòng tiền OBV, chốt khi WR hồi quá mua',
-    color: '#22c55e',
-    patch: {
-      extra_indicators: ['OBV', 'WR'],
-      use_ma100_filter: true,
-      exit_mode: 'pullback_rebound',
-      stop_loss_pct: 6,
-      trailing_stop_pct: 0,
-      take_profit_pct: 0,
-    },
-  },
-  {
-    id: 'pullback_cmf_wr',
-    title: 'MA100 + CMF + Williams %R',
-    tag: 'Win 68% · DD thấp',
-    desc: 'Dòng tiền CMF dương + bắt nhịp chỉnh Williams %R ≤ -80',
-    color: '#10b981',
-    patch: {
-      extra_indicators: ['CMF', 'WR'],
-      use_ma100_filter: true,
-      exit_mode: 'pullback_rebound',
-      stop_loss_pct: 6,
-      trailing_stop_pct: 0,
-      take_profit_pct: 0,
-    },
-  },
-  {
-    id: 'pullback_obv_cci',
-    title: 'MA100 + OBV + CCI (-100)',
-    tag: 'Win 65% · An toàn',
-    desc: 'Pullback sâu CCI ≤ -100 trong Uptrend, Max DD chỉ ~7%',
-    color: '#06b6d4',
-    patch: {
-      extra_indicators: ['OBV', 'CCI'],
-      use_ma100_filter: true,
-      exit_mode: 'pullback_rebound',
-      stop_loss_pct: 6,
-      trailing_stop_pct: 0,
-      take_profit_pct: 0,
-    },
-  },
-  {
     id: 'supertrend_wr',
     title: 'SuperTrend + Williams %R',
-    tag: 'Win ~60% · Nhiều lệnh',
-    desc: 'SuperTrend xanh giữ xu hướng + vào lệnh giá rẻ khi WR quá bán',
-    color: '#38bdf8',
+    tag: 'Win 63% · Nhiều lệnh',
+    desc: 'SuperTrend xanh giữ xu hướng + vào lệnh giá rẻ khi WR quá bán (SL đóng cửa 7%)',
+    color: '#818cf8',
     patch: {
       use_supertrend: true,
       extra_indicators: ['WR'],
-      use_ma100_filter: false,
+      use_ma100_filter: true,
+      core5_gate_window: 0,
       exit_mode: 'pullback_rebound',
-      stop_loss_pct: 6,
+      stop_loss_pct: 7,
       trailing_stop_pct: 0,
-      take_profit_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
     },
   },
   {
     id: 'supertrend_pure',
     title: 'SuperTrend ATR (Gồng sóng)',
-    tag: 'PF cao nhất',
+    tag: 'Bám trend thuần',
     desc: 'Bám sóng lớn + Trailing Stop 8% không chặn trần TP',
     color: '#f59e0b',
     patch: {
@@ -272,10 +333,12 @@ const STRATEGY_PRESETS = [
       st_period: 10,
       st_mult: 3.0,
       use_ma100_filter: false,
+      core5_gate_window: 0,
       exit_mode: 'supertrend',
-      stop_loss_pct: 6,
+      stop_loss_pct: 7,
       trailing_stop_pct: 8,
       take_profit_pct: 0,
+      sl_on_close: true,
     },
   },
   {
@@ -394,18 +457,19 @@ export default function BottomBacktestDock({
     end_date: new Date().toISOString().slice(0, 10),
     initial_capital: initialIsGlobal ? 10000 : 100000000,
     adx_threshold: 20,
-    stop_loss_pct: 6,
-    take_profit_pct: 0,
-    trailing_stop_pct: 8,
+    stop_loss_pct: 7,
+    take_profit_pct: 20,
+    trailing_stop_pct: 0,
     sl_on_close: true,
-    use_ma100_filter: false,
-    exit_mode: 'selected_bearish',
-    combine_mode: 'MAJORITY',
-    extra_indicators: ['BOLL', 'SAR', 'TSI'],
+    use_ma100_filter: true,
+    core5_gate_window: 20,
+    exit_mode: 'pullback_rebound',
+    combine_mode: 'AND',
+    extra_indicators: ['CMF', 'WR'],
     enforce_t_plus_2: !initialIsGlobal,
-    use_macd: true,
+    use_macd: false,
     use_adx: false,
-    use_weis_wave: true,
+    use_weis_wave: false,
     use_supertrend: false,
     use_squeeze: false,
     use_wavetrend: false,
@@ -488,6 +552,7 @@ export default function BottomBacktestDock({
       use_wavetrend: Boolean(form.use_wavetrend),
       extra_indicators: [...(form.extra_indicators || [])],
       use_ma100_filter: Boolean(form.use_ma100_filter),
+      core5_gate_window: Number(form.core5_gate_window || 0),
       exit_mode: form.exit_mode,
       combine_mode: form.combine_mode,
       stop_loss_pct: Number(form.stop_loss_pct),
@@ -577,6 +642,7 @@ export default function BottomBacktestDock({
         trailing_stop_pct: Number(nextForm.trailing_stop_pct || 0) / 100,
         sl_on_close: Boolean(nextForm.sl_on_close),
         use_ma100_filter: Boolean(nextForm.use_ma100_filter),
+        core5_gate_window: Number(nextForm.core5_gate_window || 0),
       }
       const data = await executeBacktest(payload)
       setResult(data)
@@ -624,8 +690,13 @@ export default function BottomBacktestDock({
       use_wavetrend: inds.includes('WAVETREND'),
       extra_indicators: inds.filter((n) => ALL_EXTRA_IDS.has(n)),
       use_ma100_filter: Boolean(strat.use_ma100_filter),
+      core5_gate_window: Number(strat.core5_gate_window || 0),
       combine_mode: strat.combine_mode || 'AND',
       exit_mode: strat.exit_mode || (inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode),
+      ...(strat.stop_loss_pct != null ? { stop_loss_pct: Number(strat.stop_loss_pct) } : {}),
+      ...(strat.take_profit_pct != null ? { take_profit_pct: Number(strat.take_profit_pct) } : {}),
+      ...(strat.trailing_stop_pct != null ? { trailing_stop_pct: Number(strat.trailing_stop_pct) } : {}),
+      ...(typeof strat.sl_on_close === 'boolean' ? { sl_on_close: strat.sl_on_close } : {}),
     }
     setForm(nextForm)
     runWithForm(nextForm)
@@ -703,6 +774,7 @@ export default function BottomBacktestDock({
       use_weis_wave: false,
       extra_indicators: [],
       combine_mode: 'AND',
+      core5_gate_window: 0,
     }
     const nextForm = { ...form, ...baseOff, ...preset.patch }
     setForm(nextForm)
@@ -1612,6 +1684,19 @@ export default function BottomBacktestDock({
                   >
                     <option value="on">Bật: Chỉ mua khi Giá &gt; MA100 (Win cao)</option>
                     <option value="off">Tắt: Mua mọi xu hướng</option>
+                  </select>
+                </div>
+
+                <div className="tv-field">
+                  <label>Lọc kép 2 tầng (5 chỉ báo ≥4/5)</label>
+                  <select
+                    value={Number(form.core5_gate_window || 0)}
+                    onChange={(e) => handleChange('core5_gate_window', Number(e.target.value))}
+                  >
+                    <option value={0}>Tắt (Chạy độc lập chỉ báo đang chọn)</option>
+                    <option value={15}>Bật: 5CB ≥4/5 trong 15 phiên gần nhất</option>
+                    <option value={20}>Bật: 5CB ≥4/5 trong 20 phiên (Khuyên dùng)</option>
+                    <option value={30}>Bật: 5CB ≥4/5 trong 30 phiên gần nhất</option>
                   </select>
                 </div>
 

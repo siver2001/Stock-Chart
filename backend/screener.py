@@ -206,82 +206,127 @@ def _resolve_universe_symbols(
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
+        "id": "hybrid_core5_obv_zscore",
+        "name": "Lọc kép 2 tầng #1: 5 chỉ báo (20p) + MA100 + OBV + Z-Score",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": True,
+        "core5_gate_window": 20,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_ma100_filter=True, core5_gate_window=20,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "hybrid_core5_cmf_wr",
+        "name": "Lọc kép 2 tầng Cân bằng: 5 chỉ báo (20p) + MA100 + CMF + WR",
+        "indicators": ["CMF", "WR"],
+        "use_ma100_filter": True,
+        "core5_gate_window": 20,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["CMF", "WR"],
+            use_ma100_filter=True, core5_gate_window=20,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "hybrid_core5_adl_wr",
+        "name": "Lọc kép 2 tầng An toàn: 5 chỉ báo (20p) + MA100 + A/D Line + WR",
+        "indicators": ["AD_LINE", "WR"],
+        "use_ma100_filter": True,
+        "core5_gate_window": 20,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["AD_LINE", "WR"],
+            use_ma100_filter=True, core5_gate_window=20,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
         "id": "user_5_bb_sar_macd_ww_tsi",
-        "name": "BB + SAR + CM MACD MTF + Weis Wave + TSI (Đồng thuận 4/5)",
-        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI"],
-        "use_ma100_filter": False,
+        "name": "5 chỉ báo (BB+SAR+MACD+WW+TSI) + SuperTrend + MA100 (Gồng sóng)",
+        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI", "SUPERTREND"],
+        "use_ma100_filter": True,
+        "core5_gate_window": 0,
         "cfg": dict(
             use_macd=True,
             use_adx=False,
             use_weis_wave=True,
+            use_supertrend=True,
             extra_indicators=["BOLL", "SAR", "TSI"],
             combine_mode="MAJORITY",
-            exit_mode="selected_bearish",
+            use_ma100_filter=True,
+            exit_mode="supertrend",
+            stop_loss_pct=0.07,
+            take_profit_pct=0.0,
             trailing_stop_pct=0.08,
+            sl_on_close=True,
         ),
     },
     {
         "id": "pullback_obv_zscore",
-        "name": "Pullback Định Lượng Win 88% (MA100 + OBV + Z-Score)",
+        "name": "Pullback Định Lượng (MA100 + OBV + Z-Score · SL đóng cửa 7%)",
         "indicators": ["OBV", "ZSCORE"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "ZSCORE"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "ZSCORE"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_adl_wr",
-        "name": "Tích Lũy Dòng Tiền Win 68% (MA100 + A/D Line + WR)",
+        "name": "Tích Lũy Dòng Tiền (MA100 + A/D Line + WR · SL đóng cửa 7%)",
         "indicators": ["AD_LINE", "WR"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["AD_LINE", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["AD_LINE", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_cmf_wr",
-        "name": "Dòng Tiền Bắt Nhịp Chỉnh Win 68% (MA100 + CMF + WR)",
+        "name": "Dòng Tiền Bắt Nhịp Chỉnh (MA100 + CMF + WR · SL đóng cửa 7%)",
         "indicators": ["CMF", "WR"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["CMF", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["CMF", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_cmf_zscore",
-        "name": "Dòng Tiền + Z-Score Win 67% (MA100 + CMF + Z-Score)",
+        "name": "Dòng Tiền + Z-Score (MA100 + CMF + Z-Score · SL đóng cửa 7%)",
         "indicators": ["CMF", "ZSCORE"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["CMF", "ZSCORE"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["CMF", "ZSCORE"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_obv_wr",
-        "name": "Săn Nhịp Chỉnh Win 66% (MA100 + OBV + WR)",
+        "name": "Săn Nhịp Chỉnh (MA100 + OBV + WR · SL đóng cửa 7%)",
         "indicators": ["OBV", "WR"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_hull_wr",
-        "name": "Hull Suite + Williams %R Win 61% (MA100)",
+        "name": "Hull Suite + Williams %R (MA100 · SL đóng cửa 7%)",
         "indicators": ["HULL_SUITE", "WR"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["HULL_SUITE", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["HULL_SUITE", "WR"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_alpha_crsi",
-        "name": "AlphaTrend + Connors RSI (Win 61% · PF cao)",
+        "name": "AlphaTrend + Connors RSI (MA100 · SL đóng cửa 7%)",
         "indicators": ["ALPHA_TREND", "CONNORS_RSI"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["ALPHA_TREND", "CONNORS_RSI"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["ALPHA_TREND", "CONNORS_RSI"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "pullback_obv_cci",
-        "name": "Pullback Sâu An Toàn (MA100 + OBV + CCI)",
+        "name": "Pullback Sâu An Toàn (MA100 + OBV + CCI · SL đóng cửa 7%)",
         "indicators": ["OBV", "CCI"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "CCI"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, extra_indicators=["OBV", "CCI"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "supertrend_wr",
-        "name": "SuperTrend + Williams %R (Win ~60%)",
+        "name": "SuperTrend + Williams %R (MA100 · SL đóng cửa 7%)",
         "indicators": ["SUPERTREND", "WR"],
         "use_ma100_filter": True,
-        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True, extra_indicators=["WR"], use_ma100_filter=True, exit_mode="pullback_rebound", trailing_stop_pct=0.0),
+        "cfg": dict(use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True, extra_indicators=["WR"], use_ma100_filter=True, exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True),
     },
     {
         "id": "ut_bot_qqe",
@@ -504,6 +549,21 @@ def _daily_vol_scale(interval: str) -> float:
     return 1.0
 
 
+def _compute_core5_recent_max(df: pd.DataFrame, extra_map: Dict[str, Any], window: int) -> int:
+    """Return max bullish score (0..5) of the 5 core indicators (BOLL, SAR, CM_MACD_MTF, WEIS_WAVE, TSI) within the last `window` bars."""
+    w = max(1, int(window))
+    missing = [k for k in ("BOLL", "SAR", "TSI") if k not in extra_map]
+    gate_map = compute_extra_indicator_signals(df, missing) if missing else {}
+    g_boll = extra_map["BOLL"][0] if "BOLL" in extra_map else gate_map["BOLL"][0]
+    g_sar = extra_map["SAR"][0] if "SAR" in extra_map else gate_map["SAR"][0]
+    g_tsi = extra_map["TSI"][0] if "TSI" in extra_map else gate_map["TSI"][0]
+    g_macd = ((df["cm_macd"] > df["cm_signal"]) & (df["cm_hist"] >= df["cm_hist"].shift(1))).fillna(False).to_numpy(dtype=bool)
+    g_ww = (df["ww_wave"].to_numpy(dtype=int) == 1)
+    cnt = g_macd.astype(int) + g_ww.astype(int) + g_boll.astype(int) + g_sar.astype(int) + g_tsi.astype(int)
+    tail = cnt[-w:] if len(cnt) >= w else cnt
+    return int(np.max(tail)) if len(tail) > 0 else 0
+
+
 def _eval_symbol(
     sym: str,
     raw_df: pd.DataFrame,
@@ -518,6 +578,7 @@ def _eval_symbol(
     exit_mode: str = "auto",
     interval: str = "1D",
     bt_combine_mode: str = "AND",
+    core5_gate_window: int = 0,
 ) -> Optional[Dict[str, Any]]:
     route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
     is_global = route != "vn"
@@ -572,6 +633,14 @@ def _eval_symbol(
     extra_needed = [i for i in target_inds if i not in CORE_INDICATORS]
     extra_map = compute_extra_indicator_signals(df, extra_needed) if extra_needed else {}
 
+    # Optional 2-Stage Core-5 Gate: require >= 4/5 of (BOLL, SAR, CM_MACD_MTF, WEIS_WAVE, TSI) within last N bars
+    core5_win = int(core5_gate_window or 0)
+    core5_recent_max = None
+    if core5_win > 0:
+        core5_recent_max = _compute_core5_recent_max(df, extra_map, core5_win)
+        if core5_recent_max < 4:
+            return None
+
     matched: List[str] = []
     fresh_list: List[str] = []
     for ind in target_inds:
@@ -611,6 +680,8 @@ def _eval_symbol(
         "avg_val_bn": round(avg_val_bn, 1) if not is_global else None,
         "adx": round(adx_val, 1),
         "above_ma100": above_ma100,
+        "core5_gate_window": core5_win,
+        "core5_recent_max": core5_recent_max,
         "matched_count": match_cnt,
         "total_indicators": total_cnt,
         "match_pct": round(match_ratio * 100.0, 0),
@@ -627,6 +698,7 @@ def _eval_symbol(
 
     if run_bt and match_cnt >= 1:
         try:
+            is_pb_or_hybrid = resolved_exit == "pullback_rebound" or core5_win > 0
             cfg = BacktestConfig(
                 initial_capital=10_000.0 if is_global else 100_000_000.0,
                 lot_size=0 if is_global else 100,
@@ -643,11 +715,12 @@ def _eval_symbol(
                 use_squeeze="SQUEEZE_MOMENTUM" in target_inds,
                 use_wavetrend="WAVETREND" in target_inds,
                 use_ma100_filter=use_ma100_filter,
+                core5_gate_window=core5_win,
                 extra_indicators=[i for i in target_inds if i not in CORE_INDICATORS],
                 combine_mode=bt_combine_mode,
                 exit_mode=resolved_exit,
-                stop_loss_pct=0.06,
-                take_profit_pct=0.0,
+                stop_loss_pct=0.07 if (is_pb_or_hybrid or resolved_exit == "supertrend") else 0.06,
+                take_profit_pct=0.20 if is_pb_or_hybrid else 0.0,
                 trailing_stop_pct=resolved_ts,
                 sl_on_close=True,
             )
@@ -699,6 +772,7 @@ def run_signal_screener(
     quality_only: bool = True,
     include_backtest: bool = True,
     use_ma100_filter: bool = False,
+    core5_gate_window: int = 0,
     exit_mode: str = "auto",
     min_win_rate_pct: float = 0.0,
     profitable_only: bool = False,
@@ -813,6 +887,7 @@ def run_signal_screener(
                 use_ma100_filter=use_ma100_filter,
                 exit_mode=exit_mode,
                 interval=primary_interval,
+                core5_gate_window=core5_gate_window,
             )
             if item is not None:
                 qualified_count += 1
@@ -852,6 +927,7 @@ def run_signal_screener(
                 exit_mode=exit_mode,
                 interval=primary_interval,
                 bt_combine_mode=bt_cmode,
+                core5_gate_window=core5_gate_window,
             )
             return r_item, updated
 
@@ -994,6 +1070,7 @@ def run_signal_screener(
         "matched_count": len(rows),
         "quality_only": quality_only,
         "use_ma100_filter": use_ma100_filter,
+        "core5_gate_window": int(core5_gate_window or 0),
         "exit_mode": resolved_exit,
         "min_win_rate_pct": min_win_rate_pct,
         "profitable_only": profitable_only,
@@ -1029,6 +1106,9 @@ def rank_strategies_for_symbol(
             strat_cfg = dict(strat["cfg"])
             ts_pct = strat_cfg.pop("trailing_stop_pct", 0.08)
             c_mode = strat_cfg.pop("combine_mode", "AND")
+            sl_pct = strat_cfg.pop("stop_loss_pct", 0.07)
+            tp_pct = strat_cfg.pop("take_profit_pct", 0.0)
+            sl_close = strat_cfg.pop("sl_on_close", True)
             cfg = BacktestConfig(
                 initial_capital=cap,
                 lot_size=0 if is_global else 100,
@@ -1039,10 +1119,10 @@ def rank_strategies_for_symbol(
                 is_global=is_global,
                 currency=currency,
                 combine_mode=c_mode,
-                stop_loss_pct=0.06,
-                take_profit_pct=0.0,
+                stop_loss_pct=sl_pct,
+                take_profit_pct=tp_pct,
                 trailing_stop_pct=ts_pct,
-                sl_on_close=True,
+                sl_on_close=sl_close,
                 **strat_cfg,
             )
             res = run_backtest(df, cfg)
@@ -1052,8 +1132,13 @@ def rank_strategies_for_symbol(
                 "name": strat["name"],
                 "indicators": strat["indicators"],
                 "use_ma100_filter": bool(strat.get("use_ma100_filter", False)),
+                "core5_gate_window": int(strat.get("core5_gate_window", strat_cfg.get("core5_gate_window", 0)) or 0),
                 "combine_mode": c_mode,
                 "exit_mode": strat["cfg"].get("exit_mode", "macd_or_di"),
+                "stop_loss_pct": round(sl_pct * 100.0, 2),
+                "take_profit_pct": round(tp_pct * 100.0, 2),
+                "trailing_stop_pct": round(ts_pct * 100.0, 2),
+                "sl_on_close": bool(sl_close),
                 "total_return_pct": m["total_return_pct"],
                 "buy_hold_return_pct": m["buy_hold_return_pct"],
                 "win_rate_pct": m["win_rate_pct"],

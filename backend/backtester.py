@@ -64,6 +64,7 @@ class BacktestConfig:
     trailing_stop_pct: float = 0.0          # VD: 0.08 = 8% trailing stop bám đỉnh sau khi lãi >= 6% (0 = tắt)
     sl_on_close: bool = False               # True = cắt lỗ theo giá đóng cửa (chống quét râu nến VN)
     use_ma100_filter: bool = False          # True = chỉ mua khi Giá > MA100 (lọc xu hướng lớn, nâng mạnh Win Rate)
+    core5_gate_window: int = 0              # >0: Lọc kép 2 tầng — yêu cầu bộ 5 chỉ báo (BOLL, SAR, MACD, WW, TSI) đạt ≥4/5 trong N phiên gần nhất (VD: 20)
 
 
 def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]:
@@ -110,6 +111,26 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
     extra_list = [str(x).strip().upper() for x in (config.extra_indicators or []) if x]
     extra_signals = compute_extra_indicator_signals(df, extra_list)
     sma100 = pd.Series(closes).rolling(100, min_periods=50).mean().to_numpy(dtype=float)
+
+    # Optional 2-Stage Core-5 Momentum Gate (100% causal rolling window, zero lookahead)
+    core5_gate_mask = None
+    core5_win = int(getattr(config, "core5_gate_window", 0) or 0)
+    if core5_win > 0:
+        gate_missing = [k for k in ("BOLL", "SAR", "TSI") if k not in extra_signals]
+        gate_extra = compute_extra_indicator_signals(df, gate_missing) if gate_missing else {}
+        g_boll = extra_signals["BOLL"][0] if "BOLL" in extra_signals else gate_extra["BOLL"][0]
+        g_sar = extra_signals["SAR"][0] if "SAR" in extra_signals else gate_extra["SAR"][0]
+        g_tsi = extra_signals["TSI"][0] if "TSI" in extra_signals else gate_extra["TSI"][0]
+        g_macd = ((df["cm_macd"] > df["cm_signal"]) & (df["cm_hist"] >= df["cm_hist"].shift(1))).fillna(False).to_numpy(dtype=bool)
+        g_ww = (ww_wave == 1)
+        core5_cnt = g_macd.astype(int) + g_ww.astype(int) + g_boll.astype(int) + g_sar.astype(int) + g_tsi.astype(int)
+        core5_gate_mask = (
+            pd.Series(core5_cnt >= 4)
+            .rolling(core5_win, min_periods=1)
+            .max()
+            .fillna(0)
+            .to_numpy(dtype=bool)
+        )
 
     cash = float(config.initial_capital)
     shares: float = 0.0
@@ -314,6 +335,13 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
             if np.isnan(sma100[i]) or closes[i] <= sma100[i]:
                 buy_signal = False
 
+        if buy_signal and core5_gate_mask is not None and not bool(core5_gate_mask[i]):
+            buy_signal = False
+
+        # Never enter a SuperTrend-exit strategy while SuperTrend itself is bearish (prevents 1-bar whipsaw)
+        if buy_signal and config.exit_mode == "supertrend" and config.use_supertrend and not cond_st_bull:
+            buy_signal = False
+
         # Exit conditions (STRICTLY from indicators the user actually enabled!)
         macd_bear = cm_macd[i] < cm_signal[i]
         di_bear = di_minus[i] > di_plus[i]
@@ -370,8 +398,6 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
         elif config.exit_mode == "supertrend":
             if st_bear:
                 sell_signal, sell_reason = True, "SuperTrend Bearish (Đảo chiều)"
-            elif config.use_macd and macd_bear:
-                sell_signal, sell_reason = True, "MACD Bearish Cross"
         elif config.exit_mode == "squeeze":
             if sqz_bear:
                 sell_signal, sell_reason = True, "Squeeze Momentum Bearish (Suy yếu)"

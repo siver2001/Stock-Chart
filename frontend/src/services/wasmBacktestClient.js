@@ -30,8 +30,15 @@ export function canRunInRustWasm(payload) {
   if (!payload || typeof WebAssembly === 'undefined' || typeof Worker === 'undefined') {
     return false
   }
-  // Higher-timeframe MACD resampling uses pandas resample rules -> route to Python backend
+  // Higher-timeframe MACD resampling, 2-stage Core-5 gate, and SuperTrend-only majority exits route to Python backend for 100% parity
   if (payload.macd_mtf) return false
+  if (Number(payload.core5_gate_window || 0) > 0) return false
+  if (
+    String(payload.exit_mode || '') === 'supertrend' &&
+    (Boolean(payload.use_macd) || String(payload.combine_mode || 'AND').toUpperCase() !== 'AND')
+  ) {
+    return false
+  }
   if (payload.exit_mode && !VERIFIED_EXIT_MODES.has(String(payload.exit_mode))) return false
 
   const extras = Array.isArray(payload.extra_indicators) ? payload.extra_indicators : []
