@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from data_provider import search_symbols, fetch_ohlcv, fetch_live_quotes
 from backtester import BacktestConfig, run_backtest
-from screener import run_signal_screener, rank_strategies_for_symbol
+from screener import run_signal_screener, rank_strategies_for_symbol, get_vni_regime_data
 
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
@@ -74,12 +74,22 @@ class BacktestRequest(BaseModel):
     trailing_stop_pct: float = Field(default=0.08, ge=0, le=0.5)
     sl_on_close: bool = Field(default=True)
     use_ma100_filter: bool = Field(default=False)
+    use_golden_cross: bool = Field(default=False)
+    use_vni_regime: bool = Field(default=False)
     core5_gate_window: int = Field(default=0, ge=0, le=60)
 
 
 @router.get("/health")
 def health():
     return {"status": "ok", "service": "vn-stock-klinechart-pro"}
+
+
+@router.get("/market/regime")
+def get_market_regime(response: Response):
+    """Returns live VN-Index Market Regime traffic light (VNINDEX vs MA50 / MA100)."""
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=120, stale-while-revalidate=300"
+    _, status = get_vni_regime_data()
+    return status
 
 
 @router.get("/symbols")
@@ -309,9 +319,12 @@ def post_backtest(req: BacktestRequest):
             trailing_stop_pct=req.trailing_stop_pct,
             sl_on_close=req.sl_on_close,
             use_ma100_filter=req.use_ma100_filter,
+            use_golden_cross=req.use_golden_cross,
+            use_vni_regime=req.use_vni_regime,
             core5_gate_window=req.core5_gate_window,
         )
-        result = run_backtest(df, cfg)
+        vni_map = get_vni_regime_data()[0] if (req.use_vni_regime and not is_global) else None
+        result = run_backtest(df, cfg, vni_regime_map=vni_map)
         result["symbol"] = req.symbol.upper()
         result["interval"] = req.interval
         result["data_origin"] = origin
@@ -335,6 +348,8 @@ class ScreenerRequest(BaseModel):
     quality_only: bool = Field(default=True)
     include_backtest: bool = Field(default=True)
     use_ma100_filter: bool = Field(default=False)
+    use_golden_cross: bool = Field(default=False)
+    use_vni_regime: bool = Field(default=False)
     core5_gate_window: int = Field(default=0, ge=0, le=60)
     exit_mode: str = Field(default="auto")
     min_win_rate_pct: float = Field(default=0.0, ge=0, le=100)
@@ -367,6 +382,8 @@ def post_screener(req: ScreenerRequest):
             quality_only=req.quality_only,
             include_backtest=req.include_backtest,
             use_ma100_filter=req.use_ma100_filter,
+            use_golden_cross=req.use_golden_cross,
+            use_vni_regime=req.use_vni_regime,
             core5_gate_window=req.core5_gate_window,
             exit_mode=req.exit_mode,
             min_win_rate_pct=req.min_win_rate_pct,

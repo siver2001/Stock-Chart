@@ -804,6 +804,29 @@ export const adLineIndicator = {
   },
 }
 
+// ============================================================================
+// 33. LARRY CONNORS RSI(2) QUANT MEAN-REVERSION (RSI2) [2, 5, 70]
+// ============================================================================
+export const rsi2Indicator = {
+  name: 'RSI2',
+  shortName: 'RSI(2)',
+  calcParams: [2, 5, 70],
+  precision: 1,
+  figures: [
+    { key: 'rsi2', title: 'RSI2: ', type: 'line', styles: () => ({ color: '#22c55e', size: 1.8 }) },
+    { key: 'ob', title: '', type: 'line', styles: () => ({ color: '#ef4444', style: 'dashed', size: 1 }) },
+    { key: 'os', title: '', type: 'line', styles: () => ({ color: '#10b981', style: 'dashed', size: 1 }) },
+  ],
+  calc: (dataList, indicator) => {
+    const period = Math.max(2, Math.round(Number(indicator.calcParams[0]) || 2))
+    const osLvl = Number(indicator.calcParams[1]) || 5
+    const obLvl = Number(indicator.calcParams[2]) || 70
+    const closes = dataList.map((d) => d.close)
+    const vals = calcRsi(closes, period)
+    return dataList.map((_, i) => (vals[i] != null ? { rsi2: vals[i], ob: obLvl, os: osLvl } : {}))
+  },
+}
+
 export const COMMUNITY_SUB_INDICATORS = [
   qqeModIndicator,
   waeIndicator,
@@ -825,4 +848,5 @@ export const COMMUNITY_SUB_INDICATORS = [
   linregSlopeIndicator,
   zscoreIndicator,
   adLineIndicator,
+  rsi2Indicator,
 ]

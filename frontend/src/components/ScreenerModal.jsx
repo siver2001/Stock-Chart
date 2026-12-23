@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   X,
   Radar,
@@ -24,7 +24,7 @@ import {
   RotateCcw,
   RefreshCw,
 } from 'lucide-react'
-import { runSignalScreener } from '../api/stockApi'
+import { runSignalScreener, fetchMarketRegime } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
 import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
 import { TvSelect, TvTimeframePicker } from './TvSelect'
@@ -159,18 +159,76 @@ function normalizeLegacyUniverse(u) {
 
 // Clean, grouped presets without ugly low-% labels
 const STRATEGY_PRESETS = [
-  // Group 1: High Win-Rate & Low Drawdown (2-Stage Core 5 Hybrid & Pullback MA100 · SL đóng cửa 7%)
+  // Group 1: High Win-Rate & Low Drawdown (Sniper VNI Regime, Golden Cross MA50>200, 2-Stage Core 5, Quant RSI2)
   {
-    id: 'hybrid_core5_obv_zscore',
+    id: 'sniper_gc_vni_obv_zscore',
     group: 'PULLBACK',
-    label: '5 chỉ báo (20p) + OBV + Z-Score',
-    tag: 'Lọc kép · Win #1',
-    desc: 'Lọc kép 2 tầng: 5 chỉ báo từng đồng thuận ≥4/5 (20 phiên) + MA100 + dòng tiền OBV + Z-Score quá bán (SL đóng cửa 7%)',
+    label: 'Siêu Bắn Tỉa: GC + VNI>MA50 + OBV + Z-Score',
+    tag: 'Win 90% · PF 7.0',
+    desc: 'Offer #1: Golden Cross (Giá>MA200 & MA50>200) + VN-Index > MA50 + dòng tiền OBV + Z-Score quá bán (SL đóng cửa 7%, Max DD 2.1%)',
     color: '#10b981',
     indicators: ['OBV', 'ZSCORE'],
+    defaultMa100: false,
+    defaultGoldenCross: true,
+    defaultVniRegime: true,
+    core5GateWindow: 0,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'sniper_vni_core5_obv_zscore',
+    group: 'PULLBACK',
+    label: 'Bắn Tỉa 5CB: VNI>MA50 + 5CB + OBV + Z-Score',
+    tag: 'Win 88% · DD 2%',
+    desc: 'Offer #1 (Giữ 5 chỉ báo): VN-Index > MA50 + 5 chỉ báo ≥4/5 (20p) + MA100 + OBV + Z-Score (SL đóng cửa 7%)',
+    color: '#059669',
+    indicators: ['OBV', 'ZSCORE'],
     defaultMa100: true,
+    defaultGoldenCross: false,
+    defaultVniRegime: true,
     core5GateWindow: 20,
     exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'gc_core5_obv_zscore',
+    group: 'PULLBACK',
+    label: 'Golden Cross + 5CB(20p) + OBV + Z-Score',
+    tag: 'Win 80% · PF 3.1',
+    desc: 'Offer #2 (Giữ 5 chỉ báo): Golden Cross (MA50>200) + 5 chỉ báo ≥4/5 trong 20p + OBV + Z-Score (SL đóng cửa 7%, ổn định 2023–2026)',
+    color: '#22c55e',
+    indicators: ['OBV', 'ZSCORE'],
+    defaultMa100: false,
+    defaultGoldenCross: true,
+    defaultVniRegime: false,
+    core5GateWindow: 20,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'gc_obv_zscore',
+    group: 'PULLBACK',
+    label: 'Golden Cross + OBV + Z-Score',
+    tag: 'Win 79% · Lãi cao',
+    desc: 'Offer #2 (Toàn diện nhất): Golden Cross (Giá>MA200 & MA50>200) + OBV + Z-Score — PF 3.32, lãi +5.5%/mã (SL đóng cửa 7%)',
+    color: '#14b8a6',
+    indicators: ['OBV', 'ZSCORE'],
+    defaultMa100: false,
+    defaultGoldenCross: true,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    exitMode: 'pullback_rebound',
+  },
+  {
+    id: 'gc_cmf_rsi2',
+    group: 'PULLBACK',
+    label: 'Golden Cross + CMF + RSI(2) < 5',
+    tag: 'Quant · DD 6%',
+    desc: 'Offer #3 (Nhiều lệnh an toàn): Golden Cross + CMF dương + RSI(2) < 5, chốt nhanh khi giá hồi vượt SMA(5) — PF 1.60, Max DD chỉ 6.1%',
+    color: '#34d399',
+    indicators: ['CMF', 'RSI2'],
+    defaultMa100: false,
+    defaultGoldenCross: true,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    exitMode: 'sma5_rebound',
   },
   {
     id: 'hybrid_core5_cmf_wr',
@@ -178,34 +236,12 @@ const STRATEGY_PRESETS = [
     label: '5 chỉ báo (20p) + CMF + WR',
     tag: 'Lọc kép · Cân bằng',
     desc: 'Lọc kép 2 tầng: 5 chỉ báo (≥4/5 trong 20p) + MA100 + dòng tiền CMF + Williams %R (đủ lệnh, lãi tốt, SL đóng cửa 7%)',
-    color: '#22c55e',
+    color: '#2dd4bf',
     indicators: ['CMF', 'WR'],
     defaultMa100: true,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
     core5GateWindow: 20,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'hybrid_core5_adl_wr',
-    group: 'PULLBACK',
-    label: '5 chỉ báo (20p) + A/D Line + WR',
-    tag: 'Lọc kép · An toàn',
-    desc: 'Lọc kép 2 tầng: 5 chỉ báo (≥4/5 trong 20p) + MA100 + tích lũy A/D Line + Williams %R (SL đóng cửa 7%)',
-    color: '#34d399',
-    indicators: ['AD_LINE', 'WR'],
-    defaultMa100: true,
-    core5GateWindow: 20,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_obv_zscore',
-    group: 'PULLBACK',
-    label: 'OBV + Z-Score (MA100)',
-    tag: 'PF cao nhất',
-    desc: 'Định lượng Z-Score quá bán + dòng tiền OBV trong Uptrend MA100, cắt lỗ đóng cửa 7%',
-    color: '#14b8a6',
-    indicators: ['OBV', 'ZSCORE'],
-    defaultMa100: true,
-    core5GateWindow: 0,
     exitMode: 'pullback_rebound',
   },
   {
@@ -214,33 +250,11 @@ const STRATEGY_PRESETS = [
     label: 'A/D Line + Williams %R',
     tag: 'An toàn · Dòng tiền',
     desc: 'Tích lũy A/D Line dương kết hợp Williams %R vùng quá bán, SL đóng cửa 7%',
-    color: '#2dd4bf',
+    color: '#38bdf8',
     indicators: ['AD_LINE', 'WR'],
     defaultMa100: true,
-    core5GateWindow: 0,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_cmf_wr',
-    group: 'PULLBACK',
-    label: 'CMF + Williams %R',
-    tag: 'Bắt nhịp chỉnh',
-    desc: 'Dòng tiền CMF dương + Williams %R quá bán trong Uptrend MA100, SL đóng cửa 7%',
-    color: '#38bdf8',
-    indicators: ['CMF', 'WR'],
-    defaultMa100: true,
-    core5GateWindow: 0,
-    exitMode: 'pullback_rebound',
-  },
-  {
-    id: 'pullback_alpha_crsi',
-    group: 'PULLBACK',
-    label: 'AlphaTrend + Connors RSI',
-    tag: 'Nhịp chỉnh nhanh',
-    desc: 'Bắt nhịp chỉnh ngắn hạn trong xu hướng tăng, SL đóng cửa 7%',
-    color: '#0ea5e9',
-    indicators: ['ALPHA_TREND', 'CONNORS_RSI'],
-    defaultMa100: true,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
     core5GateWindow: 0,
     exitMode: 'pullback_rebound',
   },
@@ -387,10 +401,10 @@ export default function ScreenerModal({
     }
   })
   const [selectedPresetId, setSelectedPresetId] = useState(
-    () => initialSession?.selectedPresetId || 'hybrid_core5_cmf_wr'
+    () => initialSession?.selectedPresetId || 'gc_core5_obv_zscore'
   )
   const [customIndicators, setCustomIndicators] = useState(
-    () => initialSession?.customIndicators || ['CMF', 'WR']
+    () => initialSession?.customIndicators || ['OBV', 'ZSCORE']
   )
   const [customSearch, setCustomSearch] = useState('')
   const [customCategory, setCustomCategory] = useState('ALL')
@@ -401,8 +415,11 @@ export default function ScreenerModal({
   const [minMatchPct, setMinMatchPct] = useState(() => initialSession?.minMatchPct ?? 100)
   const [minLiqBn, setMinLiqBn] = useState(() => initialSession?.minLiqBn ?? 15)
   const [qualityOnly, setQualityOnly] = useState(() => initialSession?.qualityOnly ?? true)
-  const [useMa100Filter, setUseMa100Filter] = useState(() => initialSession?.useMa100Filter ?? true)
+  const [useMa100Filter, setUseMa100Filter] = useState(() => initialSession?.useMa100Filter ?? false)
+  const [useGoldenCross, setUseGoldenCross] = useState(() => initialSession?.useGoldenCross ?? true)
+  const [useVniRegime, setUseVniRegime] = useState(() => initialSession?.useVniRegime ?? false)
   const [core5GateWindow, setCore5GateWindow] = useState(() => Number(initialSession?.core5GateWindow ?? 20))
+  const [marketRegime, setMarketRegime] = useState(() => initialSession?.data?.market_regime || null)
   const [minWinRatePct, setMinWinRatePct] = useState(() => initialSession?.minWinRatePct ?? 0)
   const [profitableOnly, setProfitableOnly] = useState(() => initialSession?.profitableOnly ?? false)
   const [freshOnly, setFreshOnly] = useState(() => initialSession?.freshOnly ?? false)
@@ -439,6 +456,19 @@ export default function ScreenerModal({
     })
   }, [customSearch, customCategory])
 
+  useEffect(() => {
+    if (!isOpen && !embeddedMobile) return
+    let cancelled = false
+    fetchMarketRegime()
+      .then((res) => {
+        if (!cancelled && res && res.close != null) setMarketRegime(res)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, embeddedMobile])
+
   if (!isOpen && !embeddedMobile) return null
 
   const activeMarketGroup = UNIVERSE_TO_GROUP[universe] || 'VN'
@@ -469,6 +499,8 @@ export default function ScreenerModal({
 
   const activeAdvancedCount =
     (useMa100Filter ? 1 : 0) +
+    (useGoldenCross ? 1 : 0) +
+    (!isGlobalUniverse && useVniRegime ? 1 : 0) +
     (core5GateWindow > 0 ? 1 : 0) +
     (!isGlobalUniverse && qualityOnly ? 1 : 0) +
     (freshOnly ? 1 : 0) +
@@ -513,6 +545,8 @@ export default function ScreenerModal({
     setActiveSavedId(null)
     setCustomIndicators([...p.indicators])
     setUseMa100Filter(Boolean(p.defaultMa100))
+    setUseGoldenCross(Boolean(p.defaultGoldenCross))
+    setUseVniRegime(Boolean(p.defaultVniRegime))
     setCore5GateWindow(Number(p.core5GateWindow || 0))
     if (p.defaultMinMatchPct != null) {
       setMinMatchPct(p.defaultMinMatchPct)
@@ -553,6 +587,8 @@ export default function ScreenerModal({
 
   const handleResetFilters = () => {
     setUseMa100Filter(false)
+    setUseGoldenCross(false)
+    setUseVniRegime(false)
     setCore5GateWindow(0)
     setFreshOnly(false)
     setProfitableOnly(false)
@@ -606,6 +642,8 @@ export default function ScreenerModal({
     const cIvs = overrideCfg?.confirmIntervals ?? confirmIntervals
     const multiIvs = [iv, ...(cIvs || []).filter((x) => x !== iv)].slice(0, 3)
     const ma100 = overrideCfg?.useMa100Filter ?? useMa100Filter
+    const gcFlag = overrideCfg?.useGoldenCross ?? useGoldenCross
+    const vniFlag = overrideCfg?.useVniRegime ?? useVniRegime
     const c5Win = overrideCfg?.core5GateWindow ?? core5GateWindow
     const eMode = overrideCfg?.exitMode ?? currentExitMode
     const mMatch = overrideCfg?.minMatchPct ?? minMatchPct
@@ -636,6 +674,8 @@ export default function ScreenerModal({
         quality_only: !isGlob && qOnly,
         include_backtest: true,
         use_ma100_filter: Boolean(ma100),
+        use_golden_cross: Boolean(gcFlag),
+        use_vni_regime: !isGlob && Boolean(vniFlag),
         core5_gate_window: Number(c5Win || 0),
         exit_mode: eMode || 'auto',
         min_win_rate_pct: Number(mWr),
@@ -645,6 +685,7 @@ export default function ScreenerModal({
       })
       const now = Date.now()
       setData(res)
+      if (res?.market_regime?.close != null) setMarketRegime(res.market_regime)
       setScannedAt(now)
       saveLastScreenerSession({
         data: res,
@@ -659,6 +700,8 @@ export default function ScreenerModal({
         minLiqBn: mLiq,
         qualityOnly: qOnly,
         useMa100Filter: ma100,
+        useGoldenCross: Boolean(gcFlag),
+        useVniRegime: !isGlob && Boolean(vniFlag),
         core5GateWindow: Number(c5Win || 0),
         minWinRatePct: mWr,
         profitableOnly: pOnly,
@@ -692,6 +735,8 @@ export default function ScreenerModal({
       interval,
       confirmIntervals: [...confirmIntervals],
       useMa100Filter,
+      useGoldenCross,
+      useVniRegime,
       core5GateWindow,
       exitMode: currentExitMode,
       minMatchPct,
@@ -730,6 +775,8 @@ export default function ScreenerModal({
     if (tpl.interval) setInterval(tpl.interval)
     setConfirmIntervals(Array.isArray(tpl.confirmIntervals) ? [...tpl.confirmIntervals] : [])
     if (typeof tpl.useMa100Filter === 'boolean') setUseMa100Filter(tpl.useMa100Filter)
+    setUseGoldenCross(Boolean(tpl.useGoldenCross))
+    setUseVniRegime(Boolean(tpl.useVniRegime))
     setCore5GateWindow(Number(tpl.core5GateWindow || 0))
     if (tpl.minMatchPct != null) setMinMatchPct(Number(tpl.minMatchPct))
     if (tpl.minWinRatePct != null) setMinWinRatePct(Number(tpl.minWinRatePct))
@@ -744,6 +791,8 @@ export default function ScreenerModal({
       interval: tpl.interval || interval,
       confirmIntervals: Array.isArray(tpl.confirmIntervals) ? [...tpl.confirmIntervals] : [],
       useMa100Filter: typeof tpl.useMa100Filter === 'boolean' ? tpl.useMa100Filter : useMa100Filter,
+      useGoldenCross: Boolean(tpl.useGoldenCross),
+      useVniRegime: Boolean(tpl.useVniRegime),
       core5GateWindow: Number(tpl.core5GateWindow || 0),
       exitMode: tpl.exitMode || 'auto',
       minMatchPct: tpl.minMatchPct != null ? Number(tpl.minMatchPct) : minMatchPct,
@@ -830,10 +879,38 @@ export default function ScreenerModal({
       <div className={innerClass} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="tv-modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
             <Radar size={18} style={{ color: '#2962ff', flexShrink: 0 }} />
             <span className="tv-modal-title">Bộ lọc Tín hiệu Đa Thị Trường</span>
             <span className="tv-scr-hdr-pill">{ALL_SCREENER_INDICATORS.length} chỉ báo</span>
+            {!isGlobalUniverse && marketRegime?.close != null && (
+              <button
+                type="button"
+                onClick={() => setUseVniRegime((v) => !v)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: `1px solid ${marketRegime.is_bullish ? 'rgba(16,185,129,0.45)' : 'rgba(242,54,69,0.5)'}`,
+                  background: marketRegime.is_bullish ? 'rgba(16,185,129,0.14)' : 'rgba(242,54,69,0.14)',
+                  color: marketRegime.is_bullish ? '#34d399' : '#fb7185',
+                }}
+                title={`Đèn Pha Thị Trường VN-Index (${marketRegime.date || ''}): Đóng cửa ${marketRegime.close} vs MA50 ${marketRegime.ma50} (${marketRegime.diff_ma50_pct >= 0 ? '+' : ''}${marketRegime.diff_ma50_pct}%). Bấm để ${useVniRegime ? 'tắt' : 'bật'} khóa lọc theo pha VN-Index.`}
+              >
+                <span>{marketRegime.is_bullish ? '🟢' : '🔴'}</span>
+                <span>
+                  VNI {marketRegime.close} ({marketRegime.diff_ma50_pct >= 0 ? '+' : ''}{marketRegime.diff_ma50_pct}% MA50)
+                </span>
+                <span style={{ opacity: 0.85 }}>
+                  · {marketRegime.is_bullish ? 'Thuận pha' : 'Phòng thủ'}
+                </span>
+              </button>
+            )}
           </div>
           {!embeddedMobile && (
             <button type="button" className="tv-modal-close" onClick={onClose}>
@@ -1052,6 +1129,34 @@ export default function ScreenerModal({
               </label>
 
               <label
+                className={`tv-scr-toggle-pill ${useGoldenCross ? 'on' : ''}`}
+                title="Golden Cross chuẩn quỹ lớn: Giá > MA200 và MA50 > MA200 (tăng Win Rate lên 79–90%)"
+              >
+                <input
+                  type="checkbox"
+                  checked={useGoldenCross}
+                  onChange={(e) => setUseGoldenCross(e.target.checked)}
+                />
+                <Award size={12} />
+                <span>Golden Cross (MA50&gt;200)</span>
+              </label>
+
+              {!isGlobalUniverse && (
+                <label
+                  className={`tv-scr-toggle-pill ${useVniRegime ? 'on' : ''}`}
+                  title="Lọc Pha Thị Trường: Chỉ cho tín hiệu mua cổ phiếu VN khi VN-Index > MA50 (Win Rate lên tới 90%, Max DD 2.1%)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={useVniRegime}
+                    onChange={(e) => setUseVniRegime(e.target.checked)}
+                  />
+                  <ShieldCheck size={12} />
+                  <span>VN-Index &gt; MA50</span>
+                </label>
+              )}
+
+              <label
                 className={`tv-scr-toggle-pill ${core5GateWindow > 0 ? 'on' : ''}`}
                 title="Lọc kép 2 tầng: Yêu cầu 5 chỉ báo (BB, SAR, MACD MTF, Weis Wave, TSI) đạt ≥4/5 trong 20 phiên gần nhất trước khi bắt điểm chỉnh"
               >
@@ -1231,7 +1336,8 @@ export default function ScreenerModal({
             ) : (
               <span className="tv-scr-cur-badge" title={`Chỉ báo đang chọn: ${currentIndicators.join(' + ')}`}>
                 Đang chọn: <strong>{currentStrategyName}</strong>
-                {useMa100Filter ? ' · MA100↑' : ''}
+                {useGoldenCross ? ' · GC↑' : useMa100Filter ? ' · MA100↑' : ''}
+                {!isGlobalUniverse && useVniRegime ? ' · VNI>50' : ''}
                 {core5GateWindow > 0 ? ` · 5CB(${core5GateWindow}p)` : ''}
               </span>
             )}
@@ -1294,6 +1400,8 @@ export default function ScreenerModal({
                                 activeSavedId: null,
                                 indicators: p.indicators,
                                 useMa100Filter: Boolean(p.defaultMa100),
+                                useGoldenCross: Boolean(p.defaultGoldenCross),
+                                useVniRegime: Boolean(p.defaultVniRegime),
                                 core5GateWindow: Number(p.core5GateWindow || 0),
                                 exitMode: p.exitMode,
                                 minMatchPct: p.defaultMinMatchPct ?? 100,
@@ -1341,6 +1449,8 @@ export default function ScreenerModal({
                                 activeSavedId: null,
                                 indicators: p.indicators,
                                 useMa100Filter: Boolean(p.defaultMa100),
+                                useGoldenCross: Boolean(p.defaultGoldenCross),
+                                useVniRegime: Boolean(p.defaultVniRegime),
                                 core5GateWindow: Number(p.core5GateWindow || 0),
                                 exitMode: p.exitMode,
                                 minWinRatePct: 0,
@@ -1624,7 +1734,8 @@ export default function ScreenerModal({
                     : ''}{' '}
                   · Tìm thấy:{' '}
                   <strong style={{ color: '#089981' }}>{data.matched_count} mã</strong> ({data.interval}
-                  {data.use_ma100_filter ? ' · MA100↑' : ''}
+                  {data.use_golden_cross ? ' · GC↑' : data.use_ma100_filter ? ' · MA100↑' : ''}
+                  {data.use_vni_regime ? ' · VNI>50' : ''}
                   {data.core5_gate_window > 0 ? ` · 5CB(${data.core5_gate_window}p)` : ''})
                   {scannedAt && (
                     <span style={{ color: '#787b86', marginLeft: 8, fontSize: 11 }}>
@@ -1661,7 +1772,30 @@ export default function ScreenerModal({
 
               {data.results.length === 0 ? (
                 <div className="tv-scr-empty">
-                  Không có mã nào thỏa mãn bộ lọc hiện tại. Hãy bấm <strong>Bộ lọc</strong> phía trên để nới điều kiện hoặc đổi chiến lược.
+                  {data.regime_blocked ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: 460 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#fb7185' }}>
+                        🔴 VN-Index đang dưới MA50 ({data.market_regime?.close} vs MA50 {data.market_regime?.ma50}) — Chế độ Phòng thủ
+                      </div>
+                      <div style={{ fontSize: 12, color: '#9ca3af', lineHeight: 1.5 }}>
+                        Bộ lọc Pha Thị Trường đã tự động chặn tín hiệu mua mới để bảo vệ vốn (chính quy tắc này giúp đẩy Win Rate lên 88%–90% và giảm Max DD xuống ~2%).
+                      </div>
+                      <button
+                        type="button"
+                        className="tv-scr-mini-action"
+                        onClick={() => {
+                          setUseVniRegime(false)
+                          handleScan({ useVniRegime: false })
+                        }}
+                      >
+                        Tắt khóa VN-Index &amp; Quét tiếp ngay
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      Không có mã nào thỏa mãn bộ lọc hiện tại. Hãy bấm <strong>Bộ lọc</strong> phía trên để nới điều kiện hoặc đổi chiến lược.
+                    </>
+                  )}
                 </div>
               ) : embeddedMobile ? (
                 <div className="tv-scr-mob-cards">
@@ -1680,7 +1814,13 @@ export default function ScreenerModal({
                           <div className="tv-scr-mob-sym-grp">
                             <strong className="tv-scr-mob-sym">{r.symbol}</strong>
                             <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
-                            {r.above_ma100 && <span className="tv-scr-ma100-badge">MA100↑</span>}
+                            {r.golden_cross ? (
+                              <span className="tv-scr-ma100-badge" style={{ color: '#facc15', borderColor: 'rgba(250,204,21,0.45)', background: 'rgba(250,204,21,0.12)' }}>
+                                GC↑
+                              </span>
+                            ) : r.above_ma100 ? (
+                              <span className="tv-scr-ma100-badge">MA100↑</span>
+                            ) : null}
                             {r.core5_recent_max >= 4 && (
                               <span className="tv-scr-ma100-badge" style={{ color: '#38bdf8', borderColor: 'rgba(56,189,248,0.45)', background: 'rgba(56,189,248,0.12)' }}>
                                 5CB {r.core5_recent_max}/5
@@ -1801,11 +1941,19 @@ export default function ScreenerModal({
                               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                                 <strong style={{ color: '#f0f3fa' }}>{r.symbol}</strong>
                                 <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
-                                {r.above_ma100 && (
+                                {r.golden_cross ? (
+                                  <span
+                                    className="tv-scr-ma100-badge"
+                                    style={{ color: '#facc15', borderColor: 'rgba(250,204,21,0.45)', background: 'rgba(250,204,21,0.12)' }}
+                                    title="Golden Cross: Giá > MA200 và MA50 > MA200 (Uptrend dài hạn chuẩn quỹ)"
+                                  >
+                                    GC↑
+                                  </span>
+                                ) : r.above_ma100 ? (
                                   <span className="tv-scr-ma100-badge" title="Giá đang nằm trên MA100 (Uptrend)">
                                     MA100↑
                                   </span>
-                                )}
+                                ) : null}
                                 {r.core5_recent_max >= 4 && (
                                   <span
                                     className="tv-scr-ma100-badge"

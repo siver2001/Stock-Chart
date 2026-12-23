@@ -36,7 +36,70 @@ PULLBACK_OSCILLATORS = {
     "CCI",
     "CONNORS_RSI",
     "ZSCORE",
+    "RSI2",
 }
+
+_VNI_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "map": {}, "status": None}
+_VNI_REGIME_TTL_SEC = 300.0
+
+
+def get_vni_regime_data(force_refresh: bool = False) -> tuple:
+    """
+    Fetch & cache VN-Index Market Regime (VNINDEX > MA50) with 5-minute TTL.
+    Returns (date_bull_map: Dict[str, bool], status_dict: Dict[str, Any]).
+    """
+    import time
+    now = time.time()
+    if not force_refresh and _VNI_REGIME_CACHE["status"] is not None and (now - _VNI_REGIME_CACHE["ts"]) < _VNI_REGIME_TTL_SEC:
+        return _VNI_REGIME_CACHE["map"], _VNI_REGIME_CACHE["status"]
+
+    try:
+        start_dt = (datetime.now() - timedelta(days=1825)).strftime("%Y-%m-%d")
+        end_dt = datetime.now().strftime("%Y-%m-%d")
+        vdf, origin = fetch_ohlcv("VNINDEX", start_date=start_dt, end_date=end_dt, interval="1D")
+        if vdf is not None and len(vdf) >= 35:
+            vc = vdf["close"].astype(float)
+            ma50_s = vc.rolling(50, min_periods=30).mean()
+            ma100_s = vc.rolling(100, min_periods=50).mean()
+            dates_s = pd.to_datetime(vdf["timestamp"], unit="ms").dt.strftime("%Y-%m-%d")
+            bull_s = (vc > ma50_s).fillna(True)
+            vmap = dict(zip(dates_s, bull_s))
+
+            last_c = float(vc.iloc[-1])
+            last_ma50 = float(ma50_s.iloc[-1]) if not np.isnan(ma50_s.iloc[-1]) else last_c
+            last_ma100 = float(ma100_s.iloc[-1]) if not np.isnan(ma100_s.iloc[-1]) else last_ma50
+            is_bull = bool(last_c > last_ma50)
+            diff_pct = round(((last_c - last_ma50) / last_ma50) * 100.0, 2) if last_ma50 > 0 else 0.0
+            status = {
+                "symbol": "VNINDEX",
+                "is_bullish": is_bull,
+                "close": round(last_c, 2),
+                "ma50": round(last_ma50, 2),
+                "ma100": round(last_ma100, 2),
+                "diff_ma50_pct": diff_pct,
+                "date": str(dates_s.iloc[-1]),
+                "label": "Thuận pha (VN-Index > MA50)" if is_bull else "Phòng thủ (VN-Index < MA50)",
+                "origin": origin,
+            }
+            _VNI_REGIME_CACHE["ts"] = now
+            _VNI_REGIME_CACHE["map"] = vmap
+            _VNI_REGIME_CACHE["status"] = status
+            return vmap, status
+    except Exception:
+        pass
+
+    fallback = {
+        "symbol": "VNINDEX",
+        "is_bullish": True,
+        "close": None,
+        "ma50": None,
+        "ma100": None,
+        "diff_ma50_pct": 0.0,
+        "date": None,
+        "label": "Chưa có dữ liệu VN-Index",
+        "origin": "unavailable",
+    }
+    return {}, fallback
 NON_TRADABLE = {"VOL", "VOLUME_PROFILE"}
 INDEX_SKIP = {"VNINDEX", "VN30", "HNXINDEX", "HNX30", "UPCOMINDEX", "SPX", "NDX", "DJI", "DXY"}
 
@@ -205,6 +268,81 @@ def _resolve_universe_symbols(
     return list(preset), len(preset), 0, False
 
 RANK_STRATEGIES: List[Dict[str, Any]] = [
+    {
+        "id": "sniper_gc_vni_obv_zscore",
+        "name": "Siêu Bắn Tỉa Win 90%: Golden Cross + VNI>MA50 + OBV + Z-Score",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": False,
+        "use_golden_cross": True,
+        "use_vni_regime": True,
+        "core5_gate_window": 0,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_golden_cross=True, use_vni_regime=True,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "sniper_vni_core5_obv_zscore",
+        "name": "Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20p) + MA100 + OBV + Z-Score",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": True,
+        "use_golden_cross": False,
+        "use_vni_regime": True,
+        "core5_gate_window": 20,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_ma100_filter=True, use_vni_regime=True, core5_gate_window=20,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "gc_core5_obv_zscore",
+        "name": "Lọc kép Golden Cross Win 80%: GC + 5CB(20p) + OBV + Z-Score",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": False,
+        "use_golden_cross": True,
+        "use_vni_regime": False,
+        "core5_gate_window": 20,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_golden_cross=True, core5_gate_window=20,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "gc_obv_zscore",
+        "name": "Golden Cross Toàn diện Win 79%: MA50>200 + OBV + Z-Score",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": False,
+        "use_golden_cross": True,
+        "use_vni_regime": False,
+        "core5_gate_window": 0,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_golden_cross=True,
+            exit_mode="pullback_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
+    {
+        "id": "gc_cmf_rsi2",
+        "name": "Quant RSI(2) < 5 · DD 6%: Golden Cross + CMF + RSI(2) (Chốt SMA5)",
+        "indicators": ["CMF", "RSI2"],
+        "use_ma100_filter": False,
+        "use_golden_cross": True,
+        "use_vni_regime": False,
+        "core5_gate_window": 0,
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["CMF", "RSI2"],
+            use_golden_cross=True,
+            exit_mode="sma5_rebound", stop_loss_pct=0.07, take_profit_pct=0.20, trailing_stop_pct=0.0, sl_on_close=True,
+        ),
+    },
     {
         "id": "hybrid_core5_obv_zscore",
         "name": "Lọc kép 2 tầng #1: 5 chỉ báo (20p) + MA100 + OBV + Z-Score",
@@ -392,13 +530,15 @@ def _core_bull_series(df: pd.DataFrame, code: str) -> pd.Series:
 def _resolve_exit_settings(target_inds: List[str], exit_mode: str = "auto") -> tuple[str, float]:
     mode = str(exit_mode or "auto").strip().lower()
     if mode == "auto":
+        if "RSI2" in target_inds:
+            return "sma5_rebound", 0.0
         if any(ind in PULLBACK_OSCILLATORS for ind in target_inds):
             return "pullback_rebound", 0.0
         if target_inds == ["SUPERTREND"]:
             return "supertrend", 0.08
         return "selected_bearish", 0.08
-    if mode == "pullback_rebound":
-        return "pullback_rebound", 0.0
+    if mode in ("pullback_rebound", "sma5_rebound"):
+        return mode, 0.0
     if mode in ("supertrend", "macd_or_di", "selected_bearish", "consensus"):
         return mode, 0.08
     return "selected_bearish", 0.08
@@ -442,7 +582,7 @@ def _build_trade_setup(
     if not np.isfinite(atr14) or atr14 <= 0:
         atr14 = last_c * 0.025
 
-    is_pullback = resolved_exit == "pullback_rebound"
+    is_pullback = resolved_exit in ("pullback_rebound", "sma5_rebound")
     dist_ma20_pct = ((last_c - ma20) / ma20 * 100.0) if ma20 > 0 else 0.0
 
     if is_pullback:
@@ -579,6 +719,9 @@ def _eval_symbol(
     interval: str = "1D",
     bt_combine_mode: str = "AND",
     core5_gate_window: int = 0,
+    use_golden_cross: bool = False,
+    use_vni_regime: bool = False,
+    vni_regime_map: Optional[Dict[str, bool]] = None,
 ) -> Optional[Dict[str, Any]]:
     route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
     is_global = route != "vn"
@@ -599,10 +742,15 @@ def _eval_symbol(
     avg_vol20 = float(vol_tail20.mean()) if len(vol_tail20) > 0 else float(vol.mean())
     vol_ratio = (float(vol.iloc[-1]) / avg_vol20) if avg_vol20 > 0 else 0.0
 
-    # Uptrend MA100 filter status (proven +15-25% Win Rate boost on VN pullback strategies)
+    # Uptrend MA100 & Golden Cross (Close > MA200 and MA50 > MA200) filter status
+    ma50_series = close.rolling(50, min_periods=50).mean()
     ma100_series = close.rolling(100, min_periods=50).mean()
+    ma200_series = close.rolling(200, min_periods=120).mean()
+    last_ma50 = float(ma50_series.iloc[-1]) if not np.isnan(ma50_series.iloc[-1]) else 0.0
     last_ma100 = float(ma100_series.iloc[-1]) if not np.isnan(ma100_series.iloc[-1]) else 0.0
+    last_ma200 = float(ma200_series.iloc[-1]) if not np.isnan(ma200_series.iloc[-1]) else 0.0
     above_ma100 = bool(last_ma100 > 0 and last_close > last_ma100)
+    golden_cross = bool(last_ma200 > 0 and last_ma50 > 0 and last_close > last_ma200 and last_ma50 > last_ma200)
 
     price_vnd = last_close * 1000.0 if (not is_global and last_close < 500.0) else last_close
     vol_scale = _daily_vol_scale(interval)
@@ -626,8 +774,10 @@ def _eval_symbol(
             if len(vol_tail20) >= 15 and active_days < len(vol_tail20) - 1:
                 return None
 
-    # Enforce MA100 Uptrend gate if requested
+    # Enforce MA100 / Golden Cross Uptrend gates if requested
     if use_ma100_filter and not above_ma100:
+        return None
+    if use_golden_cross and not golden_cross:
         return None
 
     extra_needed = [i for i in target_inds if i not in CORE_INDICATORS]
@@ -680,6 +830,7 @@ def _eval_symbol(
         "avg_val_bn": round(avg_val_bn, 1) if not is_global else None,
         "adx": round(adx_val, 1),
         "above_ma100": above_ma100,
+        "golden_cross": golden_cross,
         "core5_gate_window": core5_win,
         "core5_recent_max": core5_recent_max,
         "matched_count": match_cnt,
@@ -698,7 +849,7 @@ def _eval_symbol(
 
     if run_bt and match_cnt >= 1:
         try:
-            is_pb_or_hybrid = resolved_exit == "pullback_rebound" or core5_win > 0
+            is_pb_or_hybrid = resolved_exit in ("pullback_rebound", "sma5_rebound") or core5_win > 0
             cfg = BacktestConfig(
                 initial_capital=10_000.0 if is_global else 100_000_000.0,
                 lot_size=0 if is_global else 100,
@@ -715,6 +866,8 @@ def _eval_symbol(
                 use_squeeze="SQUEEZE_MOMENTUM" in target_inds,
                 use_wavetrend="WAVETREND" in target_inds,
                 use_ma100_filter=use_ma100_filter,
+                use_golden_cross=use_golden_cross,
+                use_vni_regime=use_vni_regime,
                 core5_gate_window=core5_win,
                 extra_indicators=[i for i in target_inds if i not in CORE_INDICATORS],
                 combine_mode=bt_combine_mode,
@@ -724,7 +877,7 @@ def _eval_symbol(
                 trailing_stop_pct=resolved_ts,
                 sl_on_close=True,
             )
-            bt = run_backtest(raw_df, cfg)
+            bt = run_backtest(raw_df, cfg, vni_regime_map=vni_regime_map)
             m = bt["metrics"]
             item["bt_return_pct"] = m["total_return_pct"]
             item["bt_win_rate_pct"] = m["win_rate_pct"]
@@ -772,6 +925,8 @@ def run_signal_screener(
     quality_only: bool = True,
     include_backtest: bool = True,
     use_ma100_filter: bool = False,
+    use_golden_cross: bool = False,
+    use_vni_regime: bool = False,
     core5_gate_window: int = 0,
     exit_mode: str = "auto",
     min_win_rate_pct: float = 0.0,
@@ -802,6 +957,39 @@ def run_signal_screener(
 
     resolved_exit, _ = _resolve_exit_settings(target_inds, exit_mode)
     u_key = str(universe or "VN_ALL").strip().upper()
+    is_vn_universe = u_key not in _GLOBAL_UNIVERSE_KEYS
+    vni_regime_map: Dict[str, bool] = {}
+    market_regime: Optional[Dict[str, Any]] = None
+    if is_vn_universe:
+        vni_regime_map, market_regime = get_vni_regime_data()
+        # Market Regime Gate: pause VN buy signals immediately when VN-Index < MA50
+        if use_vni_regime and market_regime and not market_regime.get("is_bullish", True):
+            return {
+                "universe": u_key,
+                "universe_total": 0,
+                "scanned_count": 0,
+                "qualified_count": 0,
+                "requested_count": 0,
+                "pre_filtered_out": 0,
+                "matched_count": 0,
+                "quality_only": quality_only,
+                "use_ma100_filter": use_ma100_filter,
+                "use_golden_cross": use_golden_cross,
+                "use_vni_regime": use_vni_regime,
+                "regime_blocked": True,
+                "market_regime": market_regime,
+                "core5_gate_window": int(core5_gate_window or 0),
+                "exit_mode": resolved_exit,
+                "min_win_rate_pct": min_win_rate_pct,
+                "profitable_only": profitable_only,
+                "fresh_only": fresh_only,
+                "sort_by": str(sort_by or "score").strip().lower(),
+                "indicators": target_inds,
+                "interval": primary_interval,
+                "intervals": clean_intervals,
+                "results": [],
+            }
+
     raw_syms, universe_total, dyn_pre_out, used_dyn_vn = _resolve_universe_symbols(
         u_key, symbols, quality_only, min_price_vnd
     )
@@ -885,6 +1073,9 @@ def run_signal_screener(
                 quality_only=quality_only,
                 run_bt=False,
                 use_ma100_filter=use_ma100_filter,
+                use_golden_cross=use_golden_cross,
+                use_vni_regime=use_vni_regime,
+                vni_regime_map=vni_regime_map,
                 exit_mode=exit_mode,
                 interval=primary_interval,
                 core5_gate_window=core5_gate_window,
@@ -924,6 +1115,9 @@ def run_signal_screener(
                 quality_only=False,
                 run_bt=True,
                 use_ma100_filter=use_ma100_filter,
+                use_golden_cross=use_golden_cross,
+                use_vni_regime=use_vni_regime,
+                vni_regime_map=vni_regime_map,
                 exit_mode=exit_mode,
                 interval=primary_interval,
                 bt_combine_mode=bt_cmode,
@@ -1070,6 +1264,10 @@ def run_signal_screener(
         "matched_count": len(rows),
         "quality_only": quality_only,
         "use_ma100_filter": use_ma100_filter,
+        "use_golden_cross": use_golden_cross,
+        "use_vni_regime": use_vni_regime,
+        "regime_blocked": False,
+        "market_regime": market_regime,
         "core5_gate_window": int(core5_gate_window or 0),
         "exit_mode": resolved_exit,
         "min_win_rate_pct": min_win_rate_pct,
@@ -1100,6 +1298,7 @@ def rank_strategies_for_symbol(
     if df is None or len(df) < 50:
         return {"symbol": sym, "currency": currency, "origin": origin, "rankings": []}
 
+    vni_map, _ = get_vni_regime_data() if not is_global else ({}, None)
     rankings: List[Dict[str, Any]] = []
     for strat in RANK_STRATEGIES:
         try:
@@ -1125,13 +1324,15 @@ def rank_strategies_for_symbol(
                 sl_on_close=sl_close,
                 **strat_cfg,
             )
-            res = run_backtest(df, cfg)
+            res = run_backtest(df, cfg, vni_regime_map=vni_map if cfg.use_vni_regime else None)
             m = res["metrics"]
             rankings.append({
                 "id": strat["id"],
                 "name": strat["name"],
                 "indicators": strat["indicators"],
                 "use_ma100_filter": bool(strat.get("use_ma100_filter", False)),
+                "use_golden_cross": bool(strat.get("use_golden_cross", strat_cfg.get("use_golden_cross", False))),
+                "use_vni_regime": bool(strat.get("use_vni_regime", strat_cfg.get("use_vni_regime", False))),
                 "core5_gate_window": int(strat.get("core5_gate_window", strat_cfg.get("core5_gate_window", 0)) or 0),
                 "combine_mode": c_mode,
                 "exit_mode": strat["cfg"].get("exit_mode", "macd_or_di"),

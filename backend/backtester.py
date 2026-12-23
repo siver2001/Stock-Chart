@@ -64,10 +64,16 @@ class BacktestConfig:
     trailing_stop_pct: float = 0.0          # VD: 0.08 = 8% trailing stop bám đỉnh sau khi lãi >= 6% (0 = tắt)
     sl_on_close: bool = False               # True = cắt lỗ theo giá đóng cửa (chống quét râu nến VN)
     use_ma100_filter: bool = False          # True = chỉ mua khi Giá > MA100 (lọc xu hướng lớn, nâng mạnh Win Rate)
+    use_golden_cross: bool = False          # True = chỉ mua khi Giá > MA200 và MA50 > MA200 (Golden Cross dài hạn)
+    use_vni_regime: bool = False            # True = chỉ mua CP VN khi VN-Index > MA50 (thuận pha thị trường chung)
     core5_gate_window: int = 0              # >0: Lọc kép 2 tầng — yêu cầu bộ 5 chỉ báo (BOLL, SAR, MACD, WW, TSI) đạt ≥4/5 trong N phiên gần nhất (VD: 20)
 
 
-def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]:
+def run_backtest(
+    raw_df: pd.DataFrame,
+    config: BacktestConfig,
+    vni_regime_map: Optional[Dict[str, bool]] = None,
+) -> Dict[str, Any]:
     if raw_df is None or len(raw_df) < 40:
         raise ValueError("Cần tối thiểu 40 cây nến để chạy backtest chính xác.")
 
@@ -110,7 +116,32 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
 
     extra_list = [str(x).strip().upper() for x in (config.extra_indicators or []) if x]
     extra_signals = compute_extra_indicator_signals(df, extra_list)
-    sma100 = pd.Series(closes).rolling(100, min_periods=50).mean().to_numpy(dtype=float)
+    close_series = pd.Series(closes)
+    sma5 = close_series.rolling(5, min_periods=5).mean().to_numpy(dtype=float)
+    sma50 = close_series.rolling(50, min_periods=50).mean().to_numpy(dtype=float)
+    sma100 = close_series.rolling(100, min_periods=50).mean().to_numpy(dtype=float)
+    sma200 = close_series.rolling(200, min_periods=120).mean().to_numpy(dtype=float)
+
+    # Optional VN-Index Market Regime Filter (VNINDEX > MA50, causal by bar date, VN stocks only)
+    vni_bull_mask = None
+    if getattr(config, "use_vni_regime", False) and not config.is_global:
+        rmap = vni_regime_map
+        if rmap is None:
+            try:
+                from data_provider import fetch_ohlcv as _fetch_ohlcv
+                d_start = (pd.to_datetime(int(ts[0]), unit="ms") - pd.Timedelta(days=120)).strftime("%Y-%m-%d")
+                d_end = pd.to_datetime(int(ts[-1]), unit="ms").strftime("%Y-%m-%d")
+                vdf, _ = _fetch_ohlcv("VNINDEX", start_date=d_start, end_date=d_end, interval="1D")
+                if vdf is not None and len(vdf) >= 35:
+                    vc = vdf["close"].astype(float)
+                    vdates = pd.to_datetime(vdf["timestamp"], unit="ms").dt.strftime("%Y-%m-%d")
+                    vbull = (vc > vc.rolling(50, min_periods=30).mean()).fillna(True)
+                    rmap = dict(zip(vdates, vbull))
+            except Exception:
+                rmap = None
+        if rmap:
+            bar_dates = pd.to_datetime(ts, unit="ms").strftime("%Y-%m-%d")
+            vni_bull_mask = np.array([bool(rmap.get(d, True)) for d in bar_dates], dtype=bool)
 
     # Optional 2-Stage Core-5 Momentum Gate (100% causal rolling window, zero lookahead)
     core5_gate_mask = None
@@ -335,6 +366,13 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
             if np.isnan(sma100[i]) or closes[i] <= sma100[i]:
                 buy_signal = False
 
+        if buy_signal and getattr(config, "use_golden_cross", False):
+            if np.isnan(sma200[i]) or np.isnan(sma50[i]) or closes[i] <= sma200[i] or sma50[i] <= sma200[i]:
+                buy_signal = False
+
+        if buy_signal and vni_bull_mask is not None and not bool(vni_bull_mask[i]):
+            buy_signal = False
+
         if buy_signal and core5_gate_mask is not None and not bool(core5_gate_mask[i]):
             buy_signal = False
 
@@ -377,16 +415,19 @@ def run_backtest(raw_df: pd.DataFrame, config: BacktestConfig) -> Dict[str, Any]
 
         has_core_trend = config.use_macd or config.use_adx or config.use_supertrend or config.use_squeeze or config.use_wavetrend
         pullback_osc_exit = None
-        for osc_name in ("WR", "CCI", "CONNORS_RSI", "ZSCORE"):
+        for osc_name in ("WR", "CCI", "CONNORS_RSI", "ZSCORE", "RSI2"):
             if osc_name in extra_list:
                 sp = extra_signals.get(osc_name)
                 if sp is not None and bool(sp[1][i]):
-                    pullback_osc_exit = f"{osc_name} Quá mua (Chốt lời hồi)"
+                    pullback_osc_exit = f"{osc_name} Hồi phục (Chốt lời)"
                     break
 
         sell_signal = False
         sell_reason = ""
-        if config.exit_mode == "pullback_rebound":
+        if config.exit_mode == "sma5_rebound":
+            if not np.isnan(sma5[i]) and closes[i] > sma5[i]:
+                sell_signal, sell_reason = True, "Chốt nhanh hồi trên SMA(5)"
+        elif config.exit_mode == "pullback_rebound":
             if pullback_osc_exit:
                 sell_signal, sell_reason = True, pullback_osc_exit
         elif config.exit_mode == "selected_bearish" or (extra_list and not has_core_trend and config.exit_mode == "macd_or_di"):

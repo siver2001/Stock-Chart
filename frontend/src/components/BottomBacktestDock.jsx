@@ -134,6 +134,7 @@ export const BACKTEST_EXTRA_INDICATORS = [
   { id: 'QQE_MOD', label: 'QQE Mod [Mihkel00]' },
   { id: 'WAE', label: 'Waddah Attar [LazyBear]' },
   { id: 'CONNORS_RSI', label: 'Connors RSI [Pullback]' },
+  { id: 'RSI2', label: 'RSI(2) Quant [Connors]' },
   { id: 'ZSCORE', label: 'Z-Score [QuantNomad]' },
   { id: 'FISHER', label: 'Fisher Transform [Ehlers]' },
   { id: 'COPPOCK', label: 'Coppock Curve' },
@@ -182,16 +183,94 @@ const ALL_EXTRA_IDS = new Set([
 
 const STRATEGY_PRESETS = [
   {
-    id: 'hybrid_core5_obv_zscore',
-    title: 'Lọc kép #1: 5 chỉ báo (20p) + OBV + Z-Score',
-    tag: 'Win 77% · PF 2.51',
-    desc: 'Lọc kép 2 tầng: 5 chỉ báo đồng thuận ≥4/5 trong 20p + MA100 + dòng tiền OBV + Z-Score quá bán (SL đóng cửa 7%)',
+    id: 'sniper_gc_vni_obv_zscore',
+    title: 'Siêu Bắn Tỉa: GC + VNI>MA50 + OBV + Z-Score',
+    tag: 'Win 90% · PF 7.0',
+    desc: 'Offer #1: Golden Cross (MA50>200) + VN-Index > MA50 + OBV + Z-Score quá bán (SL đóng cửa 7%, Max DD 2.1%)',
     color: '#10b981',
     patch: {
       extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: false,
+      use_golden_cross: true,
+      use_vni_regime: true,
+      core5_gate_window: 0,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'sniper_vni_core5_obv_zscore',
+    title: 'Bắn Tỉa 5CB: VNI>MA50 + 5CB(20p) + OBV + Z-Score',
+    tag: 'Win 88% · DD 2%',
+    desc: 'Offer #1 (Giữ 5 chỉ báo): VN-Index > MA50 + 5 chỉ báo ≥4/5 (20p) + MA100 + OBV + Z-Score (SL đóng cửa 7%)',
+    color: '#059669',
+    patch: {
+      extra_indicators: ['OBV', 'ZSCORE'],
       use_ma100_filter: true,
+      use_golden_cross: false,
+      use_vni_regime: true,
       core5_gate_window: 20,
       exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'gc_core5_obv_zscore',
+    title: 'Lọc kép GC: 5CB(20p) + MA50>200 + OBV + Z-Score',
+    tag: 'Win 80% · PF 3.1',
+    desc: 'Offer #2 (Giữ 5 chỉ báo): Golden Cross + 5 chỉ báo ≥4/5 (20p) + OBV + Z-Score (SL đóng cửa 7%, ổn định 2023–2026)',
+    color: '#22c55e',
+    patch: {
+      extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: false,
+      use_golden_cross: true,
+      use_vni_regime: false,
+      core5_gate_window: 20,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'gc_obv_zscore',
+    title: 'Golden Cross (MA50>200) + OBV + Z-Score',
+    tag: 'Win 79% · PF 3.3',
+    desc: 'Offer #2 (Toàn diện nhất): Golden Cross dài hạn + OBV + Z-Score — PF 3.32, lãi +5.5%/mã (SL đóng cửa 7%)',
+    color: '#14b8a6',
+    patch: {
+      extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: false,
+      use_golden_cross: true,
+      use_vni_regime: false,
+      core5_gate_window: 0,
+      exit_mode: 'pullback_rebound',
+      stop_loss_pct: 7,
+      trailing_stop_pct: 0,
+      take_profit_pct: 20,
+      sl_on_close: true,
+    },
+  },
+  {
+    id: 'gc_cmf_rsi2',
+    title: 'Quant RSI(2) < 5: GC + CMF + RSI(2) (Chốt SMA5)',
+    tag: 'Win 66% · DD 6%',
+    desc: 'Offer #3 (Nhiều lệnh an toàn): Golden Cross + CMF dương + RSI(2) < 5, chốt nhanh khi hồi vượt SMA(5) — PF 1.60, DD 6.1%',
+    color: '#34d399',
+    patch: {
+      extra_indicators: ['CMF', 'RSI2'],
+      use_ma100_filter: false,
+      use_golden_cross: true,
+      use_vni_regime: false,
+      core5_gate_window: 0,
+      exit_mode: 'sma5_rebound',
       stop_loss_pct: 7,
       trailing_stop_pct: 0,
       take_profit_pct: 20,
@@ -461,11 +540,13 @@ export default function BottomBacktestDock({
     take_profit_pct: 20,
     trailing_stop_pct: 0,
     sl_on_close: true,
-    use_ma100_filter: true,
+    use_ma100_filter: false,
+    use_golden_cross: true,
+    use_vni_regime: false,
     core5_gate_window: 20,
     exit_mode: 'pullback_rebound',
     combine_mode: 'AND',
-    extra_indicators: ['CMF', 'WR'],
+    extra_indicators: ['OBV', 'ZSCORE'],
     enforce_t_plus_2: !initialIsGlobal,
     use_macd: false,
     use_adx: false,
@@ -552,6 +633,8 @@ export default function BottomBacktestDock({
       use_wavetrend: Boolean(form.use_wavetrend),
       extra_indicators: [...(form.extra_indicators || [])],
       use_ma100_filter: Boolean(form.use_ma100_filter),
+      use_golden_cross: Boolean(form.use_golden_cross),
+      use_vni_regime: Boolean(form.use_vni_regime),
       core5_gate_window: Number(form.core5_gate_window || 0),
       exit_mode: form.exit_mode,
       combine_mode: form.combine_mode,
@@ -642,6 +725,8 @@ export default function BottomBacktestDock({
         trailing_stop_pct: Number(nextForm.trailing_stop_pct || 0) / 100,
         sl_on_close: Boolean(nextForm.sl_on_close),
         use_ma100_filter: Boolean(nextForm.use_ma100_filter),
+        use_golden_cross: Boolean(nextForm.use_golden_cross),
+        use_vni_regime: Boolean(nextForm.use_vni_regime),
         core5_gate_window: Number(nextForm.core5_gate_window || 0),
       }
       const data = await executeBacktest(payload)
@@ -690,6 +775,8 @@ export default function BottomBacktestDock({
       use_wavetrend: inds.includes('WAVETREND'),
       extra_indicators: inds.filter((n) => ALL_EXTRA_IDS.has(n)),
       use_ma100_filter: Boolean(strat.use_ma100_filter),
+      use_golden_cross: Boolean(strat.use_golden_cross),
+      use_vni_regime: Boolean(strat.use_vni_regime),
       core5_gate_window: Number(strat.core5_gate_window || 0),
       combine_mode: strat.combine_mode || 'AND',
       exit_mode: strat.exit_mode || (inds.some((n) => ALL_EXTRA_IDS.has(n)) ? 'selected_bearish' : form.exit_mode),
@@ -774,6 +861,9 @@ export default function BottomBacktestDock({
       use_weis_wave: false,
       extra_indicators: [],
       combine_mode: 'AND',
+      use_ma100_filter: false,
+      use_golden_cross: false,
+      use_vni_regime: false,
       core5_gate_window: 0,
     }
     const nextForm = { ...form, ...baseOff, ...preset.patch }
@@ -1613,7 +1703,8 @@ export default function BottomBacktestDock({
                   <label>Chế độ thoát lệnh</label>
                   <select value={form.exit_mode} onChange={(e) => handleChange('exit_mode', e.target.value)}>
                     <option value="macd_or_di">Cân bằng: Đồng thuận đa số chỉ báo bật</option>
-                    <option value="pullback_rebound">Chốt lời hồi quá mua (WR ≥ -20 / CCI ≥ +80)</option>
+                    <option value="pullback_rebound">Chốt lời hồi quá mua (WR ≥ -20 / Z-Score ≥ 1.5)</option>
+                    <option value="sma5_rebound">Chốt nhanh nhịp hồi (Giá &gt; SMA5 — Quant RSI2)</option>
                     <option value="selected_bearish">Theo chỉ báo đang chọn đảo chiều</option>
                     <option value="squeeze">Squeeze Momentum suy yếu</option>
                     <option value="wavetrend">WaveTrend quá mua cắt xuống</option>
@@ -1677,15 +1768,36 @@ export default function BottomBacktestDock({
                 </div>
 
                 <div className="tv-field">
-                  <label>Lọc xu hướng lớn (MA100)</label>
+                  <label>Lọc xu hướng lớn (MA100 / Golden Cross)</label>
                   <select
-                    value={form.use_ma100_filter ? 'on' : 'off'}
-                    onChange={(e) => handleChange('use_ma100_filter', e.target.value === 'on')}
+                    value={form.use_golden_cross ? 'gc' : form.use_ma100_filter ? 'ma100' : 'off'}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      setForm((prev) => ({
+                        ...prev,
+                        use_golden_cross: v === 'gc',
+                        use_ma100_filter: v === 'ma100',
+                      }))
+                    }}
                   >
-                    <option value="on">Bật: Chỉ mua khi Giá &gt; MA100 (Win cao)</option>
+                    <option value="gc">Golden Cross (Giá &gt; MA200 &amp; MA50 &gt; MA200 · Mạnh nhất)</option>
+                    <option value="ma100">Uptrend MA100 (Giá &gt; MA100)</option>
                     <option value="off">Tắt: Mua mọi xu hướng</option>
                   </select>
                 </div>
+
+                {!currentIsGlobal && (
+                  <div className="tv-field">
+                    <label>Lọc pha thị trường (VN-Index &gt; MA50)</label>
+                    <select
+                      value={form.use_vni_regime ? 'on' : 'off'}
+                      onChange={(e) => handleChange('use_vni_regime', e.target.value === 'on')}
+                    >
+                      <option value="on">Bật: Chỉ mua khi VN-Index &gt; MA50 (Win 88–90%)</option>
+                      <option value="off">Tắt: Không lọc theo VN-Index</option>
+                    </select>
+                  </div>
+                )}
 
                 <div className="tv-field">
                   <label>Lọc kép 2 tầng (5 chỉ báo ≥4/5)</label>

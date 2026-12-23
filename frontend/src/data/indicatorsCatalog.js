@@ -628,4 +628,13 @@ export const AVAILABLE_INDICATORS = [
     description: 'Đường cộng dồn dòng tiền tích lũy/phân phối theo vị trí giá đóng cửa trong biên độ nến, kèm đường EMA(20) xác nhận dòng tiền vào.',
     tags: ['ADL', 'AD Line', 'Accumulation', 'Marc Chaikin', 'Volume', 'Dòng tiền', 'TradingView', 'Backtest'],
   },
+  {
+    name: 'RSI2',
+    title: 'Larry Connors RSI(2) [Quant Bắt Nhịp Chỉnh]',
+    author: 'Larry Connors (Quant Classic)',
+    category: 'CUSTOM_VN',
+    isOverlay: false,
+    description: 'RSI chu kỳ 2 siêu nhạy kinh điển của Larry Connors: RSI(2) < 5 báo bán hoảng loạn ngắn hạn trong xu hướng tăng Golden Cross, chốt nhanh khi giá hồi vượt SMA(5).',
+    tags: ['RSI2', 'RSI(2)', 'Larry Connors', 'Mean Reversion', 'Pullback', 'Quant', 'Backtest'],
+  },
 ]

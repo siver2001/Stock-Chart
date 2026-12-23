@@ -1236,4 +1236,10 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         adl_ema = calc_ema(adl, 20)
         signals["AD_LINE"] = _pack(adl > adl_ema, adl < adl_ema)
 
+    if "RSI2" in names:
+        # Larry Connors RSI(2) Quant Mean-Reversion: extreme panic dip (< 5) -> exit on fast rebound (> SMA5)
+        rsi2 = _wilder_rsi(close_s, 2)
+        sma5 = calc_sma(close_s, 5)
+        signals["RSI2"] = _pack(rsi2 < 5.0, close_s > sma5)
+
     return signals

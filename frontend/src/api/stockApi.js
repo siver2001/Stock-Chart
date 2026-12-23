@@ -683,6 +683,11 @@ export async function runSignalScreener(payload) {
   return data
 }
 
+export async function fetchMarketRegime() {
+  const { data } = await api.get('/market/regime', { timeout: 15000 })
+  return data
+}
+
 export async function rankBacktestStrategies(payload) {
   const { data } = await api.post('/backtest/rank', payload, { timeout: 45000 })
   return data

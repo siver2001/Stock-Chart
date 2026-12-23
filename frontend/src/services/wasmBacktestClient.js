@@ -30,9 +30,11 @@ export function canRunInRustWasm(payload) {
   if (!payload || typeof WebAssembly === 'undefined' || typeof Worker === 'undefined') {
     return false
   }
-  // Higher-timeframe MACD resampling, 2-stage Core-5 gate, and SuperTrend-only majority exits route to Python backend for 100% parity
+  // Higher-timeframe MACD resampling, 2-stage Core-5 gate, Golden Cross, VN-Index regime, SMA5 exit, and SuperTrend-only majority exits route to Python backend for 100% parity
   if (payload.macd_mtf) return false
   if (Number(payload.core5_gate_window || 0) > 0) return false
+  if (Boolean(payload.use_golden_cross) || Boolean(payload.use_vni_regime)) return false
+  if (String(payload.exit_mode || '') === 'sma5_rebound') return false
   if (
     String(payload.exit_mode || '') === 'supertrend' &&
     (Boolean(payload.use_macd) || String(payload.combine_mode || 'AND').toUpperCase() !== 'AND')
