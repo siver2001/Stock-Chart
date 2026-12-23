@@ -247,19 +247,28 @@ def init_bot_db() -> None:
         # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
         acct_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_accounts)").fetchall()}
         migrations_acct = [
-            ("risk_per_trade_pct", "REAL NOT NULL DEFAULT 2.5"),
+            ("risk_per_trade_pct", "REAL NOT NULL DEFAULT 3.0"),
             ("max_same_dir_slots", "INTEGER NOT NULL DEFAULT 3"),
-            ("cooldown_bars", "INTEGER NOT NULL DEFAULT 3"),
-            ("spike_guard_atr", "REAL NOT NULL DEFAULT 2.8"),
+            ("cooldown_bars", "INTEGER NOT NULL DEFAULT 2"),
+            ("spike_guard_atr", "REAL NOT NULL DEFAULT 0.0"),
             ("entry_style", "TEXT NOT NULL DEFAULT 'LIMIT_RETEST_CLOSE'"),
+            ("use_partial_tp_runner", "INTEGER NOT NULL DEFAULT 1"),
         ]
         for col_name, col_def in migrations_acct:
             if col_name not in acct_cols:
                 conn.execute(f"ALTER TABLE bot_accounts ADD COLUMN {col_name} {col_def}")
 
         pos_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_positions)").fetchall()}
-        if "best_price" not in pos_cols:
-            conn.execute("ALTER TABLE bot_positions ADD COLUMN best_price REAL DEFAULT 0.0")
+        migrations_pos = [
+            ("best_price", "REAL DEFAULT 0.0"),
+            ("init_sl_dist", "REAL DEFAULT 0.0"),
+            ("partial_tp_price", "REAL DEFAULT 0.0"),
+            ("partial_tp_done", "INTEGER DEFAULT 0"),
+            ("realized_partial_usd", "REAL DEFAULT 0.0"),
+        ]
+        for col_name, col_def in migrations_pos:
+            if col_name not in pos_cols:
+                conn.execute(f"ALTER TABLE bot_positions ADD COLUMN {col_name} {col_def}")
 
 
 # ---------------------------------------------------------------------------
@@ -501,7 +510,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "Vàng & Bạc · 4h+1D Keltner · Risk 2.5% (Paper)",
+            "name": "🏆 TOP 1 · Vàng & Bạc 4h+1D (Partial 50% + Runner · Paper)",
             "exchange": "FOREX_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
@@ -511,19 +520,20 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "direction": "BOTH",
             "capital_usd": 5000.0,
             "leverage": 5.0,
-            "risk_per_trade_pct": 2.5,
+            "risk_per_trade_pct": 3.0,
             "max_slots": 2,
             "max_same_dir_slots": 2,
             "cooldown_bars": 2,
             "spike_guard_atr": 0.0,
             "entry_style": "LIMIT_RETEST_CLOSE",
+            "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
             "daily_max_loss_pct": 5.0,
-            "max_dd_pct": 18.0,
+            "max_dd_pct": 20.0,
         },
         {
-            "name": "Crypto Top-15 · 1D ST (Long+Short BTC/ETH · Paper)",
+            "name": "🥈 TOP 2 · Crypto Top-15 1D (Partial 50% + Runner · Paper)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",
@@ -539,6 +549,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "cooldown_bars": 2,
             "spike_guard_atr": 2.8,
             "entry_style": "LIMIT_RETEST_CLOSE",
+            "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
             "daily_max_loss_pct": 5.0,
@@ -561,6 +572,7 @@ def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = No
         d["custom_symbols"] = []
     d["is_locked"] = bool(d.get("is_locked"))
     d["is_paused"] = bool(d.get("is_paused"))
+    d["use_partial_tp_runner"] = bool(d.get("use_partial_tp_runner", 1))
     d["open_positions_count"] = int(open_positions_count)
     d["unrealized_pnl_usd"] = round(float(unrealized_pnl), 2)
     cap = float(d.get("capital_usd") or 0.0)
@@ -609,16 +621,16 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
                 id, user_id, name, exchange, mode, strategy, market, timeframe, htf_timeframe, direction,
                 capital_usd, equity_usd, peak_equity_usd, daily_start_equity_usd, daily_date,
                 leverage, max_slots, order_type, max_funding_rate_8h, daily_max_loss_pct, max_dd_pct,
-                risk_per_trade_pct, max_same_dir_slots, cooldown_bars, spike_guard_atr, entry_style,
+                risk_per_trade_pct, max_same_dir_slots, cooldown_bars, spike_guard_atr, entry_style, use_partial_tp_runner,
                 is_locked, is_paused, circuit_breaker_reason, symbol_blacklist_json, custom_symbols_json,
                 last_scan_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
             """,
             (
                 acct_id,
                 user_id,
                 str(data.get("name") or "Tài khoản Bot mới").strip()[:80],
-                str(data.get("exchange") or "BINANCE_FUTURES"),
+                str(data.get("exchange") or "FOREX_CFD"),
                 str(data.get("mode") or "PAPER").upper(),
                 strategy,
                 market,
@@ -630,17 +642,18 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
                 cap,
                 cap,
                 daily_date or _today_utc(),
-                float(data.get("leverage", 2.0)),
-                int(data.get("max_slots", 5)),
+                float(data.get("leverage", 5.0)),
+                int(data.get("max_slots", 2)),
                 str(data.get("order_type") or "LIMIT_MAKER").upper(),
                 float(data.get("max_funding_rate_8h", 0.0005)),
                 float(data.get("daily_max_loss_pct", 5.0)),
-                float(data.get("max_dd_pct", 18.0)),
-                float(data.get("risk_per_trade_pct", 2.5)),
-                int(data.get("max_same_dir_slots", 3)),
+                float(data.get("max_dd_pct", 20.0)),
+                float(data.get("risk_per_trade_pct", 3.0)),
+                int(data.get("max_same_dir_slots", 2)),
                 int(data.get("cooldown_bars", 2)),
-                float(data.get("spike_guard_atr", 2.8)),
+                float(data.get("spike_guard_atr", 0.0)),
                 str(data.get("entry_style") or "LIMIT_RETEST_CLOSE").upper(),
+                1 if data.get("use_partial_tp_runner", True) else 0,
                 bl,
                 cs,
                 now,
@@ -692,7 +705,7 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
         "name", "exchange", "mode", "strategy", "market", "timeframe", "htf_timeframe", "direction",
         "capital_usd", "leverage", "max_slots", "order_type", "max_funding_rate_8h",
         "daily_max_loss_pct", "max_dd_pct", "risk_per_trade_pct", "max_same_dir_slots",
-        "cooldown_bars", "spike_guard_atr", "entry_style",
+        "cooldown_bars", "spike_guard_atr", "entry_style", "use_partial_tp_runner",
         "is_locked", "is_paused", "circuit_breaker_reason",
     }
     sets = []
@@ -705,7 +718,7 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
             sets.append("custom_symbols_json = ?")
             vals.append(json.dumps([str(x).upper().strip() for x in v if str(x).strip()], ensure_ascii=False))
         elif k in allowed and v is not None:
-            if k in ("is_locked", "is_paused"):
+            if k in ("is_locked", "is_paused", "use_partial_tp_runner"):
                 vals.append(1 if v else 0)
             elif k in ("mode", "direction", "order_type", "entry_style"):
                 vals.append(str(v).upper())

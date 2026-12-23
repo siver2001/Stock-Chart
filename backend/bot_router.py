@@ -102,16 +102,17 @@ class AccountCreateRequest(BaseModel):
     direction: str = Field(default="BOTH")
     capital_usd: float = Field(default=5000.0, ge=50.0, le=10_000_000.0)
     leverage: float = Field(default=5.0, ge=1.0, le=10.0)
-    risk_per_trade_pct: float = Field(default=2.5, ge=0.25, le=10.0)
+    risk_per_trade_pct: float = Field(default=3.0, ge=0.25, le=10.0)
     max_slots: int = Field(default=2, ge=1, le=15)
     max_same_dir_slots: int = Field(default=2, ge=1, le=15)
     cooldown_bars: int = Field(default=2, ge=0, le=20)
     spike_guard_atr: float = Field(default=0.0, ge=0.0, le=10.0)
     entry_style: str = Field(default="LIMIT_RETEST_CLOSE")
+    use_partial_tp_runner: bool = Field(default=True)
     order_type: str = Field(default="LIMIT_MAKER")
     max_funding_rate_8h: float = Field(default=0.0005, ge=0.0, le=0.01)
     daily_max_loss_pct: float = Field(default=5.0, ge=1.0, le=50.0)
-    max_dd_pct: float = Field(default=18.0, ge=3.0, le=60.0)
+    max_dd_pct: float = Field(default=20.0, ge=3.0, le=60.0)
     symbol_blacklist: List[str] = Field(default_factory=list)
     custom_symbols: List[str] = Field(default_factory=list)
 
@@ -130,6 +131,7 @@ class AccountUpdateRequest(BaseModel):
     cooldown_bars: Optional[int] = Field(default=None, ge=0, le=20)
     spike_guard_atr: Optional[float] = Field(default=None, ge=0.0, le=10.0)
     entry_style: Optional[str] = None
+    use_partial_tp_runner: Optional[bool] = None
     order_type: Optional[str] = None
     max_funding_rate_8h: Optional[float] = Field(default=None, ge=0.0, le=0.01)
     daily_max_loss_pct: Optional[float] = Field(default=None, ge=1.0, le=50.0)

@@ -61,49 +61,40 @@ import {
 
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
-    label: 'Vàng & Bạc · Keltner 2 Chiều (4h + 1D) ★ Chủ lực',
-    shortLabel: 'Gold/Silver 4h+1D',
+    rank: 1,
+    label: '🏆 TOP 1 (Ưu tiên) · Vàng & Bạc 2 Chiều (4h+1D · Partial 50% + Runner)',
+    shortLabel: '🏆 TOP 1 · Gold/Silver 4h+1D',
     defaultLeverage: 5,
     recMaxLeverage: 5,
     hardMaxLeverage: 10,
-    defaultRiskPct: 2.5,
+    defaultRiskPct: 3.0,
     defaultSlots: 2,
     defaultSameDir: 2,
     defaultCooldown: 2,
     defaultSpikeGuard: 0,
     defaultDirection: 'BOTH',
+    defaultPartialRunner: true,
     timeframe: '4h',
   },
   bot_crypto_1d_supertrend: {
-    label: 'Crypto Top-15 · SuperTrend + EMA50 (1D) ★ An toàn',
-    shortLabel: 'Crypto 1D ST',
+    rank: 2,
+    label: '🥈 TOP 2 (Đa dạng hóa) · Crypto Top-15 1D (Partial 50% + Runner)',
+    shortLabel: '🥈 TOP 2 · Crypto 1D ST',
     defaultLeverage: 2,
     recMaxLeverage: 2,
     hardMaxLeverage: 3,
-    defaultRiskPct: 2.0,
+    defaultRiskPct: 2.5,
     defaultSlots: 5,
     defaultSameDir: 3,
     defaultCooldown: 2,
     defaultSpikeGuard: 2.8,
-    defaultDirection: 'LONG',
+    defaultDirection: 'BOTH',
+    defaultPartialRunner: true,
     timeframe: '1D',
   },
-  bot_crypto_4h1d_2way: {
-    label: 'Crypto Top-15 · Mean-Rev (4h + 1D) [Thử nghiệm]',
-    shortLabel: 'Crypto 4h+1D',
-    defaultLeverage: 2,
-    recMaxLeverage: 2,
-    hardMaxLeverage: 3,
-    defaultRiskPct: 1.5,
-    defaultSlots: 5,
-    defaultSameDir: 3,
-    defaultCooldown: 3,
-    defaultSpikeGuard: 2.8,
-    defaultDirection: 'BOTH',
-    timeframe: '4h',
-  },
   vn_sniper_1d: {
-    label: 'Cổ phiếu VN · Sniper 1D (Long Only)',
+    rank: 3,
+    label: '🥉 TOP 3 · Cổ phiếu VN Sniper 1D (Long Only)',
     shortLabel: 'VN Sniper 1D',
     defaultLeverage: 1,
     recMaxLeverage: 1,
@@ -114,7 +105,24 @@ const STRATEGY_META = {
     defaultCooldown: 2,
     defaultSpikeGuard: 3.0,
     defaultDirection: 'LONG',
+    defaultPartialRunner: false,
     timeframe: '1D',
+  },
+  bot_crypto_4h1d_2way: {
+    rank: 4,
+    label: '⚠️ Thử nghiệm · Crypto 4h+1D Mean-Rev (Biên mỏng)',
+    shortLabel: 'Crypto 4h+1D [Exp]',
+    defaultLeverage: 2,
+    recMaxLeverage: 2,
+    hardMaxLeverage: 3,
+    defaultRiskPct: 1.5,
+    defaultSlots: 5,
+    defaultSameDir: 3,
+    defaultCooldown: 3,
+    defaultSpikeGuard: 2.8,
+    defaultDirection: 'BOTH',
+    defaultPartialRunner: false,
+    timeframe: '4h',
   },
 }
 
@@ -189,16 +197,17 @@ export default function BotWorkspace({
     direction: 'BOTH',
     capital_usd: 5000,
     leverage: 5,
-    risk_per_trade_pct: 2.5,
+    risk_per_trade_pct: 3.0,
     max_slots: 2,
     max_same_dir_slots: 2,
     cooldown_bars: 2,
     spike_guard_atr: 0,
     entry_style: 'LIMIT_RETEST_CLOSE',
+    use_partial_tp_runner: true,
     order_type: 'LIMIT_MAKER',
     max_funding_rate_8h: 0.0005,
     daily_max_loss_pct: 5,
-    max_dd_pct: 18,
+    max_dd_pct: 20,
   })
   const [editingAcct, setEditingAcct] = useState(null)
   const [vaultAcct, setVaultAcct] = useState(null)
@@ -470,6 +479,7 @@ export default function BotWorkspace({
         max_same_dir_slots: Number(newAcct.max_same_dir_slots),
         cooldown_bars: Number(newAcct.cooldown_bars),
         spike_guard_atr: Number(newAcct.spike_guard_atr),
+        use_partial_tp_runner: Boolean(newAcct.use_partial_tp_runner),
         max_funding_rate_8h: Number(newAcct.max_funding_rate_8h),
         daily_max_loss_pct: Number(newAcct.daily_max_loss_pct),
         max_dd_pct: Number(newAcct.max_dd_pct),
@@ -500,6 +510,7 @@ export default function BotWorkspace({
         cooldown_bars: Number(editingAcct.cooldown_bars ?? 2),
         spike_guard_atr: Number(editingAcct.spike_guard_atr ?? 0),
         entry_style: editingAcct.entry_style || 'LIMIT_RETEST_CLOSE',
+        use_partial_tp_runner: Boolean(editingAcct.use_partial_tp_runner ?? true),
         order_type: editingAcct.order_type,
         max_funding_rate_8h: Number(editingAcct.max_funding_rate_8h),
         daily_max_loss_pct: Number(editingAcct.daily_max_loss_pct),
@@ -1109,6 +1120,7 @@ export default function BotWorkspace({
                     <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                     <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                     <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
+                    <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@2R + BE + Runner' : 'TP cố định'}</b></span>
                     <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                   </div>
 
@@ -1228,6 +1240,11 @@ export default function BotWorkspace({
                               {pos.side} x{pos.leverage}
                             </span>
                             <strong>{pos.symbol}</strong>
+                            {Boolean(pos.partial_tp_done) && (
+                              <span className="tv-bot-pill green">
+                                🎯 Đã chốt 50% ({fmtUsd(pos.realized_partial_usd, true)}) · SL Hòa vốn · Runner
+                              </span>
+                            )}
                             <span className="tv-bot-muted">{pos.account_name}</span>
                           </div>
                           <div className={`tv-bot-pos-pnl ${pnl >= 0 ? 'pos' : 'neg'}`}>
@@ -1239,9 +1256,18 @@ export default function BotWorkspace({
                         <div className="tv-bot-pos-grid">
                           <div><span>Giá vào</span><b>{fmtPrice(pos.entry_price)}</b></div>
                           <div><span>{positionsTab === 'OPEN' ? 'Giá hiện tại' : 'Giá đóng'}</span><b>{fmtPrice(positionsTab === 'OPEN' ? pos.current_price : pos.exit_price)}</b></div>
-                          <div><span>Close SL</span><b>{fmtPrice(pos.stop_loss_price)}</b></div>
-                          <div><span>Hard SL</span><b>{fmtPrice(pos.hard_stop_price)}</b></div>
-                          <div><span>TP mục tiêu</span><b>{pos.take_profit_price > 0 ? fmtPrice(pos.take_profit_price) : 'Z-Score'}</b></div>
+                          <div><span>{pos.partial_tp_done ? 'Trail SL (Hòa vốn+)' : 'SL bảo vệ'}</span><b>{fmtPrice(pos.hard_stop_price || pos.stop_loss_price)}</b></div>
+                          <div>
+                            <span>{pos.partial_tp_done ? 'Đợt 1 (50%)' : 'Chốt 50% (+2R)'}</span>
+                            <b>
+                              {pos.partial_tp_done
+                                ? fmtUsd(pos.realized_partial_usd, true)
+                                : pos.partial_tp_price > 0
+                                ? fmtPrice(pos.partial_tp_price)
+                                : '—'}
+                            </b>
+                          </div>
+                          <div><span>Mục tiêu 50% còn lại</span><b>{pos.take_profit_price > 0 ? fmtPrice(pos.take_profit_price) : 'Chandelier Trail Runner'}</b></div>
                           <div><span>Phí + Funding</span><b>{fmtUsd((pos.fee_paid_usd || 0) + (pos.funding_paid_usd || 0))}</b></div>
                         </div>
 
@@ -1639,6 +1665,7 @@ export default function BotWorkspace({
                       cooldown_bars: st?.defaultCooldown ?? 2,
                       spike_guard_atr: st?.defaultSpikeGuard ?? 2.8,
                       direction: st?.defaultDirection || 'BOTH',
+                      use_partial_tp_runner: st?.defaultPartialRunner ?? true,
                     }))
                   }}
                 >
@@ -1869,6 +1896,16 @@ export default function BotWorkspace({
                 >
                   <option value="LIMIT_RETEST_CLOSE">Limit Retest Close (Tối ưu phí Maker)</option>
                   <option value="NEXT_OPEN_MARKET">Market Next Open (Khớp tức thì)</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Cơ chế chốt lời TOP 1 (Khuyên bật)</span>
+                <select
+                  value={editingAcct.use_partial_tp_runner === false ? '0' : '1'}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, use_partial_tp_runner: e.target.value === '1' }))}
+                >
+                  <option value="1">🎯 BẬT · Chốt 50% @ +2R + Dời SL Hòa vốn + Gồng Runner</option>
+                  <option value="0">Tắt · Chốt 100% tại TP cố định</option>
                 </select>
               </label>
               <label className="tv-bot-field">
