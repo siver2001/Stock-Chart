@@ -211,9 +211,9 @@ const STRATEGY_PRESETS = [
   },
   {
     id: 'bot_gold_4h1d_keltner',
-    title: 'Bot Vàng XAUUSD 2 chiều (4h+1D): Keltner + ADX',
-    tag: '2 chiều · PF 2.30',
-    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h, SL cứng 1.5×ATR / TP cứng 3.0×ATR (R:R 1:2, thắng đều 2025–2026)',
+    title: 'Bot Vàng XAUUSD 2 chiều (4h+1D · x5): Keltner + ADX',
+    tag: '2 chiều · x5 · PF 2.30',
+    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h, SL cứng 1.5×ATR / TP cứng 3.0×ATR, đòn bẩy tối ưu x5 (0 cháy, DD ~10%)',
     color: '#eab308',
     patch: {
       interval: '4h',
@@ -232,7 +232,7 @@ const STRATEGY_PRESETS = [
       trailing_stop_pct: 0,
       atr_sl_mult: 1.5,
       atr_tp_mult: 3.0,
-      leverage: 1,
+      leverage: 5,
       funding_rate_8h: 0,
       sl_on_close: false,
     },
@@ -2029,14 +2029,24 @@ export default function BottomBacktestDock({
 
                 {currentIsGlobal && (
                   <div className="tv-field">
-                    <label>Đòn bẩy Futures (Isolated)</label>
+                    <label>
+                      Đòn bẩy Futures (Isolated)
+                      {isCryptoSymbol(form.symbol) && Number(form.leverage || 1) >= 5 && (
+                        <span style={{ color: '#fb7185', marginLeft: 6, fontSize: 10 }}>
+                          ⚠️ Crypto nên ≤ x3
+                        </span>
+                      )}
+                    </label>
                     <select
                       value={Number(form.leverage || 1)}
                       onChange={(e) => handleChange('leverage', Number(e.target.value))}
                     >
                       <option value={1}>1x (Không đòn bẩy — An toàn nhất)</option>
-                      <option value={2}>2x (Khuyên dùng Bot Crypto Top-15)</option>
-                      <option value={3}>3x (Tăng trưởng mạnh — DD cao hơn)</option>
+                      <option value={2}>2x (Tối ưu Bot Crypto Top-15 · 0 cháy)</option>
+                      <option value={3}>3x (Mức trần Crypto · DD ~38%)</option>
+                      <option value={5}>5x (Tối ưu Vàng XAUUSD · DD ~10% · 0 cháy)</option>
+                      <option value={7}>7x (Vàng XAUUSD nâng cao · DD ~14%)</option>
+                      <option value={10}>10x (Chỉ Vàng XAUUSD có SL cứng · DD ~19%)</option>
                     </select>
                   </div>
                 )}

@@ -107,8 +107,9 @@ const MARKET_SUB_UNIVERSES = {
     ],
   },
   FOREX: {
-    prefix: 'Rổ Forex:',
+    prefix: 'Rổ Forex & Vàng:',
     items: [
+      { id: 'GOLD_METALS', label: 'Vàng & Bạc (XAUUSD · XAGUSD · Bot)' },
       { id: 'FOREX_ALL', label: 'Tất cả Forex (45 cặp)' },
       { id: 'FOREX_28', label: '28 cặp Major & Cross chuẩn' },
       { id: 'FOREX_MAJORS', label: '7 cặp Chính (Majors)' },
@@ -284,9 +285,9 @@ const STRATEGY_PRESETS = [
   {
     id: 'bot_gold_4h1d_keltner',
     group: 'TREND',
-    label: 'Bot Vàng XAUUSD 2 chiều (4h+1D): Keltner + ADX',
-    tag: '2 chiều · PF 2.30',
-    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h (SL cứng 1.5×ATR / TP 3.0×ATR — thắng đều cả 2025–2026)',
+    label: 'Bot Vàng XAUUSD 2 chiều (4h+1D · x5): Keltner + ADX',
+    tag: '2 chiều · x5 · PF 2.30',
+    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h (SL cứng 1.5×ATR / TP 3.0×ATR, đòn bẩy tối ưu x5)',
     color: '#eab308',
     indicators: ['KELTNER_BO', 'ADX_DI'],
     defaultMa100: false,
@@ -294,7 +295,7 @@ const STRATEGY_PRESETS = [
     defaultVniRegime: false,
     core5GateWindow: 0,
     defaultInterval: '4h',
-    defaultUniverse: 'FOREX_EXOTICS',
+    defaultUniverse: 'GOLD_METALS',
     defaultDirection: 'BOTH',
     defaultHtfFilter: '1D',
     defaultAtrSlMult: 1.5,

@@ -214,6 +214,7 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
     "COMMODITIES_ALL": COMMODITIES_ALL,
     "COMMODITIES_METALS_ENERGY": COMMODITIES_METALS_ENERGY,
     "COMMODITIES_AGRI": COMMODITIES_AGRI,
+    "GOLD_METALS": ["XAUUSD", "XAGUSD"],
     "CRYPTO_TOP15": [
         "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT",
         "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT",
@@ -224,7 +225,7 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
 _GLOBAL_UNIVERSE_KEYS = {
     "CRYPTO", "CRYPTO_TOP15", "CRYPTO_TOP50", "CRYPTO_TOP100", "CRYPTO_ALL_LIQUID",
     "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
-    "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS",
+    "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS", "GOLD_METALS",
     "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
 }
 
@@ -275,7 +276,7 @@ def _resolve_universe_symbols(
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
         "id": "bot_crypto_4h1d_2way",
-        "name": "Bot Crypto 2 chiều (4h+1D): OBV + Z-Score (Long+Short · SL 2.5×ATR)",
+        "name": "Bot Crypto Top-15 2 chiều (4h+1D · x2): OBV + Z-Score",
         "indicators": ["OBV", "ZSCORE"],
         "use_ma100_filter": True,
         "trade_direction": "BOTH",
@@ -285,12 +286,12 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
             extra_indicators=["OBV", "ZSCORE"],
             use_ma100_filter=True, trade_direction="BOTH", htf_trend_filter="1D",
             exit_mode="pullback_rebound", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
-            atr_sl_mult=2.5, atr_tp_mult=0.0, leverage=1.0, funding_rate_8h=0.0001, sl_on_close=True,
+            atr_sl_mult=2.5, atr_tp_mult=0.0, leverage=2.0, funding_rate_8h=0.0001, sl_on_close=True,
         ),
     },
     {
         "id": "bot_gold_4h1d_keltner",
-        "name": "Bot Vàng XAUUSD 2 chiều (4h+1D): Keltner Breakout + ADX (SL1.5/TP3.0 ATR)",
+        "name": "Bot Vàng XAUUSD 2 chiều (4h+1D · x5): Keltner Breakout + ADX",
         "indicators": ["KELTNER_BO", "ADX_DI"],
         "use_ma100_filter": False,
         "trade_direction": "BOTH",
@@ -300,7 +301,7 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
             extra_indicators=["KELTNER_BO"],
             use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1D",
             exit_mode="atr_only", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
-            atr_sl_mult=1.5, atr_tp_mult=3.0, leverage=1.0, sl_on_close=False,
+            atr_sl_mult=1.5, atr_tp_mult=3.0, leverage=5.0, sl_on_close=False,
         ),
     },
     {
@@ -1227,7 +1228,7 @@ def run_signal_screener(
     # Use higher concurrency for fast VNDirect/Binance feeds, conservative concurrency for Yahoo Finance
     is_yahoo_heavy = u_key in (
         "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
-        "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS",
+        "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS", "GOLD_METALS",
         "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
     )
     fetch_workers = 12 if is_yahoo_heavy else 24
