@@ -1,0 +1,1917 @@
+import React, { useState, useEffect, useCallback } from 'react'
+import {
+  ArrowLeft,
+  Bot,
+  Shield,
+  ShieldCheck,
+  ShieldAlert,
+  Lock,
+  Unlock,
+  KeyRound,
+  Wallet,
+  Activity,
+  Radio,
+  Play,
+  Pause,
+  RefreshCw,
+  Plus,
+  Trash2,
+  Send,
+  LogOut,
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  TrendingUp,
+  TrendingDown,
+  Sliders,
+  X,
+  ExternalLink,
+} from 'lucide-react'
+import {
+  getBotToken,
+  setBotToken,
+  extractApiError,
+  botGetAuthStatus,
+  botRegister,
+  botLogin,
+  botGetMe,
+  botSetupTotp,
+  botEnableTotp,
+  botSetPin,
+  botListSessions,
+  botLogout,
+  botLogoutAll,
+  botCreateAccount,
+  botUpdateAccount,
+  botDeleteAccount,
+  botSaveCredentials,
+  botDeleteCredentials,
+  botToggleLock,
+  botGetOverview,
+  botRunCycle,
+  botListPositions,
+  botClosePosition,
+  botPanicClose,
+  botListOrders,
+  botListSignals,
+  botListAuditLogs,
+  botSaveTelegram,
+  botTestTelegram,
+} from '../api/botApi'
+
+const STRATEGY_META = {
+  bot_crypto_4h1d_2way: {
+    label: 'Crypto Top-15 · 2 Chiều (4h + 1D)',
+    shortLabel: 'Crypto 4h+1D',
+    defaultLeverage: 2,
+    recMaxLeverage: 3,
+    hardMaxLeverage: 5,
+    defaultSlots: 6,
+    timeframe: '4h',
+  },
+  bot_gold_4h1d_keltner: {
+    label: 'Vàng / Bạc · Keltner 2 Chiều (4h + 1D)',
+    shortLabel: 'Gold 4h+1D',
+    defaultLeverage: 5,
+    recMaxLeverage: 5,
+    hardMaxLeverage: 10,
+    defaultSlots: 2,
+    timeframe: '4h',
+  },
+  vn_sniper_1d: {
+    label: 'Cổ phiếu VN · Sniper 1D (Long Only)',
+    shortLabel: 'VN Sniper 1D',
+    defaultLeverage: 1,
+    recMaxLeverage: 1,
+    hardMaxLeverage: 1,
+    defaultSlots: 5,
+    timeframe: '1D',
+  },
+}
+
+function fmtUsd(val, showSign = false) {
+  const n = Number(val || 0)
+  const sign = showSign && n > 0 ? '+' : n < 0 ? '-' : ''
+  return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function fmtPrice(val) {
+  const n = Number(val || 0)
+  if (!Number.isFinite(n) || n === 0) return '—'
+  if (Math.abs(n) >= 1000) return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  if (Math.abs(n) >= 1) return n.toLocaleString('en-US', { maximumFractionDigits: 4 })
+  return n.toLocaleString('en-US', { maximumFractionDigits: 6 })
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—'
+  try {
+    const d = new Date(iso)
+    return d.toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
+export default function BotWorkspace({
+  isOpen,
+  onClose,
+  isMobile = false,
+  onOpenChartSymbol,
+}) {
+  const [bootLoading, setBootLoading] = useState(true)
+  const [initialized, setInitialized] = useState(true)
+  const [user, setUser] = useState(null)
+  const [activeTab, setActiveTab] = useState('overview')
+
+  // Auth Gate state
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authPin, setAuthPin] = useState('')
+  const [authTotp, setAuthTotp] = useState('')
+  const [needsTotp, setNeedsTotp] = useState(false)
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
+
+  // Dashboard data
+  const [overview, setOverview] = useState(null)
+  const [positionsTab, setPositionsTab] = useState('OPEN')
+  const [positions, setPositions] = useState([])
+  const [orders, setOrders] = useState([])
+  const [signals, setSignals] = useState([])
+  const [auditLogs, setAuditLogs] = useState([])
+  const [sessions, setSessions] = useState([])
+  const [currentSessionId, setCurrentSessionId] = useState('')
+  const [isScanning, setIsScanning] = useState(false)
+  const [toast, setToast] = useState(null)
+
+  // Account Create / Edit / Vault modals
+  const [showCreateAcct, setShowCreateAcct] = useState(false)
+  const [newAcct, setNewAcct] = useState({
+    name: '',
+    exchange: 'BINANCE_FUTURES',
+    mode: 'PAPER',
+    strategy: 'bot_crypto_4h1d_2way',
+    direction: 'BOTH',
+    capital_usd: 10000,
+    leverage: 2,
+    max_slots: 6,
+    order_type: 'LIMIT_MAKER',
+    max_funding_rate_8h: 0.0005,
+    daily_max_loss_pct: 5,
+    max_dd_pct: 15,
+  })
+  const [editingAcct, setEditingAcct] = useState(null)
+  const [vaultAcct, setVaultAcct] = useState(null)
+  const [vaultForm, setVaultForm] = useState({
+    api_key: '',
+    api_secret: '',
+    passphrase: '',
+    key_label: '',
+    permissions_note: 'Trade-Only (No Withdraw)',
+    confirm_code: '',
+  })
+
+  // Panic Modal
+  const [panicTarget, setPanicTarget] = useState(null) // null | { accountId, label }
+  const [panicCode, setPanicCode] = useState('')
+  const [panicBusy, setPanicBusy] = useState(false)
+
+  // Telegram form
+  const [tgForm, setTgForm] = useState({
+    bot_token: '',
+    chat_id: '',
+    notify_security: true,
+    notify_signals: true,
+    notify_trades: true,
+  })
+  const [tgBusy, setTgBusy] = useState(false)
+
+  // Security tab (2FA & PIN)
+  const [totpSetup, setTotpSetup] = useState(null)
+  const [totpVerifyCode, setTotpVerifyCode] = useState('')
+  const [pinForm, setPinForm] = useState({ current_password: '', new_pin: '' })
+
+  const notifyToast = useCallback((type, text) => {
+    setToast({ type, text, id: Date.now() })
+    setTimeout(() => {
+      setToast((prev) => (prev && Date.now() - prev.id >= 4200 ? null : prev))
+    }, 4500)
+  }, [])
+
+  const loadAllData = useCallback(async () => {
+    try {
+      const [ov, sigRes, posRes] = await Promise.all([
+        botGetOverview(),
+        botListSignals(60),
+        botListPositions(positionsTab === 'ORDERS' ? 'OPEN' : positionsTab),
+      ])
+      setOverview(ov)
+      setSignals(sigRes.signals || [])
+      if (positionsTab !== 'ORDERS') {
+        setPositions(posRes.positions || [])
+      }
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        setBotToken('')
+        setUser(null)
+        notifyToast('error', 'Phiên đăng nhập Bot đã hết hạn. Vui lòng đăng nhập lại.')
+      }
+    }
+  }, [positionsTab, notifyToast])
+
+  const loadSecondaryTab = useCallback(async (tab) => {
+    try {
+      if (tab === 'positions') {
+        if (positionsTab === 'ORDERS') {
+          const ord = await botListOrders(null, 120)
+          setOrders(ord.orders || [])
+        } else {
+          const pos = await botListPositions(positionsTab)
+          setPositions(pos.positions || [])
+        }
+      } else if (tab === 'signals') {
+        const sig = await botListSignals(80)
+        setSignals(sig.signals || [])
+      } else if (tab === 'security') {
+        const [sessRes, logRes] = await Promise.all([botListSessions(), botListAuditLogs(80)])
+        setSessions(sessRes.sessions || [])
+        setCurrentSessionId(sessRes.current_session_id || '')
+        setAuditLogs(logRes.logs || [])
+      }
+    } catch {
+      // handled silently
+    }
+  }, [positionsTab])
+
+  // Boot check when workspace opens
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    async function boot() {
+      setBootLoading(true)
+      setAuthError('')
+      try {
+        const st = await botGetAuthStatus()
+        if (cancelled) return
+        setInitialized(Boolean(st.initialized))
+        const existingToken = getBotToken()
+        if (existingToken && st.initialized) {
+          try {
+            const me = await botGetMe()
+            if (cancelled) return
+            setUser(me.user)
+            setTgForm({
+              bot_token: '',
+              chat_id: me.user?.telegram?.chat_id || '',
+              notify_security: me.user?.telegram?.notify_security ?? true,
+              notify_signals: me.user?.telegram?.notify_signals ?? true,
+              notify_trades: me.user?.telegram?.notify_trades ?? true,
+            })
+          } catch {
+            setBotToken('')
+            setUser(null)
+          }
+        }
+      } catch (err) {
+        if (!cancelled) setAuthError(extractApiError(err, 'Không kết nối được Backend Bot API.'))
+      } finally {
+        if (!cancelled) setBootLoading(false)
+      }
+    }
+    boot()
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen])
+
+  useEffect(() => {
+    if (isOpen && user) {
+      loadAllData()
+    }
+  }, [isOpen, user, loadAllData])
+
+  useEffect(() => {
+    if (isOpen && user) {
+      loadSecondaryTab(activeTab)
+    }
+  }, [isOpen, user, activeTab, positionsTab, loadSecondaryTab])
+
+  if (!isOpen) return null
+
+  // -------------------------------------------------------------------------
+  // Auth Handlers
+  // -------------------------------------------------------------------------
+  const handleRegister = async (e) => {
+    e.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const res = await botRegister({
+        email: authEmail.trim(),
+        password: authPassword,
+        action_pin: authPin.trim() || null,
+      })
+      setBotToken(res.token)
+      setUser(res.user)
+      setInitialized(true)
+      setTotpSetup(res.totp_setup || null)
+      setAuthPassword('')
+      setAuthPin('')
+      notifyToast('success', 'Đã khởi tạo Bot Vault & tạo sẵn 2 ví Paper chuẩn (Crypto x2 & Vàng x5)!')
+    } catch (err) {
+      setAuthError(extractApiError(err))
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const handleLogin = async (e) => {
+    e.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const res = await botLogin({
+        email: authEmail.trim(),
+        password: authPassword,
+        totp_code: authTotp.trim() || null,
+      })
+      if (res.requires_totp) {
+        setNeedsTotp(true)
+        setAuthError('')
+        return
+      }
+      setBotToken(res.token)
+      setUser(res.user)
+      setTgForm({
+        bot_token: '',
+        chat_id: res.user?.telegram?.chat_id || '',
+        notify_security: res.user?.telegram?.notify_security ?? true,
+        notify_signals: res.user?.telegram?.notify_signals ?? true,
+        notify_trades: res.user?.telegram?.notify_trades ?? true,
+      })
+      setAuthPassword('')
+      setAuthTotp('')
+      setNeedsTotp(false)
+      notifyToast('success', 'Đăng nhập Bot Workspace thành công!')
+    } catch (err) {
+      setAuthError(extractApiError(err))
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const handleLockWorkspace = async () => {
+    try {
+      await botLogout()
+    } catch {
+      // ignore
+    }
+    setBotToken('')
+    setUser(null)
+    setOverview(null)
+    setNeedsTotp(false)
+    notifyToast('info', 'Đã khóa phiên Bot Workspace.')
+  }
+
+  // -------------------------------------------------------------------------
+  // Bot Actions
+  // -------------------------------------------------------------------------
+  const handleRunScan = async (accountId = null) => {
+    setIsScanning(true)
+    try {
+      const res = await botRunCycle(accountId)
+      await loadAllData()
+      await loadSecondaryTab(activeTab)
+      notifyToast(
+        'success',
+        `Đã quét ${res.scanned_symbols} mã · ${res.signals_found} tín hiệu · Mở ${res.opened} / Đóng ${res.closed} lệnh Paper.`,
+      )
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setIsScanning(false)
+    }
+  }
+
+  const handleToggleLock = async (acct) => {
+    try {
+      await botToggleLock(acct.id)
+      await loadAllData()
+      notifyToast(
+        'info',
+        acct.is_locked
+          ? `Đã MỞ KHÓA giao dịch cho ${acct.name}.`
+          : `Đã KHÓA giao dịch cho ${acct.name} (vẫn gửi thông báo Telegram 24/7).`,
+      )
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleTogglePause = async (acct) => {
+    try {
+      await botUpdateAccount(acct.id, { is_paused: !acct.is_paused })
+      await loadAllData()
+      notifyToast('info', acct.is_paused ? `Đã tiếp tục chạy ${acct.name}.` : `Đã tạm dừng mở lệnh mới cho ${acct.name}.`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleCreateAccount = async (e) => {
+    e.preventDefault()
+    try {
+      await botCreateAccount({
+        ...newAcct,
+        capital_usd: Number(newAcct.capital_usd),
+        leverage: Number(newAcct.leverage),
+        max_slots: Number(newAcct.max_slots),
+        max_funding_rate_8h: Number(newAcct.max_funding_rate_8h),
+        daily_max_loss_pct: Number(newAcct.daily_max_loss_pct),
+        max_dd_pct: Number(newAcct.max_dd_pct),
+      })
+      setShowCreateAcct(false)
+      setNewAcct((p) => ({ ...p, name: '' }))
+      await loadAllData()
+      notifyToast('success', 'Đã tạo tài khoản Bot mới!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleSaveEditAccount = async (e) => {
+    e.preventDefault()
+    if (!editingAcct) return
+    try {
+      await botUpdateAccount(editingAcct.id, {
+        name: editingAcct.name,
+        mode: editingAcct.mode,
+        strategy: editingAcct.strategy,
+        direction: editingAcct.direction,
+        capital_usd: Number(editingAcct.capital_usd),
+        leverage: Number(editingAcct.leverage),
+        max_slots: Number(editingAcct.max_slots),
+        order_type: editingAcct.order_type,
+        max_funding_rate_8h: Number(editingAcct.max_funding_rate_8h),
+        daily_max_loss_pct: Number(editingAcct.daily_max_loss_pct),
+        max_dd_pct: Number(editingAcct.max_dd_pct),
+        circuit_breaker_reason: '',
+        confirm_code: editingAcct.confirm_code || undefined,
+      })
+      setEditingAcct(null)
+      await loadAllData()
+      notifyToast('success', 'Đã cập nhật cấu hình tài khoản ngay lập tức!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleDeleteAcct = async (acct) => {
+    if (!window.confirm(`Xóa tài khoản "${acct.name}"?`)) return
+    try {
+      await botDeleteAccount(acct.id)
+      await loadAllData()
+      notifyToast('info', `Đã xóa tài khoản ${acct.name}.`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleSaveVault = async (e) => {
+    e.preventDefault()
+    if (!vaultAcct) return
+    try {
+      const res = await botSaveCredentials(vaultAcct.id, vaultForm)
+      setVaultAcct(null)
+      setVaultForm({
+        api_key: '',
+        api_secret: '',
+        passphrase: '',
+        key_label: '',
+        permissions_note: 'Trade-Only (No Withdraw)',
+        confirm_code: '',
+      })
+      await loadAllData()
+      notifyToast('success', res.message || 'Đã mã hóa AES-256-GCM thành công!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleDeleteVault = async (acct) => {
+    if (!window.confirm(`Xóa API Key mã hóa khỏi "${acct.name}"?`)) return
+    try {
+      await botDeleteCredentials(acct.id)
+      await loadAllData()
+      notifyToast('info', 'Đã xóa API Key khỏi két sắt mã hóa.')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleClosePosition = async (pos) => {
+    try {
+      const res = await botClosePosition(pos.id)
+      await loadAllData()
+      await loadSecondaryTab('positions')
+      notifyToast('success', `Đã đóng lệnh ${pos.side} ${pos.symbol} (${fmtUsd(res.closed?.realized_pnl_usd, true)}).`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleConfirmPanic = async (e) => {
+    e.preventDefault()
+    if (!panicTarget) return
+    setPanicBusy(true)
+    try {
+      const hasSecretCheck = Boolean(user?.totp_enabled || user?.pin_configured)
+      const res = await botPanicClose({
+        account_id: panicTarget.accountId || null,
+        confirm_code: hasSecretCheck ? panicCode.trim() : null,
+        confirm_text: hasSecretCheck ? null : panicCode.trim(),
+      })
+      setPanicTarget(null)
+      setPanicCode('')
+      await loadAllData()
+      await loadSecondaryTab(activeTab)
+      notifyToast('success', res.message || 'Đã kích hoạt PANIC CLOSE!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setPanicBusy(false)
+    }
+  }
+
+  const handleSaveTelegram = async (e) => {
+    e.preventDefault()
+    setTgBusy(true)
+    try {
+      const res = await botSaveTelegram({
+        bot_token: tgForm.bot_token.trim() || null,
+        chat_id: tgForm.chat_id.trim(),
+        notify_security: tgForm.notify_security,
+        notify_signals: tgForm.notify_signals,
+        notify_trades: tgForm.notify_trades,
+      })
+      setUser(res.user)
+      setTgForm((prev) => ({ ...prev, bot_token: '' }))
+      notifyToast('success', res.message || 'Đã lưu cấu hình Telegram!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setTgBusy(false)
+    }
+  }
+
+  const handleTestTelegram = async () => {
+    setTgBusy(true)
+    try {
+      const res = await botTestTelegram({
+        bot_token: tgForm.bot_token.trim() || null,
+        chat_id: tgForm.chat_id.trim() || null,
+      })
+      notifyToast('success', res.message || 'Đã gửi tin test Telegram thành công!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setTgBusy(false)
+    }
+  }
+
+  const handleStartTotpSetup = async () => {
+    try {
+      const res = await botSetupTotp()
+      setTotpSetup(res)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleEnableTotp = async (e) => {
+    e.preventDefault()
+    try {
+      const res = await botEnableTotp(totpVerifyCode.trim())
+      setUser((u) => (u ? { ...u, totp_enabled: true } : u))
+      setTotpVerifyCode('')
+      setTotpSetup(null)
+      notifyToast('success', res.message || 'Đã bật 2FA thành công!')
+      loadSecondaryTab('security')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleSavePin = async (e) => {
+    e.preventDefault()
+    try {
+      const res = await botSetPin(pinForm.current_password, pinForm.new_pin)
+      setUser((u) => (u ? { ...u, pin_configured: true } : u))
+      setPinForm({ current_password: '', new_pin: '' })
+      notifyToast('success', res.message || 'Đã cập nhật mã PIN!')
+      loadSecondaryTab('security')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleLogoutAll = async () => {
+    if (!window.confirm('Đăng xuất toàn bộ thiết bị đang kết nối Bot Workspace?')) return
+    try {
+      await botLogoutAll()
+      setBotToken('')
+      setUser(null)
+      notifyToast('info', 'Đã thu hồi toàn bộ phiên đăng nhập trên mọi thiết bị.')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleJumpChart = (symbol, timeframe = '4h') => {
+    if (onOpenChartSymbol) {
+      onOpenChartSymbol(symbol, timeframe)
+    }
+    onClose?.()
+  }
+
+  const accounts = overview?.accounts || []
+  const summary = overview?.summary || {}
+
+  // -------------------------------------------------------------------------
+  // RENDER: Auth Gate (Zero-Trust Entry)
+  // -------------------------------------------------------------------------
+  if (bootLoading || !user) {
+    return (
+      <div className={`tv-bot-workspace ${isMobile ? 'is-mobile' : ''}`}>
+        <div className="tv-bot-topbar">
+          <button type="button" className="tv-bot-back-btn" onClick={onClose}>
+            <ArrowLeft size={16} />
+            <span>Quay lại Biểu đồ</span>
+          </button>
+          <div className="tv-bot-brand">
+            <Bot size={18} color="#38bdf8" />
+            <span>Bot Trade 2 Chiều · Zero-Trust Vault</span>
+          </div>
+          <div />
+        </div>
+
+        <div className="tv-bot-auth-wrap">
+          <div className="tv-bot-auth-card">
+            <div className="tv-bot-auth-badge">
+              <ShieldCheck size={16} color="#10b981" />
+              <span>Khu vực Bảo mật Độc lập · Tách biệt với Cloud Sync</span>
+            </div>
+
+            {bootLoading ? (
+              <div className="tv-bot-loading-box">
+                <RefreshCw size={22} className="tv-spin" />
+                <span>Đang kiểm tra trạng thái két sắt Bot...</span>
+              </div>
+            ) : !initialized ? (
+              <form onSubmit={handleRegister} className="tv-bot-auth-form">
+                <h2>Khởi tạo Tài khoản Quản trị Bot</h2>
+                <p className="tv-bot-auth-sub">
+                  Tạo tài khoản riêng để bảo vệ ví Bot &amp; API Key bằng mã hóa <strong>AES-256-GCM</strong> +{' '}
+                  <strong>2FA Google Authenticator</strong>. Hệ thống sẽ tạo sẵn 2 ví <strong>Paper-Trade chuẩn</strong>{' '}
+                  (Crypto Top-15 x2 &amp; Vàng XAUUSD x5) để bạn chạy thử ngay lập tức.
+                </p>
+
+                <label className="tv-bot-field">
+                  <span>Email quản trị</span>
+                  <input
+                    type="email"
+                    required
+                    placeholder="ban@domain.com"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                  />
+                </label>
+
+                <label className="tv-bot-field">
+                  <span>Mật khẩu mạnh (tối thiểu 8 ký tự, gồm chữ + số)</span>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="••••••••••"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                  />
+                </label>
+
+                <label className="tv-bot-field">
+                  <span>Mã PIN 6 số cho nút PANIC CLOSE / Live (khuyến nghị)</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    placeholder="VD: 246810 (có thể đặt sau)"
+                    value={authPin}
+                    onChange={(e) => setAuthPin(e.target.value.replace(/\D/g, ''))}
+                  />
+                </label>
+
+                {authError && <div className="tv-bot-error-box">{authError}</div>}
+
+                <button type="submit" className="tv-bot-primary-btn" disabled={authBusy}>
+                  {authBusy ? 'Đang khởi tạo...' : 'Khởi tạo Két sắt Bot & Vào bảng điều khiển'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleLogin} className="tv-bot-auth-form">
+                <h2>Đăng nhập Bot Control Center</h2>
+                <p className="tv-bot-auth-sub">
+                  Nhập sai quá 5 lần sẽ tự động khóa IP 15 phút và bắn cảnh báo ngay về Telegram của bạn.
+                  Kênh thông báo tín hiệu vẫn chạy độc lập 24/7 kể cả khi bạn chưa mở khóa.
+                </p>
+
+                <label className="tv-bot-field">
+                  <span>Email quản trị</span>
+                  <input
+                    type="email"
+                    required
+                    placeholder="ban@domain.com"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                  />
+                </label>
+
+                <label className="tv-bot-field">
+                  <span>Mật khẩu</span>
+                  <input
+                    type="password"
+                    required
+                    placeholder="••••••••••"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                  />
+                </label>
+
+                {needsTotp && (
+                  <label className="tv-bot-field">
+                    <span>Mã 6 số Google Authenticator (2FA)</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      autoFocus
+                      placeholder="000000"
+                      value={authTotp}
+                      onChange={(e) => setAuthTotp(e.target.value.replace(/\D/g, ''))}
+                    />
+                  </label>
+                )}
+
+                {authError && <div className="tv-bot-error-box">{authError}</div>}
+
+                <button type="submit" className="tv-bot-primary-btn" disabled={authBusy}>
+                  <Lock size={15} />
+                  <span>{authBusy ? 'Đang xác thực...' : needsTotp ? 'Xác nhận 2FA & Mở khóa' : 'Mở khóa Bot Workspace'}</span>
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // -------------------------------------------------------------------------
+  // RENDER: Main Full-Screen Dedicated Bot Workspace
+  // -------------------------------------------------------------------------
+  const navItems = [
+    { id: 'overview', label: 'Tổng quan', icon: Activity },
+    { id: 'accounts', label: 'Tài khoản', icon: Wallet },
+    { id: 'positions', label: 'Vị thế', icon: TrendingUp },
+    { id: 'signals', label: 'Tín hiệu & TG', icon: Radio },
+    { id: 'security', label: 'Bảo mật', icon: Shield },
+  ]
+
+  return (
+    <div className={`tv-bot-workspace ${isMobile ? 'is-mobile' : ''}`}>
+      {/* Dedicated Top Header */}
+      <header className="tv-bot-topbar">
+        <div className="tv-bot-topbar-left">
+          <button type="button" className="tv-bot-back-btn" onClick={onClose}>
+            <ArrowLeft size={16} />
+            <span>{isMobile ? 'Biểu đồ' : 'Quay lại Biểu đồ'}</span>
+          </button>
+          <div className="tv-bot-brand">
+            <Bot size={18} color="#38bdf8" />
+            <span>{isMobile ? 'Bot 2 Chiều' : 'Bot Trade 2 Chiều · Multi-Account Control'}</span>
+            {!isMobile && (
+              <span className="tv-bot-pill green">
+                {summary.active_paper_count || 0} Paper Active
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="tv-bot-topbar-right">
+          <button
+            type="button"
+            className="tv-bot-scan-btn"
+            disabled={isScanning}
+            onClick={() => handleRunScan(null)}
+            title="Quét nến 4h+1D live ngay và cập nhật lệnh Paper + gửi Telegram"
+          >
+            <RefreshCw size={14} className={isScanning ? 'tv-spin' : ''} />
+            <span>{isScanning ? 'Đang quét...' : isMobile ? 'Quét ngay' : 'Quét & Khớp ngay'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="tv-bot-lock-btn"
+            onClick={handleLockWorkspace}
+            title="Khóa ngay phiên Bot Workspace"
+          >
+            <Lock size={14} />
+            {!isMobile && <span>Khóa ngay</span>}
+          </button>
+        </div>
+      </header>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className={`tv-bot-toast ${toast.type}`}>
+          <span>{toast.text}</span>
+          <button type="button" onClick={() => setToast(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Desktop Sub-Nav Bar */}
+      {!isMobile && (
+        <nav className="tv-bot-desktop-tabs">
+          {navItems.map((item) => {
+            const Icon = item.icon
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`tv-bot-tab-btn ${activeTab === item.id ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                <Icon size={15} />
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+          <div className="tv-bot-tabs-spacer" />
+          <div className="tv-bot-sec-pills">
+            <span className={`tv-bot-pill ${user.totp_enabled ? 'green' : 'amber'}`}>
+              {user.totp_enabled ? '2FA Đã bật ✓' : 'Chưa bật 2FA'}
+            </span>
+            <span className={`tv-bot-pill ${user.telegram?.configured ? 'blue' : 'muted'}`}>
+              {user.telegram?.configured ? 'Telegram 24/7 ✓' : 'Telegram chưa gắn'}
+            </span>
+          </div>
+        </nav>
+      )}
+
+      {/* Main Scrollable Content */}
+      <main className="tv-bot-body">
+        {/* ================= TAB 1: OVERVIEW ================= */}
+        {activeTab === 'overview' && (
+          <div className="tv-bot-section">
+            <div className="tv-bot-kpi-grid">
+              <div className="tv-bot-kpi-card">
+                <div className="tv-bot-kpi-label">Tổng vốn phân bổ</div>
+                <div className="tv-bot-kpi-val">{fmtUsd(summary.total_capital_usd)}</div>
+                <div className="tv-bot-kpi-sub">{summary.accounts_count || 0} tài khoản độc lập</div>
+              </div>
+              <div className="tv-bot-kpi-card">
+                <div className="tv-bot-kpi-label">Tài sản Live (Equity)</div>
+                <div className={`tv-bot-kpi-val ${(summary.total_pnl_usd || 0) >= 0 ? 'pos' : 'neg'}`}>
+                  {fmtUsd(summary.total_live_equity_usd)}
+                </div>
+                <div className="tv-bot-kpi-sub">
+                  PnL: {fmtUsd(summary.total_pnl_usd, true)} ({(summary.total_pnl_pct || 0) >= 0 ? '+' : ''}
+                  {Number(summary.total_pnl_pct || 0).toFixed(2)}%)
+                </div>
+              </div>
+              <div className="tv-bot-kpi-card">
+                <div className="tv-bot-kpi-label">Vị thế đang mở (2 chiều)</div>
+                <div className="tv-bot-kpi-val">{summary.open_positions_count || 0} lệnh</div>
+                <div className="tv-bot-kpi-sub">
+                  <span className="pos">LONG ↑ {summary.open_long_count || 0}</span> ·{' '}
+                  <span className="neg">SHORT ↓ {summary.open_short_count || 0}</span>
+                </div>
+              </div>
+              <div className="tv-bot-kpi-card">
+                <div className="tv-bot-kpi-label">Lệnh đã chốt · Win Rate</div>
+                <div className="tv-bot-kpi-val">{Number(summary.win_rate_pct || 0).toFixed(1)}%</div>
+                <div className="tv-bot-kpi-sub">
+                  {summary.closed_trades_count || 0} lệnh · Thực nhận {fmtUsd(summary.total_realized_pnl_usd, true)}
+                </div>
+              </div>
+            </div>
+
+            {/* Notification Isolation Banner */}
+            <div className="tv-bot-info-banner">
+              <ShieldCheck size={18} color="#10b981" style={{ flexShrink: 0 }} />
+              <div>
+                <strong>Cách ly Bảo mật &amp; Thông báo 24/7:</strong> Bạn có thể bấm <strong>Khóa ví</strong> hoặc đặt
+                chế độ <strong>Alert-Only</strong> cho bất kỳ tài khoản nào — Bot sẽ chặn 100% lệnh giao dịch nhưng{' '}
+                <strong>vẫn tiếp tục quét 4h+1D và gửi tín hiệu Long/Short về Telegram</strong>.
+              </div>
+            </div>
+
+            {/* Accounts Overview Cards */}
+            <div className="tv-bot-block-head">
+              <h3>Danh sách Tài khoản Bot ({accounts.length})</h3>
+              <button type="button" className="tv-bot-ghost-btn" onClick={() => setActiveTab('accounts')}>
+                <Sliders size={14} />
+                <span>Quản lý &amp; Tinh chỉnh</span>
+              </button>
+            </div>
+
+            <div className="tv-bot-acct-grid">
+              {accounts.map((acct) => (
+                <div key={acct.id} className={`tv-bot-acct-card ${acct.is_locked ? 'locked' : ''}`}>
+                  <div className="tv-bot-acct-top">
+                    <div>
+                      <div className="tv-bot-acct-name">{acct.name}</div>
+                      <div className="tv-bot-acct-meta">
+                        {STRATEGY_META[acct.strategy]?.shortLabel || acct.strategy} · {acct.direction} · x
+                        {acct.leverage} · {acct.open_positions_count}/{acct.max_slots} slot
+                      </div>
+                    </div>
+                    <div className="tv-bot-acct-badges">
+                      <span className={`tv-bot-pill ${acct.mode === 'PAPER' ? 'blue' : acct.mode === 'LIVE' ? 'red' : 'amber'}`}>
+                        {acct.mode}
+                      </span>
+                      {acct.is_locked && <span className="tv-bot-pill red">🔒 KHÓA</span>}
+                      {acct.is_paused && !acct.is_locked && <span className="tv-bot-pill amber">⏸ TẠM DỪNG</span>}
+                    </div>
+                  </div>
+
+                  {acct.circuit_breaker_reason && (
+                    <div className="tv-bot-breaker-note">🛑 {acct.circuit_breaker_reason}</div>
+                  )}
+
+                  <div className="tv-bot-acct-stats">
+                    <div>
+                      <span>Tài sản Live</span>
+                      <strong>{fmtUsd(acct.live_equity_usd)}</strong>
+                    </div>
+                    <div>
+                      <span>PnL Tổng</span>
+                      <strong className={acct.total_pnl_usd >= 0 ? 'pos' : 'neg'}>
+                        {fmtUsd(acct.total_pnl_usd, true)} ({acct.total_pnl_pct >= 0 ? '+' : ''}
+                        {acct.total_pnl_pct}%)
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Drawdown</span>
+                      <strong>-{acct.current_dd_pct}% / -{acct.max_dd_pct}%</strong>
+                    </div>
+                  </div>
+
+                  <div className="tv-bot-acct-actions">
+                    <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
+                      {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
+                      <span>{acct.is_locked ? 'Mở khóa' : 'Khóa ví'}</span>
+                    </button>
+                    <button type="button" className="tv-bot-mini-btn" onClick={() => handleTogglePause(acct)}>
+                      {acct.is_paused ? <Play size={13} /> : <Pause size={13} />}
+                      <span>{acct.is_paused ? 'Chạy tiếp' : 'Tạm dừng'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-bot-mini-btn"
+                      disabled={isScanning}
+                      onClick={() => handleRunScan(acct.id)}
+                    >
+                      <RefreshCw size={13} />
+                      <span>Quét</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Emergency Panic Close All Box */}
+            <div className="tv-bot-panic-box">
+              <div className="tv-bot-panic-info">
+                <AlertTriangle size={20} color="#ef4444" style={{ flexShrink: 0 }} />
+                <div>
+                  <strong>Nút Khẩn Cấp (PANIC CLOSE ALL)</strong>
+                  <p>
+                    Đóng tức thì toàn bộ vị thế đang mở ở mọi tài khoản, khóa toàn bộ ví về chế độ{' '}
+                    <code>ALERT_ONLY</code> và bắn cảnh báo khẩn cấp về Telegram. Yêu cầu xác nhận 2 bước (PIN / 2FA).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="tv-bot-panic-btn"
+                onClick={() => setPanicTarget({ accountId: null, label: 'TOÀN BỘ TÀI KHOẢN' })}
+              >
+                🚨 PANIC CLOSE ALL
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 2: ACCOUNTS & ENCRYPTED VAULT ================= */}
+        {activeTab === 'accounts' && (
+          <div className="tv-bot-section">
+            <div className="tv-bot-block-head">
+              <div>
+                <h3>Quản lý Đa Tài Khoản &amp; Két Sắt API Key</h3>
+                <p className="tv-bot-muted">
+                  Tùy chỉnh chiến lược, đòn bẩy, vốn, ngưỡng ngắt mạch &amp; gắn API Key mã hóa AES-256-GCM riêng cho từng tài khoản.
+                </p>
+              </div>
+              <button type="button" className="tv-bot-primary-btn compact" onClick={() => setShowCreateAcct(true)}>
+                <Plus size={15} />
+                <span>Thêm tài khoản</span>
+              </button>
+            </div>
+
+            <div className="tv-bot-acct-list">
+              {accounts.map((acct) => (
+                <div key={acct.id} className="tv-bot-acct-detail-card">
+                  <div className="tv-bot-acct-top">
+                    <div>
+                      <div className="tv-bot-acct-name">{acct.name}</div>
+                      <div className="tv-bot-acct-meta">
+                        Sàn: <strong>{acct.exchange}</strong> · Chiến lược:{' '}
+                        <strong>{STRATEGY_META[acct.strategy]?.label || acct.strategy}</strong>
+                      </div>
+                    </div>
+                    <div className="tv-bot-acct-badges">
+                      <span className={`tv-bot-pill ${acct.mode === 'PAPER' ? 'blue' : acct.mode === 'LIVE' ? 'red' : 'amber'}`}>
+                        {acct.mode}
+                      </span>
+                      {acct.is_locked && <span className="tv-bot-pill red">🔒 ĐÃ KHÓA</span>}
+                    </div>
+                  </div>
+
+                  <div className="tv-bot-param-chips">
+                    <span>Chiều: <b>{acct.direction}</b></span>
+                    <span>Vốn: <b>{fmtUsd(acct.capital_usd)}</b></span>
+                    <span>Đòn bẩy: <b>x{acct.leverage}</b></span>
+                    <span>Max Slots: <b>{acct.max_slots}</b></span>
+                    <span>Lệnh: <b>{acct.order_type}</b></span>
+                    <span>Trần Funding: <b>{(acct.max_funding_rate_8h * 100).toFixed(3)}%/8h</b></span>
+                    <span>Cắt lỗ ngày: <b>-{acct.daily_max_loss_pct}%</b></span>
+                    <span>Max DD: <b>-{acct.max_dd_pct}%</b></span>
+                  </div>
+
+                  {/* Write-Only Vault Status */}
+                  <div className="tv-bot-vault-strip">
+                    <div className="tv-bot-vault-info">
+                      <KeyRound size={15} color={acct.credentials?.configured ? '#10b981' : '#94a3b8'} />
+                      {acct.credentials?.configured ? (
+                        <span>
+                          API Key AES-256-GCM: <code>{acct.credentials.api_key_mask}</code> ·{' '}
+                          <em>{acct.credentials.permissions_note}</em> (Write-Only)
+                        </span>
+                      ) : (
+                        <span>Chưa gắn API Key sàn — đang chạy an toàn bằng Paper / Alert-Only</span>
+                      )}
+                    </div>
+                    <div className="tv-bot-vault-btns">
+                      <button
+                        type="button"
+                        className="tv-bot-mini-btn"
+                        onClick={() => {
+                          setVaultAcct(acct)
+                          setVaultForm({
+                            api_key: '',
+                            api_secret: '',
+                            passphrase: '',
+                            key_label: acct.credentials?.key_label || '',
+                            permissions_note: acct.credentials?.permissions_note || 'Trade-Only (No Withdraw)',
+                            confirm_code: '',
+                          })
+                        }}
+                      >
+                        <KeyRound size={13} />
+                        <span>{acct.credentials?.configured ? 'Đổi API Key' : 'Gắn API Key'}</span>
+                      </button>
+                      {acct.credentials?.configured && (
+                        <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVault(acct)}>
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="tv-bot-acct-actions">
+                    <button
+                      type="button"
+                      className="tv-bot-mini-btn primary"
+                      onClick={() => setEditingAcct({ ...acct, confirm_code: '' })}
+                    >
+                      <Sliders size={13} />
+                      <span>Điều chỉnh tham số</span>
+                    </button>
+                    <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
+                      {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
+                      <span>{acct.is_locked ? 'Mở khóa ví' : 'Khóa ví (chỉ báo)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-bot-mini-btn danger"
+                      onClick={() => setPanicTarget({ accountId: acct.id, label: acct.name })}
+                    >
+                      🚨 Panic Close ví này
+                    </button>
+                    <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteAcct(acct)}>
+                      <Trash2 size={13} />
+                      <span>Xóa</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 3: POSITIONS & ORDERS ================= */}
+        {activeTab === 'positions' && (
+          <div className="tv-bot-section">
+            <div className="tv-bot-subtabs">
+              {[
+                { id: 'OPEN', label: `Đang mở (${summary.open_positions_count || 0})` },
+                { id: 'CLOSED', label: `Đã đóng (${summary.closed_trades_count || 0})` },
+                { id: 'ORDERS', label: 'Sổ lệnh (Orders)' },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`tv-bot-subtab ${positionsTab === st.id ? 'active' : ''}`}
+                  onClick={() => setPositionsTab(st.id)}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            {positionsTab !== 'ORDERS' ? (
+              positions.length === 0 ? (
+                <div className="tv-bot-empty">
+                  <Activity size={28} />
+                  <p>
+                    {positionsTab === 'OPEN'
+                      ? 'Chưa có vị thế nào đang mở. Bấm "Quét & Khớp ngay" ở góc trên để quét nến 4h+1D mới nhất.'
+                      : 'Chưa có lịch sử vị thế đã đóng.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="tv-bot-pos-list">
+                  {positions.map((pos) => {
+                    const isLong = pos.side === 'LONG'
+                    const pnl = positionsTab === 'OPEN' ? pos.unrealized_pnl_usd : pos.realized_pnl_usd
+                    const pnlPct = positionsTab === 'OPEN' ? pos.unrealized_pnl_pct : pos.realized_pnl_pct
+                    return (
+                      <div key={pos.id} className="tv-bot-pos-card">
+                        <div className="tv-bot-pos-head">
+                          <div className="tv-bot-pos-title">
+                            <span className={`tv-bot-side-tag ${isLong ? 'long' : 'short'}`}>
+                              {isLong ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
+                              {pos.side} x{pos.leverage}
+                            </span>
+                            <strong>{pos.symbol}</strong>
+                            <span className="tv-bot-muted">{pos.account_name}</span>
+                          </div>
+                          <div className={`tv-bot-pos-pnl ${pnl >= 0 ? 'pos' : 'neg'}`}>
+                            {fmtUsd(pnl, true)} ({pnlPct >= 0 ? '+' : ''}
+                            {Number(pnlPct || 0).toFixed(2)}%)
+                          </div>
+                        </div>
+
+                        <div className="tv-bot-pos-grid">
+                          <div><span>Giá vào</span><b>{fmtPrice(pos.entry_price)}</b></div>
+                          <div><span>{positionsTab === 'OPEN' ? 'Giá hiện tại' : 'Giá đóng'}</span><b>{fmtPrice(positionsTab === 'OPEN' ? pos.current_price : pos.exit_price)}</b></div>
+                          <div><span>Close SL</span><b>{fmtPrice(pos.stop_loss_price)}</b></div>
+                          <div><span>Hard SL</span><b>{fmtPrice(pos.hard_stop_price)}</b></div>
+                          <div><span>TP mục tiêu</span><b>{pos.take_profit_price > 0 ? fmtPrice(pos.take_profit_price) : 'Z-Score'}</b></div>
+                          <div><span>Phí + Funding</span><b>{fmtUsd((pos.fee_paid_usd || 0) + (pos.funding_paid_usd || 0))}</b></div>
+                        </div>
+
+                        <div className="tv-bot-pos-foot">
+                          <span className="tv-bot-muted">
+                            Mở: {fmtTime(pos.opened_at)}
+                            {pos.exit_reason ? ` · Lý do: ${pos.exit_reason}` : ''}
+                          </span>
+                          <div className="tv-bot-acct-actions">
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn"
+                              onClick={() => handleJumpChart(pos.symbol, STRATEGY_META[pos.strategy]?.timeframe || '4h')}
+                            >
+                              <ExternalLink size={13} />
+                              <span>Xem Chart</span>
+                            </button>
+                            {positionsTab === 'OPEN' && (
+                              <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleClosePosition(pos)}>
+                                Đóng lệnh tay
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            ) : orders.length === 0 ? (
+              <div className="tv-bot-empty">Chưa có lệnh khớp nào trong sổ lệnh.</div>
+            ) : (
+              <div className="tv-bot-table-wrap">
+                <table className="tv-bot-table">
+                  <thead>
+                    <tr>
+                      <th>Thời gian</th>
+                      <th>Tài khoản</th>
+                      <th>Mã</th>
+                      <th>Hành động</th>
+                      <th>Giá khớp</th>
+                      <th>Giá trị ($)</th>
+                      <th>Phí ($)</th>
+                      <th>Lý do</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orders.map((o) => (
+                      <tr key={o.id}>
+                        <td>{fmtTime(o.created_at)}</td>
+                        <td>{o.account_name}</td>
+                        <td><strong>{o.symbol}</strong></td>
+                        <td>
+                          <span className={`tv-bot-side-tag ${o.side === 'LONG' ? 'long' : 'short'}`}>
+                            {o.action} {o.side}
+                          </span>
+                        </td>
+                        <td>{fmtPrice(o.price)}</td>
+                        <td>{fmtUsd(o.notional_usd)}</td>
+                        <td>{fmtUsd(o.fee_usd)}</td>
+                        <td className="tv-bot-muted">{o.reason || o.mode}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= TAB 4: SIGNALS & INDEPENDENT TELEGRAM ================= */}
+        {activeTab === 'signals' && (
+          <div className="tv-bot-section">
+            {/* Independent Telegram Config Panel */}
+            <form onSubmit={handleSaveTelegram} className="tv-bot-panel-card">
+              <div className="tv-bot-panel-head">
+                <div>
+                  <h3>📡 Kênh Thông Báo Telegram Độc Lập 24/7</h3>
+                  <p className="tv-bot-muted">
+                    Hoạt động hoàn toàn tách biệt: vẫn gửi tín hiệu Long/Short &amp; cảnh báo đăng nhập trái phép ngay cả khi bạn Khóa ví hoặc đặt Alert-Only.
+                  </p>
+                </div>
+                <span className={`tv-bot-pill ${user.telegram?.configured ? 'green' : 'amber'}`}>
+                  {user.telegram?.configured ? `Đã gắn (${user.telegram.bot_token_mask})` : 'Chưa cấu hình'}
+                </span>
+              </div>
+
+              <div className="tv-bot-form-grid">
+                <label className="tv-bot-field">
+                  <span>Telegram Bot Token (từ @BotFather · Write-Only AES-256)</span>
+                  <input
+                    type="password"
+                    placeholder={user.telegram?.configured ? `Đã lưu (${user.telegram.bot_token_mask}) — nhập mới nếu muốn đổi` : '123456789:AAH...'}
+                    value={tgForm.bot_token}
+                    onChange={(e) => setTgForm((p) => ({ ...p, bot_token: e.target.value }))}
+                  />
+                </label>
+
+                <label className="tv-bot-field">
+                  <span>Telegram Chat ID của bạn (lấy qua @userinfobot)</span>
+                  <input
+                    type="text"
+                    placeholder="VD: 5812940123"
+                    value={tgForm.chat_id}
+                    onChange={(e) => setTgForm((p) => ({ ...p, chat_id: e.target.value }))}
+                  />
+                </label>
+              </div>
+
+              <div className="tv-bot-checks-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={tgForm.notify_security}
+                    onChange={(e) => setTgForm((p) => ({ ...p, notify_security: e.target.checked }))}
+                  />
+                  <span>Cảnh báo Bảo mật (đăng nhập mới / sai mật khẩu / khóa IP / Panic)</span>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={tgForm.notify_signals}
+                    onChange={(e) => setTgForm((p) => ({ ...p, notify_signals: e.target.checked }))}
+                  />
+                  <span>Tín hiệu Long/Short mới (kể cả ví đang Khóa / Alert-Only)</span>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={tgForm.notify_trades}
+                    onChange={(e) => setTgForm((p) => ({ ...p, notify_trades: e.target.checked }))}
+                  />
+                  <span>Thông báo khớp lệnh &amp; chốt lời/cắt lỗ Paper/Testnet</span>
+                </label>
+              </div>
+
+              <div className="tv-bot-acct-actions">
+                <button type="submit" className="tv-bot-primary-btn compact" disabled={tgBusy}>
+                  <CheckCircle2 size={14} />
+                  <span>Lưu cấu hình Telegram</span>
+                </button>
+                <button type="button" className="tv-bot-ghost-btn" disabled={tgBusy} onClick={handleTestTelegram}>
+                  <Send size={14} />
+                  <span>Gửi tin test ngay</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Live Signals Feed */}
+            <div className="tv-bot-block-head" style={{ marginTop: 18 }}>
+              <h3>Luồng Tín Hiệu 2 Chiều Gần Nhất ({signals.length})</h3>
+              <button type="button" className="tv-bot-ghost-btn" disabled={isScanning} onClick={() => handleRunScan(null)}>
+                <RefreshCw size={14} className={isScanning ? 'tv-spin' : ''} />
+                <span>Quét lại ngay</span>
+              </button>
+            </div>
+
+            {signals.length === 0 ? (
+              <div className="tv-bot-empty">
+                <Radio size={26} />
+                <p>Chưa ghi nhận tín hiệu nào. Bấm "Quét &amp; Khớp ngay" để quét 15 cặp Crypto + Vàng XAUUSD khung 4h+1D.</p>
+              </div>
+            ) : (
+              <div className="tv-bot-pos-list">
+                {signals.map((s) => (
+                  <div key={s.id} className="tv-bot-pos-card">
+                    <div className="tv-bot-pos-head">
+                      <div className="tv-bot-pos-title">
+                        <span className={`tv-bot-side-tag ${s.side === 'LONG' ? 'long' : 'short'}`}>
+                          {s.side === 'LONG' ? 'LONG ↑' : 'SHORT ↓'}
+                        </span>
+                        <strong>{s.symbol}</strong>
+                        <span className="tv-bot-pill muted">{s.timeframe}{s.htf_timeframe ? ` + ${s.htf_timeframe}` : ''}</span>
+                        <span className="tv-bot-muted">{s.account_name}</span>
+                      </div>
+                      <span className={`tv-bot-pill ${s.status === 'EXECUTED_PAPER' ? 'green' : 'amber'}`}>
+                        {s.status}
+                      </span>
+                    </div>
+                    <div className="tv-bot-pos-grid">
+                      <div><span>Giá tín hiệu</span><b>{fmtPrice(s.price)}</b></div>
+                      <div><span>Close SL</span><b>{fmtPrice(s.stop_loss)}</b></div>
+                      <div><span>Hard SL</span><b>{fmtPrice(s.hard_stop)}</b></div>
+                      <div><span>TP</span><b>{s.take_profit > 0 ? fmtPrice(s.take_profit) : 'Z-Score'}</b></div>
+                    </div>
+                    <div className="tv-bot-pos-foot">
+                      <span className="tv-bot-muted">
+                        {fmtTime(s.created_at)} · {s.score_text} {s.note ? `· ${s.note}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        className="tv-bot-mini-btn"
+                        onClick={() => handleJumpChart(s.symbol, s.timeframe || '4h')}
+                      >
+                        <ExternalLink size={13} />
+                        <span>Mở trên Chart</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= TAB 5: ZERO-TRUST SECURITY & AUDIT ================= */}
+        {activeTab === 'security' && (
+          <div className="tv-bot-section">
+            <div className="tv-bot-sec-grid">
+              {/* 2FA Google Authenticator */}
+              <div className="tv-bot-panel-card">
+                <div className="tv-bot-panel-head">
+                  <h3>🔐 Xác thực 2 lớp (2FA Google Authenticator)</h3>
+                  <span className={`tv-bot-pill ${user.totp_enabled ? 'green' : 'amber'}`}>
+                    {user.totp_enabled ? 'Đã kích hoạt ✓' : 'Chưa bật'}
+                  </span>
+                </div>
+                <p className="tv-bot-muted">
+                  Chống 100% kẻ gian đăng nhập dù lộ mật khẩu. Dùng app Google Authenticator / Authy / 1Password.
+                </p>
+
+                {!user.totp_enabled && !totpSetup && (
+                  <button type="button" className="tv-bot-primary-btn compact" onClick={handleStartTotpSetup}>
+                    <ShieldCheck size={15} />
+                    <span>Thiết lập 2FA ngay</span>
+                  </button>
+                )}
+
+                {totpSetup && !user.totp_enabled && (
+                  <form onSubmit={handleEnableTotp} className="tv-bot-totp-box">
+                    <div className="tv-bot-totp-secret-row">
+                      <span>Khóa bí mật (nhập thủ công vào Google Authenticator):</span>
+                      <div className="tv-bot-copy-code">
+                        <code>{totpSetup.secret}</code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(totpSetup.secret)
+                            notifyToast('info', 'Đã copy khóa bí mật 2FA!')
+                          }}
+                        >
+                          <Copy size={13} />
+                        </button>
+                      </div>
+                    </div>
+                    <label className="tv-bot-field">
+                      <span>Nhập mã 6 số hiển thị trên Google Authenticator để kích hoạt</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        placeholder="123456"
+                        value={totpVerifyCode}
+                        onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, ''))}
+                      />
+                    </label>
+                    <button type="submit" className="tv-bot-primary-btn compact">
+                      Xác nhận &amp; Bật 2FA
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* Action PIN */}
+              <form onSubmit={handleSavePin} className="tv-bot-panel-card">
+                <div className="tv-bot-panel-head">
+                  <h3>🔑 Mã PIN xác nhận (Panic Close &amp; Live Mode)</h3>
+                  <span className={`tv-bot-pill ${user.pin_configured ? 'green' : 'amber'}`}>
+                    {user.pin_configured ? 'Đã đặt PIN ✓' : 'Chưa đặt'}
+                  </span>
+                </div>
+                <label className="tv-bot-field">
+                  <span>Mật khẩu đăng nhập hiện tại</span>
+                  <input
+                    type="password"
+                    required
+                    value={pinForm.current_password}
+                    onChange={(e) => setPinForm((p) => ({ ...p, current_password: e.target.value }))}
+                  />
+                </label>
+                <label className="tv-bot-field">
+                  <span>Mã PIN mới (4 – 8 chữ số)</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    minLength={4}
+                    maxLength={8}
+                    required
+                    placeholder="VD: 246810"
+                    value={pinForm.new_pin}
+                    onChange={(e) => setPinForm((p) => ({ ...p, new_pin: e.target.value.replace(/\D/g, '') }))}
+                  />
+                </label>
+                <button type="submit" className="tv-bot-primary-btn compact">
+                  Lưu mã PIN bảo vệ
+                </button>
+              </form>
+            </div>
+
+            {/* Active Sessions */}
+            <div className="tv-bot-panel-card" style={{ marginTop: 14 }}>
+              <div className="tv-bot-panel-head">
+                <h3>🖥 Phiên đăng nhập đang hoạt động ({sessions.length})</h3>
+                <button type="button" className="tv-bot-mini-btn danger" onClick={handleLogoutAll}>
+                  <LogOut size={13} />
+                  <span>Đăng xuất mọi thiết bị</span>
+                </button>
+              </div>
+              <div className="tv-bot-sessions-list">
+                {sessions.map((s) => (
+                  <div key={s.id} className="tv-bot-session-row">
+                    <div>
+                      <strong>IP: {s.ip_address || 'local'}</strong>
+                      {s.id === currentSessionId && <span className="tv-bot-pill green" style={{ marginLeft: 8 }}>Phiên hiện tại</span>}
+                      <div className="tv-bot-muted">{s.user_agent || 'Trình duyệt'}</div>
+                    </div>
+                    <span className="tv-bot-muted">Hoạt động: {fmtTime(s.last_seen_at)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Audit Log */}
+            <div className="tv-bot-panel-card" style={{ marginTop: 14 }}>
+              <div className="tv-bot-panel-head">
+                <h3>📜 Nhật ký Kiểm toán Bảo mật (Immutable Audit Log)</h3>
+              </div>
+              <div className="tv-bot-audit-list">
+                {auditLogs.map((log) => (
+                  <div key={log.id} className={`tv-bot-audit-row sev-${String(log.severity || 'INFO').toLowerCase()}`}>
+                    <span className="tv-bot-audit-time">{fmtTime(log.created_at)}</span>
+                    <span className="tv-bot-audit-type">{log.event_type}</span>
+                    <span className="tv-bot-audit-msg">{log.summary}</span>
+                    {log.ip_address && <span className="tv-bot-muted">IP: {log.ip_address}</span>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Dedicated Bottom 5-Tab Bar */}
+      {isMobile && (
+        <nav className="tv-bot-mob-nav">
+          {navItems.map((item) => {
+            const Icon = item.icon
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`tv-bot-mob-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                <Icon size={18} />
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+      )}
+
+      {/* ================= MODAL: CREATE ACCOUNT ================= */}
+      {showCreateAcct && (
+        <div className="tv-bot-modal-backdrop" onClick={() => setShowCreateAcct(false)}>
+          <form className="tv-bot-modal" onSubmit={handleCreateAccount} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>Tạo Tài khoản Bot mới</h3>
+              <button type="button" onClick={() => setShowCreateAcct(false)}><X size={16} /></button>
+            </div>
+            <div className="tv-bot-form-grid">
+              <label className="tv-bot-field">
+                <span>Tên tài khoản</span>
+                <input
+                  required
+                  placeholder="VD: Binance Futures Phụ x2"
+                  value={newAcct.name}
+                  onChange={(e) => setNewAcct((p) => ({ ...p, name: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Chiến lược định lượng</span>
+                <select
+                  value={newAcct.strategy}
+                  onChange={(e) => {
+                    const st = STRATEGY_META[e.target.value]
+                    setNewAcct((p) => ({
+                      ...p,
+                      strategy: e.target.value,
+                      leverage: st?.defaultLeverage || 2,
+                      max_slots: st?.defaultSlots || 6,
+                      direction: e.target.value === 'vn_sniper_1d' ? 'LONG' : 'BOTH',
+                    }))
+                  }}
+                >
+                  {Object.entries(STRATEGY_META).map(([k, v]) => (
+                    <option key={k} value={k}>{v.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Chế độ chạy</span>
+                <select value={newAcct.mode} onChange={(e) => setNewAcct((p) => ({ ...p, mode: e.target.value }))}>
+                  <option value="PAPER">PAPER (Giả lập realtime có phí &amp; Funding)</option>
+                  <option value="ALERT_ONLY">ALERT_ONLY (Chỉ báo tín hiệu Telegram)</option>
+                  <option value="TESTNET">TESTNET (Sàn Testnet)</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Chiều giao dịch</span>
+                <select value={newAcct.direction} onChange={(e) => setNewAcct((p) => ({ ...p, direction: e.target.value }))}>
+                  <option value="BOTH">2 Chiều (LONG + SHORT)</option>
+                  <option value="LONG">Chỉ LONG</option>
+                  <option value="SHORT">Chỉ SHORT</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Vốn phân bổ (USD)</span>
+                <input
+                  type="number"
+                  min={50}
+                  step={100}
+                  value={newAcct.capital_usd}
+                  onChange={(e) => setNewAcct((p) => ({ ...p, capital_usd: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Đòn bẩy (Tối đa an toàn: x{STRATEGY_META[newAcct.strategy]?.hardMaxLeverage || 5})</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={STRATEGY_META[newAcct.strategy]?.hardMaxLeverage || 5}
+                  step={0.5}
+                  value={newAcct.leverage}
+                  onChange={(e) => setNewAcct((p) => ({ ...p, leverage: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Số lệnh tối đa (Slots)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={newAcct.max_slots}
+                  onChange={(e) => setNewAcct((p) => ({ ...p, max_slots: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Ngắt mạch Lỗ Ngày (%) / Max DD (%)</span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={newAcct.daily_max_loss_pct}
+                    onChange={(e) => setNewAcct((p) => ({ ...p, daily_max_loss_pct: e.target.value }))}
+                  />
+                  <input
+                    type="number"
+                    min={3}
+                    max={50}
+                    value={newAcct.max_dd_pct}
+                    onChange={(e) => setNewAcct((p) => ({ ...p, max_dd_pct: e.target.value }))}
+                  />
+                </div>
+              </label>
+            </div>
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" onClick={() => setShowCreateAcct(false)}>Hủy</button>
+              <button type="submit" className="tv-bot-primary-btn compact">Tạo tài khoản</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL: EDIT ACCOUNT ================= */}
+      {editingAcct && (
+        <div className="tv-bot-modal-backdrop" onClick={() => setEditingAcct(null)}>
+          <form className="tv-bot-modal" onSubmit={handleSaveEditAccount} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>Điều chỉnh tham số · {editingAcct.name}</h3>
+              <button type="button" onClick={() => setEditingAcct(null)}><X size={16} /></button>
+            </div>
+            <div className="tv-bot-form-grid">
+              <label className="tv-bot-field">
+                <span>Tên tài khoản</span>
+                <input
+                  value={editingAcct.name}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, name: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Chế độ hoạt động</span>
+                <select
+                  value={editingAcct.mode}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, mode: e.target.value }))}
+                >
+                  <option value="ALERT_ONLY">ALERT_ONLY (Chỉ cảnh báo Telegram)</option>
+                  <option value="PAPER">PAPER (Giả lập realtime)</option>
+                  <option value="TESTNET">TESTNET (Sàn Testnet)</option>
+                  <option value="LIVE">LIVE (Tiền thật — yêu cầu API Key + PIN/2FA)</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Chiều giao dịch</span>
+                <select
+                  value={editingAcct.direction}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, direction: e.target.value }))}
+                >
+                  <option value="BOTH">2 Chiều (LONG + SHORT)</option>
+                  <option value="LONG">Chỉ LONG</option>
+                  <option value="SHORT">Chỉ SHORT</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Loại lệnh ưu tiên</span>
+                <select
+                  value={editingAcct.order_type}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, order_type: e.target.value }))}
+                >
+                  <option value="LIMIT_MAKER">LIMIT_MAKER (Phí thấp 0.04%)</option>
+                  <option value="MARKET">MARKET (Khớp tức thì)</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Vốn phân bổ (USD)</span>
+                <input
+                  type="number"
+                  min={50}
+                  value={editingAcct.capital_usd}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, capital_usd: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Đòn bẩy (Khuyến nghị ≤ x{STRATEGY_META[editingAcct.strategy]?.recMaxLeverage || 3})</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={STRATEGY_META[editingAcct.strategy]?.hardMaxLeverage || 10}
+                  step={0.5}
+                  value={editingAcct.leverage}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, leverage: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Max Slots đồng thời</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={editingAcct.max_slots}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, max_slots: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Trần Funding / 8h (VD: 0.0005 = 0.05%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={0.01}
+                  step={0.0001}
+                  value={editingAcct.max_funding_rate_8h}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, max_funding_rate_8h: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Cắt lỗ ngày tối đa (%)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={editingAcct.daily_max_loss_pct}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, daily_max_loss_pct: e.target.value }))}
+                />
+              </label>
+              <label className="tv-bot-field">
+                <span>Ngắt mạch Max Drawdown (%)</span>
+                <input
+                  type="number"
+                  min={3}
+                  max={60}
+                  value={editingAcct.max_dd_pct}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, max_dd_pct: e.target.value }))}
+                />
+              </label>
+            </div>
+            {editingAcct.mode === 'LIVE' && (
+              <label className="tv-bot-field" style={{ marginTop: 10 }}>
+                <span>Mã PIN hoặc 2FA (bắt buộc khi bật LIVE)</span>
+                <input
+                  type="password"
+                  placeholder="Nhập mã PIN / 2FA"
+                  value={editingAcct.confirm_code || ''}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, confirm_code: e.target.value }))}
+                />
+              </label>
+            )}
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" onClick={() => setEditingAcct(null)}>Hủy</button>
+              <button type="submit" className="tv-bot-primary-btn compact">Lưu thay đổi</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL: WRITE-ONLY ENCRYPTED API KEY VAULT ================= */}
+      {vaultAcct && (
+        <div className="tv-bot-modal-backdrop" onClick={() => setVaultAcct(null)}>
+          <form className="tv-bot-modal" onSubmit={handleSaveVault} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>🔐 Két sắt API Key · {vaultAcct.name}</h3>
+              <button type="button" onClick={() => setVaultAcct(null)}><X size={16} /></button>
+            </div>
+            <div className="tv-bot-info-banner" style={{ marginBottom: 12 }}>
+              <ShieldAlert size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
+              <div>
+                <strong>Bắt buộc bảo mật sàn:</strong> Chỉ tạo API Key với quyền <strong>Enable Futures / Spot Trade</strong>{' '}
+                và <strong>TẮT 100% quyền Withdraw (Rút tiền)</strong>. Sau khi lưu, khóa sẽ được mã hóa{' '}
+                <strong>AES-256-GCM (Write-Only)</strong> và KHÔNG BAO GIỜ trả ngược về trình duyệt.
+              </div>
+            </div>
+            <label className="tv-bot-field">
+              <span>API Key</span>
+              <input
+                type="password"
+                required
+                placeholder="Dán API Key sàn..."
+                value={vaultForm.api_key}
+                onChange={(e) => setVaultForm((p) => ({ ...p, api_key: e.target.value }))}
+              />
+            </label>
+            <label className="tv-bot-field">
+              <span>API Secret</span>
+              <input
+                type="password"
+                required
+                placeholder="Dán API Secret sàn..."
+                value={vaultForm.api_secret}
+                onChange={(e) => setVaultForm((p) => ({ ...p, api_secret: e.target.value }))}
+              />
+            </label>
+            <label className="tv-bot-field">
+              <span>Passphrase (nếu sàn yêu cầu, VD: OKX — bỏ trống với Binance/Bybit)</span>
+              <input
+                type="password"
+                placeholder="Tùy chọn"
+                value={vaultForm.passphrase}
+                onChange={(e) => setVaultForm((p) => ({ ...p, passphrase: e.target.value }))}
+              />
+            </label>
+            <label className="tv-bot-field">
+              <span>Ghi chú quyền Key</span>
+              <input
+                value={vaultForm.permissions_note}
+                onChange={(e) => setVaultForm((p) => ({ ...p, permissions_note: e.target.value }))}
+              />
+            </label>
+            {(user.totp_enabled || user.pin_configured) && (
+              <label className="tv-bot-field">
+                <span>Mã PIN hoặc 2FA xác nhận lưu Key</span>
+                <input
+                  type="password"
+                  required
+                  placeholder="Nhập PIN hoặc mã 6 số 2FA"
+                  value={vaultForm.confirm_code}
+                  onChange={(e) => setVaultForm((p) => ({ ...p, confirm_code: e.target.value }))}
+                />
+              </label>
+            )}
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" onClick={() => setVaultAcct(null)}>Hủy</button>
+              <button type="submit" className="tv-bot-primary-btn compact">Mã hóa &amp; Lưu Write-Only</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL: 2-STEP PANIC CLOSE ================= */}
+      {panicTarget && (
+        <div className="tv-bot-modal-backdrop" onClick={() => setPanicTarget(null)}>
+          <form className="tv-bot-modal danger" onSubmit={handleConfirmPanic} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>🚨 Xác nhận PANIC CLOSE · {panicTarget.label}</h3>
+              <button type="button" onClick={() => setPanicTarget(null)}><X size={16} /></button>
+            </div>
+            <p className="tv-bot-muted" style={{ marginBottom: 12 }}>
+              Hành động này sẽ đóng khẩn cấp toàn bộ lệnh đang mở và khóa tài khoản về chế độ{' '}
+              <strong>ALERT_ONLY</strong> (vẫn giữ nguyên thông báo Telegram).
+            </p>
+            <label className="tv-bot-field">
+              <span>
+                {user.totp_enabled || user.pin_configured
+                  ? 'Nhập mã PIN hoặc mã 6 số 2FA để xác nhận:'
+                  : 'Gõ chữ PANIC để xác nhận:'}
+              </span>
+              <input
+                type={user.totp_enabled || user.pin_configured ? 'password' : 'text'}
+                required
+                autoFocus
+                placeholder={user.totp_enabled || user.pin_configured ? 'PIN / 2FA' : 'PANIC'}
+                value={panicCode}
+                onChange={(e) => setPanicCode(e.target.value)}
+              />
+            </label>
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" onClick={() => setPanicTarget(null)}>Hủy</button>
+              <button type="submit" className="tv-bot-panic-btn" disabled={panicBusy}>
+                {panicBusy ? 'Đang đóng khẩn cấp...' : 'XÁC NHẬN ĐÓNG TOÀN BỘ'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}

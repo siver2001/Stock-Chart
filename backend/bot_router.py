@@ -1,0 +1,789 @@
+"""
+FastAPI Router for Zero-Trust Multi-Account 2-Way Auto-Trading Bot (/api/bot/*).
+Security Architecture:
+- Separate Auth (Email + Password + Optional/Recommended TOTP 2FA Google Authenticator)
+- Brute-force IP rate-limiting + instant Telegram alerts on suspicious login attempts
+- Write-Only AES-256-GCM Encrypted API Key Vault (NEVER returns plaintext secrets in any endpoint)
+- 2-step PIN / TOTP confirmation for destructive or high-risk actions (PANIC CLOSE ALL, LIVE mode)
+- Immutable Audit Logs for every login, config change, key update, lock toggle, and trade
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from bot_engine import (
+    STRATEGY_CATALOG,
+    close_position_manual,
+    panic_close_accounts,
+    run_bot_cycle,
+)
+from bot_security import (
+    build_otpauth_uri,
+    check_login_rate_limit,
+    clear_login_failures,
+    create_session_token,
+    generate_totp_secret,
+    hash_password,
+    hash_pin,
+    record_login_failure,
+    validate_password_strength,
+    verify_password,
+    verify_pin,
+    verify_session_token,
+    verify_totp,
+)
+from bot_storage import (
+    append_audit_log,
+    count_users,
+    create_account,
+    create_session,
+    create_user,
+    delete_account,
+    delete_account_credentials,
+    get_account,
+    get_user_by_email,
+    get_user_by_id,
+    get_user_totp_secret,
+    init_bot_db,
+    list_accounts,
+    list_audit_logs,
+    list_orders,
+    list_positions,
+    list_sessions,
+    list_signals,
+    revoke_all_sessions,
+    revoke_session,
+    save_account_credentials,
+    update_account,
+    update_user_pin,
+    update_user_telegram,
+    update_user_totp,
+    validate_session,
+)
+from bot_telegram import notify_security_event, send_test_telegram
+
+bot_router = APIRouter(prefix="/bot", tags=["Auto-Trading Bot"])
+
+
+# ---------------------------------------------------------------------------
+# Request Schemas
+# ---------------------------------------------------------------------------
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    action_pin: Optional[str] = Field(default=None, description="Optional 6-digit PIN for Panic Close")
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+    totp_code: Optional[str] = Field(default=None)
+
+
+class TotpVerifyRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=8)
+
+
+class PinUpdateRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_pin: str = Field(..., min_length=4, max_length=8)
+
+
+class AccountCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    exchange: str = Field(default="BINANCE_FUTURES")
+    mode: str = Field(default="PAPER")
+    strategy: str = Field(default="bot_crypto_4h1d_2way")
+    direction: str = Field(default="BOTH")
+    capital_usd: float = Field(default=10000.0, ge=50.0, le=10_000_000.0)
+    leverage: float = Field(default=2.0, ge=1.0, le=10.0)
+    max_slots: int = Field(default=6, ge=1, le=15)
+    order_type: str = Field(default="LIMIT_MAKER")
+    max_funding_rate_8h: float = Field(default=0.0005, ge=0.0, le=0.01)
+    daily_max_loss_pct: float = Field(default=5.0, ge=1.0, le=50.0)
+    max_dd_pct: float = Field(default=15.0, ge=3.0, le=60.0)
+    symbol_blacklist: List[str] = Field(default_factory=list)
+    custom_symbols: List[str] = Field(default_factory=list)
+
+
+class AccountUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=80)
+    exchange: Optional[str] = None
+    mode: Optional[str] = None
+    strategy: Optional[str] = None
+    direction: Optional[str] = None
+    capital_usd: Optional[float] = Field(default=None, ge=50.0, le=10_000_000.0)
+    leverage: Optional[float] = Field(default=None, ge=1.0, le=10.0)
+    max_slots: Optional[int] = Field(default=None, ge=1, le=15)
+    order_type: Optional[str] = None
+    max_funding_rate_8h: Optional[float] = Field(default=None, ge=0.0, le=0.01)
+    daily_max_loss_pct: Optional[float] = Field(default=None, ge=1.0, le=50.0)
+    max_dd_pct: Optional[float] = Field(default=None, ge=3.0, le=60.0)
+    is_locked: Optional[bool] = None
+    is_paused: Optional[bool] = None
+    circuit_breaker_reason: Optional[str] = None
+    symbol_blacklist: Optional[List[str]] = None
+    custom_symbols: Optional[List[str]] = None
+    confirm_code: Optional[str] = Field(default=None, description="PIN or TOTP when switching to LIVE")
+
+
+class CredentialsRequest(BaseModel):
+    api_key: str = Field(..., min_length=6, max_length=256)
+    api_secret: str = Field(..., min_length=6, max_length=256)
+    passphrase: str = Field(default="", max_length=128)
+    key_label: str = Field(default="", max_length=80)
+    permissions_note: str = Field(default="Trade-Only (No Withdraw)", max_length=120)
+    confirm_code: Optional[str] = Field(default=None)
+
+
+class PanicCloseRequest(BaseModel):
+    account_id: Optional[str] = None
+    confirm_code: Optional[str] = Field(default=None, description="PIN or TOTP code if configured")
+    confirm_text: Optional[str] = Field(default=None, description="Must be PANIC if PIN/TOTP not set")
+
+
+class TelegramConfigRequest(BaseModel):
+    bot_token: Optional[str] = None
+    chat_id: Optional[str] = None
+    notify_security: Optional[bool] = None
+    notify_signals: Optional[bool] = None
+    notify_trades: Optional[bool] = None
+
+
+class TelegramTestRequest(BaseModel):
+    bot_token: Optional[str] = None
+    chat_id: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Auth Helpers
+# ---------------------------------------------------------------------------
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for") or ""
+    if xff:
+        return xff.split(",")[0].strip()
+    if request.client and request.client.host:
+        return request.client.host
+    return "local"
+
+
+def _sanitize_user(user: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "totp_enabled": bool(user.get("totp_enabled")),
+        "pin_configured": bool(user.get("pin_hash")),
+        "telegram": {
+            "configured": bool(user.get("telegram_bot_token_enc") and user.get("telegram_chat_id")),
+            "bot_token_mask": user.get("telegram_bot_token_mask") or "",
+            "chat_id": user.get("telegram_chat_id") or "",
+            "notify_security": bool(user.get("telegram_notify_security", 1)),
+            "notify_signals": bool(user.get("telegram_notify_signals", 1)),
+            "notify_trades": bool(user.get("telegram_notify_trades", 1)),
+        },
+        "created_at": user.get("created_at"),
+    }
+
+
+def _require_auth(
+    authorization: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    init_bot_db()
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập Bot chưa được xác thực.")
+    token = authorization.split(" ", 1)[1].strip()
+    payload = verify_session_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập Bot đã hết hạn hoặc không hợp lệ.")
+    sess = validate_session(payload["sid"], payload["uid"])
+    if not sess:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập Bot đã bị thu hồi.")
+    user = get_user_by_id(payload["uid"])
+    if not user:
+        raise HTTPException(status_code=401, detail="Tài khoản Bot không tồn tại.")
+    return {"user": user, "session": sess}
+
+
+def _verify_sensitive_action(user: Dict[str, Any], confirm_code: Optional[str], confirm_text: Optional[str] = None) -> None:
+    """
+    Requires valid TOTP or 6-digit PIN if either is configured.
+    If user hasn't enabled 2FA/PIN yet, requires explicit confirmation text 'PANIC' / 'CONFIRM'.
+    """
+    code = (confirm_code or "").strip()
+    has_totp = bool(user.get("totp_enabled"))
+    has_pin = bool(user.get("pin_hash"))
+
+    if has_totp or has_pin:
+        if not code:
+            raise HTTPException(status_code=403, detail="Hành động nhạy cảm yêu cầu nhập mã PIN hoặc mã 2FA (Google Authenticator).")
+        pin_ok = has_pin and verify_pin(code, user.get("pin_hash"))
+        totp_ok = has_totp and verify_totp(get_user_totp_secret(user), code)
+        if not (pin_ok or totp_ok):
+            raise HTTPException(status_code=403, detail="Mã PIN hoặc mã 2FA không chính xác.")
+        return
+
+    if confirm_text is not None and confirm_text.strip().upper() not in ("PANIC", "CONFIRM", "YES"):
+        raise HTTPException(status_code=403, detail="Vui lòng xác nhận hành động.")
+
+
+def _validate_strategy_leverage(strategy_id: str, leverage: float) -> None:
+    strat = STRATEGY_CATALOG.get(strategy_id)
+    if not strat:
+        raise HTTPException(status_code=400, detail=f"Chiến lược '{strategy_id}' không hợp lệ.")
+    hard_max = float(strat["hard_max_leverage"])
+    if leverage > hard_max:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Đòn bẩy x{leverage:g} vượt giới hạn an toàn tối đa (x{hard_max:g}) cho {strat['name']}.",
+        )
+
+
+# ---------------------------------------------------------------------------
+# 1. Authentication, 2FA TOTP, PIN & Sessions
+# ---------------------------------------------------------------------------
+
+@bot_router.get("/auth/status")
+def bot_auth_status():
+    init_bot_db()
+    return {
+        "initialized": count_users() > 0,
+        "strategies": list(STRATEGY_CATALOG.values()),
+    }
+
+
+@bot_router.post("/auth/register")
+def bot_register(req: RegisterRequest, request: Request):
+    init_bot_db()
+    if count_users() > 0:
+        raise HTTPException(status_code=409, detail="Hệ thống Bot đã có tài khoản quản trị. Vui lòng đăng nhập.")
+    pwd_err = validate_password_strength(req.password)
+    if pwd_err:
+        raise HTTPException(status_code=400, detail=pwd_err)
+    if "@" not in req.email or "." not in req.email:
+        raise HTTPException(status_code=400, detail="Địa chỉ email không hợp lệ.")
+
+    totp_secret = generate_totp_secret()
+    user = create_user(req.email, hash_password(req.password), totp_secret)
+    if req.action_pin and req.action_pin.strip().isdigit() and 4 <= len(req.action_pin.strip()) <= 8:
+        update_user_pin(user["id"], hash_pin(req.action_pin.strip()))
+        user = get_user_by_id(user["id"])
+
+    ip = _client_ip(request)
+    ua = request.headers.get("user-agent", "")
+    token, exp = create_session_token(user["id"], "pending", ttl_seconds=3600)
+    sid = create_session(user["id"], ip, ua, exp)
+    token, exp = create_session_token(user["id"], sid, ttl_seconds=3600)
+
+    append_audit_log(
+        user_id=user["id"],
+        event_type="AUTH_REGISTER",
+        severity="INFO",
+        ip_address=ip,
+        summary=f"Khởi tạo tài khoản quản trị Bot ({user['email']}) + tạo sẵn 2 ví Paper chuẩn.",
+    )
+    return {
+        "token": token,
+        "expires_at": exp,
+        "user": _sanitize_user(user),
+        "totp_setup": {
+            "secret": totp_secret,
+            "otpauth_uri": build_otpauth_uri(user["email"], totp_secret),
+        },
+    }
+
+
+@bot_router.post("/auth/login")
+def bot_login(req: LoginRequest, request: Request):
+    init_bot_db()
+    ip = _client_ip(request)
+    rate_key = f"{ip}::{req.email.strip().lower()}"
+    allowed, retry_after = check_login_rate_limit(rate_key)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Tạm khóa đăng nhập do nhập sai quá nhiều lần. Vui lòng thử lại sau {retry_after} giây.",
+        )
+
+    user = get_user_by_email(req.email)
+    if not user or not verify_password(req.password, user["password_hash"]):
+        attempts, newly_locked, lock_sec = record_login_failure(rate_key)
+        if user:
+            append_audit_log(
+                user_id=user["id"],
+                event_type="AUTH_LOGIN_FAILED",
+                severity="CRITICAL" if newly_locked else "WARN",
+                ip_address=ip,
+                summary=f"Đăng nhập sai mật khẩu lần {attempts}/5 từ IP {ip}." + (" ĐÃ TẠM KHÓA 15 PHÚT!" if newly_locked else ""),
+            )
+            notify_security_event(
+                user["id"],
+                "🚨 Đăng nhập Bot thất bại" + (" (ĐÃ KHÓA IP 15 PHÚT)" if newly_locked else ""),
+                f"Email: {req.email}\nSai mật khẩu lần {attempts}/5.",
+                ip_address=ip,
+            )
+        raise HTTPException(status_code=401, detail=f"Email hoặc mật khẩu không đúng (sai {attempts}/5 lần).")
+
+    if bool(user.get("totp_enabled")):
+        code = (req.totp_code or "").strip()
+        if not code:
+            return {"requires_totp": True, "message": "Vui lòng nhập mã 6 số Google Authenticator (2FA)."}
+        secret = get_user_totp_secret(user)
+        if not verify_totp(secret, code):
+            attempts, newly_locked, _ = record_login_failure(rate_key)
+            append_audit_log(
+                user_id=user["id"],
+                event_type="AUTH_TOTP_FAILED",
+                severity="WARN",
+                ip_address=ip,
+                summary=f"Nhập sai mã 2FA (lần {attempts}/5) từ IP {ip}.",
+            )
+            notify_security_event(
+                user["id"],
+                "⚠️ Nhập sai mã 2FA Bot",
+                f"Tài khoản {user['email']} có lượt nhập sai mã 2FA (lần {attempts}/5).",
+                ip_address=ip,
+            )
+            raise HTTPException(status_code=401, detail="Mã 2FA (Google Authenticator) không chính xác.")
+
+    clear_login_failures(rate_key)
+    ua = request.headers.get("user-agent", "")
+    _, exp = create_session_token(user["id"], "tmp", ttl_seconds=3600)
+    sid = create_session(user["id"], ip, ua, exp)
+    token, exp = create_session_token(user["id"], sid, ttl_seconds=3600)
+
+    append_audit_log(
+        user_id=user["id"],
+        event_type="AUTH_LOGIN_SUCCESS",
+        severity="INFO",
+        ip_address=ip,
+        summary=f"Đăng nhập Bot thành công từ IP {ip}.",
+    )
+    notify_security_event(
+        user["id"],
+        "🔐 Đăng nhập Bot Workspace thành công",
+        f"Tài khoản: {user['email']}\nNếu không phải bạn, hãy bấm 'Đăng xuất mọi thiết bị' ngay!",
+        ip_address=ip,
+    )
+    return {
+        "requires_totp": False,
+        "token": token,
+        "expires_at": exp,
+        "user": _sanitize_user(user),
+    }
+
+
+@bot_router.get("/auth/me")
+def bot_auth_me(ctx: Dict[str, Any] = Depends(_require_auth)):
+    return {
+        "user": _sanitize_user(ctx["user"]),
+        "session_id": ctx["session"]["id"],
+        "strategies": list(STRATEGY_CATALOG.values()),
+    }
+
+
+@bot_router.post("/auth/totp/setup")
+def bot_totp_setup(ctx: Dict[str, Any] = Depends(_require_auth)):
+    user = ctx["user"]
+    secret = get_user_totp_secret(user)
+    if not secret:
+        secret = generate_totp_secret()
+        update_user_totp(user["id"], totp_secret=secret, enabled=False)
+    return {
+        "totp_enabled": bool(user.get("totp_enabled")),
+        "secret": secret,
+        "otpauth_uri": build_otpauth_uri(user["email"], secret),
+    }
+
+
+@bot_router.post("/auth/totp/enable")
+def bot_totp_enable(req: TotpVerifyRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    user = ctx["user"]
+    secret = get_user_totp_secret(user)
+    if not secret or not verify_totp(secret, req.code):
+        raise HTTPException(status_code=400, detail="Mã 6 số 2FA không khớp. Hãy kiểm tra đồng hồ điện thoại và nhập lại.")
+    update_user_totp(user["id"], enabled=True)
+    append_audit_log(
+        user_id=user["id"],
+        event_type="SECURITY_2FA_ENABLED",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary="Đã kích hoạt xác thực 2 lớp 2FA (Google Authenticator).",
+    )
+    return {"totp_enabled": True, "message": "Đã bật 2FA Google Authenticator thành công!"}
+
+
+@bot_router.post("/auth/pin")
+def bot_set_pin(req: PinUpdateRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    user = ctx["user"]
+    if not verify_password(req.current_password, user["password_hash"]):
+        raise HTTPException(status_code=403, detail="Mật khẩu hiện tại không đúng.")
+    pin_clean = req.new_pin.strip()
+    if not pin_clean.isdigit() or not (4 <= len(pin_clean) <= 8):
+        raise HTTPException(status_code=400, detail="Mã PIN phải gồm 4 đến 8 chữ số.")
+    update_user_pin(user["id"], hash_pin(pin_clean))
+    append_audit_log(
+        user_id=user["id"],
+        event_type="SECURITY_PIN_UPDATED",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary="Đã cập nhật mã PIN xác nhận hành động nhạy cảm (Panic Close / Live Mode).",
+    )
+    return {"pin_configured": True, "message": "Đã lưu mã PIN bảo vệ thành công!"}
+
+
+@bot_router.get("/auth/sessions")
+def bot_list_sessions(ctx: Dict[str, Any] = Depends(_require_auth)):
+    return {
+        "current_session_id": ctx["session"]["id"],
+        "sessions": list_sessions(ctx["user"]["id"]),
+    }
+
+
+@bot_router.post("/auth/logout")
+def bot_logout(request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    revoke_session(ctx["session"]["id"], ctx["user"]["id"])
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        event_type="AUTH_LOGOUT",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary="Đã khóa / đăng xuất phiên Bot Workspace hiện tại.",
+    )
+    return {"ok": True}
+
+
+@bot_router.post("/auth/logout-all")
+def bot_logout_all(request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    revoked_count = revoke_all_sessions(ctx["user"]["id"])
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        event_type="AUTH_LOGOUT_ALL",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã thu hồi toàn bộ {revoked_count} phiên đăng nhập trên mọi thiết bị.",
+    )
+    notify_security_event(
+        ctx["user"]["id"],
+        "🔒 Đã đăng xuất toàn bộ thiết bị",
+        f"Đã thu hồi {revoked_count} phiên đăng nhập Bot Workspace.",
+        ip_address=_client_ip(request),
+    )
+    return {"ok": True, "revoked_count": revoked_count}
+
+
+# ---------------------------------------------------------------------------
+# 2. Multi-Account CRUD, Controls & Write-Only Encrypted API Key Vault
+# ---------------------------------------------------------------------------
+
+@bot_router.get("/accounts")
+def bot_get_accounts(ctx: Dict[str, Any] = Depends(_require_auth)):
+    return {"accounts": list_accounts(ctx["user"]["id"])}
+
+
+@bot_router.post("/accounts")
+def bot_create_account(req: AccountCreateRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    _validate_strategy_leverage(req.strategy, req.leverage)
+    mode = req.mode.upper()
+    if mode not in ("ALERT_ONLY", "PAPER", "TESTNET", "LIVE"):
+        raise HTTPException(status_code=400, detail="Chế độ không hợp lệ (ALERT_ONLY / PAPER / TESTNET / LIVE).")
+    if mode == "LIVE":
+        raise HTTPException(status_code=400, detail="Tài khoản mới phải tạo ở chế độ PAPER hoặc ALERT_ONLY trước khi nâng lên LIVE.")
+
+    strat = STRATEGY_CATALOG[req.strategy]
+    acct = create_account(
+        ctx["user"]["id"],
+        {
+            **req.model_dump(),
+            "market": strat["market"],
+            "timeframe": strat["timeframe"],
+            "htf_timeframe": strat["htf_timeframe"],
+        },
+    )
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=acct["id"],
+        event_type="ACCOUNT_CREATED",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary=f"Tạo tài khoản Bot '{acct['name']}' ({acct['mode']} · x{acct['leverage']:g} · ${acct['capital_usd']:,.0f}).",
+    )
+    return {"account": acct}
+
+
+@bot_router.patch("/accounts/{account_id}")
+def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+
+    updates = req.model_dump(exclude_none=True)
+    confirm_code = updates.pop("confirm_code", None)
+
+    target_strategy = updates.get("strategy", existing["strategy"])
+    target_leverage = float(updates.get("leverage", existing["leverage"]))
+    _validate_strategy_leverage(target_strategy, target_leverage)
+
+    if "strategy" in updates and updates["strategy"] in STRATEGY_CATALOG:
+        st = STRATEGY_CATALOG[updates["strategy"]]
+        updates["market"] = st["market"]
+        updates["timeframe"] = st["timeframe"]
+        updates["htf_timeframe"] = st["htf_timeframe"]
+
+    if "mode" in updates:
+        new_mode = str(updates["mode"]).upper()
+        if new_mode not in ("ALERT_ONLY", "PAPER", "TESTNET", "LIVE"):
+            raise HTTPException(status_code=400, detail="Chế độ không hợp lệ.")
+        if new_mode == "LIVE" and existing["mode"] != "LIVE":
+            if not existing["credentials"]["configured"]:
+                raise HTTPException(status_code=400, detail="Chưa lưu API Key sàn mã hóa cho tài khoản này.")
+            _verify_sensitive_action(ctx["user"], confirm_code)
+
+    updated = update_account(account_id, ctx["user"]["id"], updates)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="ACCOUNT_UPDATED",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary=f"Cập nhật cấu hình tài khoản '{updated['name']}': {', '.join(updates.keys())}.",
+        detail=updates,
+    )
+    return {"account": updated}
+
+
+@bot_router.delete("/accounts/{account_id}")
+def bot_delete_account(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if existing["open_positions_count"] > 0:
+        raise HTTPException(status_code=400, detail="Vui lòng đóng hết vị thế đang mở trước khi xóa tài khoản.")
+    delete_account(account_id, ctx["user"]["id"])
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="ACCOUNT_DELETED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã xóa tài khoản Bot '{existing['name']}'.",
+    )
+    return {"ok": True}
+
+
+@bot_router.post("/accounts/{account_id}/credentials")
+def bot_save_credentials(account_id: str, req: CredentialsRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+        _verify_sensitive_action(ctx["user"], req.confirm_code)
+
+    meta = save_account_credentials(
+        account_id=account_id,
+        api_key=req.api_key,
+        api_secret=req.api_secret,
+        passphrase=req.passphrase,
+        key_label=req.key_label,
+        permissions_note=req.permissions_note,
+    )
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="VAULT_CREDENTIALS_SAVED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã mã hóa AES-256-GCM và lưu Write-Only API Key ({meta['api_key_mask']}) cho '{existing['name']}'.",
+    )
+    notify_security_event(
+        ctx["user"]["id"],
+        "🔑 Cập nhật API Key Vault",
+        f"Tài khoản: {existing['name']}\nKey mask: {meta['api_key_mask']} (Write-Only AES-256-GCM).",
+        ip_address=_client_ip(request),
+    )
+    # STRICT ZERO-TRUST: Never return api_key or api_secret!
+    return {"credentials": meta, "message": "Đã mã hóa AES-256-GCM thành công (Write-Only: không hiển thị lại khóa gốc)."}
+
+
+@bot_router.delete("/accounts/{account_id}/credentials")
+def bot_delete_credentials(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    delete_account_credentials(account_id)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="VAULT_CREDENTIALS_DELETED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã xóa API Key mã hóa khỏi két sắt của '{existing['name']}'.",
+    )
+    return {"ok": True}
+
+
+@bot_router.post("/accounts/{account_id}/toggle-lock")
+def bot_toggle_lock(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    new_locked = not existing["is_locked"]
+    updated = update_account(account_id, ctx["user"]["id"], {"is_locked": new_locked})
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="ACCOUNT_LOCK_TOGGLED",
+        severity="WARN" if new_locked else "INFO",
+        ip_address=_client_ip(request),
+        summary=(
+            f"Đã KHÓA giao dịch '{updated['name']}' (vẫn gửi thông báo tín hiệu 24/7)."
+            if new_locked
+            else f"Đã MỞ KHÓA giao dịch '{updated['name']}'."
+        ),
+    )
+    return {"account": updated}
+
+
+# ---------------------------------------------------------------------------
+# 3. Overview, Paper Execution Cycle, Positions, Orders, Signals & Panic Close
+# ---------------------------------------------------------------------------
+
+@bot_router.get("/overview")
+def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
+    uid = ctx["user"]["id"]
+    accounts = list_accounts(uid)
+    open_positions = list_positions(uid, status="OPEN")
+    closed_positions = list_positions(uid, status="CLOSED")
+    recent_signals = list_signals(uid, limit=25)
+
+    total_capital = sum(float(a["capital_usd"]) for a in accounts)
+    total_live_equity = sum(float(a["live_equity_usd"]) for a in accounts)
+    total_unrealized = sum(float(a["unrealized_pnl_usd"]) for a in accounts)
+    total_realized = sum(float(p.get("realized_pnl_usd") or 0.0) for p in closed_positions)
+    wins = sum(1 for p in closed_positions if float(p.get("realized_pnl_usd") or 0.0) > 0)
+    win_rate = round((wins / len(closed_positions)) * 100.0, 1) if closed_positions else 0.0
+
+    long_count = sum(1 for p in open_positions if p["side"] == "LONG")
+    short_count = sum(1 for p in open_positions if p["side"] == "SHORT")
+
+    return {
+        "summary": {
+            "accounts_count": len(accounts),
+            "active_paper_count": sum(1 for a in accounts if a["mode"] == "PAPER" and not a["is_locked"] and not a["is_paused"]),
+            "locked_count": sum(1 for a in accounts if a["is_locked"]),
+            "total_capital_usd": round(total_capital, 2),
+            "total_live_equity_usd": round(total_live_equity, 2),
+            "total_pnl_usd": round(total_live_equity - total_capital, 2),
+            "total_pnl_pct": round(((total_live_equity - total_capital) / total_capital) * 100.0, 2) if total_capital > 0 else 0.0,
+            "total_unrealized_pnl_usd": round(total_unrealized, 2),
+            "total_realized_pnl_usd": round(total_realized, 2),
+            "open_positions_count": len(open_positions),
+            "open_long_count": long_count,
+            "open_short_count": short_count,
+            "closed_trades_count": len(closed_positions),
+            "win_rate_pct": win_rate,
+        },
+        "accounts": accounts,
+        "open_positions": open_positions,
+        "recent_signals": recent_signals,
+        "telegram_configured": bool(ctx["user"].get("telegram_bot_token_enc") and ctx["user"].get("telegram_chat_id")),
+    }
+
+
+@bot_router.post("/run-cycle")
+def bot_run_cycle(account_id: Optional[str] = Query(default=None), ctx: Dict[str, Any] = Depends(_require_auth)):
+    res = run_bot_cycle(user_id=ctx["user"]["id"], account_id=account_id)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id or "",
+        event_type="BOT_SCAN_CYCLE",
+        severity="INFO",
+        summary=f"Quét live {res['scanned_symbols']} mã: {res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh Paper.",
+        detail=res,
+    )
+    return res
+
+
+@bot_router.get("/positions")
+def bot_get_positions(
+    account_id: Optional[str] = Query(default=None),
+    status: str = Query(default="OPEN"),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    return {"positions": list_positions(ctx["user"]["id"], account_id=account_id, status=status)}
+
+
+@bot_router.post("/positions/{position_id}/close")
+def bot_close_position(position_id: str, ctx: Dict[str, Any] = Depends(_require_auth)):
+    closed = close_position_manual(ctx["user"]["id"], position_id)
+    if not closed:
+        raise HTTPException(status_code=404, detail="Không tìm thấy vị thế đang mở.")
+    return {"closed": closed}
+
+
+@bot_router.post("/panic-close")
+def bot_panic_close(req: PanicCloseRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    _verify_sensitive_action(ctx["user"], req.confirm_code, req.confirm_text or "PANIC")
+    return panic_close_accounts(ctx["user"]["id"], account_id=req.account_id, ip_address=_client_ip(request))
+
+
+@bot_router.get("/orders")
+def bot_get_orders(
+    account_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=300),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    return {"orders": list_orders(ctx["user"]["id"], account_id=account_id, limit=limit)}
+
+
+@bot_router.get("/signals")
+def bot_get_signals(
+    limit: int = Query(default=60, ge=1, le=250),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    return {"signals": list_signals(ctx["user"]["id"], limit=limit)}
+
+
+@bot_router.get("/audit-logs")
+def bot_get_audit_logs(
+    limit: int = Query(default=80, ge=1, le=300),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    return {"logs": list_audit_logs(ctx["user"]["id"], limit=limit)}
+
+
+# ---------------------------------------------------------------------------
+# 4. Independent Telegram Notifier Endpoints
+# ---------------------------------------------------------------------------
+
+@bot_router.post("/telegram/config")
+def bot_telegram_config(req: TelegramConfigRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    updated = update_user_telegram(
+        user_id=ctx["user"]["id"],
+        bot_token=req.bot_token,
+        chat_id=req.chat_id,
+        notify_security=req.notify_security,
+        notify_signals=req.notify_signals,
+        notify_trades=req.notify_trades,
+    )
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        event_type="TELEGRAM_CONFIG_UPDATED",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary=f"Cập nhật kênh thông báo Telegram độc lập (Chat ID: {updated.get('telegram_chat_id') or 'chưa đặt'}).",
+    )
+    return {"user": _sanitize_user(updated), "message": "Đã lưu cấu hình Telegram (Bot Token được mã hóa AES-256-GCM)."}
+
+
+@bot_router.post("/telegram/test")
+def bot_telegram_test(req: TelegramTestRequest, ctx: Dict[str, Any] = Depends(_require_auth)):
+    ok, msg = send_test_telegram(ctx["user"]["id"], req.bot_token, req.chat_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg}

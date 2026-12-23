@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ChevronRight,
   RefreshCw,
+  Bot,
 } from 'lucide-react'
 
 export default function MobileMoreTab({
@@ -25,6 +26,7 @@ export default function MobileMoreTab({
   theme,
   onToggleTheme,
   onOpenAlerts,
+  onOpenBotWorkspace,
   onOpenCloudSync,
   onOpenIndicators,
   onToggleReplay,
@@ -125,6 +127,17 @@ export default function MobileMoreTab({
         {/* Primary tools */}
         <div className="tv-mob-more-group">
           <div className="tv-mob-more-group-title">Công cụ giao dịch</div>
+
+          <button type="button" className="tv-mob-more-row tv-mob-bot-featured" onClick={onOpenBotWorkspace}>
+            <span className="tv-mob-more-ico cyan"><Bot size={18} /></span>
+            <div className="tv-mob-more-text">
+              <span className="tv-mob-more-name">Bot Trade 2 Chiều (Chuyên biệt)</span>
+              <span className="tv-mob-more-desc">
+                Đa tài khoản · 2FA &amp; Két sắt AES-256 · Paper-Trade 4h+1D · Telegram 24/7
+              </span>
+            </div>
+            <ChevronRight size={16} className="tv-mob-more-chev" />
+          </button>
 
           <button type="button" className="tv-mob-more-row" onClick={onOpenAlerts}>
             <span className="tv-mob-more-ico amber"><Bell size={17} /></span>

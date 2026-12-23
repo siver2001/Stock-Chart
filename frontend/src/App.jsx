@@ -39,6 +39,7 @@ const ScreenerModal = lazy(() => import('./components/ScreenerModal'))
 const AlertsModal = lazy(() => import('./components/AlertsModal'))
 const BarReplayToolbar = lazy(() => import('./components/BarReplayToolbar'))
 const SecondaryChartPane = lazy(() => import('./components/SecondaryChartPane'))
+const BotWorkspace = lazy(() => import('./components/BotWorkspace'))
 
 import {
   syncDrawingsCloud,
@@ -359,6 +360,7 @@ export default function App() {
     return saved !== null ? saved === 'true' : true
   })
   const [showBacktest, setShowBacktest] = useState(false)
+  const [showBotWorkspace, setShowBotWorkspace] = useState(false)
   const [settingsIndicator, setSettingsIndicator] = useState(null)
   const [, setSettingsUpdateTick] = useState(0)
 
@@ -2770,6 +2772,7 @@ export default function App() {
           }}
           showBacktest={showBacktest}
           onToggleBacktest={() => setShowBacktest((s) => !s)}
+          onOpenBotWorkspace={() => setShowBotWorkspace(true)}
           onScreenshot={handleScreenshot}
           drawingsCount={drawingsCount}
           cloudSyncStatus={cloudSyncStatus}
@@ -3252,6 +3255,7 @@ export default function App() {
               theme={theme}
               onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               onOpenAlerts={() => setIsAlertsOpen(true)}
+              onOpenBotWorkspace={() => setShowBotWorkspace(true)}
               onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
               onOpenIndicators={() => setIsIndicatorsModalOpen(true)}
               onToggleReplay={handleToggleReplay}
@@ -3430,6 +3434,29 @@ export default function App() {
             onAddAlert={handleAddAlert}
             onDeleteAlert={handleDeleteAlert}
             onResetAlert={handleResetAlert}
+          />
+        )}
+
+        {showBotWorkspace && (
+          <BotWorkspace
+            isOpen={showBotWorkspace}
+            onClose={() => setShowBotWorkspace(false)}
+            isMobile={isMobile}
+            onOpenChartSymbol={async (sym, tf) => {
+              const raw = String(tf || '4h').trim()
+              const digits = parseInt(raw.replace(/\D/g, ''), 10) || 1
+              const low = raw.toLowerCase()
+              let nextPeriod = { multiplier: 1, timespan: 'day', text: '1D' }
+              if (low.endsWith('h')) nextPeriod = { multiplier: digits, timespan: 'hour', text: `${digits}h` }
+              else if (low.endsWith('m')) nextPeriod = { multiplier: digits, timespan: 'minute', text: `${digits}m` }
+              else if (low.endsWith('w')) nextPeriod = { multiplier: digits, timespan: 'week', text: `${digits}W` }
+              else if (low.endsWith('d')) nextPeriod = { multiplier: digits, timespan: 'day', text: `${digits}D` }
+              if (isMobile) setMobileTab('chart')
+              if (activePeriodRef.current?.text !== nextPeriod.text) {
+                await handlePeriodChange(nextPeriod)
+              }
+              await handleSelectSymbol(String(sym).toUpperCase())
+            }}
           />
         )}
       </Suspense>

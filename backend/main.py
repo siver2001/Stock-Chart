@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from data_provider import search_symbols, fetch_ohlcv, fetch_live_quotes
 from backtester import BacktestConfig, run_backtest
 from screener import run_signal_screener, rank_strategies_for_symbol, get_vni_regime_data
+from bot_router import bot_router
 
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
@@ -445,8 +446,10 @@ def post_backtest_rank(req: RankStrategiesRequest):
 # Include router both with prefix "/api" and at root level
 app.include_router(router, prefix="/api")
 app.include_router(router)
+app.include_router(bot_router, prefix="/api")
+app.include_router(bot_router)
 
 
 @app.get("/")
 def root():
-    return {"status": "ok", "service": "vn-stock-klinechart-pro", "version": "1.0.0"}
+    return {"status": "ok", "service": "vn-stock-klinechart-pro", "version": "2.1.0"}

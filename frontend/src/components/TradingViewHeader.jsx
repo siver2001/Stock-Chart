@@ -18,6 +18,7 @@ import {
   Bell,
   Rewind,
   LayoutGrid,
+  Bot,
 } from 'lucide-react'
 import { StockLogo } from './TradingViewWatchlist'
 import { getSymbolMeta } from '../utils/marketMeta'
@@ -96,6 +97,7 @@ export default function TradingViewHeader({
   onToggleWatchlist,
   showBacktest,
   onToggleBacktest,
+  onOpenBotWorkspace,
   onScreenshot,
   drawingsCount = 0,
   cloudSyncStatus = 'local',
@@ -595,6 +597,16 @@ export default function TradingViewHeader({
         >
           <Sparkles size={14} color="#e3b341" />
           <span>Backtest</span>
+        </button>
+
+        {/* Dedicated 2-Way Auto-Trading Bot Workspace */}
+        <button
+          className="tv-header-btn tv-bot-trigger"
+          onClick={onOpenBotWorkspace}
+          title="Mở giao diện riêng Bot Trade 2 Chiều (Bảo mật 2FA, Đa tài khoản, Paper-Trade & Telegram)"
+        >
+          <Bot size={15} color="#38bdf8" />
+          <span>Bot Trade</span>
         </button>
       </div>
     </header>

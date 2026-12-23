@@ -1,0 +1,90 @@
+import axios from 'axios'
+
+const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim()
+const resolvedBaseUrl = rawApiUrl
+  ? (rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl.replace(/\/+$/, '')}/api`)
+  : '/api'
+
+const BOT_TOKEN_STORAGE_KEY = 'vn_stock_bot_session_token_v1'
+
+export function getBotToken() {
+  try {
+    return sessionStorage.getItem(BOT_TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setBotToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(BOT_TOKEN_STORAGE_KEY, token)
+    } else {
+      sessionStorage.removeItem(BOT_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const botHttp = axios.create({
+  baseURL: `${resolvedBaseUrl}/bot`,
+  timeout: 45000,
+})
+
+botHttp.interceptors.request.use((config) => {
+  const tok = getBotToken()
+  if (tok) {
+    config.headers = config.headers || {}
+    config.headers.Authorization = `Bearer ${tok}`
+  }
+  return config
+})
+
+export function extractApiError(err, fallback = 'Đã xảy ra lỗi kết nối máy chủ Bot.') {
+  if (err?.response?.data?.detail) {
+    return String(err.response.data.detail)
+  }
+  if (err?.message) return String(err.message)
+  return fallback
+}
+
+// Auth & Security
+export const botGetAuthStatus = async () => (await botHttp.get('/auth/status')).data
+export const botRegister = async (payload) => (await botHttp.post('/auth/register', payload)).data
+export const botLogin = async (payload) => (await botHttp.post('/auth/login', payload)).data
+export const botGetMe = async () => (await botHttp.get('/auth/me')).data
+export const botSetupTotp = async () => (await botHttp.post('/auth/totp/setup')).data
+export const botEnableTotp = async (code) => (await botHttp.post('/auth/totp/enable', { code })).data
+export const botSetPin = async (current_password, new_pin) =>
+  (await botHttp.post('/auth/pin', { current_password, new_pin })).data
+export const botListSessions = async () => (await botHttp.get('/auth/sessions')).data
+export const botLogout = async () => (await botHttp.post('/auth/logout')).data
+export const botLogoutAll = async () => (await botHttp.post('/auth/logout-all')).data
+
+// Multi-Account & Encrypted Vault
+export const botListAccounts = async () => (await botHttp.get('/accounts')).data
+export const botCreateAccount = async (payload) => (await botHttp.post('/accounts', payload)).data
+export const botUpdateAccount = async (id, payload) => (await botHttp.patch(`/accounts/${id}`, payload)).data
+export const botDeleteAccount = async (id) => (await botHttp.delete(`/accounts/${id}`)).data
+export const botSaveCredentials = async (id, payload) =>
+  (await botHttp.post(`/accounts/${id}/credentials`, payload)).data
+export const botDeleteCredentials = async (id) => (await botHttp.delete(`/accounts/${id}/credentials`)).data
+export const botToggleLock = async (id) => (await botHttp.post(`/accounts/${id}/toggle-lock`)).data
+
+// Overview, Execution, Positions, Orders, Signals & Audit
+export const botGetOverview = async () => (await botHttp.get('/overview')).data
+export const botRunCycle = async (accountId = null) =>
+  (await botHttp.post('/run-cycle', null, { params: accountId ? { account_id: accountId } : {} })).data
+export const botListPositions = async (status = 'OPEN', accountId = null) =>
+  (await botHttp.get('/positions', { params: { status, ...(accountId ? { account_id: accountId } : {}) } })).data
+export const botClosePosition = async (positionId) => (await botHttp.post(`/positions/${positionId}/close`)).data
+export const botPanicClose = async (payload) => (await botHttp.post('/panic-close', payload)).data
+export const botListOrders = async (accountId = null, limit = 100) =>
+  (await botHttp.get('/orders', { params: { limit, ...(accountId ? { account_id: accountId } : {}) } })).data
+export const botListSignals = async (limit = 60) => (await botHttp.get('/signals', { params: { limit } })).data
+export const botListAuditLogs = async (limit = 80) => (await botHttp.get('/audit-logs', { params: { limit } })).data
+
+// Independent Telegram Channel
+export const botSaveTelegram = async (payload) => (await botHttp.post('/telegram/config', payload)).data
+export const botTestTelegram = async (payload = {}) => (await botHttp.post('/telegram/test', payload)).data

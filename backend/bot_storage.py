@@ -1,0 +1,877 @@
+"""
+SQLite Persistent Storage for Multi-Account 2-Way Auto-Trading Bot Vault.
+- WAL mode, thread-safe access, zero plaintext secrets stored in DB
+- Supports multiple independent trading accounts per user
+- Stores open/closed Paper & Testnet positions, order fills, signals, sessions, and immutable audit logs
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from bot_security import (
+    decrypt_secret,
+    encrypt_secret,
+    mask_secret,
+    resolve_bot_data_dir,
+)
+
+_DB_LOCK = threading.RLock()
+_CUSTOM_DB_PATH: Optional[Path] = None
+
+
+def set_db_path_override(path: Optional[str]) -> None:
+    """Used by automated tests to isolate test DB from user DB."""
+    global _CUSTOM_DB_PATH
+    _CUSTOM_DB_PATH = Path(path) if path else None
+
+
+def get_db_path() -> Path:
+    if _CUSTOM_DB_PATH is not None:
+        _CUSTOM_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        return _CUSTOM_DB_PATH
+    return resolve_bot_data_dir() / "bot_vault.db"
+
+
+def _utc_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _today_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+@contextmanager
+def db_conn():
+    with _DB_LOCK:
+        conn = sqlite3.connect(str(get_db_path()), timeout=15.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def init_bot_db() -> None:
+    with db_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS bot_users (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                totp_secret_enc TEXT DEFAULT '',
+                totp_enabled INTEGER DEFAULT 0,
+                pin_hash TEXT DEFAULT '',
+                telegram_bot_token_enc TEXT DEFAULT '',
+                telegram_bot_token_mask TEXT DEFAULT '',
+                telegram_chat_id TEXT DEFAULT '',
+                telegram_notify_security INTEGER DEFAULT 1,
+                telegram_notify_signals INTEGER DEFAULT 1,
+                telegram_notify_trades INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_sessions (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                ip_address TEXT DEFAULT '',
+                user_agent TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                revoked INTEGER DEFAULT 0,
+                FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_accounts (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                exchange TEXT NOT NULL DEFAULT 'PAPER_ENGINE',
+                mode TEXT NOT NULL DEFAULT 'PAPER',
+                strategy TEXT NOT NULL DEFAULT 'bot_crypto_4h1d_2way',
+                market TEXT NOT NULL DEFAULT 'CRYPTO',
+                timeframe TEXT NOT NULL DEFAULT '4h',
+                htf_timeframe TEXT NOT NULL DEFAULT '1D',
+                direction TEXT NOT NULL DEFAULT 'BOTH',
+                capital_usd REAL NOT NULL DEFAULT 10000.0,
+                equity_usd REAL NOT NULL DEFAULT 10000.0,
+                peak_equity_usd REAL NOT NULL DEFAULT 10000.0,
+                daily_start_equity_usd REAL NOT NULL DEFAULT 10000.0,
+                daily_date TEXT NOT NULL DEFAULT '',
+                leverage REAL NOT NULL DEFAULT 2.0,
+                max_slots INTEGER NOT NULL DEFAULT 6,
+                order_type TEXT NOT NULL DEFAULT 'LIMIT_MAKER',
+                max_funding_rate_8h REAL NOT NULL DEFAULT 0.0005,
+                daily_max_loss_pct REAL NOT NULL DEFAULT 5.0,
+                max_dd_pct REAL NOT NULL DEFAULT 15.0,
+                is_locked INTEGER NOT NULL DEFAULT 0,
+                is_paused INTEGER NOT NULL DEFAULT 0,
+                circuit_breaker_reason TEXT DEFAULT '',
+                symbol_blacklist_json TEXT DEFAULT '[]',
+                custom_symbols_json TEXT DEFAULT '[]',
+                last_scan_at TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_secrets (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL UNIQUE,
+                api_key_enc TEXT DEFAULT '',
+                api_secret_enc TEXT DEFAULT '',
+                passphrase_enc TEXT DEFAULT '',
+                api_key_mask TEXT DEFAULT '',
+                key_label TEXT DEFAULT '',
+                permissions_note TEXT DEFAULT 'Trade-Only (No Withdraw)',
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_positions (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                strategy TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'OPEN',
+                entry_price REAL NOT NULL,
+                current_price REAL NOT NULL,
+                qty REAL NOT NULL,
+                notional_usd REAL NOT NULL,
+                margin_usd REAL NOT NULL,
+                leverage REAL NOT NULL DEFAULT 2.0,
+                stop_loss_price REAL NOT NULL,
+                hard_stop_price REAL NOT NULL,
+                take_profit_price REAL DEFAULT 0.0,
+                atr_at_entry REAL DEFAULT 0.0,
+                funding_paid_usd REAL DEFAULT 0.0,
+                fee_paid_usd REAL DEFAULT 0.0,
+                unrealized_pnl_usd REAL DEFAULT 0.0,
+                unrealized_pnl_pct REAL DEFAULT 0.0,
+                opened_at TEXT NOT NULL,
+                last_funding_at TEXT NOT NULL,
+                closed_at TEXT DEFAULT '',
+                exit_price REAL DEFAULT 0.0,
+                exit_reason TEXT DEFAULT '',
+                realized_pnl_usd REAL DEFAULT 0.0,
+                realized_pnl_pct REAL DEFAULT 0.0,
+                FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_orders (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                position_id TEXT DEFAULT '',
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                action TEXT NOT NULL,
+                order_type TEXT NOT NULL DEFAULT 'LIMIT_MAKER',
+                mode TEXT NOT NULL DEFAULT 'PAPER',
+                price REAL NOT NULL,
+                qty REAL NOT NULL,
+                notional_usd REAL NOT NULL,
+                fee_usd REAL DEFAULT 0.0,
+                reason TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_signals (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                account_id TEXT DEFAULT '',
+                symbol TEXT NOT NULL,
+                strategy TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                htf_timeframe TEXT DEFAULT '1D',
+                side TEXT NOT NULL,
+                price REAL NOT NULL,
+                stop_loss REAL NOT NULL,
+                hard_stop REAL NOT NULL,
+                take_profit REAL DEFAULT 0.0,
+                atr REAL DEFAULT 0.0,
+                funding_rate_8h REAL DEFAULT 0.0001,
+                score_text TEXT DEFAULT '',
+                status TEXT DEFAULT 'NEW',
+                note TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_audit_logs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT DEFAULT '',
+                account_id TEXT DEFAULT '',
+                event_type TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'INFO',
+                ip_address TEXT DEFAULT '',
+                summary TEXT NOT NULL,
+                detail_json TEXT DEFAULT '{}',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
+            CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
+            CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_bot_signals_user ON bot_signals(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_bot_audit_user ON bot_audit_logs(user_id, created_at DESC);
+            """
+        )
+
+
+# ---------------------------------------------------------------------------
+# Audit Logging (Append-Only Trail)
+# ---------------------------------------------------------------------------
+
+def append_audit_log(
+    user_id: str,
+    event_type: str,
+    summary: str,
+    severity: str = "INFO",
+    account_id: str = "",
+    ip_address: str = "",
+    detail: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    init_bot_db()
+    log_id = str(uuid.uuid4())
+    now = _utc_iso()
+    detail_str = json.dumps(detail or {}, ensure_ascii=False)
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_audit_logs (id, user_id, account_id, event_type, severity, ip_address, summary, detail_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (log_id, user_id or "", account_id or "", event_type, severity, ip_address or "", summary, detail_str, now),
+        )
+    return {
+        "id": log_id,
+        "user_id": user_id,
+        "account_id": account_id,
+        "event_type": event_type,
+        "severity": severity,
+        "ip_address": ip_address,
+        "summary": summary,
+        "detail": detail or {},
+        "created_at": now,
+    }
+
+
+def list_audit_logs(user_id: str, limit: int = 80) -> List[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM bot_audit_logs WHERE user_id = ? OR user_id = '' ORDER BY created_at DESC LIMIT ?",
+            (user_id, max(1, min(int(limit), 300))),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["detail"] = json.loads(d.pop("detail_json", "{}") or "{}")
+        except Exception:
+            d["detail"] = {}
+        out.append(d)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# User & Session Helpers
+# ---------------------------------------------------------------------------
+
+def count_users() -> int:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM bot_users").fetchone()
+        return int(row["cnt"]) if row else 0
+
+
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM bot_users WHERE lower(email) = lower(?)", (email.strip(),)).fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM bot_users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def create_user(email: str, password_hash: str, totp_secret: str) -> Dict[str, Any]:
+    init_bot_db()
+    user_id = str(uuid.uuid4())
+    now = _utc_iso()
+    totp_enc = encrypt_secret(totp_secret, aad=f"user:{user_id}:totp")
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_users (
+                id, email, password_hash, totp_secret_enc, totp_enabled, pin_hash,
+                telegram_bot_token_enc, telegram_bot_token_mask, telegram_chat_id,
+                telegram_notify_security, telegram_notify_signals, telegram_notify_trades,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 0, '', '', '', '', 1, 1, 1, ?, ?)
+            """,
+            (user_id, email.strip().lower(), password_hash, totp_enc, now, now),
+        )
+    # Seed 2 verified champion Paper accounts so user can test immediately without API keys
+    seed_default_accounts_for_user(user_id)
+    return get_user_by_id(user_id)
+
+
+def get_user_totp_secret(user: Dict[str, Any]) -> str:
+    enc = user.get("totp_secret_enc") or ""
+    if not enc:
+        return ""
+    return decrypt_secret(enc, aad=f"user:{user['id']}:totp")
+
+
+def update_user_totp(user_id: str, totp_secret: Optional[str] = None, enabled: Optional[bool] = None) -> None:
+    init_bot_db()
+    now = _utc_iso()
+    with db_conn() as conn:
+        if totp_secret is not None:
+            enc = encrypt_secret(totp_secret, aad=f"user:{user_id}:totp")
+            conn.execute("UPDATE bot_users SET totp_secret_enc = ?, updated_at = ? WHERE id = ?", (enc, now, user_id))
+        if enabled is not None:
+            conn.execute("UPDATE bot_users SET totp_enabled = ?, updated_at = ? WHERE id = ?", (1 if enabled else 0, now, user_id))
+
+
+def update_user_pin(user_id: str, pin_hash: str) -> None:
+    init_bot_db()
+    with db_conn() as conn:
+        conn.execute("UPDATE bot_users SET pin_hash = ?, updated_at = ? WHERE id = ?", (pin_hash, _utc_iso(), user_id))
+
+
+def update_user_telegram(
+    user_id: str,
+    bot_token: Optional[str],
+    chat_id: Optional[str],
+    notify_security: Optional[bool] = None,
+    notify_signals: Optional[bool] = None,
+    notify_trades: Optional[bool] = None,
+) -> Dict[str, Any]:
+    init_bot_db()
+    now = _utc_iso()
+    with db_conn() as conn:
+        if bot_token is not None and bot_token.strip():
+            tok = bot_token.strip()
+            enc = encrypt_secret(tok, aad=f"user:{user_id}:tg_token")
+            mask = mask_secret(tok)
+            conn.execute(
+                "UPDATE bot_users SET telegram_bot_token_enc = ?, telegram_bot_token_mask = ?, updated_at = ? WHERE id = ?",
+                (enc, mask, now, user_id),
+            )
+        if chat_id is not None:
+            conn.execute("UPDATE bot_users SET telegram_chat_id = ?, updated_at = ? WHERE id = ?", (chat_id.strip(), now, user_id))
+        if notify_security is not None:
+            conn.execute("UPDATE bot_users SET telegram_notify_security = ?, updated_at = ? WHERE id = ?", (1 if notify_security else 0, now, user_id))
+        if notify_signals is not None:
+            conn.execute("UPDATE bot_users SET telegram_notify_signals = ?, updated_at = ? WHERE id = ?", (1 if notify_signals else 0, now, user_id))
+        if notify_trades is not None:
+            conn.execute("UPDATE bot_users SET telegram_notify_trades = ?, updated_at = ? WHERE id = ?", (1 if notify_trades else 0, now, user_id))
+    return get_user_by_id(user_id)
+
+
+def get_user_telegram_credentials(user_id: str) -> Dict[str, Any]:
+    """Internal server-only helper. NEVER expose bot_token in API responses."""
+    user = get_user_by_id(user_id)
+    if not user:
+        return {"bot_token": "", "chat_id": "", "notify_security": False, "notify_signals": False, "notify_trades": False}
+    enc = user.get("telegram_bot_token_enc") or ""
+    token = ""
+    if enc:
+        try:
+            token = decrypt_secret(enc, aad=f"user:{user_id}:tg_token")
+        except Exception:
+            token = ""
+    return {
+        "bot_token": token,
+        "chat_id": user.get("telegram_chat_id") or "",
+        "notify_security": bool(user.get("telegram_notify_security", 1)),
+        "notify_signals": bool(user.get("telegram_notify_signals", 1)),
+        "notify_trades": bool(user.get("telegram_notify_trades", 1)),
+    }
+
+
+def create_session(user_id: str, ip_address: str, user_agent: str, expires_at: int) -> str:
+    init_bot_db()
+    sid = str(uuid.uuid4())
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_sessions (id, user_id, ip_address, user_agent, created_at, last_seen_at, expires_at, revoked)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+            """,
+            (sid, user_id, ip_address or "", (user_agent or "")[:180], now, now, int(expires_at)),
+        )
+    return sid
+
+
+def validate_session(session_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    now_ts = int(time.time())
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM bot_sessions WHERE id = ? AND user_id = ? AND revoked = 0 AND expires_at >= ?",
+            (session_id, user_id, now_ts),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE bot_sessions SET last_seen_at = ? WHERE id = ?", (_utc_iso(), session_id))
+        return dict(row)
+
+
+def list_sessions(user_id: str) -> List[Dict[str, Any]]:
+    init_bot_db()
+    now_ts = int(time.time())
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, ip_address, user_agent, created_at, last_seen_at, expires_at, revoked FROM bot_sessions WHERE user_id = ? AND revoked = 0 AND expires_at >= ? ORDER BY last_seen_at DESC",
+            (user_id, now_ts),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def revoke_session(session_id: str, user_id: str) -> None:
+    init_bot_db()
+    with db_conn() as conn:
+        conn.execute("UPDATE bot_sessions SET revoked = 1 WHERE id = ? AND user_id = ?", (session_id, user_id))
+
+
+def revoke_all_sessions(user_id: str) -> int:
+    init_bot_db()
+    with db_conn() as conn:
+        cur = conn.execute("UPDATE bot_sessions SET revoked = 1 WHERE user_id = ? AND revoked = 0", (user_id,))
+        return int(cur.rowcount or 0)
+
+
+# ---------------------------------------------------------------------------
+# Multi-Account Management & Write-Only Encrypted Vault
+# ---------------------------------------------------------------------------
+
+def seed_default_accounts_for_user(user_id: str) -> None:
+    today = _today_utc()
+    defaults = [
+        {
+            "name": "Crypto Top-15 · 4h+1D · x2 (Paper)",
+            "exchange": "BINANCE_FUTURES",
+            "mode": "PAPER",
+            "strategy": "bot_crypto_4h1d_2way",
+            "market": "CRYPTO",
+            "timeframe": "4h",
+            "htf_timeframe": "1D",
+            "direction": "BOTH",
+            "capital_usd": 10000.0,
+            "leverage": 2.0,
+            "max_slots": 6,
+            "order_type": "LIMIT_MAKER",
+            "max_funding_rate_8h": 0.0005,
+            "daily_max_loss_pct": 5.0,
+            "max_dd_pct": 15.0,
+        },
+        {
+            "name": "Vàng XAUUSD · 4h+1D · x5 (Paper)",
+            "exchange": "FOREX_CFD",
+            "mode": "PAPER",
+            "strategy": "bot_gold_4h1d_keltner",
+            "market": "GOLD",
+            "timeframe": "4h",
+            "htf_timeframe": "1D",
+            "direction": "BOTH",
+            "capital_usd": 5000.0,
+            "leverage": 5.0,
+            "max_slots": 2,
+            "order_type": "LIMIT_MAKER",
+            "max_funding_rate_8h": 0.0005,
+            "daily_max_loss_pct": 5.0,
+            "max_dd_pct": 15.0,
+        },
+    ]
+    for cfg in defaults:
+        create_account(user_id, cfg, daily_date=today)
+
+
+def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = None, open_positions_count: int = 0, unrealized_pnl: float = 0.0) -> Dict[str, Any]:
+    d = dict(row)
+    try:
+        d["symbol_blacklist"] = json.loads(d.pop("symbol_blacklist_json", "[]") or "[]")
+    except Exception:
+        d["symbol_blacklist"] = []
+    try:
+        d["custom_symbols"] = json.loads(d.pop("custom_symbols_json", "[]") or "[]")
+    except Exception:
+        d["custom_symbols"] = []
+    d["is_locked"] = bool(d.get("is_locked"))
+    d["is_paused"] = bool(d.get("is_paused"))
+    d["open_positions_count"] = int(open_positions_count)
+    d["unrealized_pnl_usd"] = round(float(unrealized_pnl), 2)
+    cap = float(d.get("capital_usd") or 0.0)
+    eq = float(d.get("equity_usd") or cap) + float(unrealized_pnl)
+    d["live_equity_usd"] = round(eq, 2)
+    d["total_pnl_usd"] = round(eq - cap, 2)
+    d["total_pnl_pct"] = round(((eq - cap) / cap) * 100.0, 2) if cap > 0 else 0.0
+    peak = max(float(d.get("peak_equity_usd") or cap), eq, 1.0)
+    d["current_dd_pct"] = round(max(0.0, ((peak - eq) / peak) * 100.0), 2)
+    # Write-Only Vault metadata (NEVER exposes raw API key or secret!)
+    if secret_row:
+        d["credentials"] = {
+            "configured": bool(secret_row["api_key_enc"] and secret_row["api_secret_enc"]),
+            "api_key_mask": secret_row["api_key_mask"] or "",
+            "key_label": secret_row["key_label"] or "",
+            "permissions_note": secret_row["permissions_note"] or "Trade-Only (No Withdraw)",
+            "updated_at": secret_row["updated_at"] or "",
+        }
+    else:
+        d["credentials"] = {
+            "configured": False,
+            "api_key_mask": "",
+            "key_label": "",
+            "permissions_note": "Chưa gắn API Key (Chạy Paper / Alert-Only an toàn)",
+            "updated_at": "",
+        }
+    return d
+
+
+def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str] = None) -> Dict[str, Any]:
+    init_bot_db()
+    acct_id = str(uuid.uuid4())
+    now = _utc_iso()
+    cap = max(50.0, float(data.get("capital_usd", 10000.0)))
+    strategy = str(data.get("strategy") or "bot_crypto_4h1d_2way")
+    market = str(data.get("market") or ("GOLD" if "gold" in strategy else ("VN_STOCK" if "vn_" in strategy else "CRYPTO")))
+    timeframe = str(data.get("timeframe") or ("1D" if market == "VN_STOCK" else "4h"))
+    htf = str(data.get("htf_timeframe") if data.get("htf_timeframe") is not None else ("1D" if timeframe != "1D" else ""))
+    bl = json.dumps(data.get("symbol_blacklist") or [], ensure_ascii=False)
+    cs = json.dumps(data.get("custom_symbols") or [], ensure_ascii=False)
+
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_accounts (
+                id, user_id, name, exchange, mode, strategy, market, timeframe, htf_timeframe, direction,
+                capital_usd, equity_usd, peak_equity_usd, daily_start_equity_usd, daily_date,
+                leverage, max_slots, order_type, max_funding_rate_8h, daily_max_loss_pct, max_dd_pct,
+                is_locked, is_paused, circuit_breaker_reason, symbol_blacklist_json, custom_symbols_json,
+                last_scan_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
+            """,
+            (
+                acct_id,
+                user_id,
+                str(data.get("name") or "Tài khoản Bot mới").strip()[:80],
+                str(data.get("exchange") or "BINANCE_FUTURES"),
+                str(data.get("mode") or "PAPER").upper(),
+                strategy,
+                market,
+                timeframe,
+                htf,
+                str(data.get("direction") or "BOTH").upper(),
+                cap,
+                cap,
+                cap,
+                cap,
+                daily_date or _today_utc(),
+                float(data.get("leverage", 2.0)),
+                int(data.get("max_slots", 6)),
+                str(data.get("order_type") or "LIMIT_MAKER").upper(),
+                float(data.get("max_funding_rate_8h", 0.0005)),
+                float(data.get("daily_max_loss_pct", 5.0)),
+                float(data.get("max_dd_pct", 15.0)),
+                bl,
+                cs,
+                now,
+                now,
+            ),
+        )
+    return get_account(acct_id, user_id)
+
+
+def list_accounts(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        if user_id:
+            rows = conn.execute("SELECT * FROM bot_accounts WHERE user_id = ? ORDER BY created_at ASC", (user_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM bot_accounts ORDER BY created_at ASC").fetchall()
+        out = []
+        for r in rows:
+            aid = r["id"]
+            sec = conn.execute("SELECT * FROM bot_secrets WHERE account_id = ?", (aid,)).fetchone()
+            pos_agg = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(SUM(unrealized_pnl_usd), 0.0) AS upnl FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+                (aid,),
+            ).fetchone()
+            out.append(_format_account_row(r, sec, int(pos_agg["cnt"]), float(pos_agg["upnl"])))
+        return out
+
+
+def get_account(account_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        if user_id:
+            r = conn.execute("SELECT * FROM bot_accounts WHERE id = ? AND user_id = ?", (account_id, user_id)).fetchone()
+        else:
+            r = conn.execute("SELECT * FROM bot_accounts WHERE id = ?", (account_id,)).fetchone()
+        if not r:
+            return None
+        sec = conn.execute("SELECT * FROM bot_secrets WHERE account_id = ?", (account_id,)).fetchone()
+        pos_agg = conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(unrealized_pnl_usd), 0.0) AS upnl FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+            (account_id,),
+        ).fetchone()
+        return _format_account_row(r, sec, int(pos_agg["cnt"]), float(pos_agg["upnl"]))
+
+
+def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    allowed = {
+        "name", "exchange", "mode", "strategy", "market", "timeframe", "htf_timeframe", "direction",
+        "capital_usd", "leverage", "max_slots", "order_type", "max_funding_rate_8h",
+        "daily_max_loss_pct", "max_dd_pct", "is_locked", "is_paused", "circuit_breaker_reason",
+    }
+    sets = []
+    vals = []
+    for k, v in updates.items():
+        if k == "symbol_blacklist" and isinstance(v, list):
+            sets.append("symbol_blacklist_json = ?")
+            vals.append(json.dumps([str(x).upper().strip() for x in v if str(x).strip()], ensure_ascii=False))
+        elif k == "custom_symbols" and isinstance(v, list):
+            sets.append("custom_symbols_json = ?")
+            vals.append(json.dumps([str(x).upper().strip() for x in v if str(x).strip()], ensure_ascii=False))
+        elif k in allowed and v is not None:
+            if k in ("is_locked", "is_paused"):
+                vals.append(1 if v else 0)
+            elif k in ("mode", "direction", "order_type"):
+                vals.append(str(v).upper())
+            else:
+                vals.append(v)
+            sets.append(f"{k} = ?")
+    if not sets:
+        return get_account(account_id, user_id)
+
+    sets.append("updated_at = ?")
+    vals.append(_utc_iso())
+    vals.extend([account_id, user_id])
+    with db_conn() as conn:
+        conn.execute(f"UPDATE bot_accounts SET {', '.join(sets)} WHERE id = ? AND user_id = ?", vals)
+    return get_account(account_id, user_id)
+
+
+def delete_account(account_id: str, user_id: str) -> bool:
+    init_bot_db()
+    with db_conn() as conn:
+        cur = conn.execute("DELETE FROM bot_accounts WHERE id = ? AND user_id = ?", (account_id, user_id))
+        return (cur.rowcount or 0) > 0
+
+
+def save_account_credentials(
+    account_id: str,
+    api_key: str,
+    api_secret: str,
+    passphrase: str = "",
+    key_label: str = "",
+    permissions_note: str = "Trade-Only (No Withdraw)",
+) -> Dict[str, Any]:
+    """
+    Write-Only Encrypted API Key Vault.
+    Encrypts api_key, api_secret, passphrase with AES-256-GCM bound to account_id AAD.
+    Returns ONLY safe masked metadata.
+    """
+    init_bot_db()
+    now = _utc_iso()
+    key_clean = api_key.strip()
+    sec_clean = api_secret.strip()
+    pass_clean = passphrase.strip()
+    key_enc = encrypt_secret(key_clean, aad=f"acct:{account_id}:api_key")
+    sec_enc = encrypt_secret(sec_clean, aad=f"acct:{account_id}:api_secret")
+    pass_enc = encrypt_secret(pass_clean, aad=f"acct:{account_id}:passphrase") if pass_clean else ""
+    key_mask = mask_secret(key_clean)
+
+    with db_conn() as conn:
+        existing = conn.execute("SELECT id FROM bot_secrets WHERE account_id = ?", (account_id,)).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE bot_secrets
+                SET api_key_enc = ?, api_secret_enc = ?, passphrase_enc = ?, api_key_mask = ?,
+                    key_label = ?, permissions_note = ?, updated_at = ?
+                WHERE account_id = ?
+                """,
+                (key_enc, sec_enc, pass_enc, key_mask, key_label.strip(), permissions_note.strip(), now, account_id),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO bot_secrets (id, account_id, api_key_enc, api_secret_enc, passphrase_enc, api_key_mask, key_label, permissions_note, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (str(uuid.uuid4()), account_id, key_enc, sec_enc, pass_enc, key_mask, key_label.strip(), permissions_note.strip(), now),
+            )
+    return {
+        "configured": True,
+        "api_key_mask": key_mask,
+        "key_label": key_label.strip(),
+        "permissions_note": permissions_note.strip(),
+        "updated_at": now,
+    }
+
+
+def decrypt_account_credentials_internal(account_id: str) -> Optional[Dict[str, str]]:
+    """
+    INTERNAL EXECUTION-WORKER ONLY.
+    NEVER expose this output to any HTTP route or log!
+    """
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM bot_secrets WHERE account_id = ?", (account_id,)).fetchone()
+        if not row or not row["api_key_enc"] or not row["api_secret_enc"]:
+            return None
+        return {
+            "api_key": decrypt_secret(row["api_key_enc"], aad=f"acct:{account_id}:api_key"),
+            "api_secret": decrypt_secret(row["api_secret_enc"], aad=f"acct:{account_id}:api_secret"),
+            "passphrase": decrypt_secret(row["passphrase_enc"], aad=f"acct:{account_id}:passphrase") if row["passphrase_enc"] else "",
+        }
+
+
+def delete_account_credentials(account_id: str) -> None:
+    init_bot_db()
+    with db_conn() as conn:
+        conn.execute("DELETE FROM bot_secrets WHERE account_id = ?", (account_id,))
+
+
+# ---------------------------------------------------------------------------
+# Positions, Orders & Signals Storage
+# ---------------------------------------------------------------------------
+
+def list_positions(user_id: str, account_id: Optional[str] = None, status: str = "OPEN") -> List[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        params: List[Any] = [user_id]
+        sql = """
+            SELECT p.*, a.name AS account_name, a.mode AS account_mode, a.market AS account_market
+            FROM bot_positions p
+            JOIN bot_accounts a ON a.id = p.account_id
+            WHERE a.user_id = ?
+        """
+        if account_id:
+            sql += " AND p.account_id = ?"
+            params.append(account_id)
+        if status and status.upper() != "ALL":
+            sql += " AND p.status = ?"
+            params.append(status.upper())
+        sql += " ORDER BY p.opened_at DESC LIMIT 200"
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def list_orders(user_id: str, account_id: Optional[str] = None, limit: int = 120) -> List[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        params: List[Any] = [user_id]
+        sql = """
+            SELECT o.*, a.name AS account_name
+            FROM bot_orders o
+            JOIN bot_accounts a ON a.id = o.account_id
+            WHERE a.user_id = ?
+        """
+        if account_id:
+            sql += " AND o.account_id = ?"
+            params.append(account_id)
+        sql += " ORDER BY o.created_at DESC LIMIT ?"
+        params.append(max(1, min(int(limit), 300)))
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def list_signals(user_id: str, limit: int = 80) -> List[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.*, COALESCE(a.name, '') AS account_name
+            FROM bot_signals s
+            LEFT JOIN bot_accounts a ON a.id = s.account_id
+            WHERE s.user_id = ?
+            ORDER BY s.created_at DESC
+            LIMIT ?
+            """,
+            (user_id, max(1, min(int(limit), 250))),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def record_signal(
+    user_id: str,
+    account_id: str,
+    symbol: str,
+    strategy: str,
+    timeframe: str,
+    htf_timeframe: str,
+    side: str,
+    price: float,
+    stop_loss: float,
+    hard_stop: float,
+    take_profit: float,
+    atr: float,
+    funding_rate_8h: float,
+    score_text: str,
+    status: str,
+    note: str = "",
+) -> Dict[str, Any]:
+    init_bot_db()
+    sig_id = str(uuid.uuid4())
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_signals (
+                id, user_id, account_id, symbol, strategy, timeframe, htf_timeframe, side,
+                price, stop_loss, hard_stop, take_profit, atr, funding_rate_8h, score_text, status, note, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sig_id, user_id, account_id or "", symbol, strategy, timeframe, htf_timeframe, side,
+                float(price), float(stop_loss), float(hard_stop), float(take_profit), float(atr),
+                float(funding_rate_8h), score_text, status, note, now,
+            ),
+        )
+    return {
+        "id": sig_id,
+        "user_id": user_id,
+        "account_id": account_id,
+        "symbol": symbol,
+        "strategy": strategy,
+        "timeframe": timeframe,
+        "htf_timeframe": htf_timeframe,
+        "side": side,
+        "price": price,
+        "stop_loss": stop_loss,
+        "hard_stop": hard_stop,
+        "take_profit": take_profit,
+        "atr": atr,
+        "funding_rate_8h": funding_rate_8h,
+        "score_text": score_text,
+        "status": status,
+        "note": note,
+        "created_at": now,
+    }

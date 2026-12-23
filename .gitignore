@@ -51,3 +51,10 @@ Thumbs.db
 
 # Rust build cache
 rust_engine/target/
+
+# Auto-Trading Bot encrypted vault & master keys (NEVER commit)
+backend/data/
+*.bot_master.key
+bot_vault.db
+bot_vault.db-wal
+bot_vault.db-shm
