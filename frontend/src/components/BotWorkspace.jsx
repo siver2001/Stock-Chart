@@ -166,6 +166,7 @@ export default function BotWorkspace({
 }) {
   const [bootLoading, setBootLoading] = useState(true)
   const [initialized, setInitialized] = useState(true)
+  const [storageStatus, setStorageStatus] = useState(null)
   const [user, setUser] = useState(null)
   const [activeTab, setActiveTab] = useState('overview')
 
@@ -261,6 +262,7 @@ export default function BotWorkspace({
         botGetScheduler().catch(() => null),
       ])
       setOverview(ov)
+      if (ov?.storage) setStorageStatus(ov.storage)
       setSignals(sigRes.signals || [])
       if (schRes?.scheduler) setScheduler(schRes.scheduler)
       if (positionsTab !== 'ORDERS') {
@@ -310,6 +312,7 @@ export default function BotWorkspace({
         const st = await botGetAuthStatus()
         if (cancelled) return
         setInitialized(Boolean(st.initialized))
+        if (st.storage) setStorageStatus(st.storage)
         const existingToken = getBotToken()
         if (existingToken && st.initialized) {
           try {
@@ -749,7 +752,7 @@ export default function BotWorkspace({
           <div className="tv-bot-auth-card">
             <div className="tv-bot-auth-badge">
               <ShieldCheck size={16} color="#10b981" />
-              <span>Khu vực Bảo mật Độc lập · Tách biệt với Cloud Sync</span>
+              <span>{storageStatus?.label || 'Khu vực Bảo mật Độc lập · AES-256-GCM'}</span>
             </div>
 
             {bootLoading ? (
@@ -966,6 +969,11 @@ export default function BotWorkspace({
           })}
           <div className="tv-bot-tabs-spacer" />
           <div className="tv-bot-sec-pills">
+            {storageStatus && (
+              <span className={`tv-bot-pill ${storageStatus.persistent ? 'green' : 'red'}`}>
+                {storageStatus.label}
+              </span>
+            )}
             <span className={`tv-bot-pill ${user.totp_enabled ? 'green' : 'amber'}`}>
               {user.totp_enabled ? '2FA Đã bật ✓' : 'Chưa bật 2FA'}
             </span>

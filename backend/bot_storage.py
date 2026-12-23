@@ -23,9 +23,14 @@ from bot_security import (
     mask_secret,
     resolve_bot_data_dir,
 )
+from bot_cloud_vault import (
+    pull_vault_if_needed,
+    push_vault_snapshot,
+)
 
 _DB_LOCK = threading.RLock()
 _CUSTOM_DB_PATH: Optional[Path] = None
+_TLS = threading.local()
 
 
 def set_db_path_override(path: Optional[str]) -> None:
@@ -52,18 +57,33 @@ def _today_utc() -> str:
 @contextmanager
 def db_conn():
     with _DB_LOCK:
-        conn = sqlite3.connect(str(get_db_path()), timeout=15.0, check_same_thread=False)
+        db_path = get_db_path()
+        depth = int(getattr(_TLS, "depth", 0))
+        if depth == 0 and _CUSTOM_DB_PATH is None:
+            pull_vault_if_needed(db_path)
+        _TLS.depth = depth + 1
+        conn = sqlite3.connect(str(db_path), timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        changed = False
         try:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA foreign_keys=ON;")
+            before_changes = conn.total_changes
             yield conn
             conn.commit()
+            changed = (conn.total_changes - before_changes) > 0
+            if changed:
+                _TLS.dirty = True
         except Exception:
             conn.rollback()
             raise
         finally:
             conn.close()
+            _TLS.depth = max(0, int(getattr(_TLS, "depth", 1)) - 1)
+            if _TLS.depth == 0 and getattr(_TLS, "dirty", False):
+                _TLS.dirty = False
+                if _CUSTOM_DB_PATH is None:
+                    push_vault_snapshot(db_path)
 
 
 def init_bot_db() -> None:

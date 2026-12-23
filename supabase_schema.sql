@@ -75,3 +75,19 @@ CREATE POLICY "Anon Access User Settings" ON public.user_chart_settings
     FOR ALL TO anon, authenticated
     USING (true)
     WITH CHECK (true);
+
+-- ==============================================================================
+-- 4. KÉT SẮT MÃ HÓA BOT TRADE 2 CHIỀU (ZERO-TRUST: CHỈ SERVICE_ROLE TRUY CẬP)
+-- Lưu toàn bộ snapshot SQLite đã nén + mã hóa AES-256-GCM bằng BOT_MASTER_KEY.
+-- Bật RLS và KHÔNG tạo policy cho anon/authenticated -> Frontend tuyệt đối không đọc được!
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.bot_encrypted_vault (
+    vault_id VARCHAR(64) PRIMARY KEY,
+    ciphertext TEXT NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.bot_encrypted_vault ENABLE ROW LEVEL SECURITY;
+-- Không cấp bất kỳ quyền SELECT/INSERT/UPDATE/DELETE nào cho anon hoặc authenticated!
+-- Chỉ SUPABASE_SERVICE_ROLE_KEY nằm trên Vercel Environment Variables mới truy cập được.

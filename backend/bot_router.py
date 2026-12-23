@@ -11,6 +11,8 @@ Security Architecture:
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+import hmac
+import os
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -22,6 +24,7 @@ from bot_engine import (
     run_bot_cycle,
 )
 from bot_binance import test_binance_connection
+from bot_cloud_vault import get_storage_status, pull_vault_if_needed, push_vault_snapshot
 from bot_scheduler import get_scheduler_status, set_scheduler_enabled
 from bot_security import (
     build_otpauth_uri,
@@ -47,6 +50,7 @@ from bot_storage import (
     delete_account,
     delete_account_credentials,
     get_account,
+    get_db_path,
     get_user_by_email,
     get_user_by_id,
     get_user_totp_secret,
@@ -268,6 +272,7 @@ def bot_auth_status():
     return {
         "initialized": count_users() > 0,
         "strategies": list(STRATEGY_CATALOG.values()),
+        "storage": get_storage_status(),
     }
 
 
@@ -706,6 +711,7 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
         "open_positions": open_positions,
         "recent_signals": recent_signals,
         "telegram_configured": bool(ctx["user"].get("telegram_bot_token_enc") and ctx["user"].get("telegram_chat_id")),
+        "storage": get_storage_status(),
     }
 
 
@@ -845,3 +851,43 @@ def bot_toggle_scheduler(enabled: bool = Query(...), request: Request = None, ct
         summary=f"{'Bật' if enabled else 'Tắt'} bộ quét tự động 24/7 theo giờ đóng nến.",
     )
     return {"scheduler": st}
+
+
+# ---------------------------------------------------------------------------
+# 6. Secure Serverless 24/7 Cron Tick (GitHub Actions / cron-job.org / Vercel Cron)
+# ---------------------------------------------------------------------------
+
+def _verify_cron_secret(x_bot_cron_secret: Optional[str], authorization: Optional[str]) -> None:
+    expected = (os.environ.get("BOT_CRON_SECRET") or os.environ.get("CRON_SECRET") or "").strip()
+    if not expected or len(expected) < 12:
+        raise HTTPException(
+            status_code=503,
+            detail="Chưa cấu hình biến môi trường BOT_CRON_SECRET (tối thiểu 12 ký tự) trên Vercel.",
+        )
+    provided = (x_bot_cron_secret or "").strip()
+    if not provided and authorization and authorization.lower().startswith("bearer "):
+        provided = authorization.split(" ", 1)[1].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="Mã xác thực BOT_CRON_SECRET không hợp lệ.")
+
+
+@bot_router.api_route("/cron-tick", methods=["GET", "POST"])
+def bot_cron_tick(
+    x_bot_cron_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """
+    24/7 Serverless Cron Endpoint:
+    1. Verifies BOT_CRON_SECRET
+    2. Pulls latest AES-256-GCM encrypted Bot Vault from Supabase
+    3. Runs live signal scan + Paper/Testnet Partial-TP/Trail-SL execution + Telegram alerts
+    4. Pushes updated encrypted Bot Vault back to Supabase
+    """
+    _verify_cron_secret(x_bot_cron_secret, authorization)
+    pull_vault_if_needed(get_db_path(), force=True)
+    init_bot_db()
+    if count_users() == 0:
+        return {"ok": True, "skipped": True, "reason": "no_users_initialized", "storage": get_storage_status()}
+    res = run_bot_cycle(user_id=None)
+    push_vault_snapshot(get_db_path())
+    return {"ok": True, **res, "storage": get_storage_status()}

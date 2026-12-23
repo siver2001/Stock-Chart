@@ -1,0 +1,39 @@
+name: Bot Trade 24/7 Auto-Scan (Vercel + Telegram)
+
+on:
+  schedule:
+    # Runs automatically every 15 minutes 24/7 (free on GitHub Actions!)
+    # Monitors open positions (Partial TP +2R, Breakeven SL, Chandelier Trail)
+    # and catches every 4h & 1D candle close to push Telegram alerts & execute Paper trades!
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  bot-cron-tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Trigger Vercel Bot 24/7 Scan & Telegram Notifier
+        env:
+          BOT_VERCEL_URL: ${{ secrets.BOT_VERCEL_URL }}
+          BOT_CRON_SECRET: ${{ secrets.BOT_CRON_SECRET }}
+        run: |
+          if [ -z "$BOT_VERCEL_URL" ] || [ -z "$BOT_CRON_SECRET" ]; then
+            echo "SKIPPED: Chưa cài đặt GitHub Secrets BOT_VERCEL_URL và BOT_CRON_SECRET."
+            echo "Hãy vào Repo -> Settings -> Secrets and variables -> Actions để thêm 2 biến này."
+            exit 0
+          fi
+          BASE_URL="${BOT_VERCEL_URL%/}"
+          echo "Calling $BASE_URL/api/bot/cron-tick ..."
+          HTTP_CODE=$(curl -sS -w "%{http_code}" -o /tmp/cron_resp.json \
+            -X POST "$BASE_URL/api/bot/cron-tick" \
+            -H "X-Bot-Cron-Secret: $BOT_CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            --max-time 55)
+          echo "HTTP Status: $HTTP_CODE"
+          cat /tmp/cron_resp.json || true
+          echo ""
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "ERROR: Bot cron tick failed with HTTP $HTTP_CODE"
+            exit 1
+          fi
