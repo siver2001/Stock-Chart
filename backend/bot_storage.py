@@ -247,7 +247,7 @@ def init_bot_db() -> None:
         # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
         acct_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_accounts)").fetchall()}
         migrations_acct = [
-            ("risk_per_trade_pct", "REAL NOT NULL DEFAULT 3.0"),
+            ("risk_per_trade_pct", "REAL NOT NULL DEFAULT 4.0"),
             ("max_same_dir_slots", "INTEGER NOT NULL DEFAULT 3"),
             ("cooldown_bars", "INTEGER NOT NULL DEFAULT 2"),
             ("spike_guard_atr", "REAL NOT NULL DEFAULT 0.0"),
@@ -510,7 +510,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc 4h+1D (Partial 50% + Runner · Paper)",
+            "name": "🏆 TOP 1 · Vàng & Bạc 4h+1D (Kịch bản B · Risk 4% · x6)",
             "exchange": "FOREX_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
@@ -518,9 +518,9 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "timeframe": "4h",
             "htf_timeframe": "1D",
             "direction": "BOTH",
-            "capital_usd": 5000.0,
-            "leverage": 5.0,
-            "risk_per_trade_pct": 3.0,
+            "capital_usd": 7500.0,
+            "leverage": 6.0,
+            "risk_per_trade_pct": 4.0,
             "max_slots": 2,
             "max_same_dir_slots": 2,
             "cooldown_bars": 2,
@@ -529,11 +529,11 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
-            "daily_max_loss_pct": 5.0,
-            "max_dd_pct": 20.0,
+            "daily_max_loss_pct": 6.0,
+            "max_dd_pct": 24.0,
         },
         {
-            "name": "🥈 TOP 2 · Crypto Top-15 1D (Partial 50% + Runner · Paper)",
+            "name": "🥈 TOP 2 · Crypto Top-15 1D (Kịch bản B · Risk 3% · x2)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",
@@ -541,9 +541,9 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "timeframe": "1D",
             "htf_timeframe": "",
             "direction": "BOTH",
-            "capital_usd": 10000.0,
+            "capital_usd": 2500.0,
             "leverage": 2.0,
-            "risk_per_trade_pct": 2.5,
+            "risk_per_trade_pct": 3.0,
             "max_slots": 5,
             "max_same_dir_slots": 3,
             "cooldown_bars": 2,
@@ -552,8 +552,8 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
-            "daily_max_loss_pct": 5.0,
-            "max_dd_pct": 20.0,
+            "daily_max_loss_pct": 6.0,
+            "max_dd_pct": 22.0,
         },
     ]
     for cfg in defaults:
