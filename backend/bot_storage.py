@@ -962,7 +962,7 @@ def list_orders(user_id: str, account_id: Optional[str] = None, limit: int = 120
         if account_id:
             sql += " AND o.account_id = ?"
             params.append(account_id)
-        sql += " ORDER BY o.created_at DESC LIMIT ?"
+        sql += " ORDER BY o.created_at DESC, o.rowid DESC LIMIT ?"
         params.append(max(1, min(int(limit), 300)))
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
@@ -976,7 +976,7 @@ def list_signals(user_id: str, limit: int = 80) -> List[Dict[str, Any]]:
             FROM bot_signals s
             LEFT JOIN bot_accounts a ON a.id = s.account_id
             WHERE s.user_id = ?
-            ORDER BY s.created_at DESC
+            ORDER BY s.created_at DESC, s.rowid DESC
             LIMIT ?
             """,
             (user_id, max(1, min(int(limit), 250))),

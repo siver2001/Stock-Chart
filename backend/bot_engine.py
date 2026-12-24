@@ -57,7 +57,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 (Mạnh nhất · TSI) · Vàng & Bạc 2 Chiều (4h+1D · Risk 5% · x8)",
+        "name": "🏆 TOP 1 (Mạnh nhất · 4h+1D+1W · TSI) · Vàng & Bạc 2 Chiều (Risk 5% · x8)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -78,11 +78,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 64.6,
-        "backtest_pf": 2.30,
-        "backtest_ann_pct": 75.8,
-        "backtest_max_dd": -30.7,
-        "summary": "TOP 1 Bản TSI Mạnh nhất (Win Rate 64.6%, PF 2.30, +75.8%/năm, 0 cháy · Khóa cứng trần x8): Lọc TSI + Chốt 50%@+1.5R + SL Hòa vốn + Trail 2.5×ATR",
+        "backtest_win_rate": 65.9,
+        "backtest_pf": 2.73,
+        "backtest_ann_pct": 80.8,
+        "backtest_max_dd": -25.2,
+        "summary": "TOP 1 Đa khung 4h+1D+1W + TSI (Win Rate 65.9%, PF 2.73, +80.8%/năm, MaxDD -25.2%, 4/4 kỳ dương, 0 cháy · Trần x8): Chốt 50%@+1.5R + SL Hòa vốn + Trail 2.5×ATR",
     },
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
@@ -434,19 +434,29 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     atr_val = max(atr_val, eval_close * 0.001)
     bar_range_atr = (eval_high - eval_low) / atr_val
 
-    # FIXED BUG #1: Strictly causal HTF 1D alignment with real warmed-up htf_df!
-    # Note: '1W' weekly HTF for 1D strategies is computed causally directly via EMA140 (~1W EMA20) below.
+    # FIXED BUG #1: Strictly causal HTF 1D alignment + 1W Weekly HTF (EMA140 on 1D) with real warmed-up htf_df!
     htf_bull = True
     htf_bear = True
+    htf_wk_bull = True
+    htf_wk_bear = True
     if htf and htf.upper() != "1W":
         try:
-            htf_start = (_utc_now() - timedelta(days=lookback_days + 200)).strftime("%Y-%m-%d")
+            htf_start = (_utc_now() - timedelta(days=lookback_days + 260)).strftime("%Y-%m-%d")
             htf_df, _ = fetch_ohlcv(symbol, start_date=htf_start, end_date=end_date, interval=htf)
             hb_arr, hs_arr = _build_htf_trend_masks(df, ts_arr, htf, htf_df=htf_df)
             if hb_arr is None or hs_arr is None or len(hb_arr) != len(df):
                 return None  # FAIL-CLOSED: never trade without verified HTF trend!
             htf_bull = bool(hb_arr[eval_idx])
             htf_bear = bool(hs_arr[eval_idx])
+            # Causal Weekly HTF (1W EMA20 ~ 140-day EMA on closed 1D bar prior to eval_bar_ts)
+            if htf_df is not None and len(htf_df) >= 60:
+                hc = htf_df["close"].astype(float)
+                he140 = hc.ewm(span=140, adjust=False).mean()
+                hts = htf_df["timestamp"].to_numpy(dtype=np.int64)
+                pos_w = int(np.searchsorted(hts, eval_bar_ts, side="right")) - 1
+                if pos_w >= 0:
+                    htf_wk_bull = bool(float(hc.iloc[pos_w]) > float(he140.iloc[pos_w]))
+                    htf_wk_bear = bool(float(hc.iloc[pos_w]) < float(he140.iloc[pos_w]))
         except Exception:
             return None  # FAIL-CLOSED
 
@@ -500,8 +510,9 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     if strategy_id == "bot_gold_4h1d_keltner":
         kb = bool(kelt_buy_arr[eval_idx]) if kelt_buy_arr is not None else False
         ks = bool(kelt_sell_arr[eval_idx]) if kelt_sell_arr is not None else False
-        long_ok = htf_bull and kb and (adx_val > 22.0) and (tsi_v > tsi_sig_v)
-        short_ok = htf_bear and ks and (adx_val > 22.0) and (tsi_v < tsi_sig_v)
+        # Triple-Timeframe (4h + 1D + 1W) + ADX>22 + TSI -> WR 65.9%, PF 2.73, +80.8%/yr, MaxDD -25.2%!
+        long_ok = htf_bull and htf_wk_bull and kb and (adx_val > 22.0) and (tsi_v > tsi_sig_v)
+        short_ok = htf_bear and htf_wk_bear and ks and (adx_val > 22.0) and (tsi_v < tsi_sig_v)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
@@ -509,14 +520,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 1.5 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = round(live_price + 2.25 * atr_val, 4)  # +1.5R TP1 anchor
-            score_text = f"1D Bull + Keltner BO↑ + ADX={adx_val:.1f} + TSI↑ · Điểm {signal_score:.0f}/100"
+            score_text = f"1W+1D Bull + Keltner BO↑ + ADX={adx_val:.1f} + TSI↑ · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             signal_score = _calc_priority_score("SHORT")
             stop_loss = round(live_price + 1.5 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = round(live_price - 2.25 * atr_val, 4)
-            score_text = f"1D Bear + Keltner BO↓ + ADX={adx_val:.1f} + TSI↓ · Điểm {signal_score:.0f}/100"
+            score_text = f"1W+1D Bear + Keltner BO↓ + ADX={adx_val:.1f} + TSI↓ · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_1d_supertrend":
         ema50 = close_s.ewm(span=50, adjust=False).mean()

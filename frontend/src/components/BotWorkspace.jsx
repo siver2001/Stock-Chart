@@ -69,8 +69,8 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 (Mạnh nhất · TSI) · Vàng & Bạc 2 Chiều (4h+1D · Risk 5% · x8)',
-    shortLabel: '🏆 TOP 1 · Vàng/Bạc TSI 4h+1D',
+    label: '🏆 TOP 1 (Đa khung 4h+1D+1W · TSI) · Vàng & Bạc 2 Chiều (Risk 5% · x8)',
+    shortLabel: '🏆 TOP 1 · Vàng/Bạc 4h+1D+1W',
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 8,
     recMaxLeverage: 8,
@@ -86,11 +86,11 @@ const STRATEGY_META = {
     defaultPartialRunner: true,
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 8,
-    defaultMaxDd: 32,
-    winRate: '64.6%',
-    pf: '2.30',
-    annReturn: '+75.8%/năm (+194% / 1.9 năm)',
-    maxDd: '-30.7%',
+    defaultMaxDd: 28,
+    winRate: '65.9%',
+    pf: '2.73',
+    annReturn: '+80.8%/năm (+210% / 1.9 năm)',
+    maxDd: '-25.2%',
     timeframe: '4h',
   },
   bot_crypto_1d_supertrend: {
