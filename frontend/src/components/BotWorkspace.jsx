@@ -1273,7 +1273,7 @@ export default function BotWorkspace({
           </button>
           <div className="tv-bot-brand">
             <Bot size={18} color="#38bdf8" />
-            <span>Bot Trade 2 Chiều · Zero-Trust Vault</span>
+            <span>{isMobile ? 'Bot 2 Chiều · Vault' : 'Bot Trade 2 Chiều · Zero-Trust Vault'}</span>
           </div>
           <div />
         </div>
@@ -1639,8 +1639,8 @@ export default function BotWorkspace({
         </div>
       )}
 
-      {/* Desktop Sub-Nav Bar */}
-      {!isMobile && (
+      {/* Desktop Sub-Nav Bar vs Mobile Synced Status Bar */}
+      {!isMobile ? (
         <nav className="tv-bot-desktop-tabs">
           {navItems.map((item) => {
             const Icon = item.icon
@@ -1681,6 +1681,29 @@ export default function BotWorkspace({
             </button>
           </div>
         </nav>
+      ) : (
+        <div className="tv-bot-mob-status-bar">
+          <span className="tv-bot-pill green">{summary.active_paper_count || 0} Active</span>
+          {storageStatus && (
+            <span className={`tv-bot-pill ${storageStatus.persistent ? 'green' : 'red'}`}>
+              {storageStatus.persistent ? 'Cloud Vault ✓' : storageStatus.label}
+            </span>
+          )}
+          <button
+            type="button"
+            className={`tv-bot-pill clickable ${user.totp_enabled ? 'green' : 'amber'}`}
+            onClick={handleOpen2faGuide}
+          >
+            {user.totp_enabled ? '2FA ✓' : '⚠️ Bật 2FA'}
+          </button>
+          <button
+            type="button"
+            className={`tv-bot-pill clickable ${user.telegram?.configured ? 'blue' : 'amber'}`}
+            onClick={handleOpenTelegramGuide}
+          >
+            {user.telegram?.configured ? 'Telegram ✓' : '✈️ Cài TG'}
+          </button>
+        </div>
       )}
 
       {/* Main Scrollable Content */}
@@ -2404,7 +2427,13 @@ export default function BotWorkspace({
                           <div><span>{positionsTab === 'OPEN' ? 'Giá hiện tại' : 'Giá đóng'}</span><b>{fmtPrice(positionsTab === 'OPEN' ? pos.current_price : pos.exit_price)}</b></div>
                           <div><span>{pos.partial_tp_done ? 'Trail SL (Hòa vốn+)' : 'SL bảo vệ'}</span><b>{fmtPrice(pos.hard_stop_price || pos.stop_loss_price)}</b></div>
                           <div>
-                            <span>{pos.partial_tp_done ? 'Đợt 1 (50%)' : 'Chốt 50% (+2R)'}</span>
+                            <span>
+                              {pos.partial_tp_done
+                                ? 'Đợt 1 (50%)'
+                                : pos.strategy?.startsWith('bot_gold_')
+                                ? 'Chốt 50% (+1.5R)'
+                                : 'Chốt 50% (+2R)'}
+                            </span>
                             <b>
                               {pos.partial_tp_done
                                 ? fmtUsd(pos.realized_partial_usd, true)
@@ -2603,7 +2632,7 @@ export default function BotWorkspace({
             {signals.length === 0 ? (
               <div className="tv-bot-empty">
                 <Radio size={26} />
-                <p>Chưa ghi nhận tín hiệu nào. Bấm "Quét &amp; Khớp ngay" để quét 15 cặp Crypto + Vàng XAUUSD khung 4h+1D.</p>
+                <p>Chưa ghi nhận tín hiệu nào. Bấm "Quét &amp; Khớp ngay" để quét toàn bộ 120 Cổ phiếu Mỹ, Top-30 Crypto &amp; Vàng/Bạc.</p>
               </div>
             ) : (
               <div className="tv-bot-pos-list">
@@ -2911,7 +2940,7 @@ export default function BotWorkspace({
                     <strong>Tuần 1 · Chạy Demo ($0)</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    Bật <strong>Binance Demo (TESTNET)</strong> cho TOP 2 Crypto + <strong>Paper Telegram</strong> cho TOP 1 Vàng/Bạc. Kiểm tra Bot quét 15p/lần, gắn SL và chốt 50% chuẩn 100%.
+                    Bật <strong>Binance Demo (TESTNET)</strong> cho TOP 2 Crypto + <strong>Paper Telegram</strong> (hoặc Exness Demo MT5 EA) cho Vàng/Bạc &amp; Cổ phiếu Mỹ. Kiểm tra Bot quét <strong>5 phút/lần</strong>, gắn SL và chốt 50% chuẩn 100%.
                   </p>
                 </div>
                 <div className="tv-bot-setup-step">
@@ -2929,7 +2958,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>75% vốn cho TOP 1 Vàng/Bạc Exness</strong> (WR 65.9%, PF 2.73, +80.8%/năm) + <strong>25% vốn cho TOP 2 Crypto Top-30 Binance</strong> (PF 2.02, MaxDD -11.5%, 0 cháy).
+                    <strong>70% vốn cho Vàng/Bạc Exness</strong> (TOP 1 `4h` + TOP 1B `1h` · 5 Chỉ Báo · MaxDD giảm còn `-14.8%`) + <strong>30% vốn cho TOP 2 Crypto Top-30 Binance</strong> (PF 2.02, MaxDD -11.5%, 0 cháy).
                   </p>
                 </div>
               </div>
@@ -3142,16 +3171,16 @@ export default function BotWorkspace({
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>
             <div className="tv-bot-form-grid">
-              <label className="tv-bot-field">
+              <label className="tv-bot-field full">
                 <span>Tên tài khoản</span>
                 <input
                   required
-                  placeholder="VD: Exness CP Mỹ Mega-15 / Binance Phụ"
+                  placeholder="VD: Exness CP Mỹ Top-120 / Binance Phụ"
                   value={newAcct.name}
                   onChange={(e) => setNewAcct((p) => ({ ...p, name: e.target.value }))}
                 />
               </label>
-              <label className="tv-bot-field">
+              <label className="tv-bot-field full">
                 <span>Chiến lược định lượng</span>
                 <select
                   value={newAcct.strategy}
@@ -3176,7 +3205,7 @@ export default function BotWorkspace({
                   ))}
                 </select>
               </label>
-              <label className="tv-bot-field">
+              <label className="tv-bot-field full">
                 <span>Sàn mục tiêu</span>
                 <select value={newAcct.exchange} onChange={(e) => setNewAcct((p) => ({ ...p, exchange: e.target.value }))}>
                   <option value="EXNESS_CFD">Exness CFD (Vàng/Bạc &amp; Cổ phiếu Mỹ · MT5 / Telegram)</option>
@@ -3189,7 +3218,7 @@ export default function BotWorkspace({
                 <select value={newAcct.mode} onChange={(e) => setNewAcct((p) => ({ ...p, mode: e.target.value }))}>
                   <option value="PAPER">PAPER (Giả lập realtime có phí &amp; Funding)</option>
                   <option value="ALERT_ONLY">ALERT_ONLY (Chỉ báo tín hiệu Telegram)</option>
-                  <option value="TESTNET">TESTNET (Sàn Testnet)</option>
+                  <option value="TESTNET">TESTNET (Sàn Testnet / Demo)</option>
                 </select>
               </label>
               <label className="tv-bot-field">
@@ -3254,7 +3283,7 @@ export default function BotWorkspace({
                   />
                 </div>
               </label>
-              <label className="tv-bot-field">
+              <label className="tv-bot-field full">
                 <span>Ngắt mạch Lỗ Ngày (%) / Max DD (%)</span>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -3322,14 +3351,14 @@ export default function BotWorkspace({
               </div>
             )}
             <div className="tv-bot-form-grid">
-              <label className="tv-bot-field">
+              <label className="tv-bot-field full">
                 <span>Tên tài khoản</span>
                 <input
                   value={editingAcct.name}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, name: e.target.value }))}
                 />
               </label>
-              <label className="tv-bot-field">
+              <label className="tv-bot-field full">
                 <span>Chế độ hoạt động</span>
                 <select
                   value={editingAcct.mode}
@@ -3337,7 +3366,7 @@ export default function BotWorkspace({
                 >
                   <option value="ALERT_ONLY">ALERT_ONLY (Chỉ cảnh báo Telegram)</option>
                   <option value="PAPER">PAPER (Giả lập realtime)</option>
-                  <option value="TESTNET">TESTNET (Sàn Testnet)</option>
+                  <option value="TESTNET">TESTNET (Sàn Testnet / Demo)</option>
                   <option value="LIVE">LIVE (Tiền thật — yêu cầu API Key + PIN/2FA)</option>
                 </select>
               </label>
@@ -3438,36 +3467,6 @@ export default function BotWorkspace({
                 </div>
               </label>
               <label className="tv-bot-field">
-                <span>Kiểu điểm vào lệnh</span>
-                <select
-                  value={editingAcct.entry_style || 'LIMIT_RETEST_CLOSE'}
-                  onChange={(e) => setEditingAcct((p) => ({ ...p, entry_style: e.target.value }))}
-                >
-                  <option value="LIMIT_RETEST_CLOSE">Limit Retest Close (Tối ưu phí Maker)</option>
-                  <option value="NEXT_OPEN_MARKET">Market Next Open (Khớp tức thì)</option>
-                </select>
-              </label>
-              <label className="tv-bot-field">
-                <span>Cơ chế chốt lời TOP 1 (Khuyên bật)</span>
-                <select
-                  value={editingAcct.use_partial_tp_runner === false ? '0' : '1'}
-                  onChange={(e) => setEditingAcct((p) => ({ ...p, use_partial_tp_runner: e.target.value === '1' }))}
-                >
-                  <option value="1">🎯 BẬT · Chốt 50% @ +1.5R/+2R + Dời SL Hòa vốn + Gồng Runner</option>
-                  <option value="0">Tắt · Chốt 100% tại TP cố định</option>
-                </select>
-              </label>
-              <label className="tv-bot-field">
-                <span>Đồng bộ số dư nạp/rút từ sàn (Binance / Exness MT5)</span>
-                <select
-                  value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
-                  onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
-                >
-                  <option value="1">💰 BẬT · Tự động cập nhật số tiền mới khi nạp thêm / rút bớt (Không báo DD giả)</option>
-                  <option value="0">🔒 TẮT · Chỉ đánh cố định trong vốn phân bổ đã cài</option>
-                </select>
-              </label>
-              <label className="tv-bot-field">
                 <span>Trần Funding / 8h (VD: 0.0005 = 0.05%)</span>
                 <input
                   type="number"
@@ -3477,6 +3476,36 @@ export default function BotWorkspace({
                   value={editingAcct.max_funding_rate_8h}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, max_funding_rate_8h: e.target.value }))}
                 />
+              </label>
+              <label className="tv-bot-field full">
+                <span>Kiểu điểm vào lệnh</span>
+                <select
+                  value={editingAcct.entry_style || 'LIMIT_RETEST_CLOSE'}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, entry_style: e.target.value }))}
+                >
+                  <option value="LIMIT_RETEST_CLOSE">Limit Retest Close (Tối ưu phí Maker)</option>
+                  <option value="NEXT_OPEN_MARKET">Market Next Open (Khớp tức thì)</option>
+                </select>
+              </label>
+              <label className="tv-bot-field full">
+                <span>Cơ chế chốt lời TOP 1 &amp; TOP 2 (Khuyên bật)</span>
+                <select
+                  value={editingAcct.use_partial_tp_runner === false ? '0' : '1'}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, use_partial_tp_runner: e.target.value === '1' }))}
+                >
+                  <option value="1">🎯 BẬT · Chốt 50% @ +1.5R/+2R + Dời SL Hòa vốn + Gồng Runner</option>
+                  <option value="0">Tắt · Chốt 100% tại TP cố định</option>
+                </select>
+              </label>
+              <label className="tv-bot-field full">
+                <span>Đồng bộ số dư nạp/rút từ sàn (Binance / Exness MT5)</span>
+                <select
+                  value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
+                >
+                  <option value="1">💰 BẬT · Tự động cập nhật số tiền mới khi nạp thêm / rút bớt (Không báo DD giả)</option>
+                  <option value="0">🔒 TẮT · Chỉ đánh cố định trong vốn phân bổ đã cài</option>
+                </select>
               </label>
               <label className="tv-bot-field">
                 <span>Cắt lỗ ngày tối đa (%)</span>
