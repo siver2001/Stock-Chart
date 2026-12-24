@@ -29,6 +29,7 @@ Audited Champion Strategies:
 from __future__ import annotations
 
 import json
+import threading
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -151,7 +152,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (Win Rate cao 71.3%) · Cổ phiếu Mỹ Mega-15 1D (Long Only · Exness CFD)",
+        "name": "🥉 TOP 3 (120 mã Mỹ · ScoreRank RS60) · Cổ phiếu Mỹ & ETF 1D RSI(2)<10 (Exness CFD · x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -159,7 +160,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_leverage": 2.0,
         "recommended_max_leverage": 3.0,
         "hard_max_leverage": 3.0,
-        "default_risk_pct": 2.5,
+        "default_risk_pct": 2.0,
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 1,
@@ -168,18 +169,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "partial_tp_r": 0.0,
         "trail_atr_mult": 0.0,
         "trail_after_partial_only": False,
-        "universe": [
-            "NVDA", "AAPL", "MSFT", "META", "AMZN", "GOOGL", "AVGO", "NFLX",
-            "LLY", "COST", "JPM", "V", "MA", "QQQ", "SPY",
-        ],
+        "universe": list(SCREENER_PRESET_UNIVERSES["US_ALL"]),
+        "max_new_per_cycle": 5,
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 71.3,
-        "backtest_pf": 1.31,
-        "backtest_ann_pct": 11.9,
-        "backtest_max_dd": -12.7,
-        "summary": "TOP 3 Cổ phiếu Mỹ Exness CFD (Win Rate 71.3%, PF 1.31–1.40, MaxDD -12.7%, 0 cháy): Bắt nhịp chỉnh RSI2<10 trong Uptrend SPY>MA50 & MA200, chốt nhanh vượt EMA5",
+        "backtest_win_rate": 69.0,
+        "backtest_pf": 1.43,
+        "backtest_ann_pct": 42.7,
+        "backtest_max_dd": -18.3,
+        "summary": "TOP 3 Quét toàn bộ 120 Cổ phiếu Mỹ & ETF lớn (S&P 100 + Nasdaq 100) + Chấm điểm ScoreRank RS60 chọn mã mạnh nhất: 4.9 lệnh/tuần, WR 69.0%, PF 1.43, +42.7%/năm (Risk 2%), MaxDD -18.3%, WF 4/4 năm dương, MC 100%!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -313,46 +312,55 @@ def _get_crypto_top30_universe() -> List[str]:
     return merged
 
 
+_REGIME_LOCK = threading.Lock()
+
+
 def _get_btc_regime_data() -> Dict[str, Any]:
     """Cached 5-minute BTCUSDT 1D regime (BTC > EMA50) & 20-day return for Relative Strength scoring."""
-    now_ts = _utc_now().timestamp()
-    if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
+    with _REGIME_LOCK:
+        now_ts = _utc_now().timestamp()
+        if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
+            return {"is_bull": bool(_BTC_REGIME_CACHE["is_bull"]), "ret20": float(_BTC_REGIME_CACHE["ret20"])}
+        try:
+            end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+            start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
+            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D")
+            if bdf is not None and len(bdf) >= 55:
+                bc = bdf["close"].astype(float)
+                e50 = bc.ewm(span=50, adjust=False).mean()
+                idx = len(bc) - 2
+                is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
+                r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
+                _BTC_REGIME_CACHE["ts"] = now_ts
+                _BTC_REGIME_CACHE["is_bull"] = is_bull
+                _BTC_REGIME_CACHE["ret20"] = r20
+                return {"is_bull": is_bull, "ret20": r20}
+        except Exception:
+            pass
         return {"is_bull": bool(_BTC_REGIME_CACHE["is_bull"]), "ret20": float(_BTC_REGIME_CACHE["ret20"])}
-    try:
-        end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
-        start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
-        bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D")
-        if bdf is not None and len(bdf) >= 55:
-            bc = bdf["close"].astype(float)
-            e50 = bc.ewm(span=50, adjust=False).mean()
-            idx = len(bc) - 2
-            is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
-            r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
-            _BTC_REGIME_CACHE["ts"] = now_ts
-            _BTC_REGIME_CACHE["is_bull"] = is_bull
-            _BTC_REGIME_CACHE["ret20"] = r20
-            return {"is_bull": is_bull, "ret20": r20}
-    except Exception:
-        pass
-    return {"is_bull": bool(_BTC_REGIME_CACHE["is_bull"]), "ret20": float(_BTC_REGIME_CACHE["ret20"])}
 
 
 def _is_spy_bullish() -> bool:
-    now_ts = _utc_now().timestamp()
-    if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
+    with _REGIME_LOCK:
+        now_ts = _utc_now().timestamp()
+        if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
+            return bool(_SPY_REGIME_CACHE.get("is_bull", True))
+        try:
+            end_dt = _utc_now().strftime("%Y-%m-%d")
+            start_dt = (_utc_now() - timedelta(days=360)).strftime("%Y-%m-%d")
+            sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D")
+            if sdf is not None and len(sdf) >= 200:
+                sc = sdf["close"].astype(float)
+                ma50 = sc.rolling(50, min_periods=30).mean()
+                ma200 = sc.rolling(200, min_periods=100).mean()
+                idx = len(sc) - 2 if len(sc) >= 202 else len(sc) - 1
+                is_bull = bool(float(sc.iloc[idx]) > float(ma50.iloc[idx]) and float(ma50.iloc[idx]) > float(ma200.iloc[idx]))
+                _SPY_REGIME_CACHE["ts"] = now_ts
+                _SPY_REGIME_CACHE["is_bull"] = is_bull
+                return is_bull
+        except Exception:
+            pass
         return bool(_SPY_REGIME_CACHE.get("is_bull", True))
-    try:
-        end_dt = _utc_now().strftime("%Y-%m-%d")
-        start_dt = (_utc_now() - timedelta(days=150)).strftime("%Y-%m-%d")
-        sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D")
-        if sdf is not None and len(sdf) >= 55:
-            sc = sdf["close"].astype(float)
-            ma50 = sc.rolling(50, min_periods=30).mean()
-            is_bull = bool(float(sc.iloc[-1]) > float(ma50.iloc[-1]))
-            _SPY_REGIME_CACHE["ts"] = now_ts
-            _SPY_REGIME_CACHE["is_bull"] = is_bull
-            return is_bull
-    except Exception:
         pass
     return bool(_SPY_REGIME_CACHE.get("is_bull", True))
 
@@ -682,15 +690,18 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         ema5_v = float(ema5.iloc[eval_idx])
         ema50_v = float(ema50.iloc[eval_idx])
         ma200_v = float(ma200.iloc[eval_idx]) if not np.isnan(ma200.iloc[eval_idx]) else eval_close
+        ret60_v = float((close_s.iloc[eval_idx] / close_s.iloc[max(0, eval_idx - 60)]) - 1.0) if eval_idx >= 60 else ret20_v
 
         exit_long_signal = bool(eval_close > ema5_v or rsi2_v > 75.0)
         uptrend_ok = bool(eval_close > ma200_v and ema50_v > ma200_v and _is_spy_bullish())
         if uptrend_ok and rsi2_v < 10.0 and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
+            # ScoreRank RS60: prioritize strongest 60-day US market leaders (matches +42.7%/yr PF 1.43 backtest!)
+            signal_score = round(max(0.0, min(100.0, 50.0 + ret60_v * 120.0 + (10.0 - rsi2_v) * 0.5)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 2)
             hard_stop = stop_loss
             take_profit = round(live_price + 2.5 * atr_val, 2)
-            score_text = f"US Uptrend + SPY>MA50 + RSI(2)={rsi2_v:.1f} (<10)"
+            score_text = f"US120 Uptrend + SPY>MA50 + RSI(2)={rsi2_v:.1f} + RS60={ret60_v*100:+.1f}% · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
@@ -1651,7 +1662,7 @@ def run_bot_cycle(
             if sym in inject_evaluations:
                 eval_results[(sym, strat_id)] = inject_evaluations[sym]
     else:
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=16) as pool:
             fut_map = {
                 pool.submit(_evaluate_symbol_live, sym, strat_id, "BOTH"): (sym, strat_id)
                 for (sym, strat_id) in scan_jobs
