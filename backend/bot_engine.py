@@ -86,6 +86,36 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_max_dd": -25.2,
         "summary": "TOP 1 Đa khung 4h+1D+1W + TSI (Win Rate 65.9%, PF 2.73, +80.8%/năm, MaxDD -25.2%, 4/4 kỳ dương, 0 cháy · Trần x8): Chốt 50%@+1.5R + SL Hòa vốn + Trail 2.5×ATR",
     },
+    "bot_gold_1h_supertrend_tsi": {
+        "id": "bot_gold_1h_supertrend_tsi",
+        "rank": 1.5,
+        "name": "⚡ TOP 1B (Nhanh gấp 3× · 1h+1D+1W · ST+TSI) · Vàng & Bạc 2 Chiều (Risk 2% · x6)",
+        "market": "GOLD",
+        "timeframe": "1h",
+        "htf_timeframe": "1D",
+        "bar_ms": 3600 * 1000,
+        "default_leverage": 6.0,
+        "recommended_max_leverage": 6.0,
+        "hard_max_leverage": 6.0,
+        "default_risk_pct": 2.0,
+        "default_slots": 2,
+        "default_same_dir": 2,
+        "default_cooldown": 2,
+        "default_spike_guard": 2.8,
+        "default_direction": "BOTH",
+        "partial_tp_r": 1.5,
+        "trail_atr_mult": 2.8,
+        "trail_after_partial_only": True,
+        "universe": ["XAUUSD", "XAGUSD"],
+        "fee_maker": 0.0002,
+        "fee_taker": 0.0003,
+        "default_funding_8h": 0.00005,
+        "backtest_win_rate": 46.7,
+        "backtest_pf": 1.39,
+        "backtest_ann_pct": 37.6,
+        "backtest_max_dd": -22.0,
+        "summary": "TOP 1B Vàng & Bạc khung 1h+1D+1W (1.6 lệnh/tuần — gấp 3× khung 4h, PF 1.39, IS 1.36/OOS 1.41, +37.6%/năm ở Risk 2%, MC 98.0%, sống tốt 3× phí). Chạy song song cùng TOP 1 4h giảm MaxDD xuống -14.8%!",
+    },
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
@@ -398,7 +428,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     strat = STRATEGY_CATALOG.get(strategy_id, STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
     tf = strat["timeframe"]
     htf = strat["htf_timeframe"]
-    lookback_days = 180 if tf == "4h" else 520
+    lookback_days = 60 if tf == "1h" else (180 if tf == "4h" else 520)
     end_date = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
     start_date = (_utc_now() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
 
@@ -530,6 +560,30 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             hard_stop = stop_loss
             take_profit = round(live_price - 2.25 * atr_val, 4)
             score_text = f"1W+1D Bear + Keltner BO↓ + ADX={adx_val:.1f} + TSI↓ · Điểm {signal_score:.0f}/100"
+
+    elif strategy_id == "bot_gold_1h_supertrend_tsi":
+        ema50 = close_s.ewm(span=50, adjust=False).mean()
+        e50_v = float(ema50.iloc[eval_idx]) if not np.isnan(ema50.iloc[eval_idx]) else eval_close
+        st_now = int(df["st_trend"].iloc[eval_idx]) if "st_trend" in df.columns else 0
+        st_prev = int(df["st_trend"].iloc[eval_idx - 1]) if "st_trend" in df.columns and eval_idx > 0 else 0
+
+        long_ok = htf_bull and htf_wk_bull and (st_now == 1 and st_prev == -1) and (eval_close > e50_v) and (tsi_v > tsi_sig_v)
+        short_ok = htf_bear and htf_wk_bear and (st_now == -1 and st_prev == 1) and (eval_close < e50_v) and (tsi_v < tsi_sig_v)
+
+        if long_ok and direction in ("BOTH", "LONG"):
+            signal_side = "LONG"
+            signal_score = _calc_priority_score("LONG")
+            stop_loss = round(live_price - 2.2 * atr_val, 4)
+            hard_stop = stop_loss
+            take_profit = round(live_price + 3.3 * atr_val, 4)  # +1.5R TP1 anchor
+            score_text = f"1h ST↑ + 1D+1W Bull + TSI↑ · Điểm {signal_score:.0f}/100"
+        elif short_ok and direction in ("BOTH", "SHORT"):
+            signal_side = "SHORT"
+            signal_score = _calc_priority_score("SHORT")
+            stop_loss = round(live_price + 2.2 * atr_val, 4)
+            hard_stop = stop_loss
+            take_profit = round(live_price - 3.3 * atr_val, 4)
+            score_text = f"1h ST↓ + 1D+1W Bear + TSI↓ · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_1d_supertrend":
         ema50 = close_s.ewm(span=50, adjust=False).mean()

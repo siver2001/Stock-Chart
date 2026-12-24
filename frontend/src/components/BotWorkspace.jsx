@@ -102,6 +102,35 @@ const STRATEGY_META = {
     maxDd: '-25.2%',
     timeframe: '4h',
   },
+  bot_gold_1h_supertrend_tsi: {
+    rank: 1.5,
+    label: '⚡ TOP 1B (Nhanh gấp 3× · 1h+1D+1W · ST+TSI) · Vàng & Bạc 2 Chiều (Risk 2% · x6)',
+    shortLabel: '⚡ TOP 1B · Vàng/Bạc 1h+1D+1W',
+    defaultName: '⚡ TOP 1B · Vàng & Bạc 1h+1D+1W (Risk 2% · x6)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 1h+1D+1W',
+    defaultCapital: 3000,
+    defaultExchange: 'EXNESS_CFD',
+    defaultLeverage: 6,
+    recMaxLeverage: 6,
+    hardMaxLeverage: 6,
+    defaultRiskPct: 2.0,
+    defaultSlots: 2,
+    defaultSameDir: 2,
+    defaultCooldown: 2,
+    defaultSpikeGuard: 2.8,
+    defaultDirection: 'BOTH',
+    defaultOrderType: 'LIMIT_MAKER',
+    defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
+    defaultPartialRunner: true,
+    defaultFunding: 0.0005,
+    defaultDailyMaxLoss: 6,
+    defaultMaxDd: 22,
+    winRate: '46.7% (MC 98.0% dương)',
+    pf: '1.39 (OOS 1.41)',
+    annReturn: '+37.6%/năm (1.6 lệnh/tuần · Combo 4h+1h DD -14.8%)',
+    maxDd: '-22.0%',
+    timeframe: '1h',
+  },
   bot_crypto_1d_supertrend: {
     rank: 2,
     label: '🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Top-30 (BTC/ETH/BNB... · x2)',
@@ -2073,7 +2102,7 @@ export default function BotWorkspace({
                           <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                           <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
+                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy?.startsWith('bot_gold_') ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                           {isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE') && (
                             <>
@@ -3108,7 +3137,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.use_partial_tp_runner ? (newAcct.strategy === 'bot_gold_4h1d_keltner' ? '50%@+1.5R + BE + Runner' : '50%@+2R + BE + Runner') : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.use_partial_tp_runner ? (newAcct.strategy?.startsWith('bot_gold_') ? '50%@+1.5R + BE + Runner' : '50%@+2R + BE + Runner') : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>
