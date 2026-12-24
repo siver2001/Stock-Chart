@@ -80,12 +80,16 @@ def get_storage_status() -> Dict[str, Any]:
 def _supabase_rest(method: str, path_qs: str, payload: Optional[Dict[str, Any]] = None, extra_headers: Optional[Dict[str, str]] = None):
     cfg = _get_cloud_config()
     url = f"{cfg['url']}/rest/v1/{path_qs}"
+    skey = cfg["service_key"]
     headers = {
-        "apikey": cfg["service_key"],
-        "Authorization": f"Bearer {cfg['service_key']}",
+        "apikey": skey,
         "Content-Type": "application/json",
         "User-Agent": "VNStockProCloudVault/1.0",
     }
+    # Legacy JWT service_role keys (eyJ...) require Authorization: Bearer;
+    # New Supabase Secret keys (sb_secret_...) authenticate strictly via `apikey` header!
+    if skey.count(".") == 2:
+        headers["Authorization"] = f"Bearer {skey}"
     if extra_headers:
         headers.update(extra_headers)
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
