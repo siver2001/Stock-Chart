@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
+import QRCode from 'qrcode'
 import {
   ArrowLeft,
   Bot,
@@ -260,8 +261,32 @@ export default function BotWorkspace({
 
   // Security tab (2FA & PIN)
   const [totpSetup, setTotpSetup] = useState(null)
+  const [totpQrUrl, setTotpQrUrl] = useState('')
   const [totpVerifyCode, setTotpVerifyCode] = useState('')
   const [pinForm, setPinForm] = useState({ current_password: '', new_pin: '' })
+  const [showSetupGuide, setShowSetupGuide] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    if (totpSetup?.otpauth_uri) {
+      QRCode.toDataURL(totpSetup.otpauth_uri, {
+        width: 184,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      })
+        .then((url) => {
+          if (active) setTotpQrUrl(url)
+        })
+        .catch(() => {
+          if (active) setTotpQrUrl('')
+        })
+    } else {
+      setTotpQrUrl('')
+    }
+    return () => {
+      active = false
+    }
+  }, [totpSetup?.otpauth_uri])
 
   const notifyToast = useCallback((type, text) => {
     setToast({ type, text, id: Date.now() })
@@ -699,6 +724,19 @@ export default function BotWorkspace({
     }
   }
 
+  const handleOpen2faGuide = async () => {
+    setActiveTab('security')
+    loadSecondaryTab('security')
+    if (!user?.totp_enabled && !totpSetup) {
+      await handleStartTotpSetup()
+    }
+  }
+
+  const handleOpenTelegramGuide = () => {
+    setActiveTab('signals')
+    loadSecondaryTab('signals')
+  }
+
   const handleEnableTotp = async (e) => {
     e.preventDefault()
     try {
@@ -1130,19 +1168,29 @@ export default function BotWorkspace({
         </div>
 
         <div className="tv-bot-topbar-right">
-          {!isMobile && scheduler && (
+          {scheduler && (
             <button
               type="button"
-              className="tv-bot-mini-btn"
+              className={`tv-bot-auto-btn ${scheduler.enabled ? 'is-on' : 'is-off'}`}
               onClick={handleToggleScheduler}
               title={
-                scheduler.running
-                  ? `Auto-Bot 24/7 đang canh nến đóng (Đã chạy ${scheduler.runs_count || 0} chu kỳ). Bấm để Bật/Tắt.`
-                  : 'Auto-Bot chạy nền tự động chỉ bật khi chạy Backend Local / VPS.'
+                scheduler.enabled
+                  ? `ĐANG BẬT (${scheduler.mode_label || 'Auto 24/7'}) · Đã chạy ${scheduler.runs_count || 0} chu kỳ${
+                      scheduler.last_run_at ? ` · Gần nhất: ${fmtTime(scheduler.last_run_at)}` : ''
+                    }. Bấm để TẠM TẮT.`
+                  : 'ĐANG TẮT quét tự động 24/7 (Cron & Scheduler đều tạm dừng). Bấm để BẬT LẠI.'
               }
             >
-              <Radio size={13} color={scheduler.enabled && scheduler.running ? '#10b981' : '#94a3b8'} />
-              <span>{scheduler.enabled && scheduler.running ? 'Auto 24/7: BẬT' : 'Auto 24/7: TẮT'}</span>
+              <span className={`tv-bot-led ${scheduler.enabled ? 'on' : 'off'}`} />
+              <span>
+                {isMobile
+                  ? scheduler.enabled
+                    ? 'Auto: BẬT'
+                    : 'Auto: TẮT'
+                  : scheduler.enabled
+                  ? 'Auto 24/7: ĐANG BẬT'
+                  : 'Auto 24/7: ĐANG TẮT'}
+              </span>
             </button>
           )}
           <button
@@ -1202,12 +1250,22 @@ export default function BotWorkspace({
                 {storageStatus.label}
               </span>
             )}
-            <span className={`tv-bot-pill ${user.totp_enabled ? 'green' : 'amber'}`}>
-              {user.totp_enabled ? '2FA Đã bật ✓' : 'Chưa bật 2FA'}
-            </span>
-            <span className={`tv-bot-pill ${user.telegram?.configured ? 'blue' : 'muted'}`}>
-              {user.telegram?.configured ? 'Telegram 24/7 ✓' : 'Telegram chưa gắn'}
-            </span>
+            <button
+              type="button"
+              className={`tv-bot-pill clickable ${user.totp_enabled ? 'green' : 'amber'}`}
+              onClick={handleOpen2faGuide}
+              title="Bấm để mở hướng dẫn & bật bảo mật 2 lớp (Google Authenticator)"
+            >
+              {user.totp_enabled ? '2FA Đã bật ✓' : '⚠️ Chưa bật 2FA → Bật ngay'}
+            </button>
+            <button
+              type="button"
+              className={`tv-bot-pill clickable ${user.telegram?.configured ? 'blue' : 'amber'}`}
+              onClick={handleOpenTelegramGuide}
+              title="Bấm để mở hướng dẫn & kết nối Telegram nhận tín hiệu 24/7"
+            >
+              {user.telegram?.configured ? 'Telegram 24/7 ✓' : '✈️ Chưa gắn Telegram → Cài ngay'}
+            </button>
           </div>
         </nav>
       )}
@@ -1250,15 +1308,113 @@ export default function BotWorkspace({
               </div>
             </div>
 
-            {/* Notification Isolation Banner */}
-            <div className="tv-bot-info-banner">
-              <ShieldCheck size={18} color="#10b981" style={{ flexShrink: 0 }} />
-              <div>
-                <strong>Cách ly Bảo mật &amp; Thông báo 24/7:</strong> Bạn có thể bấm <strong>Khóa ví</strong> hoặc đặt
-                chế độ <strong>Alert-Only</strong> cho bất kỳ tài khoản nào — Bot sẽ chặn 100% lệnh giao dịch nhưng{' '}
-                <strong>vẫn tiếp tục quét 4h+1D và gửi tín hiệu Long/Short về Telegram</strong>.
-              </div>
-            </div>
+            {/* Quick 3-Step Interactive Setup & Status Checklist */}
+            {(() => {
+              const stepTgDone = Boolean(user.telegram?.configured)
+              const step2faDone = Boolean(user.totp_enabled)
+              const stepAutoDone = Boolean(scheduler?.enabled)
+              const doneCount = [stepTgDone, step2faDone, stepAutoDone].filter(Boolean).length
+              const allDone = doneCount === 3
+
+              return (
+                <div className={`tv-bot-setup-card ${allDone ? 'all-done' : ''}`}>
+                  <div className="tv-bot-setup-head">
+                    <div>
+                      <h3>
+                        {allDone
+                          ? '✅ Hệ thống Bot 24/7 & Bảo mật đã sẵn sàng (3/3)'
+                          : `🚀 Hướng dẫn kích hoạt nhanh (${doneCount}/3 bước hoàn tất)`}
+                      </h3>
+                      <p className="tv-bot-muted">
+                        {allDone
+                          ? `Telegram 24/7 ✓ · 2FA ✓ · Auto 24/7 đang BẬT (${scheduler?.mode_label || 'Cloud Cron'}${
+                              scheduler?.last_run_at ? ` · Quét gần nhất: ${fmtTime(scheduler.last_run_at)}` : ''
+                            }).`
+                          : 'Bấm trực tiếp nút ở từng bước để xem hướng dẫn chi tiết và kích hoạt ngay lập tức.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="tv-bot-mini-btn"
+                      onClick={() => setShowSetupGuide((v) => !v)}
+                    >
+                      {showSetupGuide ? 'Thu gọn' : 'Mở hướng dẫn'}
+                    </button>
+                  </div>
+
+                  {showSetupGuide && (
+                    <div className="tv-bot-setup-steps">
+                      <div className={`tv-bot-setup-step ${stepTgDone ? 'done' : ''}`}>
+                        <div className="tv-bot-setup-step-top">
+                          <span className="tv-bot-step-num">{stepTgDone ? '✓' : '1'}</span>
+                          <strong>Kết nối Telegram 24/7</strong>
+                          <span className={`tv-bot-pill ${stepTgDone ? 'green' : 'amber'}`}>
+                            {stepTgDone ? 'Đã kết nối ✓' : 'Chưa kết nối'}
+                          </span>
+                        </div>
+                        <p className="tv-bot-muted">
+                          Nhận tín hiệu Long/Short, khớp lệnh Paper/Live &amp; cảnh báo đăng nhập trái phép ngay trên điện thoại.
+                        </p>
+                        <button
+                          type="button"
+                          className={`tv-bot-mini-btn ${stepTgDone ? '' : 'primary'}`}
+                          onClick={handleOpenTelegramGuide}
+                        >
+                          <Send size={13} />
+                          <span>{stepTgDone ? 'Xem / Test lại Telegram' : 'Mở hướng dẫn & Cài Telegram →'}</span>
+                        </button>
+                      </div>
+
+                      <div className={`tv-bot-setup-step ${step2faDone ? 'done' : ''}`}>
+                        <div className="tv-bot-setup-step-top">
+                          <span className="tv-bot-step-num">{step2faDone ? '✓' : '2'}</span>
+                          <strong>Bật 2FA Google Authenticator</strong>
+                          <span className={`tv-bot-pill ${step2faDone ? 'green' : 'amber'}`}>
+                            {step2faDone ? 'Đã bật ✓' : 'Chưa bật'}
+                          </span>
+                        </div>
+                        <p className="tv-bot-muted">
+                          Quét mã QR 1 chạm bằng app Google Authenticator — chống tuyệt đối kẻ lạ đăng nhập dù lộ mật khẩu.
+                        </p>
+                        <button
+                          type="button"
+                          className={`tv-bot-mini-btn ${step2faDone ? '' : 'primary'}`}
+                          onClick={handleOpen2faGuide}
+                        >
+                          <ShieldCheck size={13} />
+                          <span>{step2faDone ? 'Xem trạng thái Bảo mật' : 'Quét QR & Bật 2FA ngay →'}</span>
+                        </button>
+                      </div>
+
+                      <div className={`tv-bot-setup-step ${stepAutoDone ? 'done' : ''}`}>
+                        <div className="tv-bot-setup-step-top">
+                          <span className="tv-bot-step-num">{stepAutoDone ? '✓' : '3'}</span>
+                          <strong>Trạng thái Quét tự động 24/7</strong>
+                          <span className={`tv-bot-pill ${stepAutoDone ? 'green' : 'red'}`}>
+                            {stepAutoDone ? '🟢 ĐANG BẬT' : '🔴 ĐANG TẮT'}
+                          </span>
+                        </div>
+                        <p className="tv-bot-muted">
+                          {stepAutoDone
+                            ? `Đang chạy qua ${scheduler?.mode_label || 'Cloud Cron'} · Đã chạy ${scheduler?.runs_count || 0} chu kỳ${
+                                scheduler?.last_run_at ? ` · Gần nhất: ${fmtTime(scheduler.last_run_at)}` : ' (chờ chu kỳ cron tiếp theo)'
+                              }.`
+                            : 'Đang tạm dừng toàn bộ lịch quét tự động 24/7. Bấm nút dưới để bật lại ngay.'}
+                        </p>
+                        <button
+                          type="button"
+                          className={`tv-bot-mini-btn ${stepAutoDone ? 'danger' : 'primary'}`}
+                          onClick={handleToggleScheduler}
+                        >
+                          <Radio size={13} />
+                          <span>{stepAutoDone ? 'Tạm tắt Auto 24/7' : 'Bật Auto 24/7 ngay'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
 
             {/* Accounts Overview Cards */}
             <div className="tv-bot-block-head">
@@ -1284,8 +1440,13 @@ export default function BotWorkspace({
                       <span className={`tv-bot-pill ${acct.mode === 'PAPER' ? 'blue' : acct.mode === 'LIVE' ? 'red' : 'amber'}`}>
                         {acct.mode}
                       </span>
-                      {acct.is_locked && <span className="tv-bot-pill red">🔒 KHÓA</span>}
-                      {acct.is_paused && !acct.is_locked && <span className="tv-bot-pill amber">⏸ TẠM DỪNG</span>}
+                      {acct.is_locked ? (
+                        <span className="tv-bot-pill red">🔒 ĐÃ KHÓA (CHỈ BÁO)</span>
+                      ) : acct.is_paused ? (
+                        <span className="tv-bot-pill amber">⏸ TẠM DỪNG</span>
+                      ) : (
+                        <span className="tv-bot-pill green">● ĐANG CHẠY</span>
+                      )}
                     </div>
                   </div>
 
@@ -1388,7 +1549,13 @@ export default function BotWorkspace({
                       <span className={`tv-bot-pill ${acct.mode === 'PAPER' ? 'blue' : acct.mode === 'LIVE' ? 'red' : 'amber'}`}>
                         {acct.mode}
                       </span>
-                      {acct.is_locked && <span className="tv-bot-pill red">🔒 ĐÃ KHÓA</span>}
+                      {acct.is_locked ? (
+                        <span className="tv-bot-pill red">🔒 ĐÃ KHÓA (CHỈ BÁO)</span>
+                      ) : acct.is_paused ? (
+                        <span className="tv-bot-pill amber">⏸ TẠM DỪNG</span>
+                      ) : (
+                        <span className="tv-bot-pill green">● ĐANG CHẠY</span>
+                      )}
                     </div>
                   </div>
 
@@ -1647,6 +1814,35 @@ export default function BotWorkspace({
                 </span>
               </div>
 
+              {/* Built-in Step-by-Step Telegram Setup Guide */}
+              <div className="tv-bot-guide-box">
+                <div className="tv-bot-guide-title">📖 Hướng dẫn lấy Bot Token &amp; Chat ID trong 60 giây:</div>
+                <ol className="tv-bot-guide-list">
+                  <li>
+                    Mở Telegram → nhắn{' '}
+                    <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">
+                      <strong>@BotFather ↗</strong>
+                    </a>{' '}
+                    → gõ <code>/newbot</code> → đặt tên bot (VD: <code>LongTradeBot</code>) → copy đoạn{' '}
+                    <strong>HTTP API Token</strong> (dạng <code>123456789:AAH...</code>) dán vào ô <strong>Bot Token</strong> bên dưới.
+                  </li>
+                  <li>
+                    <strong>Quan trọng:</strong> Bấm vào link con bot bạn vừa tạo trong tin nhắn của @BotFather và bấm nút{' '}
+                    <strong>START</strong> (<code>/start</code>) 1 lần để Telegram mở khóa quyền gửi tin cho bạn.
+                  </li>
+                  <li>
+                    Nhắn{' '}
+                    <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer">
+                      <strong>@userinfobot ↗</strong>
+                    </a>{' '}
+                    → copy dãy số ở dòng <code>Id</code> (VD: <code>5812940123</code>) dán vào ô <strong>Chat ID</strong> bên dưới.
+                  </li>
+                  <li>
+                    Bấm <strong>Lưu cấu hình Telegram</strong> → bấm <strong>Gửi tin test ngay</strong> để xác nhận điện thoại nổ tin báo!
+                  </li>
+                </ol>
+              </div>
+
               <div className="tv-bot-form-grid">
                 <label className="tv-bot-field">
                   <span>Telegram Bot Token (từ @BotFather · Write-Only AES-256)</span>
@@ -1778,47 +1974,80 @@ export default function BotWorkspace({
                   </span>
                 </div>
                 <p className="tv-bot-muted">
-                  Chống 100% kẻ gian đăng nhập dù lộ mật khẩu. Dùng app Google Authenticator / Authy / 1Password.
+                  Chống 100% kẻ gian đăng nhập dù lộ mật khẩu. Mã QR được tạo <strong>100% offline ngay trên trình duyệt</strong>, tuyệt đối không gửi khóa ra bên ngoài.
                 </p>
+
+                {!user.totp_enabled && (
+                  <div className="tv-bot-guide-box">
+                    <div className="tv-bot-guide-title">📖 3 bước bật 2FA trong 30 giây:</div>
+                    <ol className="tv-bot-guide-list">
+                      <li>Tải app <strong>Google Authenticator</strong> (App Store / CH Play) hoặc <strong>Authy</strong> trên điện thoại.</li>
+                      <li>Bấm nút <strong>Hiện mã QR &amp; Thiết lập 2FA</strong> bên dưới → mở app bấm dấu <strong>+</strong> → chọn <strong>Quét mã QR</strong>.</li>
+                      <li>Nhập <strong>6 chữ số</strong> đang hiện trên điện thoại vào ô xác nhận rồi bấm <strong>Xác nhận &amp; Bật 2FA</strong>.</li>
+                    </ol>
+                  </div>
+                )}
+
+                {user.totp_enabled && (
+                  <div className="tv-bot-info-banner" style={{ marginTop: 4 }}>
+                    <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                    <span>
+                      <strong>2FA đang hoạt động!</strong> Mọi lần đăng nhập mới, gắn API Key hoặc bấm Panic Close đều được bảo vệ bằng mã 6 số Google Authenticator.
+                    </span>
+                  </div>
+                )}
 
                 {!user.totp_enabled && !totpSetup && (
                   <button type="button" className="tv-bot-primary-btn compact" onClick={handleStartTotpSetup}>
                     <ShieldCheck size={15} />
-                    <span>Thiết lập 2FA ngay</span>
+                    <span>Hiện mã QR &amp; Thiết lập 2FA ngay</span>
                   </button>
                 )}
 
                 {totpSetup && !user.totp_enabled && (
                   <form onSubmit={handleEnableTotp} className="tv-bot-totp-box">
-                    <div className="tv-bot-totp-secret-row">
-                      <span>Khóa bí mật (nhập thủ công vào Google Authenticator):</span>
-                      <div className="tv-bot-copy-code">
-                        <code>{totpSetup.secret}</code>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(totpSetup.secret)
-                            notifyToast('info', 'Đã copy khóa bí mật 2FA!')
-                          }}
-                        >
-                          <Copy size={13} />
-                        </button>
+                    <div className="tv-bot-totp-qr-wrap">
+                      {totpQrUrl && (
+                        <div className="tv-bot-qr-frame">
+                          <img src={totpQrUrl} alt="Mã QR 2FA Google Authenticator" width={168} height={168} />
+                          <span>Quét bằng Google Authenticator</span>
+                        </div>
+                      )}
+                      <div className="tv-bot-totp-secret-row" style={{ flex: 1, minWidth: 200 }}>
+                        <span>Hoặc nhập thủ công khóa bí mật này vào app:</span>
+                        <div className="tv-bot-copy-code">
+                          <code>{totpSetup.secret}</code>
+                          <button
+                            type="button"
+                            title="Copy khóa bí mật"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(totpSetup.secret)
+                              notifyToast('info', 'Đã copy khóa bí mật 2FA!')
+                            }}
+                          >
+                            <Copy size={13} />
+                          </button>
+                        </div>
+                        <span className="tv-bot-muted" style={{ fontSize: 11.5, display: 'block', marginTop: 6 }}>
+                          Loại khóa: <strong>Theo thời gian (TOTP · 30 giây · 6 số)</strong> · Tài khoản: <code>{user.email}</code>
+                        </span>
                       </div>
                     </div>
                     <label className="tv-bot-field">
-                      <span>Nhập mã 6 số hiển thị trên Google Authenticator để kích hoạt</span>
+                      <span>Bước cuối: Nhập mã 6 số hiển thị trên Google Authenticator</span>
                       <input
                         type="text"
                         inputMode="numeric"
                         maxLength={6}
                         required
-                        placeholder="123456"
+                        placeholder="VD: 482910"
                         value={totpVerifyCode}
                         onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, ''))}
                       />
                     </label>
                     <button type="submit" className="tv-bot-primary-btn compact">
-                      Xác nhận &amp; Bật 2FA
+                      <CheckCircle2 size={14} />
+                      <span>Xác nhận &amp; Bật 2FA</span>
                     </button>
                   </form>
                 )}

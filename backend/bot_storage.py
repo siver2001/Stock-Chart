@@ -270,6 +270,12 @@ def init_bot_db() -> None:
                 FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS bot_runtime_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
             CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
@@ -1023,3 +1029,79 @@ def record_signal(
         "note": note,
         "created_at": now,
     }
+
+
+# ---------------------------------------------------------------------------
+# Persistent Runtime Settings (Synced via Cloud Vault across Vercel & Cron)
+# ---------------------------------------------------------------------------
+
+def get_runtime_setting(key: str, default: str = "") -> str:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT value FROM bot_runtime_settings WHERE key = ?",
+            (str(key),),
+        ).fetchone()
+    return str(row["value"]) if row else default
+
+
+def set_runtime_setting(key: str, value: str) -> None:
+    init_bot_db()
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_runtime_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (str(key), str(value), now),
+        )
+
+
+def get_auto_scan_config() -> Dict[str, Any]:
+    init_bot_db()
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT key, value FROM bot_runtime_settings WHERE key LIKE 'auto_scan_%'"
+        ).fetchall()
+    kv = {str(r["key"]): str(r["value"]) for r in rows}
+    enabled_raw = kv.get("auto_scan_enabled", "1").strip().lower()
+    enabled = enabled_raw not in ("0", "false", "off", "no")
+    try:
+        runs_count = int(kv.get("auto_scan_runs_count", "0") or 0)
+    except Exception:
+        runs_count = 0
+    return {
+        "enabled": enabled,
+        "last_run_at": kv.get("auto_scan_last_run_at", ""),
+        "last_run_reason": kv.get("auto_scan_last_run_reason", ""),
+        "runs_count": runs_count,
+    }
+
+
+def set_auto_scan_enabled(enabled: bool) -> Dict[str, Any]:
+    set_runtime_setting("auto_scan_enabled", "1" if enabled else "0")
+    return get_auto_scan_config()
+
+
+def record_auto_scan_run(reason: str, summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    init_bot_db()
+    now = _utc_iso()
+    cfg = get_auto_scan_config()
+    next_count = int(cfg.get("runs_count", 0)) + 1
+    with db_conn() as conn:
+        for k, v in [
+            ("auto_scan_last_run_at", now),
+            ("auto_scan_last_run_reason", str(reason or "Auto Scan")),
+            ("auto_scan_runs_count", str(next_count)),
+        ]:
+            conn.execute(
+                """
+                INSERT INTO bot_runtime_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (k, v, now),
+            )
+    return get_auto_scan_config()

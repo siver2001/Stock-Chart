@@ -55,6 +55,7 @@ from bot_storage import (
     delete_account_credentials,
     get_account,
     get_active_password_reset,
+    get_auto_scan_config,
     get_db_path,
     get_user_by_email,
     get_user_by_id,
@@ -66,6 +67,7 @@ from bot_storage import (
     list_positions,
     list_sessions,
     list_signals,
+    record_auto_scan_run,
     record_password_reset_attempt,
     revoke_all_sessions,
     revoke_session,
@@ -1093,6 +1095,15 @@ def bot_cron_tick(
     init_bot_db()
     if count_users() == 0:
         return {"ok": True, "skipped": True, "reason": "no_users_initialized", "storage": get_storage_status()}
+    if not get_auto_scan_config().get("enabled", True):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "auto_scan_paused_by_user",
+            "scheduler": get_scheduler_status(),
+            "storage": get_storage_status(),
+        }
     res = run_bot_cycle(user_id=None)
+    record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
     push_vault_snapshot(get_db_path())
-    return {"ok": True, **res, "storage": get_storage_status()}
+    return {"ok": True, **res, "scheduler": get_scheduler_status(), "storage": get_storage_status()}
