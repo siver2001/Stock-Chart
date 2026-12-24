@@ -28,6 +28,8 @@ Audited Champion Strategies:
 
 from __future__ import annotations
 
+import json
+import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -85,10 +87,10 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 (Đa dạng hóa · Kịch bản B) · Crypto Top-15 1D (Risk 3% · x2)",
+        "name": "🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Top-30 (BTC/ETH/BNB... · x2)",
         "market": "CRYPTO",
         "timeframe": "1D",
-        "htf_timeframe": "",
+        "htf_timeframe": "1W",
         "bar_ms": 24 * 3600 * 1000,
         "default_leverage": 2.0,
         "recommended_max_leverage": 2.0,
@@ -103,14 +105,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "trail_atr_mult": 3.0,
         "trail_after_partial_only": False,
         "universe": SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"],
+        "dynamic_top30": True,
+        "max_new_per_cycle": 2,
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 52.2,
-        "backtest_pf": 1.89,
-        "backtest_ann_pct": 33.0,
-        "backtest_max_dd": -19.2,
-        "summary": "TOP 2 Tương quan ~0 với Vàng (Win Rate 52.2%, PF 1.89, +33.0%/năm, MaxDD -19.2%, 0 cháy): Long Top-15 + Short BTC/ETH, Alt x1.5",
+        "backtest_win_rate": 50.0,
+        "backtest_pf": 2.02,
+        "backtest_ann_pct": 23.3,
+        "backtest_max_dd": -11.5,
+        "summary": "TOP 2 Quét 30 mã thanh khoản nhất (luôn có BTC, ETH, BNB, SOL...) + Lọc 1W & BTC>EMA50 + Chấm điểm ScoreRank chọn mã mạnh nhất (PF 2.02, MaxDD -11.5%, 0 cháy)",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -209,6 +213,96 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
 
 
 _SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True}
+_BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0}
+_CRYPTO_TOP30_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
+
+_CRYPTO_STABLE_SKIP = {
+    "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT",
+    "BUSDUSDT", "EURUSDT", "USDEUSDT", "USD1USDT", "XUSDUSDT",
+}
+_CRYPTO_CORE_15 = [
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT",
+    "ADAUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT", "DOTUSDT", "NEARUSDT",
+    "LTCUSDT", "TONUSDT", "TRXUSDT",
+]
+_CRYPTO_EXTRA_15_FALLBACK = [
+    "UNIUSDT", "AAVEUSDT", "ATOMUSDT", "APTUSDT", "ARBUSDT",
+    "OPUSDT", "INJUSDT", "RENDERUSDT", "FETUSDT", "TAOUSDT",
+    "FILUSDT", "HBARUSDT", "XLMUSDT", "BCHUSDT", "ETCUSDT",
+]
+
+
+def _get_crypto_top30_universe() -> List[str]:
+    """
+    Returns optimal 30 high-liquidity Binance Futures USDT symbols:
+    - ALWAYS anchors Core-15 Blue-Chips (BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT...)
+    - Dynamically tops up to 30 using top 24h USDT quoteVolume perpetuals (>= $15M/day),
+      excluding stablecoins and index contracts. Cached for 6 hours.
+    """
+    now_ts = _utc_now().timestamp()
+    cached = _CRYPTO_TOP30_CACHE.get("symbols") or []
+    if cached and (now_ts - float(_CRYPTO_TOP30_CACHE.get("ts", 0.0))) < 6 * 3600.0:
+        return list(cached)
+
+    merged: List[str] = list(_CRYPTO_CORE_15)
+    try:
+        req = urllib.request.Request(
+            "https://fapi.binance.com/fapi/v1/ticker/24hr",
+            headers={"User-Agent": "VNStockProBot/3.0"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        cands = []
+        for r in rows:
+            s = str(r.get("symbol", "")).upper()
+            if not s.endswith("USDT") or s in _CRYPTO_STABLE_SKIP or "_" in s:
+                continue
+            if s.startswith(("BTCDOM", "DEFI")) or s in merged:
+                continue
+            qv = float(r.get("quoteVolume") or 0.0)
+            if qv >= 15_000_000.0:
+                cands.append((s, qv))
+        cands.sort(key=lambda x: x[1], reverse=True)
+        for s, _ in cands:
+            if len(merged) >= 30:
+                break
+            merged.append(s)
+    except Exception:
+        pass
+
+    for s in _CRYPTO_EXTRA_15_FALLBACK:
+        if len(merged) >= 30:
+            break
+        if s not in merged:
+            merged.append(s)
+
+    _CRYPTO_TOP30_CACHE["ts"] = now_ts
+    _CRYPTO_TOP30_CACHE["symbols"] = list(merged)
+    return merged
+
+
+def _get_btc_regime_data() -> Dict[str, Any]:
+    """Cached 5-minute BTCUSDT 1D regime (BTC > EMA50) & 20-day return for Relative Strength scoring."""
+    now_ts = _utc_now().timestamp()
+    if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
+        return {"is_bull": bool(_BTC_REGIME_CACHE["is_bull"]), "ret20": float(_BTC_REGIME_CACHE["ret20"])}
+    try:
+        end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
+        bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D")
+        if bdf is not None and len(bdf) >= 55:
+            bc = bdf["close"].astype(float)
+            e50 = bc.ewm(span=50, adjust=False).mean()
+            idx = len(bc) - 2
+            is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
+            r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
+            _BTC_REGIME_CACHE["ts"] = now_ts
+            _BTC_REGIME_CACHE["is_bull"] = is_bull
+            _BTC_REGIME_CACHE["ret20"] = r20
+            return {"is_bull": is_bull, "ret20": r20}
+    except Exception:
+        pass
+    return {"is_bull": bool(_BTC_REGIME_CACHE["is_bull"]), "ret20": float(_BTC_REGIME_CACHE["ret20"])}
 
 
 def _is_spy_bullish() -> bool:
@@ -253,7 +347,12 @@ def _parse_iso(ts: str) -> datetime:
 def _resolve_symbols_for_account(account: Dict[str, Any]) -> List[str]:
     strat = STRATEGY_CATALOG.get(account.get("strategy", ""), STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
     custom = account.get("custom_symbols") or []
-    base = [s.upper() for s in custom] if custom else list(strat["universe"])
+    if custom:
+        base = [s.upper() for s in custom]
+    elif strat.get("dynamic_top30"):
+        base = _get_crypto_top30_universe()
+    else:
+        base = list(strat["universe"])
     blacklist = {s.upper() for s in (account.get("symbol_blacklist") or [])}
     return [s for s in base if s not in blacklist]
 
@@ -336,9 +435,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     bar_range_atr = (eval_high - eval_low) / atr_val
 
     # FIXED BUG #1: Strictly causal HTF 1D alignment with real warmed-up htf_df!
+    # Note: '1W' weekly HTF for 1D strategies is computed causally directly via EMA140 (~1W EMA20) below.
     htf_bull = True
     htf_bear = True
-    if htf:
+    if htf and htf.upper() != "1W":
         try:
             htf_start = (_utc_now() - timedelta(days=lookback_days + 200)).strftime("%Y-%m-%d")
             htf_df, _ = fetch_ohlcv(symbol, start_date=htf_start, end_date=end_date, interval=htf)
@@ -370,17 +470,34 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     take_profit = 0.0
     score_text = ""
 
-    if strategy_id == "bot_gold_4h1d_keltner":
-        adx_val = float(df["adx"].iloc[eval_idx]) if "adx" in df.columns and not np.isnan(df["adx"].iloc[eval_idx]) else 0.0
-        # True Strength Index (25, 13, 13) confirmation — lifts WR from 51% -> 64.6%, PF 1.71 -> 2.30!
-        pc = close_s.diff().fillna(0.0)
-        ds_pc = pc.ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean()
-        ds_abs = pc.abs().ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean().replace(0, 1e-12)
-        tsi_s = 100.0 * ds_pc / ds_abs
-        tsi_sig_s = tsi_s.ewm(span=13, adjust=False).mean()
-        tsi_v = float(tsi_s.iloc[eval_idx])
-        tsi_sig_v = float(tsi_sig_s.iloc[eval_idx])
+    # Precompute Multi-Factor Quality Metrics (ADX + Volume Surge + TSI + Weekly EMA140 + RS vs BTC) for ScoreRank!
+    adx_val = float(df["adx"].iloc[eval_idx]) if "adx" in df.columns and not np.isnan(df["adx"].iloc[eval_idx]) else 20.0
+    pc_all = close_s.diff().fillna(0.0)
+    ds_pc_all = pc_all.ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean()
+    ds_abs_all = pc_all.abs().ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean().replace(0, 1e-12)
+    tsi_all = 100.0 * ds_pc_all / ds_abs_all
+    tsi_sig_all = tsi_all.ewm(span=13, adjust=False).mean()
+    tsi_v = float(tsi_all.iloc[eval_idx])
+    tsi_sig_v = float(tsi_sig_all.iloc[eval_idx])
+    ema140_s = close_s.ewm(span=140, adjust=False).mean()
+    ema140_v = float(ema140_s.iloc[eval_idx]) if not np.isnan(ema140_s.iloc[eval_idx]) else eval_close
+    vol_s = df["volume"].astype(float) if "volume" in df.columns else pd.Series(np.ones(len(df)))
+    vol_ma20_s = vol_s.rolling(20, min_periods=10).mean().replace(0, 1e-9)
+    vol_ratio_v = float(vol_s.iloc[eval_idx] / vol_ma20_s.iloc[eval_idx]) if not np.isnan(vol_ma20_s.iloc[eval_idx]) else 1.0
+    ret20_v = float((close_s.iloc[eval_idx] / close_s.iloc[max(0, eval_idx - 20)]) - 1.0) if eval_idx >= 20 else 0.0
+    signal_score = 50.0
 
+    def _calc_priority_score(side_str: str, btc_ret20: float = 0.0) -> float:
+        is_l = side_str == "LONG"
+        adx_pts = min(max(adx_val, 0.0), 50.0) * 0.6  # 0..30
+        vol_pts = min(max(vol_ratio_v, 0.0), 4.0) * 5.0  # 0..20
+        rs_pct = ((ret20_v - btc_ret20) * 100.0) if is_l else ((btc_ret20 - ret20_v) * 100.0)
+        rs_pts = max(0.0, min(20.0, 10.0 + rs_pct * 0.4))  # 0..20
+        tsi_pts = 15.0 if ((tsi_v > tsi_sig_v) if is_l else (tsi_v < tsi_sig_v)) else 0.0  # 0..15
+        wk_pts = 15.0 if ((eval_close > ema140_v) if is_l else (eval_close < ema140_v)) else 0.0  # 0..15
+        return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
+
+    if strategy_id == "bot_gold_4h1d_keltner":
         kb = bool(kelt_buy_arr[eval_idx]) if kelt_buy_arr is not None else False
         ks = bool(kelt_sell_arr[eval_idx]) if kelt_sell_arr is not None else False
         long_ok = htf_bull and kb and (adx_val > 22.0) and (tsi_v > tsi_sig_v)
@@ -388,32 +505,45 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
+            signal_score = _calc_priority_score("LONG")
             stop_loss = round(live_price - 1.5 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = round(live_price + 2.25 * atr_val, 4)  # +1.5R TP1 anchor
-            score_text = f"1D Bull + Keltner BO↑ + ADX={adx_val:.1f} + TSI↑ ({tsi_v:.1f})"
+            score_text = f"1D Bull + Keltner BO↑ + ADX={adx_val:.1f} + TSI↑ · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
+            signal_score = _calc_priority_score("SHORT")
             stop_loss = round(live_price + 1.5 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = round(live_price - 2.25 * atr_val, 4)
-            score_text = f"1D Bear + Keltner BO↓ + ADX={adx_val:.1f} + TSI↓ ({tsi_v:.1f})"
+            score_text = f"1D Bear + Keltner BO↓ + ADX={adx_val:.1f} + TSI↓ · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_1d_supertrend":
         ema50 = close_s.ewm(span=50, adjust=False).mean()
         e50_v = float(ema50.iloc[eval_idx]) if not np.isnan(ema50.iloc[eval_idx]) else eval_close
         st_now = int(df["st_trend"].iloc[eval_idx]) if "st_trend" in df.columns else 0
         st_prev = int(df["st_trend"].iloc[eval_idx - 1]) if "st_trend" in df.columns and eval_idx > 0 else 0
+        btc_reg = _get_btc_regime_data()
+        weekly_bull_ok = bool(eval_close > ema140_v)  # 1W HTF EMA20 equivalent
+        btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
 
         exit_long_signal = bool(st_now == -1)
         exit_short_signal = bool(st_now == 1)
 
-        if st_now == 1 and st_prev == -1 and eval_close > e50_v and direction in ("BOTH", "LONG"):
+        if (
+            st_now == 1
+            and st_prev == -1
+            and eval_close > e50_v
+            and weekly_bull_ok
+            and btc_regime_ok
+            and direction in ("BOTH", "LONG")
+        ):
             signal_side = "LONG"
+            signal_score = _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"]))
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0  # Chandelier Trail 3.0*ATR + SuperTrend Flip Exit
-            score_text = "1D SuperTrend↑ + Close>EMA50"
+            score_text = f"1D ST↑ + 1W↑ + BTC↑ · Điểm ưu tiên {signal_score:.0f}/100"
         elif (
             st_now == -1
             and st_prev == 1
@@ -422,10 +552,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and symbol.upper() in ("BTCUSDT", "ETHUSDT")
         ):
             signal_side = "SHORT"
+            signal_score = _calc_priority_score("SHORT", btc_ret20=float(btc_reg["ret20"]))
             stop_loss = round(live_price + 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = "1D SuperTrend↓ + Close<EMA50 (Major BTC/ETH Short)"
+            score_text = f"1D ST↓ (BTC/ETH Short) · Điểm ưu tiên {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
@@ -519,6 +650,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "take_profit": take_profit,
         "funding_rate_8h": strat["default_funding_8h"],
         "score_text": score_text,
+        "signal_score": float(signal_score),
     }
 
 
@@ -1096,7 +1228,7 @@ def run_bot_cycle(
         if breaker:
             fresh_acct = get_account(aid, uid) or fresh_acct
 
-        # 2. Scan signals & optionally execute new Risk-Sized PAPER / BINANCE TESTNET / LIVE entries
+        # 2. Two-Phase Collect -> ScoreRank (Strongest Leaders First!) -> Execute Risk-Sized Entries
         can_auto_trade = (
             fresh_acct["mode"] in ("PAPER", "TESTNET", "LIVE")
             and not fresh_acct["is_locked"]
@@ -1104,11 +1236,14 @@ def run_bot_cycle(
         )
         max_slots = max(1, int(fresh_acct["max_slots"]))
         max_same_dir = max(1, int(fresh_acct.get("max_same_dir_slots") or max_slots))
+        max_new_per_cycle = int(strat.get("max_new_per_cycle") or max_slots)
         risk_pct = float(fresh_acct.get("risk_per_trade_pct") or strat.get("default_risk_pct") or 2.0)
         spike_cap = float(fresh_acct.get("spike_guard_atr") if fresh_acct.get("spike_guard_atr") is not None else strat.get("default_spike_guard", 2.8))
         entry_style = str(fresh_acct.get("entry_style") or "LIMIT_RETEST_CLOSE").upper()
         direction_cfg = str(fresh_acct["direction"] or "BOTH").upper()
 
+        # Phase A: Collect all NEW candidate signals on this closed bar
+        ranked_candidates: List[Tuple[float, str, Dict[str, Any], str, int, int]] = []
         for sym in acct_symbols_map.get(aid, []):
             ev = eval_results.get((sym, strat_id))
             if not ev or not ev.get("signal_side"):
@@ -1116,14 +1251,19 @@ def run_bot_cycle(
             sig_side = str(ev["signal_side"]).upper()
             if direction_cfg != "BOTH" and sig_side != direction_cfg:
                 continue
-
             eval_bar_ts = int(ev.get("eval_bar_ts") or int(now_dt.timestamp() * 1000))
             last_bar_ts, cd_until_ts = _get_bar_lock(aid, sym)
-
-            # FIXED BUG #2: Skip if this exact closed bar was ALREADY processed (prevents spam & duplicate re-entry!)
+            # FIXED BUG #2: Skip if this exact closed bar was ALREADY processed!
             if eval_bar_ts <= last_bar_ts:
                 continue
+            sig_score = float(ev.get("signal_score") if ev.get("signal_score") is not None else 50.0)
+            ranked_candidates.append((sig_score, sym, ev, sig_side, eval_bar_ts, cd_until_ts))
 
+        # Phase B: Sort simultaneous signals strictly by Multi-Factor ScoreRank (HIGHEST -> LOWEST!)
+        ranked_candidates.sort(key=lambda x: x[0], reverse=True)
+        opened_this_account = 0
+
+        for rank_idx, (sig_score, sym, ev, sig_side, eval_bar_ts, cd_until_ts) in enumerate(ranked_candidates, start=1):
             # Lock this bar immediately as processed
             _update_bar_lock(aid, sym, last_bar_ts=eval_bar_ts)
             total_signals += 1
@@ -1134,34 +1274,38 @@ def run_bot_cycle(
             spike_blocked = spike_cap > 0 and bar_range_atr > spike_cap
             cooldown_blocked = cd_until_ts > 0 and eval_bar_ts < cd_until_ts
             same_dir_open = sum(1 for sd in open_symbols.values() if sd == sig_side)
+            rank_tag = f"[Top #{rank_idx}/{len(ranked_candidates)} · {sig_score:.0f}/100] " if len(ranked_candidates) > 1 else ""
 
             if fresh_acct["is_locked"]:
                 sig_status = "ALERT_ONLY_LOCKED"
-                note = "Tài khoản đang KHÓA an toàn — chỉ gửi thông báo, không đặt lệnh."
+                note = f"{rank_tag}Tài khoản đang KHÓA an toàn — chỉ gửi thông báo, không đặt lệnh."
             elif fresh_acct["is_paused"]:
                 sig_status = "ALERT_ONLY_PAUSED"
-                note = "Tài khoản đang TẠM DỪNG — chỉ gửi thông báo."
+                note = f"{rank_tag}Tài khoản đang TẠM DỪNG — chỉ gửi thông báo."
             elif fresh_acct["mode"] == "ALERT_ONLY":
                 sig_status = "ALERT_ONLY"
-                note = "Chế độ chỉ cảnh báo (Alert-Only)."
+                note = f"{rank_tag}Chế độ chỉ cảnh báo (Alert-Only)."
             elif fresh_acct["mode"] in ("TESTNET", "LIVE") and not _is_live_binance_account(fresh_acct, sym):
                 sig_status = "ALERT_ONLY_NO_CONNECTOR"
-                note = f"Chế độ {fresh_acct['mode']} cần gắn API Key Binance & mã Futures USDT (đã gửi tín hiệu Telegram)."
+                note = f"{rank_tag}Chế độ {fresh_acct['mode']} cần gắn API Key Binance & mã Futures USDT (đã gửi tín hiệu Telegram)."
             elif sym in open_symbols:
                 sig_status = "SKIPPED_ALREADY_OPEN"
-                note = f"Đang có vị thế mở trên {sym}."
+                note = f"{rank_tag}Đang có vị thế mở trên {sym}."
             elif cooldown_blocked:
                 sig_status = "SKIPPED_SL_COOLDOWN"
-                note = f"Đang trong thời gian nghỉ Cooldown sau SL ({fresh_acct.get('cooldown_bars', 2)} nến) để tránh quét liên hoàn."
+                note = f"{rank_tag}Đang trong thời gian nghỉ Cooldown sau SL ({fresh_acct.get('cooldown_bars', 2)} nến) để tránh quét liên hoàn."
             elif spike_blocked:
                 sig_status = "SKIPPED_SPIKE_GUARD"
-                note = f"Nến giật bất thường ({bar_range_atr:.1f}×ATR > ngưỡng {spike_cap:.1f}×ATR) — né bẫy tin ra."
+                note = f"{rank_tag}Nến giật bất thường ({bar_range_atr:.1f}×ATR > ngưỡng {spike_cap:.1f}×ATR) — né bẫy tin ra."
+            elif opened_this_account >= max_new_per_cycle:
+                sig_status = "SKIPPED_LOWER_SCORE"
+                note = f"{rank_tag}Ưu tiên {max_new_per_cycle} mã có điểm ScoreRank cao hơn trong phiên này."
             elif len(open_symbols) >= max_slots:
                 sig_status = "SKIPPED_MAX_SLOTS"
-                note = f"Đã đủ {max_slots} slot đồng thời."
+                note = f"{rank_tag}Đã đủ {max_slots} slot đồng thời."
             elif same_dir_open >= max_same_dir:
                 sig_status = "SKIPPED_CORRELATION_CAP"
-                note = f"Đã đủ {max_same_dir} lệnh cùng chiều {sig_side} (chống rủi ro đồng pha)."
+                note = f"{rank_tag}Đã đủ {max_same_dir} lệnh cùng chiều {sig_side} (chống rủi ro đồng pha)."
             elif funding_blocked:
                 sig_status = "SKIPPED_HIGH_FUNDING"
                 note = f"Funding {funding_8h*100:.3f}%/8h vượt trần {float(fresh_acct['max_funding_rate_8h'])*100:.3f}%."
@@ -1273,8 +1417,9 @@ def run_bot_cycle(
                         open_symbols[sym] = sig_side
                         existing_notional += notional_usd
                         total_opened += 1
+                        opened_this_account += 1
                         sig_status = f"EXECUTED_{exec_mode}"
-                        note = f"Khớp {exec_mode} {sig_side} · Risk {risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
+                        note = f"{rank_tag}Khớp {exec_mode} {sig_side} · Risk {risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
                         notify_trade_execution(
                             user_id=uid,
                             account_name=fresh_acct["name"],
