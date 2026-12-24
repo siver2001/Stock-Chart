@@ -469,6 +469,16 @@ export default function TradingViewHeader({
           <span style={{ fontSize: 12 }}>Lọc mã</span>
         </button>
 
+        {/* Dedicated 2-Way Auto-Trading Bot Workspace (High-priority placement — always visible!) */}
+        <button
+          className="tv-header-btn tv-bot-trigger"
+          onClick={onOpenBotWorkspace}
+          title="Mở giao diện riêng Bot Trade 2 Chiều (Bảo mật 2FA, Đa tài khoản, Paper-Trade, Telegram 24/7 & Binance)"
+        >
+          <Bot size={15} color="#38bdf8" />
+          <span>Bot Trade</span>
+        </button>
+
         {/* Price Alerts */}
         <button
           className={`tv-tool-btn ${activeAlertsCount > 0 ? 'has-alerts' : ''}`}
@@ -476,7 +486,7 @@ export default function TradingViewHeader({
           title="Cảnh báo giá & biến động (Alt+A)"
         >
           <Bell size={14} color={activeAlertsCount > 0 ? '#f59e0b' : undefined} />
-          <span style={{ fontSize: 12 }}>Cảnh báo</span>
+          <span className="tv-header-hide-md" style={{ fontSize: 12 }}>Cảnh báo</span>
           {activeAlertsCount > 0 && <span className="tv-badge-count warn">{activeAlertsCount}</span>}
         </button>
 
@@ -487,7 +497,7 @@ export default function TradingViewHeader({
           title="Chế độ Xem lại thị trường (Bar Replay & Luyện trade giả lập)"
         >
           <Rewind size={14} color={isReplayActive ? '#2962ff' : undefined} />
-          <span style={{ fontSize: 12 }}>Replay</span>
+          <span className="tv-header-hide-md" style={{ fontSize: 12 }}>Replay</span>
         </button>
       </div>
 
@@ -513,7 +523,7 @@ export default function TradingViewHeader({
           ) : (
             <Cloud size={14} color="#787b86" />
           )}
-          <span>
+          <span className="tv-header-hide-md">
             {cloudSyncStatus === 'synced'
               ? drawingsCount > 0
                 ? `Cloud ✓ (${drawingsCount})`
@@ -597,16 +607,6 @@ export default function TradingViewHeader({
         >
           <Sparkles size={14} color="#e3b341" />
           <span>Backtest</span>
-        </button>
-
-        {/* Dedicated 2-Way Auto-Trading Bot Workspace */}
-        <button
-          className="tv-header-btn tv-bot-trigger"
-          onClick={onOpenBotWorkspace}
-          title="Mở giao diện riêng Bot Trade 2 Chiều (Bảo mật 2FA, Đa tài khoản, Paper-Trade & Telegram)"
-        >
-          <Bot size={15} color="#38bdf8" />
-          <span>Bot Trade</span>
         </button>
       </div>
     </header>

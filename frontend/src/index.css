@@ -7397,13 +7397,35 @@ body.theme-light .tv-scr-signal-legend {
    DEDICATED 2-WAY AUTO-TRADING BOT WORKSPACE (DESKTOP WEB + MOBILE APP)
    ========================================================================== */
 .tv-bot-trigger {
-  border: 1px solid rgba(56, 189, 248, 0.42) !important;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(37, 99, 235, 0.18)) !important;
+  border: 1px solid rgba(56, 189, 248, 0.5) !important;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.22), rgba(37, 99, 235, 0.24)) !important;
   color: #e0f2fe !important;
+  font-weight: 700 !important;
+  flex-shrink: 0;
 }
 .tv-bot-trigger:hover {
   border-color: #38bdf8 !important;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(37, 99, 235, 0.30)) !important;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(37, 99, 235, 0.36)) !important;
+}
+/* Responsive compact header so Bot Trade / Watchlist / Backtest NEVER overflow on 1280px–1520px laptops */
+@media (max-width: 1560px) {
+  .tv-header {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .tv-header-left,
+  .tv-header-right {
+    gap: 2px;
+  }
+  .tv-header-hide-md {
+    display: none !important;
+  }
+  .tv-brand > span {
+    display: none;
+  }
+  .tv-drawings-save-status {
+    padding: 4px 7px;
+  }
 }
 body.theme-light .tv-bot-trigger {
   background: linear-gradient(135deg, #e0f2fe, #dbeafe) !important;
