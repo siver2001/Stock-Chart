@@ -75,10 +75,10 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 (5 Chỉ Báo ≥4/5 · 4h+1D+1W) · Vàng & Bạc 2 Chiều (Risk 3% · x8)',
-    shortLabel: '🏆 TOP 1 · Vàng 4h (5CB ≥4/5)',
-    defaultName: '🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (5 Chỉ Báo · x8)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 4h (5 Chỉ Báo)',
+    label: '🏆 TOP 1 (5 Chỉ Báo ≥4/5 · Asym SHORT · 4h+1D+1W) · Vàng & Bạc (Risk 3% · x8)',
+    shortLabel: '🏆 TOP 1 · Vàng 4h (Asym SHORT)',
+    defaultName: '🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (Asym SHORT · x8)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 4h (Asym SHORT)',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 8,
@@ -96,10 +96,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 8,
     defaultMaxDd: 25,
-    winRate: '52.9% (WF 8/10 · MC 99.2%)',
-    pf: '1.59 (3× phí: 1.44)',
-    annReturn: '+65.4%/năm (1.2 lệnh/tuần · 3× phí: +47.1%)',
-    maxDd: '-22.1%',
+    winRate: '54.8% (Short 58.1% · 3Y PAXG 57.8%)',
+    pf: '1.44 (Short 1.61 · 3Y PAXG 1.69)',
+    annReturn: '+41.6%/năm (3Y PAXG 100tr→208.9tr)',
+    maxDd: '-25.6% (Short DD -12.2%)',
     timeframe: '4h',
   },
   bot_gold_1h_supertrend_tsi: {
@@ -133,10 +133,10 @@ const STRATEGY_META = {
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Top-30 (BTC/ETH/BNB... · x2)',
-    shortLabel: '🥈 TOP 2 · Crypto Top-30 (1W+1D)',
-    defaultName: '🥈 TOP 2 · Crypto Top-30 1W+1D (Risk 3% · x2)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-30 1W+1D',
+    label: '🥈 TOP 2 (Asym SHORT ELITE_V1 · 1W+1D) · Crypto Top-30 (BTC/ETH/BNB... · x2)',
+    shortLabel: '🥈 TOP 2 · Crypto Top-30 (Asym SHORT)',
+    defaultName: '🥈 TOP 2 · Crypto Top-30 1W+1D (Asym SHORT · x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-30 1W+1D (Asym SHORT)',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
@@ -154,10 +154,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 18,
-    winRate: '50.0%',
-    pf: '2.02',
-    annReturn: '+23.3%/năm (ScoreRank Top-30)',
-    maxDd: '-11.5%',
+    winRate: '61.8% (Short 73.4% · 3Y Real)',
+    pf: '1.71 (5Y: 1.63 · 2× phí: 1.60)',
+    annReturn: '+32.5%/năm (3Y 100tr→232.3tr)',
+    maxDd: '-24.9% (Short DD -14.5%)',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
@@ -2125,7 +2125,7 @@ export default function BotWorkspace({
                           <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                           <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy?.startsWith('bot_gold_') ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
+                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 L:50%@1.5R · S:60%@1.2R + Runner' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🎯 L:50%@2R · S:60%@1.1R+RSI2' : acct.strategy?.startsWith('bot_gold_') ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                           {isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE') && (
                             <>
@@ -2411,7 +2411,7 @@ export default function BotWorkspace({
                             )}
                             {Boolean(pos.partial_tp_done) && (
                               <span className="tv-bot-pill green">
-                                🎯 Đã chốt 50% ({fmtUsd(pos.realized_partial_usd, true)}) · SL Hòa vốn · Runner
+                                🎯 Đã chốt {pos.side === 'SHORT' && (pos.strategy === 'bot_crypto_1d_supertrend' || pos.strategy === 'bot_gold_4h1d_keltner') ? '60%' : '50%'} ({fmtUsd(pos.realized_partial_usd, true)}) · SL Hòa vốn · Runner
                               </span>
                             )}
                             <span className="tv-bot-muted">{pos.account_name}</span>
@@ -2429,7 +2429,11 @@ export default function BotWorkspace({
                           <div>
                             <span>
                               {pos.partial_tp_done
-                                ? 'Đợt 1 (50%)'
+                                ? `Đợt 1 (${pos.side === 'SHORT' && (pos.strategy === 'bot_crypto_1d_supertrend' || pos.strategy === 'bot_gold_4h1d_keltner') ? '60%' : '50%'})`
+                                : pos.strategy === 'bot_gold_4h1d_keltner' && pos.side === 'SHORT'
+                                ? 'Chốt 60% (+1.2R)'
+                                : pos.strategy === 'bot_crypto_1d_supertrend' && pos.side === 'SHORT'
+                                ? 'Chốt 60% (+1.1R)'
                                 : pos.strategy?.startsWith('bot_gold_')
                                 ? 'Chốt 50% (+1.5R)'
                                 : 'Chốt 50% (+2R)'}

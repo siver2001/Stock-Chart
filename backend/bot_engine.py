@@ -77,15 +77,19 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "partial_tp_r": 1.5,
         "trail_atr_mult": 2.5,
         "trail_after_partial_only": True,
+        "short_partial_tp_r": 1.2,
+        "short_partial_frac": 0.6,
+        "short_trail_atr_mult": 2.2,
+        "short_trail_after_partial_only": True,
         "universe": ["XAUUSD", "XAGUSD"],
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 52.9,
-        "backtest_pf": 1.59,
-        "backtest_ann_pct": 65.4,
-        "backtest_max_dd": -22.1,
-        "summary": "TOP 1 Bộ 5 Chỉ Báo (BB+SAR+CM MACD+Weis Wave+TSI ≥4/5) + Đa khung 4h+1D+1W: 1.2 lệnh/tuần, WR 52.9%, PF 1.59, +65.4%/năm, MaxDD -22.1%, WF 8/10 kể cả 3× phí, MC 99.2% dương!",
+        "backtest_win_rate": 54.8,
+        "backtest_pf": 1.44,
+        "backtest_ann_pct": 41.6,
+        "backtest_max_dd": -25.6,
+        "summary": "TOP 1 Bộ 5 Chỉ Báo (BB+SAR+CM MACD+Weis Wave+TSI ≥4/5) + Đa khung 4h+1D+1W & SHORT bất đối xứng (lọc Death Cross 4h + chốt nhanh 60%@+1.2R): WR 54.8% (Short 58.1%), PF 1.44, +41.6%/năm, 3Y PAXG 100tr→208.9tr!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -137,17 +141,21 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "partial_tp_r": 2.0,
         "trail_atr_mult": 3.0,
         "trail_after_partial_only": False,
+        "short_partial_tp_r": 1.1,
+        "short_partial_frac": 0.6,
+        "short_trail_atr_mult": 2.0,
+        "short_trail_after_partial_only": True,
         "universe": SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"],
         "dynamic_top30": True,
         "max_new_per_cycle": 2,
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 50.0,
-        "backtest_pf": 2.02,
-        "backtest_ann_pct": 23.3,
-        "backtest_max_dd": -11.5,
-        "summary": "TOP 2 Quét 30 mã thanh khoản nhất (luôn có BTC, ETH, BNB, SOL...) + Lọc 1W & BTC>EMA50 + Chấm điểm ScoreRank chọn mã mạnh nhất (PF 2.02, MaxDD -11.5%, 0 cháy)",
+        "backtest_win_rate": 61.8,
+        "backtest_pf": 1.71,
+        "backtest_ann_pct": 32.5,
+        "backtest_max_dd": -24.9,
+        "summary": "TOP 2 Crypto Top-30: LONG SuperTrend+1W+BTC>50 & Asymmetric SHORT ELITE_V1 (BTC<50 + EMA20 Rejection + ST↓ + 5CB≥3 + Chốt 60%@+1.1R + Panic Cover RSI2<6): 3Y WR 61.8% (Short 73.4%), PF 1.71, +32.5%/năm (100tr→232.3tr)",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -458,10 +466,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     eval_bar_ts = int(ts_arr[eval_idx])
     live_bar_ts = int(ts_arr[live_idx])
 
+    open_s = df["open"].astype(float)
     close_s = df["close"].astype(float)
     high_s = df["high"].astype(float)
     low_s = df["low"].astype(float)
     live_price = float(close_s.iloc[live_idx])
+    eval_open = float(open_s.iloc[eval_idx])
     eval_close = float(close_s.iloc[eval_idx])
     eval_high = float(high_s.iloc[eval_idx])
     eval_low = float(low_s.iloc[eval_idx])
@@ -531,6 +541,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     signal_side: Optional[str] = None
     exit_long_signal = False
     exit_short_signal = False
+    panic_cover_short = False
     stop_loss = 0.0
     hard_stop = 0.0
     take_profit = 0.0
@@ -564,10 +575,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
 
     if strategy_id == "bot_gold_4h1d_keltner":
-        # TOP 1 UPGRADED: User's 5 Core Indicators (BB + SAR + CM MACD + Weis Wave + TSI >= 4/5) + 1D + 1W!
-        # Stress-tested 2.4y: 1.2/wk, WR 52.9%, PF 1.59, +65.4%/yr, MaxDD -22.1%, WF 8/10 even at 3x fee, MC 99.2%!
+        # TOP 1 UPGRADED: User's 5 Core Indicators (BB + SAR + CM MACD + Weis Wave + TSI >= 4/5) + 1D + 1W
+        # + Asymmetric SHORT: requires 4h Death Cross (EMA20 < EMA50) + fast 60%@1.2R & tight 2.2xATR trail!
+        ema20_4h = close_s.ewm(span=20, adjust=False).mean()
+        ema50_4h = close_s.ewm(span=50, adjust=False).mean()
+        dc_4h_bear = bool(float(ema20_4h.iloc[eval_idx]) < float(ema50_4h.iloc[eval_idx]))
         long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4)
-        short_ok = htf_bear and htf_wk_bear and (c5_s_now >= 4) and (c5_s_prev < 4)
+        short_ok = htf_bear and htf_wk_bear and dc_4h_bear and (c5_s_now >= 4) and (c5_s_prev < 4)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
@@ -581,8 +595,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = _calc_priority_score("SHORT")
             stop_loss = round(live_price + 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price - 3.0 * atr_val, 4)
-            score_text = f"1W+1D Bear + 5CB ({c5_s_now}/5: BB·SAR·MACD·WW·TSI)↓ · Điểm {signal_score:.0f}/100"
+            take_profit = round(live_price - 2.4 * atr_val, 4)  # +1.2R TP1 anchor
+            score_text = f"1W+1D Bear + DC4h(EMA20<50) + 5CB ({c5_s_now}/5)↓ · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_gold_1h_supertrend_tsi":
         # TOP 1B UPGRADED: Keltner/SuperTrend + User's 5 Core Indicators Filter (>= 3/5) + 1D + 1W!
@@ -611,13 +625,23 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             score_text = f"1h Keltner/ST↓ + 5CB ({c5_s_now}/5) + 1D+1W Bear · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_1d_supertrend":
+        ema20 = close_s.ewm(span=20, adjust=False).mean()
         ema50 = close_s.ewm(span=50, adjust=False).mean()
+        e20_v = float(ema20.iloc[eval_idx]) if not np.isnan(ema20.iloc[eval_idx]) else eval_close
         e50_v = float(ema50.iloc[eval_idx]) if not np.isnan(ema50.iloc[eval_idx]) else eval_close
         st_now = int(df["st_trend"].iloc[eval_idx]) if "st_trend" in df.columns else 0
         st_prev = int(df["st_trend"].iloc[eval_idx - 1]) if "st_trend" in df.columns and eval_idx > 0 else 0
         btc_reg = _get_btc_regime_data()
         weekly_bull_ok = bool(eval_close > ema140_v)  # 1W HTF EMA20 equivalent
         btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
+        btc_bear_ok = not bool(btc_reg["is_bull"])
+
+        # Wilder RSI(2) for Asymmetric SHORT Panic Cover exit (RSI2 < 6 when profitable)
+        delta_c = close_s.diff()
+        gain2_c = delta_c.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
+        loss2_c = (-delta_c.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean().replace(0, 1e-12)
+        rsi2_c = (100.0 - 100.0 / (1.0 + gain2_c / loss2_c)).fillna(50.0)
+        panic_cover_short = bool(float(rsi2_c.iloc[eval_idx]) < 6.0)
 
         exit_long_signal = bool(st_now == -1)
         exit_short_signal = bool(st_now == 1)
@@ -637,18 +661,23 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             take_profit = 0.0  # Chandelier Trail 3.0*ATR + SuperTrend Flip Exit
             score_text = f"1D ST↑ + 1W↑ + BTC↑ · Điểm ưu tiên {signal_score:.0f}/100"
         elif (
-            st_now == -1
-            and st_prev == 1
+            btc_bear_ok
             and eval_close < e50_v
+            and e50_v < ema140_v
+            and st_now == -1
+            and eval_high >= e20_v
+            and eval_close < e20_v
+            and eval_close < eval_open
+            and c5_s_now >= 3
             and direction in ("BOTH", "SHORT")
-            and symbol.upper() in ("BTCUSDT", "ETHUSDT")
         ):
+            # Asymmetric SHORT ELITE_V1 across Top-30 (BTC<EMA50 + Coin<50<140 + ST↓ + EMA20 Reject + 5CB>=3)
             signal_side = "SHORT"
             signal_score = _calc_priority_score("SHORT", btc_ret20=float(btc_reg["ret20"]))
-            stop_loss = round(live_price + 2.5 * atr_val, 6)
+            stop_loss = round(live_price + 2.2 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"1D ST↓ (BTC/ETH Short) · Điểm ưu tiên {signal_score:.0f}/100"
+            score_text = f"Asym SHORT ELITE_V1: BTC<50 + EMA20 Rej + ST↓ + 5CB({c5_s_now}/5) · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
@@ -736,6 +765,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "signal_side": signal_side,
         "exit_long_signal": exit_long_signal,
         "exit_short_signal": exit_short_signal,
+        "panic_cover_short": panic_cover_short,
         "stop_loss": stop_loss,
         "hard_stop": hard_stop,
         "take_profit": take_profit,
@@ -743,6 +773,19 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "score_text": score_text,
         "signal_score": float(signal_score),
     }
+
+
+def _strat_side_exit_cfg(strat_cfg: Dict[str, Any], side_str: str) -> tuple[float, float, float, bool]:
+    """Return side-specific (partial_tp_r, partial_frac, trail_atr_mult, trail_after_partial_only)."""
+    is_s = str(side_str).upper() == "SHORT"
+    p_r = float((strat_cfg.get("short_partial_tp_r") if is_s else None) or strat_cfg.get("partial_tp_r") or 0.0)
+    p_frac = float((strat_cfg.get("short_partial_frac") if is_s else None) or strat_cfg.get("partial_frac") or 0.5)
+    tr_m = float((strat_cfg.get("short_trail_atr_mult") if is_s else None) or strat_cfg.get("trail_atr_mult") or 0.0)
+    if is_s and "short_trail_after_partial_only" in strat_cfg:
+        tr_after = bool(strat_cfg.get("short_trail_after_partial_only"))
+    else:
+        tr_after = bool(strat_cfg.get("trail_after_partial_only", False))
+    return p_r, p_frac, tr_m, tr_after
 
 
 def _is_live_binance_account(account: Dict[str, Any], symbol: str = "") -> bool:
@@ -1772,14 +1815,16 @@ def run_bot_cycle(
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_short_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
+                elif bar_after_open and ev.get("panic_cover_short") and days_held >= 1.5 and live_p < entry_p:
+                    exit_reason, exit_p = "PANIC_COVER_RSI2", live_p
 
             if exit_reason:
                 pos["funding_paid_usd"] = funding_paid
                 _close_position_internal(acct, pos, exit_p, exit_reason, bar_ts_for_cooldown=eval_bar_ts)
                 total_closed += 1
             else:
-                # TOP 1 MECHANISM: Partial TP 50% @ +1.5R/+2R + Move SL to Breakeven + Chandelier Runner!
-                partial_r_cfg = float(strat.get("partial_tp_r") or 0.0)
+                # Asymmetric Partial TP (50% LONG / 60% Asymmetric SHORT) + Move SL to Breakeven + Chandelier Runner!
+                partial_r_cfg, partial_frac, side_trail_mult, side_trail_after_partial = _strat_side_exit_cfg(strat, side)
                 use_partial = bool(acct.get("use_partial_tp_runner", True)) and partial_r_cfg > 0
                 partial_done = bool(pos.get("partial_tp_done"))
                 partial_tp_p = float(pos.get("partial_tp_price") or 0.0)
@@ -1794,15 +1839,19 @@ def run_bot_cycle(
                         or (side == "SHORT" and (live_p <= partial_tp_p or (bar_after_open and eval_l <= partial_tp_p)))
                     )
                     if hit_partial:
-                        half_qty = qty * 0.5
+                        half_qty = qty * partial_frac
+                        part_margin = margin * partial_frac
                         gross_half = (partial_tp_p - entry_p) * half_qty if side == "LONG" else (entry_p - partial_tp_p) * half_qty
                         half_fee = abs(half_qty * partial_tp_p) * strat["fee_maker"]
                         net_half = gross_half - half_fee
                         realized_part += net_half
                         qty -= half_qty
-                        margin = margin * 0.5
+                        margin = margin * (1.0 - partial_frac)
                         notional_now = abs(qty * live_p)
                         partial_done = True
+                        part_pct = int(round(partial_frac * 100))
+                        rem_pct = 100 - part_pct
+                        part_action = f"PARTIAL_TP_{part_pct}"
                         # Move SL to Breakeven (+2.5x fee cushion -> Free Roll 0% Risk!)
                         be_sl = (
                             round(entry_p * (1.0 + strat["fee_maker"] * 2.5), 6)
@@ -1816,7 +1865,7 @@ def run_bot_cycle(
                             new_hard_sl = min(new_hard_sl, be_sl) if new_hard_sl > 0 else be_sl
                             new_close_sl = min(new_close_sl, be_sl) if new_close_sl > 0 else be_sl
 
-                        # Execute Partial TP 50% + Breakeven SL directly on Binance or Exness MT5 Bridge!
+                        # Execute Partial TP + Breakeven SL directly on Binance or Exness MT5 Bridge!
                         if _is_live_binance_account(acct, sym):
                             bot_binance.execute_partial_tp_and_breakeven(
                                 acct["id"], acct["mode"], sym, side, half_qty, new_hard_sl
@@ -1837,12 +1886,12 @@ def run_bot_cycle(
                             conn.execute(
                                 """
                                 INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
-                                VALUES (?, ?, ?, ?, ?, 'PARTIAL_TP_50', ?, ?, ?, ?, ?, ?, ?, ?)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 (
-                                    str(uuid.uuid4()), aid, pos["id"], sym, side, acct["order_type"], acct["mode"],
+                                    str(uuid.uuid4()), aid, pos["id"], sym, side, part_action, acct["order_type"], acct["mode"],
                                     partial_tp_p, half_qty, round(abs(half_qty * partial_tp_p), 2), round(half_fee, 4),
-                                    f"Chốt 50% @ +{partial_r_cfg:g}R · Kéo SL Hòa vốn · Gồng Runner", now_iso,
+                                    f"Chốt {part_pct}% @ +{partial_r_cfg:g}R · Kéo SL Hòa vốn · Gồng {rem_pct}% Runner", now_iso,
                                 ),
                             )
                             eq_row = conn.execute("SELECT equity_usd, peak_equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
@@ -1856,27 +1905,27 @@ def run_bot_cycle(
                             user_id=uid,
                             account_name=acct["name"],
                             mode=acct["mode"],
-                            action="PARTIAL_TP_50",
+                            action=part_action,
                             symbol=sym,
                             side=side,
                             price=partial_tp_p,
                             qty=half_qty,
                             leverage=float(pos["leverage"]),
                             pnl_usd=net_half,
-                            pnl_pct=(net_half / max(margin, 1e-6)) * 100.0,
-                            reason=f"Đã chốt 50% @ +{partial_r_cfg:g}R & dời SL lên Hòa vốn · 50% còn lại gồng Chandelier Runner!",
+                            pnl_pct=(net_half / max(part_margin, 1e-6)) * 100.0,
+                            reason=f"Đã chốt {part_pct}% @ +{partial_r_cfg:g}R & dời SL lên Hòa vốn · {rem_pct}% còn lại gồng Chandelier Runner!",
                             lot_hint=_format_lot_hint_for_market(sym, half_qty, strat.get("market", "")),
                         )
 
                 # Causal Chandelier Trailing Stop update (after exit check)
                 best_p = float(pos.get("best_price") or entry_p)
-                trail_allowed = trail_mult > 0 and cur_atr > 0 and (
-                    (not strat.get("trail_after_partial_only", False)) or partial_done
+                trail_allowed = side_trail_mult > 0 and cur_atr > 0 and (
+                    (not side_trail_after_partial) or partial_done
                 )
                 if side == "LONG":
                     best_p = max(best_p, eval_h if bar_after_open else live_p, live_p)
                     if trail_allowed:
-                        cand_sl = round(best_p - trail_mult * cur_atr, 6)
+                        cand_sl = round(best_p - side_trail_mult * cur_atr, 6)
                         if cand_sl > new_hard_sl:
                             prev_sl = new_hard_sl
                             new_hard_sl = cand_sl
@@ -1888,7 +1937,7 @@ def run_bot_cycle(
                 else:
                     best_p = min(best_p, eval_l if bar_after_open else live_p, live_p)
                     if trail_allowed:
-                        cand_sl = round(best_p + trail_mult * cur_atr, 6)
+                        cand_sl = round(best_p + side_trail_mult * cur_atr, 6)
                         if new_hard_sl <= 0 or cand_sl < new_hard_sl:
                             prev_sl = new_hard_sl
                             new_hard_sl = cand_sl
@@ -2120,9 +2169,9 @@ def run_bot_cycle(
                         fee_rate = strat["fee_maker"] if (entry_style == "LIMIT_RETEST_CLOSE" or fresh_acct["order_type"] == "LIMIT_MAKER") else strat["fee_taker"]
                         open_fee = notional_usd * fee_rate
                         pos_id = str(uuid.uuid4())
-                        use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and float(strat.get("partial_tp_r") or 0.0) > 0
+                        partial_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
+                        use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r > 0
                         sl_dist_open = abs(live_p - sl_ref)
-                        partial_r = float(strat.get("partial_tp_r") or 2.0)
                         partial_tp_p = (
                             round(live_p + partial_r * sl_dist_open, 6)
                             if sig_side == "LONG"
