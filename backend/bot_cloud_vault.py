@@ -28,7 +28,7 @@ from bot_security import decrypt_secret, encrypt_secret
 _SYNC_LOCK = threading.RLock()
 _LAST_PULL_TS = 0.0
 _LOCAL_REVISION = 0
-_PULL_TTL_SECONDS = 8.0
+_PULL_TTL_SECONDS = 0.5
 _VAULT_ROW_ID = "primary_bot_vault_v1"
 _CLOUD_DISABLED_FOR_TESTS = False
 
@@ -125,6 +125,19 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
         if not force and db_path.exists() and (now - _LAST_PULL_TS) < _PULL_TTL_SECONDS:
             return False
         try:
+            # Fast lightweight revision check first (20 bytes) so warm Vercel Lambdas NEVER serve stale data!
+            if db_path.exists() and not force and _LOCAL_REVISION > 0:
+                rev_rows = _supabase_rest(
+                    "GET",
+                    f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
+                )
+                _LAST_PULL_TS = time.time()
+                if not rev_rows or not isinstance(rev_rows, list) or len(rev_rows) == 0:
+                    return False
+                remote_rev_only = int(rev_rows[0].get("revision") or 0)
+                if remote_rev_only <= _LOCAL_REVISION:
+                    return False
+
             rows = _supabase_rest(
                 "GET",
                 f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=ciphertext,revision",
@@ -182,7 +195,8 @@ def push_vault_snapshot(db_path: Path) -> bool:
 
             raw_bytes = snap_path.read_bytes()
             ct = encode_db_bytes(raw_bytes)
-            next_rev = _LOCAL_REVISION + 1
+            # Monotonic millisecond revision so concurrent Vercel Lambdas NEVER regress revision numbers!
+            next_rev = max(_LOCAL_REVISION + 1, int(time.time() * 1000))
             _supabase_rest(
                 "POST",
                 "bot_encrypted_vault?on_conflict=vault_id",

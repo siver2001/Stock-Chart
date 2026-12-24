@@ -670,7 +670,7 @@ export default function BotWorkspace({
     e.preventDefault()
     if (!editingAcct) return
     try {
-      await botUpdateAccount(editingAcct.id, {
+      const res = await botUpdateAccount(editingAcct.id, {
         name: editingAcct.name,
         mode: editingAcct.mode,
         strategy: editingAcct.strategy,
@@ -691,9 +691,39 @@ export default function BotWorkspace({
         circuit_breaker_reason: '',
         confirm_code: editingAcct.confirm_code || undefined,
       })
+      const saved = res?.account
+      if (saved) {
+        setOverview((prev) =>
+          prev
+            ? { ...prev, accounts: (prev.accounts || []).map((a) => (a.id === saved.id ? saved : a)) }
+            : prev,
+        )
+      }
       setEditingAcct(null)
       await loadAllData()
-      notifyToast('success', 'Đã cập nhật cấu hình tài khoản ngay lập tức!')
+      notifyToast(
+        'success',
+        `Đã lưu thay đổi cho "${saved?.name || editingAcct.name}" (Chế độ: ${saved?.mode || editingAcct.mode})!`,
+      )
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleQuickSwitchToTestnet = async (acct) => {
+    try {
+      const res = await botUpdateAccount(acct.id, { mode: 'TESTNET' })
+      const saved = res?.account
+      if (saved) {
+        setOverview((prev) =>
+          prev
+            ? { ...prev, accounts: (prev.accounts || []).map((a) => (a.id === saved.id ? saved : a)) }
+            : prev,
+        )
+      }
+      setTestResultModal(null)
+      await loadAllData()
+      notifyToast('success', `✅ Đã chuyển "${acct.name}" sang chế độ TESTNET (DEMO)! Bot sẽ tự khớp lệnh lên Binance Demo.`)
     } catch (err) {
       notifyToast('error', extractApiError(err))
     }
@@ -754,6 +784,7 @@ export default function BotWorkspace({
       const res = await botTestExchange(acct.id)
       setTestResultModal({
         ok: true,
+        acct,
         accountName: acct.name,
         environment: res.environment || 'BINANCE FUTURES',
         balance: res.usdt_wallet_balance,
@@ -1906,10 +1937,10 @@ export default function BotWorkspace({
                                     api_key: '',
                                     api_secret: '',
                                     passphrase: '',
-                                    key_label: acct.credentials?.key_label || (acctIsLiveZone ? 'Binance LIVE' : 'Binance Demo/Testnet'),
+                                    key_label: (acct.credentials?.configured && acct.credentials?.key_label) || (acctIsLiveZone ? 'Binance LIVE' : 'Binance Demo/Testnet'),
                                     permissions_note:
-                                      acct.credentials?.permissions_note ||
-                                      (acctIsLiveZone ? 'LIVE Futures Only (No Withdraw)' : 'Testnet Demo Futures'),
+                                      (acct.credentials?.configured && acct.credentials?.permissions_note) ||
+                                      (acctIsLiveZone ? 'LIVE Futures Only (No Withdraw)' : 'Binance Demo Futures (Testnet)'),
                                     confirm_code: '',
                                   })
                                 }}
@@ -1984,6 +2015,16 @@ export default function BotWorkspace({
                         )}
 
                         <div className="tv-bot-acct-actions">
+                          {isBinanceAccount(acct) && !acctIsLiveZone && acct.credentials?.configured && acct.mode !== 'TESTNET' && (
+                            <button
+                              type="button"
+                              className="tv-bot-scan-btn"
+                              style={{ padding: '6px 11px', fontSize: 12 }}
+                              onClick={() => handleQuickSwitchToTestnet(acct)}
+                            >
+                              <span>🚀 Bật chạy TESTNET (DEMO) ngay</span>
+                            </button>
+                          )}
                           {acctIsLiveZone && acct.mode !== 'LIVE' && acct.credentials?.configured && (
                             <button
                               type="button"
@@ -3210,8 +3251,21 @@ export default function BotWorkspace({
             )}
 
             <div className="tv-bot-modal-foot">
+              {testResultModal.ok &&
+                !testResultModal.withdrawWarning &&
+                testResultModal.acct &&
+                !testResultModal.environment?.includes('LIVE') &&
+                testResultModal.acct.mode !== 'TESTNET' && (
+                  <button
+                    type="button"
+                    className="tv-bot-scan-btn"
+                    onClick={() => handleQuickSwitchToTestnet(testResultModal.acct)}
+                  >
+                    <span>🚀 Chuyển ngay sang TESTNET (DEMO)</span>
+                  </button>
+                )}
               <button type="button" className="tv-bot-primary-btn compact" onClick={() => setTestResultModal(null)}>
-                Đã hiểu
+                Đóng
               </button>
             </div>
           </div>
