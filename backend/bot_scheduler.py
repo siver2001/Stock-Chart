@@ -2,7 +2,7 @@
 24/7 Automated Candle-Close & Position-Monitor Scheduler for VN Stock Pro Bot.
 - Runs as a lightweight daemon thread on local Windows / VPS deployments
 - On Vercel serverless (VERCEL=1), persists the Auto 24/7 ON/OFF state & run history inside
-  SQLite + Supabase Cloud Vault so `/api/bot/cron-tick` (GitHub Actions every 15 min) respects
+  SQLite + Supabase Cloud Vault so `/api/bot/cron-tick` (GitHub Actions every 5 min) respects
   the user's live toggle button in real time!
 """
 
@@ -62,7 +62,7 @@ def get_scheduler_status() -> Dict[str, Any]:
         "active": active,
         "is_vercel": is_vercel,
         "mode": "vercel_cloud_cron" if is_vercel else "local_daemon",
-        "mode_label": "Vercel Cloud Cron (15 phút/lần)" if is_vercel else "Local Daemon (nến 4h / 5 phút)",
+        "mode_label": "Vercel Cloud Cron (5 phút/lần)" if is_vercel else "Local Daemon (nến 4h / 5 phút)",
         "cron_secret_configured": cron_secret_ok,
         "last_run_at": last_run_at,
         "last_run_reason": last_run_reason,
