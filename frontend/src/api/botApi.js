@@ -58,6 +58,12 @@ export const botSetupTotp = async () => (await botHttp.post('/auth/totp/setup'))
 export const botEnableTotp = async (code) => (await botHttp.post('/auth/totp/enable', { code })).data
 export const botSetPin = async (current_password, new_pin) =>
   (await botHttp.post('/auth/pin', { current_password, new_pin })).data
+export const botForgotPassword = async (email, channel = 'gmail') =>
+  (await botHttp.post('/auth/forgot-password', { email, channel })).data
+export const botResetPassword = async (payload) =>
+  (await botHttp.post('/auth/reset-password', payload)).data
+export const botChangePassword = async (current_password, new_password) =>
+  (await botHttp.post('/auth/change-password', { current_password, new_password })).data
 export const botListSessions = async () => (await botHttp.get('/auth/sessions')).data
 export const botLogout = async () => (await botHttp.post('/auth/logout')).data
 export const botLogoutAll = async () => (await botHttp.post('/auth/logout-all')).data

@@ -38,6 +38,9 @@ import {
   botSetupTotp,
   botEnableTotp,
   botSetPin,
+  botForgotPassword,
+  botResetPassword,
+  botChangePassword,
   botListSessions,
   botLogout,
   botLogoutAll,
@@ -178,6 +181,20 @@ export default function BotWorkspace({
   const [needsTotp, setNeedsTotp] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState('')
+  const [gmailRecoveryReady, setGmailRecoveryReady] = useState(false)
+
+  // Forgot Password (Gmail / Telegram OTP) state
+  const [authView, setAuthView] = useState('login') // 'login' | 'forgot_req' | 'forgot_reset'
+  const [resetChannel, setResetChannel] = useState('gmail')
+  const [resetOtp, setResetOtp] = useState('')
+  const [resetNewPwd, setResetNewPwd] = useState('')
+  const [resetConfirmPwd, setResetConfirmPwd] = useState('')
+  const [resetTotp, setResetTotp] = useState('')
+  const [resetRequiresTotp, setResetRequiresTotp] = useState(false)
+  const [resetInfoMsg, setResetInfoMsg] = useState('')
+
+  // Change password (logged in)
+  const [pwdForm, setPwdForm] = useState({ current_password: '', new_password: '', confirm_password: '' })
 
   // Dashboard data
   const [overview, setOverview] = useState(null)
@@ -313,6 +330,7 @@ export default function BotWorkspace({
         if (cancelled) return
         setInitialized(Boolean(st.initialized))
         if (st.storage) setStorageStatus(st.storage)
+        setGmailRecoveryReady(Boolean(st.gmail_recovery_configured))
         const existingToken = getBotToken()
         if (existingToken && st.initialized) {
           try {
@@ -708,6 +726,68 @@ export default function BotWorkspace({
     }
   }
 
+  const handleRequestResetOtp = async (e) => {
+    e.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    setResetInfoMsg('')
+    try {
+      const res = await botForgotPassword(authEmail.trim(), resetChannel)
+      setResetRequiresTotp(Boolean(res.requires_totp))
+      setResetInfoMsg(res.message || 'Đã gửi mã PIN 6 số! Kiểm tra hộp thư Gmail (kể cả mục Spam).')
+      setAuthView('forgot_reset')
+    } catch (err) {
+      setAuthError(extractApiError(err))
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const handleConfirmResetPassword = async (e) => {
+    e.preventDefault()
+    setAuthError('')
+    if (resetNewPwd !== resetConfirmPwd) {
+      setAuthError('Mật khẩu xác nhận không khớp.')
+      return
+    }
+    setAuthBusy(true)
+    try {
+      const res = await botResetPassword({
+        email: authEmail.trim(),
+        otp_code: resetOtp.trim(),
+        new_password: resetNewPwd,
+        totp_code: resetTotp.trim() || null,
+      })
+      setResetOtp('')
+      setResetNewPwd('')
+      setResetConfirmPwd('')
+      setResetTotp('')
+      setAuthPassword('')
+      setAuthView('login')
+      setResetInfoMsg(res.message || 'Đặt lại mật khẩu thành công! Hãy đăng nhập bằng mật khẩu mới.')
+    } catch (err) {
+      setAuthError(extractApiError(err))
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault()
+    if (pwdForm.new_password !== pwdForm.confirm_password) {
+      notifyToast('error', 'Mật khẩu mới nhập lại không khớp.')
+      return
+    }
+    try {
+      const res = await botChangePassword(pwdForm.current_password, pwdForm.new_password)
+      setPwdForm({ current_password: '', new_password: '', confirm_password: '' })
+      notifyToast('success', res.message || 'Đã đổi mật khẩu thành công!')
+      loadSecondaryTab('security')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    }
+  }
+
   const handleLogoutAll = async () => {
     if (!window.confirm('Đăng xuất toàn bộ thiết bị đang kết nối Bot Workspace?')) return
     try {
@@ -810,6 +890,134 @@ export default function BotWorkspace({
                   {authBusy ? 'Đang khởi tạo...' : 'Khởi tạo Két sắt Bot & Vào bảng điều khiển'}
                 </button>
               </form>
+            ) : authView === 'forgot_req' ? (
+              <form onSubmit={handleRequestResetOtp} className="tv-bot-auth-form">
+                <h2>Quên mật khẩu · Gửi mã PIN 6 số</h2>
+                <p className="tv-bot-auth-sub">
+                  Hệ thống sẽ gửi <strong>mã PIN xác nhận 6 số (hiệu lực 10 phút)</strong> về{' '}
+                  <strong>Gmail (Google)</strong> hoặc <strong>Telegram</strong> của bạn để đặt lại mật khẩu mới an toàn.
+                </p>
+
+                <label className="tv-bot-field">
+                  <span>Email quản trị đã đăng ký</span>
+                  <input
+                    type="email"
+                    required
+                    placeholder="ban@gmail.com"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                  />
+                </label>
+
+                <label className="tv-bot-field">
+                  <span>Kênh nhận mã PIN khôi phục</span>
+                  <select value={resetChannel} onChange={(e) => setResetChannel(e.target.value)}>
+                    <option value="gmail">
+                      📧 Gửi mã 6 số về Gmail (Google) {gmailRecoveryReady ? '✓ Sẵn sàng' : '— cần cài App Password'}
+                    </option>
+                    <option value="telegram">✈️ Gửi mã 6 số về Telegram đã kết nối</option>
+                  </select>
+                </label>
+
+                {authError && <div className="tv-bot-error-box">{authError}</div>}
+
+                <button type="submit" className="tv-bot-primary-btn" disabled={authBusy}>
+                  <Send size={15} />
+                  <span>{authBusy ? 'Đang gửi mã PIN...' : 'Gửi mã PIN 6 số ngay'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="tv-bot-ghost-btn"
+                  style={{ justifyContent: 'center' }}
+                  onClick={() => {
+                    setAuthError('')
+                    setAuthView('login')
+                  }}
+                >
+                  ← Quay lại Đăng nhập
+                </button>
+              </form>
+            ) : authView === 'forgot_reset' ? (
+              <form onSubmit={handleConfirmResetPassword} className="tv-bot-auth-form">
+                <h2>Nhập mã PIN &amp; Đặt mật khẩu mới</h2>
+                {resetInfoMsg && (
+                  <div className="tv-bot-info-banner" style={{ marginBottom: 4 }}>
+                    <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                    <span>{resetInfoMsg}</span>
+                  </div>
+                )}
+
+                <label className="tv-bot-field">
+                  <span>Mã PIN 6 số vừa nhận ({resetChannel === 'gmail' ? 'trong Gmail' : 'trong Telegram'})</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    placeholder="000000"
+                    value={resetOtp}
+                    onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, ''))}
+                  />
+                </label>
+
+                {resetRequiresTotp && (
+                  <label className="tv-bot-field">
+                    <span>Mã 6 số Google Authenticator (2FA đang bật)</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="123456"
+                      value={resetTotp}
+                      onChange={(e) => setResetTotp(e.target.value.replace(/\D/g, ''))}
+                    />
+                  </label>
+                )}
+
+                <label className="tv-bot-field">
+                  <span>Mật khẩu mới (tối thiểu 8 ký tự, gồm chữ + số)</span>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="••••••••••"
+                    value={resetNewPwd}
+                    onChange={(e) => setResetNewPwd(e.target.value)}
+                  />
+                </label>
+
+                <label className="tv-bot-field">
+                  <span>Nhập lại mật khẩu mới</span>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="••••••••••"
+                    value={resetConfirmPwd}
+                    onChange={(e) => setResetConfirmPwd(e.target.value)}
+                  />
+                </label>
+
+                {authError && <div className="tv-bot-error-box">{authError}</div>}
+
+                <button type="submit" className="tv-bot-primary-btn" disabled={authBusy}>
+                  <CheckCircle2 size={15} />
+                  <span>{authBusy ? 'Đang cập nhật...' : 'Xác nhận đổi mật khẩu'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="tv-bot-ghost-btn"
+                  style={{ justifyContent: 'center' }}
+                  onClick={() => {
+                    setAuthError('')
+                    setAuthView('forgot_req')
+                  }}
+                >
+                  Gửi lại mã PIN khác
+                </button>
+              </form>
             ) : (
               <form onSubmit={handleLogin} className="tv-bot-auth-form">
                 <h2>Đăng nhập Bot Control Center</h2>
@@ -817,6 +1025,13 @@ export default function BotWorkspace({
                   Nhập sai quá 5 lần sẽ tự động khóa IP 15 phút và bắn cảnh báo ngay về Telegram của bạn.
                   Kênh thông báo tín hiệu vẫn chạy độc lập 24/7 kể cả khi bạn chưa mở khóa.
                 </p>
+
+                {resetInfoMsg && (
+                  <div className="tv-bot-info-banner">
+                    <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                    <span>{resetInfoMsg}</span>
+                  </div>
+                )}
 
                 <label className="tv-bot-field">
                   <span>Email quản trị</span>
@@ -861,6 +1076,19 @@ export default function BotWorkspace({
                 <button type="submit" className="tv-bot-primary-btn" disabled={authBusy}>
                   <Lock size={15} />
                   <span>{authBusy ? 'Đang xác thực...' : needsTotp ? 'Xác nhận 2FA & Mở khóa' : 'Mở khóa Bot Workspace'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="tv-bot-ghost-btn"
+                  style={{ justifyContent: 'center', marginTop: 2 }}
+                  onClick={() => {
+                    setAuthError('')
+                    setResetInfoMsg('')
+                    setAuthView('forgot_req')
+                  }}
+                >
+                  🔑 Quên mật khẩu? Gửi mã PIN về Gmail / Telegram
                 </button>
               </form>
             )}
@@ -1631,6 +1859,52 @@ export default function BotWorkspace({
                 </button>
               </form>
             </div>
+
+            {/* Change Password + Gmail Recovery Status */}
+            <form onSubmit={handleChangePassword} className="tv-bot-panel-card" style={{ marginTop: 14 }}>
+              <div className="tv-bot-panel-head">
+                <h3>🔒 Đổi mật khẩu &amp; Kênh khôi phục Gmail (Google)</h3>
+                <span className={`tv-bot-pill ${gmailRecoveryReady ? 'green' : 'amber'}`}>
+                  {gmailRecoveryReady ? 'Gmail OTP: Đã kết nối ✓' : 'Gmail OTP: Chưa cài App Password'}
+                </span>
+              </div>
+              <div className="tv-bot-form-grid">
+                <label className="tv-bot-field">
+                  <span>Mật khẩu hiện tại</span>
+                  <input
+                    type="password"
+                    required
+                    value={pwdForm.current_password}
+                    onChange={(e) => setPwdForm((p) => ({ ...p, current_password: e.target.value }))}
+                  />
+                </label>
+                <label className="tv-bot-field">
+                  <span>Mật khẩu mới (tối thiểu 8 ký tự, chữ + số)</span>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={pwdForm.new_password}
+                    onChange={(e) => setPwdForm((p) => ({ ...p, new_password: e.target.value }))}
+                  />
+                </label>
+                <label className="tv-bot-field">
+                  <span>Nhập lại mật khẩu mới</span>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={pwdForm.confirm_password}
+                    onChange={(e) => setPwdForm((p) => ({ ...p, confirm_password: e.target.value }))}
+                  />
+                </label>
+                <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <button type="submit" className="tv-bot-primary-btn compact">
+                    Cập nhật mật khẩu mới
+                  </button>
+                </div>
+              </div>
+            </form>
 
             {/* Active Sessions */}
             <div className="tv-bot-panel-card" style={{ marginTop: 14 }}>

@@ -13,6 +13,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 import hmac
 import os
+import secrets
+import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -25,6 +27,7 @@ from bot_engine import (
 )
 from bot_binance import test_binance_connection
 from bot_cloud_vault import get_storage_status, pull_vault_if_needed, push_vault_snapshot
+from bot_mailer import is_gmail_recovery_configured, send_password_reset_otp_email
 from bot_scheduler import get_scheduler_status, set_scheduler_enabled
 from bot_security import (
     build_otpauth_uri,
@@ -45,11 +48,13 @@ from bot_storage import (
     append_audit_log,
     count_users,
     create_account,
+    create_password_reset_otp,
     create_session,
     create_user,
     delete_account,
     delete_account_credentials,
     get_account,
+    get_active_password_reset,
     get_db_path,
     get_user_by_email,
     get_user_by_id,
@@ -61,16 +66,19 @@ from bot_storage import (
     list_positions,
     list_sessions,
     list_signals,
+    record_password_reset_attempt,
     revoke_all_sessions,
     revoke_session,
     save_account_credentials,
     update_account,
+    update_user_password,
     update_user_pin,
     update_user_telegram,
     update_user_totp,
     validate_session,
 )
-from bot_telegram import notify_security_event, send_test_telegram
+from bot_telegram import notify_security_event, send_telegram_raw, send_test_telegram
+from bot_storage import get_user_telegram_credentials
 
 bot_router = APIRouter(prefix="/bot", tags=["Auto-Trading Bot"])
 
@@ -98,6 +106,23 @@ class TotpVerifyRequest(BaseModel):
 class PinUpdateRequest(BaseModel):
     current_password: str = Field(..., min_length=1)
     new_pin: str = Field(..., min_length=4, max_length=8)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+    channel: str = Field(default="gmail", description="gmail | telegram")
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+    otp_code: str = Field(..., min_length=6, max_length=8)
+    new_password: str = Field(..., min_length=8, max_length=128)
+    totp_code: Optional[str] = Field(default=None)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 class AccountCreateRequest(BaseModel):
@@ -273,6 +298,7 @@ def bot_auth_status():
         "initialized": count_users() > 0,
         "strategies": list(STRATEGY_CATALOG.values()),
         "storage": get_storage_status(),
+        "gmail_recovery_configured": is_gmail_recovery_configured(),
     }
 
 
@@ -454,6 +480,185 @@ def bot_set_pin(req: PinUpdateRequest, request: Request, ctx: Dict[str, Any] = D
         summary="Đã cập nhật mã PIN xác nhận hành động nhạy cảm (Panic Close / Live Mode).",
     )
     return {"pin_configured": True, "message": "Đã lưu mã PIN bảo vệ thành công!"}
+
+
+# Rate-limit OTP send cooldown (in-memory 60s per email)
+_OTP_SEND_LAST_TS: Dict[str, float] = {}
+
+
+@bot_router.post("/auth/forgot-password")
+def bot_forgot_password(req: ForgotPasswordRequest, request: Request):
+    """
+    Sends a cryptographic 6-digit reset PIN (OTP) to the owner's Gmail (Google SMTP)
+    or verified Telegram channel. Expires in 10 minutes, max 5 wrong guesses.
+    """
+    init_bot_db()
+    ip = _client_ip(request)
+    email_key = req.email.strip().lower()
+    now = time.time()
+    last_sent = _OTP_SEND_LAST_TS.get(email_key, 0.0)
+    if (now - last_sent) < 45.0:
+        wait_s = int(45 - (now - last_sent)) + 1
+        raise HTTPException(status_code=429, detail=f"Vui lòng đợi {wait_s} giây trước khi yêu cầu gửi lại mã PIN.")
+
+    user = get_user_by_email(req.email)
+    if not user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản quản trị với địa chỉ email này.")
+
+    channel = str(req.channel or "gmail").strip().lower()
+    if channel not in ("gmail", "telegram"):
+        channel = "gmail"
+
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+
+    if channel == "gmail":
+        if not is_gmail_recovery_configured():
+            raise HTTPException(
+                status_code=400,
+                detail="Chưa cài biến môi trường BOT_SMTP_USER & BOT_SMTP_APP_PASSWORD (Google App Password) trên Vercel. Bạn có thể chọn kênh Telegram hoặc cài thêm 2 biến Gmail này trên Vercel!",
+            )
+        ok, msg = send_password_reset_otp_email(user["email"], otp_code, ip_address=ip)
+        if not ok:
+            raise HTTPException(status_code=500, detail=msg)
+        # Also alert Telegram for Zero-Trust awareness!
+        notify_security_event(
+            user["id"],
+            "📧 Yêu cầu khôi phục mật khẩu Bot",
+            f"Đã gửi mã PIN 6 số về Gmail ({user['email']}). Nếu không phải bạn, đừng cung cấp mã này cho bất kỳ ai!",
+            ip_address=ip,
+        )
+    else:
+        tg = get_user_telegram_credentials(user["id"])
+        if not tg.get("bot_token") or not tg.get("chat_id"):
+            raise HTTPException(
+                status_code=400,
+                detail="Tài khoản chưa gắn Telegram Bot Token / Chat ID. Vui lòng chọn gửi mã về Gmail.",
+            )
+        tg_msg = (
+            f"<b>🔑 MÃ PIN KHÔI PHỤC MẬT KHẨU BOT</b>\n"
+            f"Email: <code>{user['email']}</code>\n"
+            f"Mã xác nhận 6 số: <b><code>{otp_code}</code></b>\n"
+            f"⏱ Hiệu lực: 10 phút · 🌐 IP: <code>{ip}</code>\n"
+            f"<i>Tuyệt đối không chia sẻ mã này cho người khác!</i>"
+        )
+        ok, msg = send_telegram_raw(tg["bot_token"], tg["chat_id"], tg_msg)
+        if not ok:
+            raise HTTPException(status_code=500, detail=f"Không gửi được mã về Telegram: {msg}")
+        msg = "Đã gửi mã PIN 6 số về Telegram của bạn thành công!"
+
+    create_password_reset_otp(user["id"], hash_pin(otp_code), channel=channel, ttl_seconds=600, ip_address=ip)
+    _OTP_SEND_LAST_TS[email_key] = now
+
+    append_audit_log(
+        user_id=user["id"],
+        event_type="AUTH_RESET_REQUESTED",
+        severity="WARN",
+        ip_address=ip,
+        summary=f"Gửi mã PIN khôi phục mật khẩu qua {channel.upper()} cho {user['email']}.",
+    )
+    return {
+        "ok": True,
+        "channel": channel,
+        "expires_in_seconds": 600,
+        "requires_totp": bool(user.get("totp_enabled")),
+        "message": msg,
+    }
+
+
+@bot_router.post("/auth/reset-password")
+def bot_reset_password(req: ResetPasswordRequest, request: Request):
+    init_bot_db()
+    ip = _client_ip(request)
+    pwd_err = validate_password_strength(req.new_password)
+    if pwd_err:
+        raise HTTPException(status_code=400, detail=pwd_err)
+
+    user = get_user_by_email(req.email)
+    if not user:
+        raise HTTPException(status_code=400, detail="Yêu cầu đặt lại mật khẩu không hợp lệ.")
+
+    rec = get_active_password_reset(user["id"])
+    if not rec:
+        raise HTTPException(status_code=400, detail="Chưa có mã PIN khôi phục hoặc mã đã hết hiệu lực. Vui lòng bấm gửi lại mã.")
+    if int(rec["expires_at"]) < int(time.time()):
+        record_password_reset_attempt(rec["id"], mark_used=True)
+        raise HTTPException(status_code=400, detail="Mã PIN khôi phục đã hết hạn (quá 10 phút). Vui lòng gửi mã mới.")
+
+    otp_clean = "".join(ch for ch in str(req.otp_code or "") if ch.isdigit())
+    if not verify_pin(otp_clean, rec["otp_hash"]):
+        attempts = record_password_reset_attempt(rec["id"], mark_used=False)
+        append_audit_log(
+            user_id=user["id"],
+            event_type="AUTH_RESET_OTP_FAILED",
+            severity="WARN",
+            ip_address=ip,
+            summary=f"Nhập sai mã PIN khôi phục mật khẩu lần {attempts}/5 từ IP {ip}.",
+        )
+        if attempts >= 5:
+            notify_security_event(
+                user["id"],
+                "🚨 Hủy mã khôi phục mật khẩu do nhập sai 5 lần",
+                f"Có lượt nhập sai mã PIN khôi phục 5 lần liên tiếp cho {user['email']}.",
+                ip_address=ip,
+            )
+            raise HTTPException(status_code=400, detail="Nhập sai mã PIN quá 5 lần — mã đã bị hủy! Vui lòng gửi lại mã mới.")
+        raise HTTPException(status_code=400, detail=f"Mã PIN 6 số không đúng (sai {attempts}/5 lần).")
+
+    # If 2FA is enabled, optionally verify TOTP as extra layer if user provides it;
+    # note: if user lost password only (still has Google Authenticator), require TOTP when enabled!
+    if bool(user.get("totp_enabled")):
+        totp_clean = (req.totp_code or "").strip()
+        if not totp_clean or not verify_totp(get_user_totp_secret(user), totp_clean):
+            raise HTTPException(status_code=403, detail="Tài khoản đang bật 2FA — vui lòng nhập thêm mã 6 số Google Authenticator.")
+
+    record_password_reset_attempt(rec["id"], mark_used=True)
+    update_user_password(user["id"], hash_password(req.new_password))
+    revoked = revoke_all_sessions(user["id"])
+    clear_login_failures(f"{ip}::{user['email'].lower()}")
+
+    append_audit_log(
+        user_id=user["id"],
+        event_type="AUTH_PASSWORD_RESET_SUCCESS",
+        severity="CRITICAL",
+        ip_address=ip,
+        summary=f"Đặt lại mật khẩu thành công qua {rec['channel'].upper()} và thu hồi {revoked} phiên đăng nhập cũ.",
+    )
+    notify_security_event(
+        user["id"],
+        "✅ Mật khẩu Bot Workspace đã được đặt lại",
+        f"Tài khoản {user['email']} vừa đổi mật khẩu thành công và đã đăng xuất toàn bộ {revoked} thiết bị cũ.",
+        ip_address=ip,
+    )
+    return {
+        "ok": True,
+        "message": "Đã đặt lại mật khẩu thành công và đăng xuất mọi thiết bị cũ! Hãy đăng nhập bằng mật khẩu mới.",
+    }
+
+
+@bot_router.post("/auth/change-password")
+def bot_change_password(req: ChangePasswordRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    user = ctx["user"]
+    if not verify_password(req.current_password, user["password_hash"]):
+        raise HTTPException(status_code=403, detail="Mật khẩu hiện tại không đúng.")
+    pwd_err = validate_password_strength(req.new_password)
+    if pwd_err:
+        raise HTTPException(status_code=400, detail=pwd_err)
+    update_user_password(user["id"], hash_password(req.new_password))
+    ip = _client_ip(request)
+    append_audit_log(
+        user_id=user["id"],
+        event_type="AUTH_PASSWORD_CHANGED",
+        severity="WARN",
+        ip_address=ip,
+        summary="Đã đổi mật khẩu đăng nhập Bot Workspace.",
+    )
+    notify_security_event(
+        user["id"],
+        "🔐 Đổi mật khẩu Bot Workspace thành công",
+        f"Tài khoản {user['email']} vừa đổi mật khẩu đăng nhập.",
+        ip_address=ip,
+    )
+    return {"ok": True, "message": "Đã đổi mật khẩu thành công!"}
 
 
 @bot_router.get("/auth/sessions")

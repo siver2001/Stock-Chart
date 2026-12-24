@@ -257,6 +257,19 @@ def init_bot_db() -> None:
                 FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS bot_password_resets (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                otp_hash TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'gmail',
+                expires_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                used INTEGER NOT NULL DEFAULT 0,
+                ip_address TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
             CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
@@ -416,6 +429,64 @@ def update_user_pin(user_id: str, pin_hash: str) -> None:
     init_bot_db()
     with db_conn() as conn:
         conn.execute("UPDATE bot_users SET pin_hash = ?, updated_at = ? WHERE id = ?", (pin_hash, _utc_iso(), user_id))
+
+
+def update_user_password(user_id: str, password_hash: str) -> None:
+    init_bot_db()
+    with db_conn() as conn:
+        conn.execute("UPDATE bot_users SET password_hash = ?, updated_at = ? WHERE id = ?", (password_hash, _utc_iso(), user_id))
+
+
+def create_password_reset_otp(
+    user_id: str,
+    otp_hash: str,
+    channel: str = "gmail",
+    ttl_seconds: int = 600,
+    ip_address: str = "",
+) -> Dict[str, Any]:
+    init_bot_db()
+    rid = str(uuid.uuid4())
+    now = _utc_iso()
+    exp = int(time.time()) + int(ttl_seconds)
+    with db_conn() as conn:
+        # Invalidate any prior unused reset codes for this user
+        conn.execute("UPDATE bot_password_resets SET used = 1 WHERE user_id = ? AND used = 0", (user_id,))
+        conn.execute(
+            """
+            INSERT INTO bot_password_resets (id, user_id, otp_hash, channel, expires_at, attempts, used, ip_address, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
+            """,
+            (rid, user_id, otp_hash, channel, exp, ip_address or "", now),
+        )
+    return {"id": rid, "expires_at": exp, "channel": channel}
+
+
+def get_active_password_reset(user_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT * FROM bot_password_resets
+            WHERE user_id = ? AND used = 0
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def record_password_reset_attempt(reset_id: str, mark_used: bool = False) -> int:
+    init_bot_db()
+    with db_conn() as conn:
+        if mark_used:
+            conn.execute("UPDATE bot_password_resets SET used = 1 WHERE id = ?", (reset_id,))
+            return 0
+        conn.execute("UPDATE bot_password_resets SET attempts = attempts + 1 WHERE id = ?", (reset_id,))
+        row = conn.execute("SELECT attempts FROM bot_password_resets WHERE id = ?", (reset_id,)).fetchone()
+        attempts = int(row["attempts"]) if row else 5
+        if attempts >= 5:
+            conn.execute("UPDATE bot_password_resets SET used = 1 WHERE id = ?", (reset_id,))
+        return attempts
 
 
 def update_user_telegram(
