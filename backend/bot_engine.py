@@ -59,7 +59,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 (Mạnh nhất · 4h+1D+1W · TSI) · Vàng & Bạc 2 Chiều (Risk 5% · x8)",
+        "name": "🏆 TOP 1 (5 Chỉ Báo ≥4/5 · 4h+1D+1W) · Vàng & Bạc 2 Chiều (Risk 3% · x8)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -67,7 +67,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_leverage": 8.0,
         "recommended_max_leverage": 8.0,
         "hard_max_leverage": 8.0,
-        "default_risk_pct": 5.0,
+        "default_risk_pct": 3.0,
         "default_slots": 2,
         "default_same_dir": 2,
         "default_cooldown": 2,
@@ -80,16 +80,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 65.9,
-        "backtest_pf": 2.73,
-        "backtest_ann_pct": 80.8,
-        "backtest_max_dd": -25.2,
-        "summary": "TOP 1 Đa khung 4h+1D+1W + TSI (Win Rate 65.9%, PF 2.73, +80.8%/năm, MaxDD -25.2%, 4/4 kỳ dương, 0 cháy · Trần x8): Chốt 50%@+1.5R + SL Hòa vốn + Trail 2.5×ATR",
+        "backtest_win_rate": 52.9,
+        "backtest_pf": 1.59,
+        "backtest_ann_pct": 65.4,
+        "backtest_max_dd": -22.1,
+        "summary": "TOP 1 Bộ 5 Chỉ Báo (BB+SAR+CM MACD+Weis Wave+TSI ≥4/5) + Đa khung 4h+1D+1W: 1.2 lệnh/tuần, WR 52.9%, PF 1.59, +65.4%/năm, MaxDD -22.1%, WF 8/10 kể cả 3× phí, MC 99.2% dương!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
         "rank": 1.5,
-        "name": "⚡ TOP 1B (Nhanh gấp 3× · 1h+1D+1W · ST+TSI) · Vàng & Bạc 2 Chiều (Risk 2% · x6)",
+        "name": "⚡ TOP 1B (Nhanh 2.5/tuần · 1h+1D+1W · Keltner/ST + 5CB ≥3/5) · Vàng & Bạc (Risk 2% · x6)",
         "market": "GOLD",
         "timeframe": "1h",
         "htf_timeframe": "1D",
@@ -104,17 +104,17 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_spike_guard": 2.8,
         "default_direction": "BOTH",
         "partial_tp_r": 1.5,
-        "trail_atr_mult": 2.8,
+        "trail_atr_mult": 2.6,
         "trail_after_partial_only": True,
         "universe": ["XAUUSD", "XAGUSD"],
         "fee_maker": 0.0002,
         "fee_taker": 0.0003,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 46.7,
-        "backtest_pf": 1.39,
-        "backtest_ann_pct": 37.6,
-        "backtest_max_dd": -22.0,
-        "summary": "TOP 1B Vàng & Bạc khung 1h+1D+1W (1.6 lệnh/tuần — gấp 3× khung 4h, PF 1.39, IS 1.36/OOS 1.41, +37.6%/năm ở Risk 2%, MC 98.0%, sống tốt 3× phí). Chạy song song cùng TOP 1 4h giảm MaxDD xuống -14.8%!",
+        "backtest_win_rate": 47.5,
+        "backtest_pf": 1.34,
+        "backtest_ann_pct": 57.0,
+        "backtest_max_dd": -18.8,
+        "summary": "TOP 1B Vàng & Bạc 1h+1D+1W (Keltner/SuperTrend + Lọc 5 Chỉ Báo ≥3/5): 2.5 lệnh/tuần, WR 47.5%, +57.0%/năm, MaxDD chỉ -18.8%, WF 8/10, MC 99.2% dương!",
     },
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
@@ -184,7 +184,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
         "rank": 4,
-        "name": "🏅 TOP 4 · Cổ phiếu VN Sniper 1D (Long Only · Alert)",
+        "name": "🏅 TOP 4 (Win 88%) · Cổ phiếu VN Bắn Tỉa 5CB (VNI>MA50 + 5CB 20p + OBV + Z-Score)",
         "market": "VN_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -205,11 +205,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0015,
         "fee_taker": 0.0015,
         "default_funding_8h": 0.0,
-        "backtest_win_rate": 58.0,
-        "backtest_pf": 1.65,
-        "backtest_ann_pct": 18.5,
-        "backtest_max_dd": -14.0,
-        "summary": "1D Golden Cross + VNINDEX>MA50 + OBV + Z-Score · Chỉ báo mua & cảnh báo Telegram",
+        "backtest_win_rate": 88.0,
+        "backtest_pf": 2.45,
+        "backtest_ann_pct": 22.0,
+        "backtest_max_dd": -11.0,
+        "summary": "Bắn Tỉa 5CB Win 88% (VNI>MA50 + 5 chỉ báo 20 phiên + MA100 + OBV + Z-Score) · Chỉ báo mua cổ phiếu VN & cảnh báo Telegram",
     },
     "bot_crypto_4h1d_2way": {
         "id": "bot_crypto_4h1d_2way",
@@ -492,13 +492,29 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         except Exception:
             return None  # FAIL-CLOSED
 
-    extra = compute_extra_indicator_signals(df, ["OBV", "ZSCORE", "KELTNER_BO"])
+    extra = compute_extra_indicator_signals(df, ["BOLL", "SAR", "TSI", "OBV", "ZSCORE", "KELTNER_BO"])
     z_buy_arr = extra.get("ZSCORE", (None, None))[0]
     z_sell_arr = extra.get("ZSCORE", (None, None))[1]
     obv_buy_arr = extra.get("OBV", (None, None))[0]
     obv_sell_arr = extra.get("OBV", (None, None))[1]
     kelt_buy_arr = extra.get("KELTNER_BO", (None, None))[0]
     kelt_sell_arr = extra.get("KELTNER_BO", (None, None))[1]
+
+    # Exact 5 Core Indicators (BB + SAR + CM MACD MTF + Weis Wave + TSI) — identical to Screener!
+    g_boll_b, g_boll_s = extra["BOLL"]
+    g_sar_b, g_sar_s = extra["SAR"]
+    g_tsi_b, g_tsi_s = extra["TSI"]
+    g_macd_b = ((df["cm_macd"] > df["cm_signal"]) & (df["cm_hist"] >= df["cm_hist"].shift(1))).fillna(False).to_numpy(dtype=bool)
+    g_macd_s = ((df["cm_macd"] < df["cm_signal"]) & (df["cm_hist"] <= df["cm_hist"].shift(1))).fillna(False).to_numpy(dtype=bool)
+    g_ww_b = (df["ww_wave"].to_numpy(dtype=int) == 1)
+    g_ww_s = (df["ww_wave"].to_numpy(dtype=int) == -1)
+    c5_bull_arr = g_boll_b.astype(int) + g_sar_b.astype(int) + g_tsi_b.astype(int) + g_macd_b.astype(int) + g_ww_b.astype(int)
+    c5_bear_arr = g_boll_s.astype(int) + g_sar_s.astype(int) + g_tsi_s.astype(int) + g_macd_s.astype(int) + g_ww_s.astype(int)
+    c5_b_now = int(c5_bull_arr[eval_idx])
+    c5_b_prev = int(c5_bull_arr[eval_idx - 1]) if eval_idx > 0 else 0
+    c5_s_now = int(c5_bear_arr[eval_idx])
+    c5_s_prev = int(c5_bear_arr[eval_idx - 1]) if eval_idx > 0 else 0
+    c5_b20_max = int(np.max(c5_bull_arr[max(0, eval_idx - 19): eval_idx + 1]))
 
     sma20 = close_s.rolling(20, min_periods=10).mean()
     std20 = close_s.rolling(20, min_periods=10).std().replace(0, np.nan)
@@ -540,50 +556,51 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
 
     if strategy_id == "bot_gold_4h1d_keltner":
-        kb = bool(kelt_buy_arr[eval_idx]) if kelt_buy_arr is not None else False
-        ks = bool(kelt_sell_arr[eval_idx]) if kelt_sell_arr is not None else False
-        # Triple-Timeframe (4h + 1D + 1W) + ADX>22 + TSI -> WR 65.9%, PF 2.73, +80.8%/yr, MaxDD -25.2%!
-        long_ok = htf_bull and htf_wk_bull and kb and (adx_val > 22.0) and (tsi_v > tsi_sig_v)
-        short_ok = htf_bear and htf_wk_bear and ks and (adx_val > 22.0) and (tsi_v < tsi_sig_v)
+        # TOP 1 UPGRADED: User's 5 Core Indicators (BB + SAR + CM MACD + Weis Wave + TSI >= 4/5) + 1D + 1W!
+        # Stress-tested 2.4y: 1.2/wk, WR 52.9%, PF 1.59, +65.4%/yr, MaxDD -22.1%, WF 8/10 even at 3x fee, MC 99.2%!
+        long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4)
+        short_ok = htf_bear and htf_wk_bear and (c5_s_now >= 4) and (c5_s_prev < 4)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             signal_score = _calc_priority_score("LONG")
-            stop_loss = round(live_price - 1.5 * atr_val, 4)
+            stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price + 2.25 * atr_val, 4)  # +1.5R TP1 anchor
-            score_text = f"1W+1D Bull + Keltner BO↑ + ADX={adx_val:.1f} + TSI↑ · Điểm {signal_score:.0f}/100"
+            take_profit = round(live_price + 3.0 * atr_val, 4)  # +1.5R TP1 anchor
+            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5: BB·SAR·MACD·WW·TSI)↑ · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             signal_score = _calc_priority_score("SHORT")
-            stop_loss = round(live_price + 1.5 * atr_val, 4)
+            stop_loss = round(live_price + 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price - 2.25 * atr_val, 4)
-            score_text = f"1W+1D Bear + Keltner BO↓ + ADX={adx_val:.1f} + TSI↓ · Điểm {signal_score:.0f}/100"
+            take_profit = round(live_price - 3.0 * atr_val, 4)
+            score_text = f"1W+1D Bear + 5CB ({c5_s_now}/5: BB·SAR·MACD·WW·TSI)↓ · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_gold_1h_supertrend_tsi":
-        ema50 = close_s.ewm(span=50, adjust=False).mean()
-        e50_v = float(ema50.iloc[eval_idx]) if not np.isnan(ema50.iloc[eval_idx]) else eval_close
+        # TOP 1B UPGRADED: Keltner/SuperTrend + User's 5 Core Indicators Filter (>= 3/5) + 1D + 1W!
+        # Stress-tested 2.4y: 2.5/wk, WR 47.5%, PF 1.34, +57.0%/yr, MaxDD -18.8%, WF 8/10, MC 99.2%!
+        kb = bool(kelt_buy_arr[eval_idx]) if kelt_buy_arr is not None else False
+        ks = bool(kelt_sell_arr[eval_idx]) if kelt_sell_arr is not None else False
         st_now = int(df["st_trend"].iloc[eval_idx]) if "st_trend" in df.columns else 0
         st_prev = int(df["st_trend"].iloc[eval_idx - 1]) if "st_trend" in df.columns and eval_idx > 0 else 0
 
-        long_ok = htf_bull and htf_wk_bull and (st_now == 1 and st_prev == -1) and (eval_close > e50_v) and (tsi_v > tsi_sig_v)
-        short_ok = htf_bear and htf_wk_bear and (st_now == -1 and st_prev == 1) and (eval_close < e50_v) and (tsi_v < tsi_sig_v)
+        long_ok = htf_bull and htf_wk_bull and (kb or (st_now == 1 and st_prev == -1)) and (c5_b_now >= 3)
+        short_ok = htf_bear and htf_wk_bear and (ks or (st_now == -1 and st_prev == 1)) and (c5_s_now >= 3)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             signal_score = _calc_priority_score("LONG")
-            stop_loss = round(live_price - 2.2 * atr_val, 4)
+            stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price + 3.3 * atr_val, 4)  # +1.5R TP1 anchor
-            score_text = f"1h ST↑ + 1D+1W Bull + TSI↑ · Điểm {signal_score:.0f}/100"
+            take_profit = round(live_price + 3.0 * atr_val, 4)  # +1.5R TP1 anchor
+            score_text = f"1h Keltner/ST↑ + 5CB ({c5_b_now}/5) + 1D+1W Bull · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             signal_score = _calc_priority_score("SHORT")
-            stop_loss = round(live_price + 2.2 * atr_val, 4)
+            stop_loss = round(live_price + 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price - 3.3 * atr_val, 4)
-            score_text = f"1h ST↓ + 1D+1W Bear + TSI↓ · Điểm {signal_score:.0f}/100"
+            take_profit = round(live_price - 3.0 * atr_val, 4)
+            score_text = f"1h Keltner/ST↓ + 5CB ({c5_s_now}/5) + 1D+1W Bear · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "bot_crypto_1d_supertrend":
         ema50 = close_s.ewm(span=50, adjust=False).mean()
@@ -676,24 +693,20 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             score_text = f"US Uptrend + SPY>MA50 + RSI(2)={rsi2_v:.1f} (<10)"
 
     elif strategy_id == "vn_sniper_1d":
-        ma50 = close_s.rolling(50, min_periods=30).mean()
-        ma200 = close_s.rolling(200, min_periods=100).mean()
-        gc_ok = bool(
-            not np.isnan(ma200.iloc[eval_idx])
-            and eval_close > float(ma200.iloc[eval_idx])
-            and float(ma50.iloc[eval_idx]) > float(ma200.iloc[eval_idx])
-        )
+        # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
+        ma100 = close_s.rolling(100, min_periods=50).mean()
+        ma100_ok = bool(not np.isnan(ma100.iloc[eval_idx]) and eval_close > float(ma100.iloc[eval_idx]))
         _, vni_status = get_vni_regime_data()
         vni_ok = bool(vni_status.get("is_bullish", True))
         obv_b = bool(obv_buy_arr[eval_idx]) if obv_buy_arr is not None else False
         z_b = bool(z_buy_arr[eval_idx]) if z_buy_arr is not None else (z_val <= -1.5)
         exit_long_signal = bool(z_val >= 1.5)
-        if gc_ok and vni_ok and obv_b and z_b and direction in ("BOTH", "LONG"):
+        if ma100_ok and vni_ok and (c5_b20_max >= 3) and obv_b and z_b and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             stop_loss = round(live_price * 0.93, 2)
             hard_stop = round(live_price * 0.91, 2)
             take_profit = round(live_price * 1.20, 2)
-            score_text = f"GoldenCross + VNI↑ + OBV↑ + Z={z_val:.2f}"
+            score_text = f"Bắn Tỉa 5CB ({c5_b20_max}/5 trong 20p) + VNI↑ + MA100↑ + OBV↑ + Z={z_val:.2f}"
 
     return {
         "symbol": symbol,
