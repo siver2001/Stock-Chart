@@ -241,8 +241,31 @@ def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
 # 2. Order Execution Primitives (Isolated + Server-Side STOP_MARKET)
 # ---------------------------------------------------------------------------
 
-def _cancel_symbol_orders(account_id: str, mode: str, symbol: str) -> None:
-    _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol.upper()})
+def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id: str = "") -> None:
+    sym = symbol.upper()
+    if not keep_order_id:
+        _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/allOpenOrders", {"symbol": sym})
+        return
+    # Safe Place-Before-Cancel: list open orders and cancel ONLY older ones, preserving keep_order_id!
+    ok, orders = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
+    if not ok or not isinstance(orders, list):
+        return
+    for o in orders:
+        oid = str(o.get("orderId", ""))
+        if oid and oid != str(keep_order_id):
+            _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+
+
+def _get_exchange_position_amt(account_id: str, mode: str, symbol: str) -> Tuple[bool, float]:
+    """Queries live Binance Futures positionAmt for `symbol` (exchange-level idempotency lock!)."""
+    sym = symbol.upper()
+    ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v2/positionRisk", {"symbol": sym})
+    if not ok or not isinstance(data, list):
+        return False, 0.0
+    for row in data:
+        if str(row.get("symbol", "")).upper() == sym:
+            return True, float(row.get("positionAmt") or 0.0)
+    return True, 0.0
 
 
 def _place_server_stop_loss(
@@ -289,24 +312,38 @@ def open_futures_position(
     if not is_binance_futures_symbol(sym):
         return {"ok": False, "error": f"Mã {sym} không phải hợp đồng USD-M Futures trên Binance."}
 
+    # GUARD #1 — Exchange-Level Double-Order Lock (prevents duplicate orders across concurrent serverless runs!)
+    pos_ok, existing_amt = _get_exchange_position_amt(account_id, mode, sym)
+    if not pos_ok:
+        return {"ok": False, "error": f"Không đọc được trạng thái vị thế hiện tại của {sym} trên Binance — hủy vào lệnh an toàn."}
+    if abs(existing_amt) > 0:
+        return {"ok": False, "error": f"Đã có vị thế mở sẵn ({existing_amt}) trên sàn Binance cho {sym} — chặn mở trùng lệnh!"}
+
     flt = _get_symbol_filters(mode, sym)
     qty_str = round_to_step(qty, flt["stepSize"])
     if Decimal(qty_str) < Decimal(flt["minQty"]):
         return {"ok": False, "error": f"Khối lượng {qty_str} nhỏ hơn minQty {flt['minQty']} của {sym}."}
 
-    # 1. Force ISOLATED margin (ignore -4046 already isolated)
-    _signed_fapi(account_id, mode, "POST", "/fapi/v1/marginType", {"symbol": sym, "marginType": "ISOLATED"})
-    # 2. Set integer leverage
-    lev_int = max(1, min(int(round(leverage)), 10))
-    _signed_fapi(account_id, mode, "POST", "/fapi/v1/leverage", {"symbol": sym, "leverage": lev_int})
+    # GUARD #2 — Strictly enforce ISOLATED margin & Leverage BEFORE opening (NEVER proceed on Cross / wrong leverage!)
+    m_ok, m_res = _signed_fapi(account_id, mode, "POST", "/fapi/v1/marginType", {"symbol": sym, "marginType": "ISOLATED"})
+    m_code = m_res.get("code") if isinstance(m_res, dict) else None
+    if not m_ok and m_code != -4046:  # -4046 = No need to change margin type (already ISOLATED)
+        msg = m_res.get("msg") if isinstance(m_res, dict) else str(m_res)
+        return {"ok": False, "error": f"Không khóa được chế độ ISOLATED cho {sym} ({msg}) — hủy vào lệnh để tránh Cross Margin!"}
 
-    # 3. Place Entry Order (Try Maker LIMIT GTX first if configured, fallback to MARKET if immediately crosses)
+    lev_int = max(1, min(int(round(leverage)), 10))
+    l_ok, l_res = _signed_fapi(account_id, mode, "POST", "/fapi/v1/leverage", {"symbol": sym, "leverage": lev_int})
+    if not l_ok:
+        msg = l_res.get("msg") if isinstance(l_res, dict) else str(l_res)
+        return {"ok": False, "error": f"Không thiết lập được đòn bẩy x{lev_int} cho {sym} ({msg}) — hủy vào lệnh!"}
+
+    # GUARD #3 — Verified-Fill Entry (NEVER record an unfilled LIMIT GTX order or attach naked STOP_MARKET!)
     order_side = "BUY" if side.upper() == "LONG" else "SELL"
     ok, res = False, {}
     used_type = "MARKET"
     if str(entry_style).upper() == "LIMIT_RETEST_CLOSE" and limit_price > 0:
         px_str = round_to_step(limit_price, flt["tickSize"])
-        ok, res = _signed_fapi(
+        l_ord_ok, l_ord_res = _signed_fapi(
             account_id,
             mode,
             "POST",
@@ -318,10 +355,26 @@ def open_futures_position(
                 "timeInForce": "GTX",
                 "quantity": qty_str,
                 "price": px_str,
+                "newOrderRespType": "RESULT",
             },
         )
-        if ok:
-            used_type = "LIMIT_POST_ONLY"
+        if l_ord_ok and isinstance(l_ord_res, dict):
+            oid = str(l_ord_res.get("orderId", ""))
+            status = str(l_ord_res.get("status", "")).upper()
+            if status != "FILLED" and oid:
+                time.sleep(1.5)
+                q_ok, q_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                if q_ok and isinstance(q_res, dict):
+                    l_ord_res = q_res
+                    status = str(q_res.get("status", "")).upper()
+            if status == "FILLED":
+                ok, res, used_type = True, l_ord_res, "LIMIT_POST_ONLY"
+            elif oid:
+                # Cancel unfilled GTX order cleanly before MARKET fallback so ZERO orphan orders remain!
+                _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                exec_partial = float(l_ord_res.get("executedQty") or 0.0)
+                if exec_partial > 0:
+                    ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED"
 
     if not ok:
         ok, res = _signed_fapi(
@@ -334,6 +387,7 @@ def open_futures_position(
                 "side": order_side,
                 "type": "MARKET",
                 "quantity": qty_str,
+                "newOrderRespType": "RESULT",
             },
         )
         used_type = "MARKET"
@@ -343,19 +397,33 @@ def open_futures_position(
         return {"ok": False, "error": f"Binance từ chối mở lệnh {sym}: {msg}"}
 
     fill_price = float(res.get("avgPrice") or res.get("price") or limit_price or 0.0)
-    exec_qty = float(res.get("executedQty") or qty_str)
+    exec_qty = float(res.get("executedQty") or 0.0)
+    if exec_qty <= 0:
+        return {"ok": False, "error": f"Lệnh {sym} không khớp được khối lượng thực tế (executedQty=0)."}
 
-    # 4. Immediately attach server-side Hard STOP_MARKET on Binance!
+    # GUARD #4 — Mandatory Server-Side Hard STOP_MARKET Protection (Emergency auto-close if SL cannot be attached!)
     sl_ok, sl_res = False, {}
     if stop_loss_price > 0:
         sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, side, stop_loss_price)
+        if not sl_ok:
+            # Retry once with 0.25% extra cushion in case price moved near stopPrice
+            adj_sl = stop_loss_price * (0.9975 if side.upper() == "LONG" else 1.0025)
+            sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, side, adj_sl)
+        if not sl_ok:
+            # ZERO UNPROTECTED POSITIONS: immediately emergency-close the filled position!
+            close_futures_position(account_id, mode, sym, side, exec_qty)
+            sl_msg = sl_res.get("msg") if isinstance(sl_res, dict) else str(sl_res)
+            return {
+                "ok": False,
+                "error": f"Không gắn được lệnh STOP_MARKET bảo vệ cho {sym} ({sl_msg}) — ĐÃ TỰ ĐỘNG ĐÓNG KHẨN CẤP để bảo vệ vốn!",
+            }
 
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
         "order_type": used_type,
         "fill_price": fill_price,
-        "qty": exec_qty if exec_qty > 0 else float(qty_str),
+        "qty": exec_qty,
         "server_sl_attached": sl_ok,
         "server_sl_order_id": str(sl_res.get("orderId", "")) if sl_ok and isinstance(sl_res, dict) else "",
     }
@@ -373,8 +441,14 @@ def execute_partial_tp_and_breakeven(
     if not is_binance_futures_symbol(sym):
         return {"ok": False, "error": "Not Binance symbol"}
 
+    # Check live position first so we don't try to partial-close an already closed position
+    pos_ok, live_amt = _get_exchange_position_amt(account_id, mode, sym)
+    if pos_ok and abs(live_amt) <= 0:
+        return {"ok": False, "error": f"Vị thế {sym} đã đóng sẵn trên sàn Binance."}
+
     flt = _get_symbol_filters(mode, sym)
-    qty_str = round_to_step(close_qty, flt["stepSize"])
+    target_qty = min(close_qty, abs(live_amt)) if (pos_ok and abs(live_amt) > 0) else close_qty
+    qty_str = round_to_step(target_qty, flt["stepSize"])
     if Decimal(qty_str) < Decimal(flt["minQty"]):
         return {"ok": False, "error": "Partial qty below minQty"}
 
@@ -390,15 +464,17 @@ def execute_partial_tp_and_breakeven(
             "type": "MARKET",
             "quantity": qty_str,
             "reduceOnly": "true",
+            "newOrderRespType": "RESULT",
         },
     )
     if not ok:
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": f"Không chốt được 50% {sym}: {msg}"}
 
-    # Replace old stop loss with Breakeven SL on Binance server
-    _cancel_symbol_orders(account_id, mode, sym)
-    sl_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
+    # GUARD #6 — Place-Before-Cancel: attach new Breakeven SL FIRST, only then cancel older stops!
+    sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
+    if sl_ok and isinstance(sl_res, dict):
+        _cancel_symbol_orders(account_id, mode, sym, keep_order_id=str(sl_res.get("orderId", "")))
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
@@ -417,9 +493,12 @@ def update_server_stop_loss(
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym) or new_sl_price <= 0:
         return False
-    _cancel_symbol_orders(account_id, mode, sym)
-    sl_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, new_sl_price)
-    return bool(sl_ok)
+    # GUARD #6 — Place-Before-Cancel so position has ZERO milliseconds without Stop Loss!
+    sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, position_side, new_sl_price)
+    if sl_ok and isinstance(sl_res, dict):
+        _cancel_symbol_orders(account_id, mode, sym, keep_order_id=str(sl_res.get("orderId", "")))
+        return True
+    return False
 
 
 def close_futures_position(
@@ -432,9 +511,16 @@ def close_futures_position(
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym):
         return {"ok": False, "error": "Not Binance symbol"}
+
+    # Check live position size first so closing an already-stopped position succeeds cleanly without error
+    pos_ok, live_amt = _get_exchange_position_amt(account_id, mode, sym)
     _cancel_symbol_orders(account_id, mode, sym)
+    if pos_ok and abs(live_amt) <= 0:
+        return {"ok": True, "order_id": "", "fill_price": 0.0, "already_closed": True}
+
     flt = _get_symbol_filters(mode, sym)
-    qty_str = round_to_step(qty, flt["stepSize"])
+    close_qty = abs(live_amt) if (pos_ok and abs(live_amt) > 0) else qty
+    qty_str = round_to_step(close_qty, flt["stepSize"])
     if Decimal(qty_str) <= 0:
         return {"ok": True, "order_id": "", "fill_price": 0.0}
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
@@ -449,6 +535,7 @@ def close_futures_position(
             "type": "MARKET",
             "quantity": qty_str,
             "reduceOnly": "true",
+            "newOrderRespType": "RESULT",
         },
     )
     if not ok:

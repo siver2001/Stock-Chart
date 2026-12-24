@@ -255,14 +255,26 @@ def _require_auth(
     return {"user": user, "session": sess}
 
 
-def _verify_sensitive_action(user: Dict[str, Any], confirm_code: Optional[str], confirm_text: Optional[str] = None) -> None:
+def _verify_sensitive_action(
+    user: Dict[str, Any],
+    confirm_code: Optional[str],
+    confirm_text: Optional[str] = None,
+    require_secret_configured: bool = False,
+) -> None:
     """
     Requires valid TOTP or 6-digit PIN if either is configured.
-    If user hasn't enabled 2FA/PIN yet, requires explicit confirmation text 'PANIC' / 'CONFIRM'.
+    When `require_secret_configured=True` (e.g. enabling LIVE real-money trading),
+    HARD-BLOCKS if user has neither 2FA nor PIN set up!
     """
     code = (confirm_code or "").strip()
     has_totp = bool(user.get("totp_enabled"))
     has_pin = bool(user.get("pin_hash"))
+
+    if require_secret_configured and not (has_totp or has_pin):
+        raise HTTPException(
+            status_code=403,
+            detail="Bắt buộc phải bật 2FA (Google Authenticator) hoặc đặt Mã PIN bảo vệ trước khi kích hoạt chế độ TIỀN THẬT (LIVE)!",
+        )
 
     if has_totp or has_pin:
         if not code:
@@ -768,7 +780,27 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
         if new_mode == "LIVE" and existing["mode"] != "LIVE":
             if not existing["credentials"]["configured"]:
                 raise HTTPException(status_code=400, detail="Chưa lưu API Key sàn mã hóa cho tài khoản này.")
-            _verify_sensitive_action(ctx["user"], confirm_code)
+            # STRICT REAL-MONEY GATE #1: Must have 2FA or PIN configured & verified!
+            _verify_sensitive_action(ctx["user"], confirm_code, require_secret_configured=True)
+            # STRICT REAL-MONEY GATE #2: For Binance, MUST pass live connection check AND have Withdrawals DISABLED!
+            target_exchange = str(updates.get("exchange", existing.get("exchange", ""))).upper()
+            if "BINANCE" in target_exchange:
+                live_check = test_binance_connection(account_id, "LIVE")
+                if not live_check.get("ok"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"TỪ CHỐI BẬT LIVE: API Key không kết nối được Binance LIVE thật ({live_check.get('message', '')}). Kiểm tra xem bạn có gắn nhầm Key Testnet không!",
+                    )
+                if live_check.get("withdraw_warning"):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="TỪ CHỐI BẬT LIVE: API Key Binance này đang BẬT quyền RÚT TIỀN (Enable Withdrawals)! Vào binance.com tắt quyền rút tiền trước để bảo vệ tài sản!",
+                    )
+                if not live_check.get("can_trade", True):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="TỪ CHỐI BẬT LIVE: API Key Binance này chưa bật quyền giao dịch Futures (Enable Futures).",
+                    )
 
     updated = update_account(account_id, ctx["user"]["id"], updates)
     append_audit_log(
