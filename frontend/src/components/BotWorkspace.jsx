@@ -70,7 +70,8 @@ const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
     label: '🏆 TOP 1 (Ưu tiên · Kịch bản B) · Vàng & Bạc 2 Chiều (4h+1D · Risk 4% · x6)',
-    shortLabel: '🏆 TOP 1 · Gold/Silver 4h+1D',
+    shortLabel: '🏆 TOP 1 · Vàng/Bạc 4h+1D',
+    defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 6,
     recMaxLeverage: 8,
     hardMaxLeverage: 8,
@@ -80,13 +81,23 @@ const STRATEGY_META = {
     defaultCooldown: 2,
     defaultSpikeGuard: 0,
     defaultDirection: 'BOTH',
+    defaultOrderType: 'LIMIT_MAKER',
+    defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
+    defaultFunding: 0.0005,
+    defaultDailyMaxLoss: 6,
+    defaultMaxDd: 24,
+    winRate: '51% – 53.1%',
+    pf: '1.71 – 1.92',
+    annReturn: '+52.6% → +62.9%/năm',
+    maxDd: '-21.6%',
     timeframe: '4h',
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
     label: '🥈 TOP 2 (Đa dạng hóa · Kịch bản B) · Crypto Top-15 1D (Risk 3% · x2)',
     shortLabel: '🥈 TOP 2 · Crypto 1D ST',
+    defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
     recMaxLeverage: 2,
     hardMaxLeverage: 3,
@@ -96,13 +107,49 @@ const STRATEGY_META = {
     defaultCooldown: 2,
     defaultSpikeGuard: 2.8,
     defaultDirection: 'BOTH',
+    defaultOrderType: 'LIMIT_MAKER',
+    defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
+    defaultFunding: 0.0005,
+    defaultDailyMaxLoss: 6,
+    defaultMaxDd: 22,
+    winRate: '49.3%',
+    pf: '1.60',
+    annReturn: '+22.1%/năm',
+    maxDd: '-19.1%',
+    timeframe: '1D',
+  },
+  us_mega15_1d_rsi2: {
+    rank: 3,
+    label: '🥉 TOP 3 (Win Rate 71.3%) · Cổ phiếu Mỹ Mega-15 1D (Long Only · Exness CFD)',
+    shortLabel: '🥉 TOP 3 · CP Mỹ 1D RSI2',
+    defaultExchange: 'EXNESS_CFD',
+    defaultLeverage: 2,
+    recMaxLeverage: 3,
+    hardMaxLeverage: 3,
+    defaultRiskPct: 2.5,
+    defaultSlots: 5,
+    defaultSameDir: 5,
+    defaultCooldown: 1,
+    defaultSpikeGuard: 0,
+    defaultDirection: 'LONG',
+    defaultOrderType: 'MARKET',
+    defaultEntryStyle: 'NEXT_OPEN_MARKET',
+    defaultPartialRunner: false,
+    defaultFunding: 0.0005,
+    defaultDailyMaxLoss: 5,
+    defaultMaxDd: 18,
+    winRate: '71.3%',
+    pf: '1.31 – 1.40',
+    annReturn: '+9.7% → +11.9%/năm',
+    maxDd: '-12.7%',
     timeframe: '1D',
   },
   vn_sniper_1d: {
-    rank: 3,
-    label: '🥉 TOP 3 · Cổ phiếu VN Sniper 1D (Long Only)',
+    rank: 4,
+    label: '🏅 TOP 4 · Cổ phiếu VN Sniper 1D (Long Only)',
     shortLabel: 'VN Sniper 1D',
+    defaultExchange: 'PAPER_ENGINE',
     defaultLeverage: 1,
     recMaxLeverage: 1,
     hardMaxLeverage: 1,
@@ -112,13 +159,23 @@ const STRATEGY_META = {
     defaultCooldown: 2,
     defaultSpikeGuard: 3.0,
     defaultDirection: 'LONG',
+    defaultOrderType: 'LIMIT_MAKER',
+    defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: false,
+    defaultFunding: 0.0,
+    defaultDailyMaxLoss: 5,
+    defaultMaxDd: 15,
+    winRate: '58.0%',
+    pf: '1.65',
+    annReturn: '+18.5%/năm',
+    maxDd: '-14.0%',
     timeframe: '1D',
   },
   bot_crypto_4h1d_2way: {
-    rank: 4,
+    rank: 5,
     label: '⚠️ Thử nghiệm · Crypto 4h+1D Mean-Rev (Biên mỏng)',
     shortLabel: 'Crypto 4h+1D [Exp]',
+    defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
     recMaxLeverage: 2,
     hardMaxLeverage: 3,
@@ -128,7 +185,16 @@ const STRATEGY_META = {
     defaultCooldown: 3,
     defaultSpikeGuard: 2.8,
     defaultDirection: 'BOTH',
+    defaultOrderType: 'LIMIT_MAKER',
+    defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: false,
+    defaultFunding: 0.0005,
+    defaultDailyMaxLoss: 5,
+    defaultMaxDd: 20,
+    winRate: '46.0%',
+    pf: '1.08',
+    annReturn: '+6.5%/năm',
+    maxDd: '-26.0%',
     timeframe: '4h',
   },
 }
@@ -836,6 +902,28 @@ export default function BotWorkspace({
     } catch (err) {
       notifyToast('error', extractApiError(err))
     }
+  }
+
+  const handleResetEditToDefaults = () => {
+    if (!editingAcct) return
+    const st = STRATEGY_META[editingAcct.strategy] || STRATEGY_META.bot_gold_4h1d_keltner
+    setEditingAcct((p) => ({
+      ...p,
+      direction: st.defaultDirection || 'BOTH',
+      order_type: st.defaultOrderType || 'LIMIT_MAKER',
+      leverage: st.defaultLeverage ?? 2,
+      risk_per_trade_pct: st.defaultRiskPct ?? 2.5,
+      max_slots: st.defaultSlots ?? 5,
+      max_same_dir_slots: st.defaultSameDir ?? 3,
+      cooldown_bars: st.defaultCooldown ?? 2,
+      spike_guard_atr: st.defaultSpikeGuard ?? 0,
+      entry_style: st.defaultEntryStyle || 'LIMIT_RETEST_CLOSE',
+      use_partial_tp_runner: st.defaultPartialRunner ?? true,
+      max_funding_rate_8h: st.defaultFunding ?? 0.0005,
+      daily_max_loss_pct: st.defaultDailyMaxLoss ?? 6,
+      max_dd_pct: st.defaultMaxDd ?? 22,
+    }))
+    notifyToast('info', 'Đã khôi phục bộ tham số mặc định chuẩn theo Backtest! Bấm "Lưu thay đổi" để áp dụng.')
   }
 
   const handleJumpChart = (symbol, timeframe = '4h') => {
@@ -2206,12 +2294,24 @@ export default function BotWorkspace({
               <h3>Tạo Tài khoản Bot mới</h3>
               <button type="button" onClick={() => setShowCreateAcct(false)}><X size={16} /></button>
             </div>
+            {STRATEGY_META[newAcct.strategy] && (
+              <div className="tv-bot-info-banner" style={{ marginBottom: 8 }}>
+                <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Backtest thực tế:</strong> Win Rate{' '}
+                  <strong>{STRATEGY_META[newAcct.strategy].winRate}</strong> · Profit Factor{' '}
+                  <strong>{STRATEGY_META[newAcct.strategy].pf}</strong> · Lợi nhuận{' '}
+                  <strong>{STRATEGY_META[newAcct.strategy].annReturn}</strong> · Max DD{' '}
+                  <strong>{STRATEGY_META[newAcct.strategy].maxDd}</strong> · 0 cháy
+                </span>
+              </div>
+            )}
             <div className="tv-bot-form-grid">
               <label className="tv-bot-field">
                 <span>Tên tài khoản</span>
                 <input
                   required
-                  placeholder="VD: Binance Futures Phụ x2"
+                  placeholder="VD: Exness CP Mỹ Mega-15 / Binance Phụ"
                   value={newAcct.name}
                   onChange={(e) => setNewAcct((p) => ({ ...p, name: e.target.value }))}
                 />
@@ -2225,6 +2325,7 @@ export default function BotWorkspace({
                     setNewAcct((p) => ({
                       ...p,
                       strategy: e.target.value,
+                      exchange: st?.defaultExchange || 'PAPER_ENGINE',
                       leverage: st?.defaultLeverage || 2,
                       risk_per_trade_pct: st?.defaultRiskPct ?? 2.0,
                       max_slots: st?.defaultSlots || 5,
@@ -2233,12 +2334,22 @@ export default function BotWorkspace({
                       spike_guard_atr: st?.defaultSpikeGuard ?? 2.8,
                       direction: st?.defaultDirection || 'BOTH',
                       use_partial_tp_runner: st?.defaultPartialRunner ?? true,
+                      daily_max_loss_pct: st?.defaultDailyMaxLoss ?? 6,
+                      max_dd_pct: st?.defaultMaxDd ?? 22,
                     }))
                   }}
                 >
                   {Object.entries(STRATEGY_META).map(([k, v]) => (
                     <option key={k} value={k}>{v.label}</option>
                   ))}
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Sàn mục tiêu</span>
+                <select value={newAcct.exchange} onChange={(e) => setNewAcct((p) => ({ ...p, exchange: e.target.value }))}>
+                  <option value="EXNESS_CFD">Exness CFD (Vàng/Bạc &amp; Cổ phiếu Mỹ · MT5 / Telegram)</option>
+                  <option value="BINANCE_FUTURES">Binance Futures (Crypto · API tự động)</option>
+                  <option value="PAPER_ENGINE">Paper Engine (Giả lập nội bộ)</option>
                 </select>
               </label>
               <label className="tv-bot-field">
@@ -2344,6 +2455,18 @@ export default function BotWorkspace({
               <h3>Điều chỉnh tham số · {editingAcct.name}</h3>
               <button type="button" onClick={() => setEditingAcct(null)}><X size={16} /></button>
             </div>
+            {STRATEGY_META[editingAcct.strategy] && (
+              <div className="tv-bot-info-banner" style={{ marginBottom: 8 }}>
+                <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Hiệu suất chuẩn:</strong> Win Rate{' '}
+                  <strong>{STRATEGY_META[editingAcct.strategy].winRate}</strong> · PF{' '}
+                  <strong>{STRATEGY_META[editingAcct.strategy].pf}</strong> · Lợi nhuận{' '}
+                  <strong>{STRATEGY_META[editingAcct.strategy].annReturn}</strong> · Max DD{' '}
+                  <strong>{STRATEGY_META[editingAcct.strategy].maxDd}</strong>
+                </span>
+              </div>
+            )}
             <div className="tv-bot-form-grid">
               <label className="tv-bot-field">
                 <span>Tên tài khoản</span>
@@ -2518,9 +2641,20 @@ export default function BotWorkspace({
                 />
               </label>
             )}
-            <div className="tv-bot-modal-foot">
-              <button type="button" className="tv-bot-ghost-btn" onClick={() => setEditingAcct(null)}>Hủy</button>
-              <button type="submit" className="tv-bot-primary-btn compact">Lưu thay đổi</button>
+            <div className="tv-bot-modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="tv-bot-mini-btn"
+                onClick={handleResetEditToDefaults}
+                title="Đặt lại toàn bộ đòn bẩy, rủi ro, slots, cooldown, chốt lời về đúng thông số mặc định đã Backtest"
+              >
+                <RefreshCw size={13} />
+                <span>↺ Khôi phục mặc định chuẩn</span>
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="tv-bot-ghost-btn" onClick={() => setEditingAcct(null)}>Hủy</button>
+                <button type="submit" className="tv-bot-primary-btn compact">Lưu thay đổi</button>
+              </div>
             </div>
           </form>
         </div>

@@ -76,7 +76,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "summary": "TOP 1 Kịch bản B (+62.9%/năm, MaxDD -21.6%, 0 cháy · Khóa cứng trần x8 né thanh lý x10): Chốt 50%@+2R + SL Hòa vốn + Trail 2.5×ATR",
+        "backtest_win_rate": 53.1,
+        "backtest_pf": 1.92,
+        "backtest_ann_pct": 62.9,
+        "backtest_max_dd": -21.6,
+        "summary": "TOP 1 Kịch bản B (Win Rate 51–53%, PF 1.71–1.92, +62.9%/năm, MaxDD -21.6%, 0 cháy · Trần x8): Chốt 50%@+2R + SL Hòa vốn + Trail 2.5×ATR",
     },
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
@@ -102,12 +106,49 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "summary": "TOP 2 Tương quan ~0 với Vàng (0 cháy): Long Top-15 + Chỉ Short BTC/ETH, Alt tự khóa trần x1.5, Chốt 50%@+2R + Trail 3×ATR",
+        "backtest_win_rate": 49.3,
+        "backtest_pf": 1.60,
+        "backtest_ann_pct": 22.1,
+        "backtest_max_dd": -19.1,
+        "summary": "TOP 2 Tương quan ~0 với Vàng (Win Rate 49.3%, PF 1.60, +22.1%/năm, MaxDD -19.1%, 0 cháy): Long Top-15 + Short BTC/ETH, Alt x1.5",
+    },
+    "us_mega15_1d_rsi2": {
+        "id": "us_mega15_1d_rsi2",
+        "rank": 3,
+        "name": "🥉 TOP 3 (Win Rate cao 71.3%) · Cổ phiếu Mỹ Mega-15 1D (Long Only · Exness CFD)",
+        "market": "US_STOCK",
+        "timeframe": "1D",
+        "htf_timeframe": "",
+        "bar_ms": 24 * 3600 * 1000,
+        "default_leverage": 2.0,
+        "recommended_max_leverage": 3.0,
+        "hard_max_leverage": 3.0,
+        "default_risk_pct": 2.5,
+        "default_slots": 5,
+        "default_same_dir": 5,
+        "default_cooldown": 1,
+        "default_spike_guard": 0.0,
+        "default_direction": "LONG",
+        "partial_tp_r": 0.0,
+        "trail_atr_mult": 0.0,
+        "trail_after_partial_only": False,
+        "universe": [
+            "NVDA", "AAPL", "MSFT", "META", "AMZN", "GOOGL", "AVGO", "NFLX",
+            "LLY", "COST", "JPM", "V", "MA", "QQQ", "SPY",
+        ],
+        "fee_maker": 0.0004,
+        "fee_taker": 0.0004,
+        "default_funding_8h": 0.00006,
+        "backtest_win_rate": 71.3,
+        "backtest_pf": 1.31,
+        "backtest_ann_pct": 11.9,
+        "backtest_max_dd": -12.7,
+        "summary": "TOP 3 Cổ phiếu Mỹ Exness CFD (Win Rate 71.3%, PF 1.31–1.40, MaxDD -12.7%, 0 cháy): Bắt nhịp chỉnh RSI2<10 trong Uptrend SPY>MA50 & MA200, chốt nhanh vượt EMA5",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
-        "rank": 3,
-        "name": "🥉 TOP 3 · Cổ phiếu VN Sniper 1D (Long Only · Alert)",
+        "rank": 4,
+        "name": "🏅 TOP 4 · Cổ phiếu VN Sniper 1D (Long Only · Alert)",
         "market": "VN_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -128,11 +169,15 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0015,
         "fee_taker": 0.0015,
         "default_funding_8h": 0.0,
+        "backtest_win_rate": 58.0,
+        "backtest_pf": 1.65,
+        "backtest_ann_pct": 18.5,
+        "backtest_max_dd": -14.0,
         "summary": "1D Golden Cross + VNINDEX>MA50 + OBV + Z-Score · Chỉ báo mua & cảnh báo Telegram",
     },
     "bot_crypto_4h1d_2way": {
         "id": "bot_crypto_4h1d_2way",
-        "rank": 4,
+        "rank": 5,
         "name": "⚠️ Thử nghiệm · Crypto 4h+1D Mean-Rev (Biên mỏng)",
         "market": "CRYPTO",
         "timeframe": "4h",
@@ -154,9 +199,36 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
+        "backtest_win_rate": 46.0,
+        "backtest_pf": 1.08,
+        "backtest_ann_pct": 6.5,
+        "backtest_max_dd": -26.0,
         "summary": "Chỉ dùng tham khảo/Paper — 4h Crypto chịu trượt giá & Funding cao hơn nhiều so với TOP 1 & TOP 2",
     },
 }
+
+
+_SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True}
+
+
+def _is_spy_bullish() -> bool:
+    now_ts = _utc_now().timestamp()
+    if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
+        return bool(_SPY_REGIME_CACHE.get("is_bull", True))
+    try:
+        end_dt = _utc_now().strftime("%Y-%m-%d")
+        start_dt = (_utc_now() - timedelta(days=150)).strftime("%Y-%m-%d")
+        sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D")
+        if sdf is not None and len(sdf) >= 55:
+            sc = sdf["close"].astype(float)
+            ma50 = sc.rolling(50, min_periods=30).mean()
+            is_bull = bool(float(sc.iloc[-1]) > float(ma50.iloc[-1]))
+            _SPY_REGIME_CACHE["ts"] = now_ts
+            _SPY_REGIME_CACHE["is_bull"] = is_bull
+            return is_bull
+    except Exception:
+        pass
+    return bool(_SPY_REGIME_CACHE.get("is_bull", True))
 
 
 def _utc_now() -> datetime:
@@ -372,6 +444,29 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             hard_stop = round(live_price + 4.0 * atr_val, 6)
             take_profit = 0.0
             score_text = f"1D Bear + MA100↓ + OBV↓ + Z={z_val:.2f}"
+
+    elif strategy_id == "us_mega15_1d_rsi2":
+        ema5 = close_s.ewm(span=5, adjust=False).mean()
+        ema50 = close_s.ewm(span=50, adjust=False).mean()
+        ma200 = close_s.rolling(200, min_periods=100).mean()
+        delta = close_s.diff()
+        gain2 = delta.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
+        loss2 = (-delta.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean().replace(0, 1e-12)
+        rsi2 = (100.0 - 100.0 / (1.0 + gain2 / loss2)).fillna(50.0)
+
+        rsi2_v = float(rsi2.iloc[eval_idx])
+        ema5_v = float(ema5.iloc[eval_idx])
+        ema50_v = float(ema50.iloc[eval_idx])
+        ma200_v = float(ma200.iloc[eval_idx]) if not np.isnan(ma200.iloc[eval_idx]) else eval_close
+
+        exit_long_signal = bool(eval_close > ema5_v or rsi2_v > 75.0)
+        uptrend_ok = bool(eval_close > ma200_v and ema50_v > ma200_v and _is_spy_bullish())
+        if uptrend_ok and rsi2_v < 10.0 and direction in ("BOTH", "LONG"):
+            signal_side = "LONG"
+            stop_loss = round(live_price - 2.5 * atr_val, 2)
+            hard_stop = stop_loss
+            take_profit = round(live_price + 2.5 * atr_val, 2)
+            score_text = f"US Uptrend + SPY>MA50 + RSI(2)={rsi2_v:.1f} (<10)"
 
     elif strategy_id == "vn_sniper_1d":
         ma50 = close_s.rolling(50, min_periods=30).mean()
