@@ -1021,13 +1021,23 @@ def bot_telegram_test(req: TelegramTestRequest, ctx: Dict[str, Any] = Depends(_r
 # ---------------------------------------------------------------------------
 
 @bot_router.post("/accounts/{account_id}/test-exchange")
-def bot_test_exchange(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_test_exchange(
+    account_id: str,
+    request: Request,
+    env: Optional[str] = Query(default=None),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
     acct = get_account(account_id, ctx["user"]["id"])
     if not acct:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
     if not acct.get("credentials", {}).get("configured"):
         raise HTTPException(status_code=400, detail="Tài khoản chưa gắn API Key trong két sắt mã hóa.")
-    test_mode = "LIVE" if acct["mode"] == "LIVE" else "TESTNET"
+    is_live_tagged = (
+        str(acct.get("mode") or "").upper() == "LIVE"
+        or "LIVE" in str(acct.get("name") or "").upper()
+        or "LIVE" in str(acct.get("credentials", {}).get("permissions_note") or "").upper()
+    )
+    test_mode = str(env).upper() if env and str(env).upper() in ("LIVE", "TESTNET") else ("LIVE" if is_live_tagged else "TESTNET")
     res = test_binance_connection(account_id, test_mode)
     append_audit_log(
         user_id=ctx["user"]["id"],

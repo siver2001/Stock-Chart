@@ -331,6 +331,8 @@ export default function BotWorkspace({
   const [totpVerifyCode, setTotpVerifyCode] = useState('')
   const [pinForm, setPinForm] = useState({ current_password: '', new_pin: '' })
   const [showSetupGuide, setShowSetupGuide] = useState(true)
+  const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
+  const [creatingForLive, setCreatingForLive] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -586,10 +588,37 @@ export default function BotWorkspace({
     }
   }
 
+  const handleOpenCreateAccountModal = (forLive = false) => {
+    setCreatingForLive(forLive)
+    const defaultStrat = forLive ? 'bot_crypto_1d_supertrend' : 'bot_gold_4h1d_keltner'
+    const st = STRATEGY_META[defaultStrat]
+    setNewAcct({
+      name: forLive ? '💰 LIVE · Binance Futures Crypto 1D' : '',
+      exchange: st?.defaultExchange || 'BINANCE_FUTURES',
+      mode: forLive ? 'ALERT_ONLY' : 'PAPER',
+      strategy: defaultStrat,
+      direction: st?.defaultDirection || 'BOTH',
+      capital_usd: forLive ? 1000 : 2500,
+      leverage: st?.defaultLeverage || 2,
+      risk_per_trade_pct: st?.defaultRiskPct ?? 3.0,
+      max_slots: st?.defaultSlots || 5,
+      max_same_dir_slots: st?.defaultSameDir || 3,
+      cooldown_bars: st?.defaultCooldown ?? 2,
+      spike_guard_atr: st?.defaultSpikeGuard ?? 2.8,
+      entry_style: st?.defaultEntryStyle || 'LIMIT_RETEST_CLOSE',
+      use_partial_tp_runner: st?.defaultPartialRunner ?? true,
+      order_type: st?.defaultOrderType || 'LIMIT_MAKER',
+      max_funding_rate_8h: st?.defaultFunding ?? 0.0005,
+      daily_max_loss_pct: st?.defaultDailyMaxLoss ?? 6,
+      max_dd_pct: st?.defaultMaxDd ?? 22,
+    })
+    setShowCreateAcct(true)
+  }
+
   const handleCreateAccount = async (e) => {
     e.preventDefault()
     try {
-      await botCreateAccount({
+      const createdRes = await botCreateAccount({
         ...newAcct,
         capital_usd: Number(newAcct.capital_usd),
         leverage: Number(newAcct.leverage),
@@ -603,10 +632,27 @@ export default function BotWorkspace({
         daily_max_loss_pct: Number(newAcct.daily_max_loss_pct),
         max_dd_pct: Number(newAcct.max_dd_pct),
       })
+      const wasForLive = creatingForLive
       setShowCreateAcct(false)
+      setCreatingForLive(false)
       setNewAcct((p) => ({ ...p, name: '' }))
       await loadAllData()
-      notifyToast('success', 'Đã tạo tài khoản Bot mới!')
+      const createdAcct = createdRes?.account
+      if (wasForLive && createdAcct) {
+        setAccountsZone('LIVE')
+        notifyToast('success', 'Đã tạo khung ví Trade Thật! Bước tiếp theo: gắn API Key LIVE từ binance.com.')
+        setVaultAcct(createdAcct)
+        setVaultForm({
+          api_key: '',
+          api_secret: '',
+          passphrase: '',
+          key_label: 'Binance LIVE',
+          permissions_note: 'LIVE Futures Only (No Withdraw)',
+          confirm_code: '',
+        })
+      } else {
+        notifyToast('success', 'Đã tạo tài khoản Bot mới!')
+      }
     } catch (err) {
       notifyToast('error', extractApiError(err))
     }
@@ -1606,141 +1652,293 @@ export default function BotWorkspace({
           </div>
         )}
 
-        {/* ================= TAB 2: ACCOUNTS & ENCRYPTED VAULT ================= */}
-        {activeTab === 'accounts' && (
-          <div className="tv-bot-section">
-            <div className="tv-bot-block-head">
-              <div>
-                <h3>Quản lý Đa Tài Khoản &amp; Két Sắt API Key</h3>
-                <p className="tv-bot-muted">
-                  Tùy chỉnh chiến lược, đòn bẩy, vốn, ngưỡng ngắt mạch &amp; gắn API Key mã hóa AES-256-GCM riêng cho từng tài khoản.
-                </p>
+        {/* ================= TAB 2: ACCOUNTS & ENCRYPTED VAULT (SEPARATED TEST vs LIVE ZONES) ================= */}
+        {activeTab === 'accounts' && (() => {
+          const isLiveWallet = (a) =>
+            a.mode === 'LIVE' || String(a.name || '').toUpperCase().includes('LIVE') || String(a.credentials?.permissions_note || '').toUpperCase().includes('LIVE')
+          const testAccounts = accounts.filter((a) => !isLiveWallet(a))
+          const liveAccounts = accounts.filter((a) => isLiveWallet(a))
+          const visibleAccounts =
+            accountsZone === 'LIVE' ? liveAccounts : accountsZone === 'TEST' ? testAccounts : accounts
+
+          return (
+            <div className="tv-bot-section">
+              <div className="tv-bot-block-head">
+                <div>
+                  <h3>Quản lý Đa Tài Khoản · Tách riêng TEST &amp; TRADE THẬT</h3>
+                  <p className="tv-bot-muted">
+                    Mỗi ví dùng két sắt API Key AES-256-GCM riêng biệt — tách rõ ràng giữa môi trường chạy thử (Demo/Paper) và tiền thật (LIVE).
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="tv-bot-mini-btn primary"
+                    onClick={() => handleOpenCreateAccountModal(false)}
+                  >
+                    <Plus size={14} />
+                    <span>+ Ví Test / Demo</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tv-bot-live-add-btn"
+                    onClick={() => handleOpenCreateAccountModal(true)}
+                  >
+                    <ShieldCheck size={14} />
+                    <span>+ Kết nối Ví Trade Thật (LIVE)</span>
+                  </button>
+                </div>
               </div>
-              <button type="button" className="tv-bot-primary-btn compact" onClick={() => setShowCreateAcct(true)}>
-                <Plus size={15} />
-                <span>Thêm tài khoản</span>
-              </button>
-            </div>
 
-            <div className="tv-bot-acct-list">
-              {accounts.map((acct) => (
-                <div key={acct.id} className="tv-bot-acct-detail-card">
-                  <div className="tv-bot-acct-top">
-                    <div>
-                      <div className="tv-bot-acct-name">{acct.name}</div>
-                      <div className="tv-bot-acct-meta">
-                        Sàn: <strong>{acct.exchange}</strong> · Chiến lược:{' '}
-                        <strong>{STRATEGY_META[acct.strategy]?.label || acct.strategy}</strong>
-                      </div>
-                    </div>
-                    <div className="tv-bot-acct-badges">
-                      <span className={`tv-bot-pill ${acct.mode === 'PAPER' ? 'blue' : acct.mode === 'LIVE' ? 'red' : 'amber'}`}>
-                        {acct.mode}
-                      </span>
-                      {acct.is_locked ? (
-                        <span className="tv-bot-pill red">🔒 ĐÃ KHÓA (CHỈ BÁO)</span>
-                      ) : acct.is_paused ? (
-                        <span className="tv-bot-pill amber">⏸ TẠM DỪNG</span>
-                      ) : (
-                        <span className="tv-bot-pill green">● ĐANG CHẠY</span>
-                      )}
-                    </div>
+              {/* Dedicated Test vs Live Environment Switcher */}
+              <div className="tv-bot-zone-switcher">
+                <button
+                  type="button"
+                  className={`tv-bot-zone-tab test ${accountsZone === 'TEST' ? 'active' : ''}`}
+                  onClick={() => setAccountsZone('TEST')}
+                >
+                  <span>🧪 Khu vực TEST / DEMO (Tiền ảo)</span>
+                  <span className="tv-bot-zone-count">{testAccounts.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`tv-bot-zone-tab live ${accountsZone === 'LIVE' ? 'active' : ''}`}
+                  onClick={() => setAccountsZone('LIVE')}
+                >
+                  <span>💰 Khu vực TRADE THẬT (LIVE · Tiền thật)</span>
+                  <span className="tv-bot-zone-count">{liveAccounts.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`tv-bot-zone-tab all ${accountsZone === 'ALL' ? 'active' : ''}`}
+                  onClick={() => setAccountsZone('ALL')}
+                >
+                  <span>📋 Tất cả</span>
+                  <span className="tv-bot-zone-count">{accounts.length}</span>
+                </button>
+              </div>
+
+              {/* Zone-Specific Clear Guide Banner */}
+              {accountsZone === 'TEST' && (
+                <div className="tv-bot-guide-box">
+                  <div className="tv-bot-guide-title">🧪 Môi trường TEST / DEMO — 100% tiền ảo, không chạm tiền thật:</div>
+                  <div style={{ fontSize: 12.5 }}>
+                    • <strong>Binance Demo / Testnet (Crypto):</strong> Tạo Key HMAC tại{' '}
+                    <a href="https://demo.binance.com" target="_blank" rel="noreferrer"><strong>demo.binance.com ↗</strong></a>{' '}
+                    → gắn vào ví <strong>TOP 2 Crypto</strong> → bấm <strong>Test Binance</strong> → đổi chế độ sang <code>TESTNET</code>.<br />
+                    • <strong>Vàng/Bạc &amp; Cổ phiếu Mỹ (Exness):</strong> Chạy ở chế độ <code>PAPER</code> và nhận kèo chi tiết qua Telegram để đối chiếu trên Exness Demo.
                   </div>
+                </div>
+              )}
 
-                  <div className="tv-bot-param-chips">
-                    <span>Chiều: <b>{acct.direction}</b></span>
-                    <span>Vốn: <b>{fmtUsd(acct.capital_usd)}</b></span>
-                    <span>Risk/lệnh: <b>{acct.risk_per_trade_pct ?? 2.5}%</b></span>
-                    <span>Trần đòn bẩy: <b>x{acct.leverage}</b></span>
-                    <span>Slots (Cùng chiều): <b>{acct.max_slots} ({acct.max_same_dir_slots ?? acct.max_slots})</b></span>
-                    <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
-                    <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
-                    <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                    <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
-                    <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
-                  </div>
+              {accountsZone === 'LIVE' && (
+                <div className="tv-bot-live-guide-box">
+                  <div className="tv-bot-live-guide-title">💰 KHU VỰC TRADE THẬT (LIVE · TIỀN THẬT) — Quy trình kết nối an toàn 4 bước:</div>
+                  <ol className="tv-bot-guide-list">
+                    <li>
+                      <strong>Tạo ví LIVE tách riêng:</strong> Bấm nút <strong>+ Kết nối Ví Trade Thật (LIVE)</strong> bên trên (không dùng chung ví với Testnet để tránh nhầm lẫn).
+                    </li>
+                    <li>
+                      <strong>Tạo API Key trên Binance thật (<code>binance.com</code> · đã duyệt KYC):</strong> Chọn <strong>System generated (HMAC)</strong> → chỉ tích{' '}
+                      <code>✅ Enable Reading</code> và <code>✅ Enable Futures</code> → <strong>TUYỆT ĐỐI TẮT <code>Enable Withdrawals</code> (Rút tiền)</strong>!
+                    </li>
+                    <li>
+                      <strong>Gắn Key &amp; Kiểm tra bảo mật:</strong> Bấm <strong>Gắn API Key LIVE</strong> → bấm <strong>Test Binance</strong> (hệ thống tự kiểm tra số dư ví Futures thật và <strong>báo động đỏ nếu phát hiện Key lỡ bật quyền Rút tiền</strong>!).
+                    </li>
+                    <li>
+                      <strong>Bật công tắc LIVE (2 lớp 2FA/PIN):</strong> Bấm nút <strong>🚀 Kích hoạt LIVE</strong> trên thẻ ví → nhập mã <strong>PIN / 2FA 6 số</strong> để bắt đầu chạy tiền thật. *(Với Vàng/Bạc trên Exness, dùng kênh Telegram hoặc cầu nối EA MT5).*
+                    </li>
+                  </ol>
+                </div>
+              )}
 
-                  {/* Write-Only Vault Status */}
-                  <div className="tv-bot-vault-strip">
-                    <div className="tv-bot-vault-info">
-                      <KeyRound size={15} color={acct.credentials?.configured ? '#10b981' : '#94a3b8'} />
-                      {acct.credentials?.configured ? (
-                        <span>
-                          API Key AES-256-GCM: <code>{acct.credentials.api_key_mask}</code> ·{' '}
-                          <em>{acct.credentials.permissions_note}</em> (Write-Only)
-                        </span>
-                      ) : (
-                        <span>Chưa gắn API Key sàn — đang chạy an toàn bằng Paper / Alert-Only</span>
-                      )}
-                    </div>
-                    <div className="tv-bot-vault-btns">
+              {visibleAccounts.length === 0 ? (
+                <div className="tv-bot-empty">
+                  <Wallet size={28} />
+                  {accountsZone === 'LIVE' ? (
+                    <>
+                      <p>
+                        <strong>Chưa có ví Trade Thật (LIVE) nào.</strong> Khuyên chạy thử 1 tuần ở tab{' '}
+                        <strong>🧪 TEST / DEMO</strong> trước, khi sẵn sàng hãy bấm nút dưới để tạo ví tiền thật riêng!
+                      </p>
                       <button
                         type="button"
-                        className="tv-bot-mini-btn"
-                        onClick={() => {
-                          setVaultAcct(acct)
-                          setVaultForm({
-                            api_key: '',
-                            api_secret: '',
-                            passphrase: '',
-                            key_label: acct.credentials?.key_label || '',
-                            permissions_note: acct.credentials?.permissions_note || 'Trade-Only (No Withdraw)',
-                            confirm_code: '',
-                          })
-                        }}
+                        className="tv-bot-live-add-btn"
+                        onClick={() => handleOpenCreateAccountModal(true)}
                       >
-                        <KeyRound size={13} />
-                        <span>{acct.credentials?.configured ? 'Đổi API Key' : 'Gắn API Key'}</span>
+                        <ShieldCheck size={15} />
+                        <span>+ Tạo &amp; Kết nối Ví Trade Thật (LIVE) đầu tiên</span>
                       </button>
-                      {acct.credentials?.configured && (
-                        <>
+                    </>
+                  ) : (
+                    <p>Chưa có tài khoản nào trong mục này.</p>
+                  )}
+                </div>
+              ) : (
+                <div className="tv-bot-acct-list">
+                  {visibleAccounts.map((acct) => {
+                    const acctIsLiveZone = isLiveWallet(acct)
+                    return (
+                      <div
+                        key={acct.id}
+                        className={`tv-bot-acct-detail-card ${acct.mode === 'LIVE' ? 'is-live-card' : acctIsLiveZone ? 'is-live-staging' : 'is-test-card'}`}
+                      >
+                        <div className="tv-bot-acct-top">
+                          <div>
+                            <div className="tv-bot-acct-name">
+                              {acct.mode === 'LIVE' ? '💰 ' : acctIsLiveZone ? '🛡️ ' : '🧪 '}
+                              {acct.name}
+                            </div>
+                            <div className="tv-bot-acct-meta">
+                              Sàn: <strong>{acct.exchange}</strong> · Chiến lược:{' '}
+                              <strong>{STRATEGY_META[acct.strategy]?.label || acct.strategy}</strong>
+                            </div>
+                          </div>
+                          <div className="tv-bot-acct-badges">
+                            <span className={`tv-bot-pill ${acct.mode === 'LIVE' ? 'red' : acct.mode === 'TESTNET' ? 'green' : acct.mode === 'PAPER' ? 'blue' : 'amber'}`}>
+                              {acct.mode === 'LIVE'
+                                ? '💰 LIVE (TIỀN THẬT)'
+                                : acct.mode === 'TESTNET'
+                                ? '🧪 TESTNET (DEMO)'
+                                : acct.mode === 'PAPER'
+                                ? '🧪 PAPER'
+                                : '🔔 ALERT ONLY'}
+                            </span>
+                            {acct.is_locked ? (
+                              <span className="tv-bot-pill red">🔒 ĐÃ KHÓA (CHỈ BÁO)</span>
+                            ) : acct.is_paused ? (
+                              <span className="tv-bot-pill amber">⏸ TẠM DỪNG</span>
+                            ) : (
+                              <span className="tv-bot-pill green">● ĐANG CHẠY</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="tv-bot-param-chips">
+                          <span>Chiều: <b>{acct.direction}</b></span>
+                          <span>Vốn: <b>{fmtUsd(acct.capital_usd)}</b></span>
+                          <span>Risk/lệnh: <b>{acct.risk_per_trade_pct ?? 2.5}%</b></span>
+                          <span>Trần đòn bẩy: <b>x{acct.leverage}</b></span>
+                          <span>Slots (Cùng chiều): <b>{acct.max_slots} ({acct.max_same_dir_slots ?? acct.max_slots})</b></span>
+                          <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
+                          <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
+                          <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
+                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
+                          <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
+                        </div>
+
+                        {/* Write-Only Vault Status */}
+                        <div className="tv-bot-vault-strip">
+                          <div className="tv-bot-vault-info">
+                            <KeyRound size={15} color={acct.credentials?.configured ? '#10b981' : '#94a3b8'} />
+                            {acct.credentials?.configured ? (
+                              <span>
+                                {acct.mode === 'LIVE' ? '💰 API Key LIVE' : '🧪 API Key'}:{' '}
+                                <code>{acct.credentials.api_key_mask}</code> ·{' '}
+                                <em>{acct.credentials.permissions_note}</em> (Write-Only)
+                              </span>
+                            ) : (
+                              <span>
+                                {acctIsLiveZone
+                                  ? 'Chưa gắn API Key LIVE từ binance.com — bấm "Gắn API Key LIVE" bên phải'
+                                  : 'Chưa gắn API Key sàn — đang chạy an toàn bằng Paper / Alert-Only'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="tv-bot-vault-btns">
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn"
+                              onClick={() => {
+                                setVaultAcct(acct)
+                                setVaultForm({
+                                  api_key: '',
+                                  api_secret: '',
+                                  passphrase: '',
+                                  key_label: acct.credentials?.key_label || (acctIsLiveZone ? 'Binance LIVE' : 'Binance Demo/Testnet'),
+                                  permissions_note:
+                                    acct.credentials?.permissions_note ||
+                                    (acctIsLiveZone ? 'LIVE Futures Only (No Withdraw)' : 'Testnet Demo Futures'),
+                                  confirm_code: '',
+                                })
+                              }}
+                            >
+                              <KeyRound size={13} />
+                              <span>
+                                {acct.credentials?.configured
+                                  ? 'Đổi API Key'
+                                  : acctIsLiveZone
+                                  ? 'Gắn API Key LIVE'
+                                  : 'Gắn API Key Testnet'}
+                              </span>
+                            </button>
+                            {acct.credentials?.configured && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="tv-bot-mini-btn primary"
+                                  disabled={testingAcctId === acct.id}
+                                  onClick={() => handleTestExchange(acct)}
+                                >
+                                  <RefreshCw size={13} className={testingAcctId === acct.id ? 'tv-spin' : ''} />
+                                  <span>
+                                    {testingAcctId === acct.id
+                                      ? 'Đang test...'
+                                      : acct.mode === 'LIVE'
+                                      ? 'Test Binance LIVE'
+                                      : 'Test Binance'}
+                                  </span>
+                                </button>
+                                <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVault(acct)}>
+                                  <Trash2 size={13} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="tv-bot-acct-actions">
+                          {acctIsLiveZone && acct.mode !== 'LIVE' && acct.credentials?.configured && (
+                            <button
+                              type="button"
+                              className="tv-bot-live-add-btn"
+                              onClick={() => setEditingAcct({ ...acct, mode: 'LIVE', confirm_code: '' })}
+                            >
+                              <span>🚀 Kích hoạt LIVE (Tiền thật)</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="tv-bot-mini-btn primary"
-                            disabled={testingAcctId === acct.id}
-                            onClick={() => handleTestExchange(acct)}
+                            onClick={() => setEditingAcct({ ...acct, confirm_code: '' })}
                           >
-                            <RefreshCw size={13} className={testingAcctId === acct.id ? 'tv-spin' : ''} />
-                            <span>{testingAcctId === acct.id ? 'Đang test...' : 'Test Binance'}</span>
+                            <Sliders size={13} />
+                            <span>Điều chỉnh tham số</span>
                           </button>
-                          <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVault(acct)}>
+                          <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
+                            {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
+                            <span>{acct.is_locked ? 'Mở khóa ví' : 'Khóa ví (chỉ báo)'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="tv-bot-mini-btn danger"
+                            onClick={() => setPanicTarget({ accountId: acct.id, label: acct.name })}
+                          >
+                            🚨 Panic Close ví này
+                          </button>
+                          <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteAcct(acct)}>
                             <Trash2 size={13} />
+                            <span>Xóa</span>
                           </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="tv-bot-acct-actions">
-                    <button
-                      type="button"
-                      className="tv-bot-mini-btn primary"
-                      onClick={() => setEditingAcct({ ...acct, confirm_code: '' })}
-                    >
-                      <Sliders size={13} />
-                      <span>Điều chỉnh tham số</span>
-                    </button>
-                    <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
-                      {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
-                      <span>{acct.is_locked ? 'Mở khóa ví' : 'Khóa ví (chỉ báo)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="tv-bot-mini-btn danger"
-                      onClick={() => setPanicTarget({ accountId: acct.id, label: acct.name })}
-                    >
-                      🚨 Panic Close ví này
-                    </button>
-                    <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteAcct(acct)}>
-                      <Trash2 size={13} />
-                      <span>Xóa</span>
-                    </button>
-                  </div>
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
-              ))}
+              )}
             </div>
-          </div>
-        )}
+          )
+        })()}
 
         {/* ================= TAB 3: POSITIONS & ORDERS ================= */}
         {activeTab === 'positions' && (
@@ -2291,9 +2489,19 @@ export default function BotWorkspace({
         <div className="tv-bot-modal-backdrop" onClick={() => setShowCreateAcct(false)}>
           <form className="tv-bot-modal" onSubmit={handleCreateAccount} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
-              <h3>Tạo Tài khoản Bot mới</h3>
-              <button type="button" onClick={() => setShowCreateAcct(false)}><X size={16} /></button>
+              <h3>
+                {creatingForLive
+                  ? '💰 Bước 1: Tạo khung Ví Trade Thật (LIVE)'
+                  : '🧪 Tạo Tài khoản Bot Test / Demo mới'}
+              </h3>
+              <button type="button" onClick={() => { setShowCreateAcct(false); setCreatingForLive(false) }}><X size={16} /></button>
             </div>
+            {creatingForLive && (
+              <div className="tv-bot-live-guide-box" style={{ marginBottom: 8, padding: '8px 11px' }}>
+                <strong>🛡️ An toàn 2 bước:</strong> Ví sẽ tạo ở chế độ chờ <code>ALERT_ONLY</code> trước, sau đó tự mở khung{' '}
+                <strong>Gắn API Key LIVE (từ binance.com)</strong>. Sau khi bấm <strong>Test Binance</strong> xanh bạn mới bật công tắc <strong>LIVE</strong> bằng PIN/2FA!
+              </div>
+            )}
             {STRATEGY_META[newAcct.strategy] && (
               <div className="tv-bot-info-banner" style={{ marginBottom: 8 }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
@@ -2665,15 +2873,35 @@ export default function BotWorkspace({
         <div className="tv-bot-modal-backdrop" onClick={() => setVaultAcct(null)}>
           <form className="tv-bot-modal" onSubmit={handleSaveVault} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
-              <h3>🔐 Két sắt API Key · {vaultAcct.name}</h3>
+              <h3>
+                {String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')
+                  ? `💰 Két sắt API Key LIVE (Tiền thật) · ${vaultAcct.name}`
+                  : `🧪 Két sắt API Key DEMO / TESTNET · ${vaultAcct.name}`}
+              </h3>
               <button type="button" onClick={() => setVaultAcct(null)}><X size={16} /></button>
             </div>
-            <div className="tv-bot-info-banner" style={{ marginBottom: 12 }}>
+            <div
+              className={
+                String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')
+                  ? 'tv-bot-live-guide-box'
+                  : 'tv-bot-info-banner'
+              }
+              style={{ marginBottom: 12 }}
+            >
               <ShieldAlert size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
               <div>
-                <strong>Bắt buộc bảo mật sàn:</strong> Chỉ tạo API Key với quyền <strong>Enable Futures / Spot Trade</strong>{' '}
-                và <strong>TẮT 100% quyền Withdraw (Rút tiền)</strong>. Sau khi lưu, khóa sẽ được mã hóa{' '}
-                <strong>AES-256-GCM (Write-Only)</strong> và KHÔNG BAO GIỜ trả ngược về trình duyệt.
+                {String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE') ? (
+                  <>
+                    <strong>💰 Đang gắn KEY TIỀN THẬT (lấy từ binance.com):</strong> Chỉ bật quyền{' '}
+                    <strong>Enable Reading + Enable Futures</strong> và <strong>TẮT 100% quyền Withdraw (Rút tiền)</strong>!
+                    Khóa được mã hóa <strong>AES-256-GCM (Write-Only)</strong> và KHÔNG BAO GIỜ lộ ra trình duyệt.
+                  </>
+                ) : (
+                  <>
+                    <strong>🧪 Đang gắn KEY DEMO / TESTNET (lấy từ demo.binance.com):</strong> Tiền ảo 100%, dùng để chạy thử 1 tuần.
+                    Sau khi lưu nhớ bấm <strong>Test Binance</strong> để kiểm tra số dư USDT ảo!
+                  </>
+                )}
               </div>
             </div>
             <label className="tv-bot-field">
