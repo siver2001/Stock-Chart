@@ -292,6 +292,11 @@ def init_bot_db() -> None:
             ("spike_guard_atr", "REAL NOT NULL DEFAULT 0.0"),
             ("entry_style", "TEXT NOT NULL DEFAULT 'LIMIT_RETEST_CLOSE'"),
             ("use_partial_tp_runner", "INTEGER NOT NULL DEFAULT 1"),
+            ("sync_exchange_balance", "INTEGER NOT NULL DEFAULT 1"),
+            ("exchange_wallet_usd", "REAL DEFAULT 0.0"),
+            ("exchange_available_usd", "REAL DEFAULT 0.0"),
+            ("last_exchange_sync_at", "TEXT DEFAULT ''"),
+            ("last_exchange_error", "TEXT DEFAULT ''"),
         ]
         for col_name, col_def in migrations_acct:
             if col_name not in acct_cols:
@@ -680,6 +685,11 @@ def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = No
     d["is_locked"] = bool(d.get("is_locked"))
     d["is_paused"] = bool(d.get("is_paused"))
     d["use_partial_tp_runner"] = bool(d.get("use_partial_tp_runner", 1))
+    d["sync_exchange_balance"] = bool(d.get("sync_exchange_balance", 1))
+    d["exchange_wallet_usd"] = round(float(d.get("exchange_wallet_usd") or 0.0), 2)
+    d["exchange_available_usd"] = round(float(d.get("exchange_available_usd") or 0.0), 2)
+    d["last_exchange_sync_at"] = str(d.get("last_exchange_sync_at") or "")
+    d["last_exchange_error"] = str(d.get("last_exchange_error") or "")
     d["open_positions_count"] = int(open_positions_count)
     d["unrealized_pnl_usd"] = round(float(unrealized_pnl), 2)
     cap = float(d.get("capital_usd") or 0.0)
@@ -813,7 +823,7 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
         "capital_usd", "leverage", "max_slots", "order_type", "max_funding_rate_8h",
         "daily_max_loss_pct", "max_dd_pct", "risk_per_trade_pct", "max_same_dir_slots",
         "cooldown_bars", "spike_guard_atr", "entry_style", "use_partial_tp_runner",
-        "is_locked", "is_paused", "circuit_breaker_reason",
+        "sync_exchange_balance", "is_locked", "is_paused", "circuit_breaker_reason",
     }
     sets = []
     vals = []
@@ -825,7 +835,7 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
             sets.append("custom_symbols_json = ?")
             vals.append(json.dumps([str(x).upper().strip() for x in v if str(x).strip()], ensure_ascii=False))
         elif k in allowed and v is not None:
-            if k in ("is_locked", "is_paused", "use_partial_tp_runner"):
+            if k in ("is_locked", "is_paused", "use_partial_tp_runner", "sync_exchange_balance"):
                 vals.append(1 if v else 0)
             elif k in ("mode", "direction", "order_type", "entry_style"):
                 vals.append(str(v).upper())

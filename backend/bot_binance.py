@@ -137,7 +137,7 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
         sym_map: Dict[str, Dict[str, str]] = {}
         for s in data.get("symbols", []):
             name = str(s.get("symbol", "")).upper()
-            step, tick, min_q = "0.001", "0.01", "0.001"
+            step, tick, min_q, min_notional = "0.001", "0.01", "0.001", "5.0"
             for f in s.get("filters", []):
                 ft = f.get("filterType")
                 if ft == "LOT_SIZE":
@@ -145,12 +145,19 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
                     min_q = str(f.get("minQty") or min_q)
                 elif ft == "PRICE_FILTER":
                     tick = str(f.get("tickSize") or tick)
-            sym_map[name] = {"stepSize": step, "tickSize": tick, "minQty": min_q}
+                elif ft == "MIN_NOTIONAL":
+                    min_notional = str(f.get("notional") or f.get("minNotional") or min_notional)
+            sym_map[name] = {
+                "stepSize": step,
+                "tickSize": tick,
+                "minQty": min_q,
+                "minNotional": min_notional,
+            }
         with _EXCHANGE_INFO_LOCK:
             _EXCHANGE_INFO_CACHE[base] = {"ts": now, "symbols": sym_map}
-        return sym_map.get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001"})
+        return sym_map.get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0"})
 
-    return {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001"}
+    return {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0"}
 
 
 def round_to_step(value: float, step_str: str) -> str:
@@ -174,39 +181,183 @@ def is_binance_futures_symbol(symbol: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 1. Connection & Security Permission Test
+# 1. Connection, Position Mode (One-Way vs Hedge) & Real-Time Account Snapshot
 # ---------------------------------------------------------------------------
 
-def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
+def get_position_mode(account_id: str, mode: str) -> Tuple[bool, bool]:
+    """Returns (ok, is_hedge_mode). Binance Bot requires One-Way Mode (dualSidePosition == False)."""
+    ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/positionSide/dual")
+    if not ok or not isinstance(data, dict):
+        return False, False
+    return True, bool(data.get("dualSidePosition", False))
+
+
+def ensure_one_way_mode(account_id: str, mode: str) -> Tuple[bool, str]:
+    """Checks if account is in Hedge Mode; tries switching to One-Way Mode if safe (no open positions)."""
+    ok, is_hedge = get_position_mode(account_id, mode)
+    if not ok:
+        return True, ""  # Don't false-block if endpoint temporarily unreachable
+    if not is_hedge:
+        return True, ""
+    sw_ok, sw_res = _signed_fapi(account_id, mode, "POST", "/fapi/v1/positionSide/dual", {"dualSidePosition": "false"})
+    if sw_ok:
+        return True, "Đã tự động chuyển Binance Futures sang chế độ One-Way Mode (Một chiều)."
+    msg = sw_res.get("msg") if isinstance(sw_res, dict) else str(sw_res)
+    return False, (
+        "⚠️ Tài khoản Binance Futures đang ở chế độ HEDGE MODE (2 chiều đồng thời) nên không thể tự đặt lệnh! "
+        f"Hãy đóng hết lệnh đang mở rồi vào Binance Futures → Cài đặt → Position Mode → chọn One-Way Mode ({msg})."
+    )
+
+
+def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool = True) -> Dict[str, Any]:
+    """
+    Single atomic exchange reconciliation snapshot:
+    - Exact USDT walletBalance, availableBalance, totalUnrealizedProfit
+    - All live open positions on Binance mapped by symbol
+    - All live open orders (including STOP_MARKET protection orders) mapped by symbol
+    """
     env_label = "BINANCE FUTURES LIVE" if str(mode).upper() == "LIVE" else "BINANCE FUTURES TESTNET"
     ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v2/account")
-    if not ok:
+    if not ok or not isinstance(data, dict):
+        code = data.get("code") if isinstance(data, dict) else -1
         msg = data.get("msg") if isinstance(data, dict) else str(data)
         return {
             "ok": False,
+            "code": code,
             "environment": env_label,
-            "message": f"Không kết nối được {env_label}: {msg}",
+            "error": f"Không đồng bộ được {env_label} (code={code}): {msg}",
         }
 
     usdt_wallet = 0.0
     usdt_avail = 0.0
+    usdt_upnl = 0.0
     for asset in data.get("assets", []):
         if str(asset.get("asset", "")).upper() == "USDT":
             usdt_wallet = float(asset.get("walletBalance") or 0.0)
             usdt_avail = float(asset.get("availableBalance") or 0.0)
+            usdt_upnl = float(asset.get("unrealizedProfit") or 0.0)
             break
 
-    open_pos = [
-        {
-            "symbol": p.get("symbol"),
-            "positionAmt": float(p.get("positionAmt") or 0.0),
+    positions_map: Dict[str, Dict[str, Any]] = {}
+    for p in data.get("positions", []):
+        amt = float(p.get("positionAmt") or 0.0)
+        if abs(amt) <= 0:
+            continue
+        sym = str(p.get("symbol", "")).upper()
+        positions_map[sym] = {
+            "symbol": sym,
+            "positionAmt": amt,
+            "side": "LONG" if amt > 0 else "SHORT",
+            "qty": abs(amt),
             "entryPrice": float(p.get("entryPrice") or 0.0),
             "unrealizedProfit": float(p.get("unrealizedProfit") or 0.0),
-            "leverage": p.get("leverage"),
+            "notional": abs(float(p.get("notional") or 0.0)),
+            "isolatedMargin": float(p.get("isolatedWallet") or p.get("initialMargin") or 0.0),
+            "leverage": float(p.get("leverage") or 1.0),
+            "isolated": bool(p.get("isolated", True)),
         }
-        for p in data.get("positions", [])
-        if abs(float(p.get("positionAmt") or 0.0)) > 0
+
+    open_orders_map: Dict[str, List[Dict[str, Any]]] = {}
+    if include_open_orders:
+        ord_ok, ord_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders")
+        if ord_ok and isinstance(ord_data, list):
+            for o in ord_data:
+                sym = str(o.get("symbol", "")).upper()
+                open_orders_map.setdefault(sym, []).append(
+                    {
+                        "orderId": str(o.get("orderId", "")),
+                        "type": str(o.get("type", "")).upper(),
+                        "side": str(o.get("side", "")).upper(),
+                        "stopPrice": float(o.get("stopPrice") or 0.0),
+                        "price": float(o.get("price") or 0.0),
+                        "reduceOnly": bool(o.get("reduceOnly", False)),
+                        "closePosition": bool(o.get("closePosition", False)),
+                    }
+                )
+
+    return {
+        "ok": True,
+        "environment": env_label,
+        "can_trade": bool(data.get("canTrade", True)),
+        "usdt_wallet_balance": round(usdt_wallet, 2),
+        "usdt_available_balance": round(usdt_avail, 2),
+        "usdt_unrealized_profit": round(usdt_upnl, 2),
+        "positions": positions_map,
+        "open_orders": open_orders_map,
+    }
+
+
+def get_recent_close_fill(
+    account_id: str,
+    mode: str,
+    symbol: str,
+    since_ms: int = 0,
+) -> Optional[Dict[str, Any]]:
+    """Fetches most recent closing trades on Binance for a symbol closed externally (server SL or manual close)."""
+    sym = symbol.upper()
+    params: Dict[str, Any] = {"symbol": sym, "limit": 20}
+    if since_ms > 0:
+        params["startTime"] = max(0, int(since_ms) - 60_000)
+    ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/userTrades", params)
+    if not ok or not isinstance(data, list) or not data:
+        return None
+    # Aggregate realized closing fills (trades with non-zero realizedPnl)
+    closing = [t for t in data if abs(float(t.get("realizedPnl") or 0.0)) > 0]
+    if not closing:
+        last = data[-1]
+        return {
+            "exit_price": float(last.get("price") or 0.0),
+            "realized_pnl": 0.0,
+            "commission": abs(float(last.get("commission") or 0.0)),
+            "time_ms": int(last.get("time") or 0),
+        }
+    total_qty = sum(abs(float(t.get("qty") or 0.0)) for t in closing)
+    vwap = (
+        sum(abs(float(t.get("qty") or 0.0)) * float(t.get("price") or 0.0) for t in closing) / total_qty
+        if total_qty > 0
+        else float(closing[-1].get("price") or 0.0)
+    )
+    total_rpnl = sum(float(t.get("realizedPnl") or 0.0) for t in closing)
+    total_fee = sum(abs(float(t.get("commission") or 0.0)) for t in closing)
+    return {
+        "exit_price": round(vwap, 6),
+        "realized_pnl": round(total_rpnl, 4),
+        "commission": round(total_fee, 4),
+        "time_ms": int(closing[-1].get("time") or 0),
+    }
+
+
+def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
+    snap = get_exchange_snapshot(account_id, mode, include_open_orders=False)
+    if not snap.get("ok"):
+        return {
+            "ok": False,
+            "environment": snap.get("environment", "BINANCE FUTURES"),
+            "message": snap.get("error", "Không kết nối được Binance Futures."),
+        }
+
+    env_label = snap["environment"]
+    usdt_wallet = snap["usdt_wallet_balance"]
+    usdt_avail = snap["usdt_available_balance"]
+    open_pos = [
+        {
+            "symbol": p["symbol"],
+            "positionAmt": p["positionAmt"],
+            "entryPrice": p["entryPrice"],
+            "unrealizedProfit": p["unrealizedProfit"],
+            "leverage": p["leverage"],
+        }
+        for p in snap["positions"].values()
     ]
+
+    # Check Position Mode (One-Way vs Hedge Mode)
+    hedge_mode_warning = ""
+    pm_ok, is_hedge = get_position_mode(account_id, mode)
+    if pm_ok and is_hedge:
+        hedge_mode_warning = (
+            "⚠️ Binance Futures đang bật HEDGE MODE (2 chiều)! "
+            "Hãy vào Binance Futures → Preferences → Position Mode → đổi sang One-Way Mode để Bot đặt lệnh không bị lỗi -4061."
+        )
 
     # Security audit on LIVE: verify Withdraw permission is DISABLED!
     withdraw_warning = ""
@@ -222,17 +373,26 @@ def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
             if ok_r and isinstance(rdata, dict) and rdata.get("enableWithdrawals"):
                 withdraw_warning = "🚨 CẢNH BÁO BẢO MẬT: API Key này đang BẬT quyền RÚT TIỀN (Enable Withdrawals)! Hãy vào Binance tắt ngay lập tức!"
 
+    warn_suffix = ""
+    if withdraw_warning:
+        warn_suffix += f" {withdraw_warning}"
+    if hedge_mode_warning:
+        warn_suffix += f" {hedge_mode_warning}"
+    if not warn_suffix:
+        warn_suffix = " Quyền an toàn & One-Way Mode ✓"
+
     return {
         "ok": True,
         "environment": env_label,
-        "can_trade": bool(data.get("canTrade", True)),
-        "usdt_wallet_balance": round(usdt_wallet, 2),
-        "usdt_available_balance": round(usdt_avail, 2),
+        "can_trade": snap["can_trade"],
+        "usdt_wallet_balance": usdt_wallet,
+        "usdt_available_balance": usdt_avail,
         "open_exchange_positions": open_pos,
         "withdraw_warning": withdraw_warning,
+        "hedge_mode_warning": hedge_mode_warning,
         "message": (
             f"Kết nối {env_label} thành công! Số dư ví Futures: ${usdt_wallet:,.2f} USDT (Khả dụng: ${usdt_avail:,.2f} USDT)."
-            + (f" {withdraw_warning}" if withdraw_warning else " Quyền an toàn ✓")
+            + warn_suffix
         ),
     }
 
@@ -323,6 +483,15 @@ def open_futures_position(
     qty_str = round_to_step(qty, flt["stepSize"])
     if Decimal(qty_str) < Decimal(flt["minQty"]):
         return {"ok": False, "error": f"Khối lượng {qty_str} nhỏ hơn minQty {flt['minQty']} của {sym}."}
+
+    # GUARD #1b — Enforce Binance MIN_NOTIONAL filter (avoids -4164 rejections on small accounts!)
+    ref_px = float(limit_price or 0.0)
+    min_notional = float(flt.get("minNotional") or 5.0)
+    if ref_px > 0 and (float(Decimal(qty_str)) * ref_px) < (min_notional * 1.02):
+        return {
+            "ok": False,
+            "error": f"Giá trị lệnh ${float(Decimal(qty_str)) * ref_px:,.2f} nhỏ hơn mức tối thiểu ${min_notional:,.2f} USDT của sàn Binance cho {sym}.",
+        }
 
     # GUARD #2 — Strictly enforce ISOLATED margin & Leverage BEFORE opening (NEVER proceed on Cross / wrong leverage!)
     m_ok, m_res = _signed_fapi(account_id, mode, "POST", "/fapi/v1/marginType", {"symbol": sym, "marginType": "ISOLATED"})

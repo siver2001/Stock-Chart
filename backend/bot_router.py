@@ -23,9 +23,10 @@ from bot_engine import (
     STRATEGY_CATALOG,
     close_position_manual,
     panic_close_accounts,
+    reconcile_binance_account,
     run_bot_cycle,
 )
-from bot_binance import test_binance_connection
+from bot_binance import ensure_one_way_mode, test_binance_connection
 from bot_cloud_vault import get_storage_status, pull_vault_if_needed, push_vault_snapshot
 from bot_mailer import is_gmail_recovery_configured, send_password_reset_otp_email
 from bot_scheduler import get_scheduler_status, set_scheduler_enabled
@@ -165,6 +166,7 @@ class AccountUpdateRequest(BaseModel):
     spike_guard_atr: Optional[float] = Field(default=None, ge=0.0, le=10.0)
     entry_style: Optional[str] = None
     use_partial_tp_runner: Optional[bool] = None
+    sync_exchange_balance: Optional[bool] = None
     order_type: Optional[str] = None
     max_funding_rate_8h: Optional[float] = Field(default=None, ge=0.0, le=0.01)
     daily_max_loss_pct: Optional[float] = Field(default=None, ge=1.0, le=50.0)
@@ -801,8 +803,18 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
                         status_code=400,
                         detail="TỪ CHỐI BẬT LIVE: API Key Binance này chưa bật quyền giao dịch Futures (Enable Futures).",
                     )
+                ow_ok, ow_msg = ensure_one_way_mode(account_id, "LIVE")
+                if not ow_ok:
+                    raise HTTPException(status_code=400, detail=f"TỪ CHỐI BẬT LIVE: {ow_msg}")
 
     updated = update_account(account_id, ctx["user"]["id"], updates)
+    # Auto-sync real balance & positions immediately upon switching into TESTNET / LIVE!
+    if "mode" in updates and str(updated.get("mode") or "").upper() in ("TESTNET", "LIVE"):
+        try:
+            reconcile_binance_account(updated)
+            updated = get_account(account_id, ctx["user"]["id"]) or updated
+        except Exception:
+            pass
     append_audit_log(
         user_id=ctx["user"]["id"],
         account_id=account_id,
@@ -1092,6 +1104,51 @@ def bot_test_exchange(
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("message", "Lỗi kết nối Binance"))
     return res
+
+
+@bot_router.post("/accounts/{account_id}/sync-exchange")
+def bot_sync_exchange(
+    account_id: str,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """
+    On-demand Real-Money Exchange Reconciliation:
+    Syncs real USDT wallet balance, detects deposits/withdrawals safely (no false Drawdown breaker),
+    reconciles any positions closed externally on Binance, and restores missing server STOP_MARKET orders!
+    """
+    acct = get_account(account_id, ctx["user"]["id"])
+    if not acct:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if "BINANCE" not in str(acct.get("exchange") or "").upper() and str(acct.get("market") or "").upper() != "CRYPTO":
+        raise HTTPException(
+            status_code=400,
+            detail="Ví này chạy Exness CFD / Cổ phiếu (không dùng API Binance).",
+        )
+    if not acct.get("credentials", {}).get("configured"):
+        raise HTTPException(status_code=400, detail="Chưa gắn API Key Binance cho ví này.")
+    if str(acct.get("mode") or "").upper() not in ("TESTNET", "LIVE"):
+        raise HTTPException(
+            status_code=400,
+            detail="Hãy chuyển chế độ ví sang TESTNET (Demo) hoặc LIVE trước khi đồng bộ số dư trực tiếp từ sàn!",
+        )
+
+    rec = reconcile_binance_account(acct)
+    if not rec.get("ok"):
+        raise HTTPException(status_code=400, detail=rec.get("error", "Không đồng bộ được sàn Binance."))
+    refreshed = get_account(account_id, ctx["user"]["id"]) or acct
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="EXCHANGE_MANUAL_SYNC",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary=(
+            f"Đồng bộ sàn Binance ({refreshed['name']}): Số dư ${rec['usdt_wallet_balance']:,.2f} · "
+            f"Khả dụng ${rec['usdt_available_balance']:,.2f} · Đóng ngoài: {rec['closed_externally']} · SL khôi phục: {rec['sl_restored']}."
+        ),
+    )
+    return {"ok": True, "sync": rec, "account": refreshed}
 
 
 @bot_router.get("/scheduler")

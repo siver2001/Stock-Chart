@@ -63,6 +63,7 @@ import {
   botSaveTelegram,
   botTestTelegram,
   botTestExchange,
+  botSyncExchange,
   botGetScheduler,
   botToggleScheduler,
 } from '../api/botApi'
@@ -323,6 +324,7 @@ export default function BotWorkspace({
   const [isScanning, setIsScanning] = useState(false)
   const [scheduler, setScheduler] = useState(null)
   const [testingAcctId, setTestingAcctId] = useState('')
+  const [syncingAcctId, setSyncingAcctId] = useState('')
   const [toast, setToast] = useState(null)
 
   // Account Create / Edit / Vault modals
@@ -693,6 +695,7 @@ export default function BotWorkspace({
         spike_guard_atr: Number(editingAcct.spike_guard_atr ?? 0),
         entry_style: editingAcct.entry_style || 'LIMIT_RETEST_CLOSE',
         use_partial_tp_runner: Boolean(editingAcct.use_partial_tp_runner ?? true),
+        sync_exchange_balance: Boolean(editingAcct.sync_exchange_balance ?? true),
         order_type: editingAcct.order_type,
         max_funding_rate_8h: Number(editingAcct.max_funding_rate_8h),
         daily_max_loss_pct: Number(editingAcct.daily_max_loss_pct),
@@ -800,6 +803,7 @@ export default function BotWorkspace({
         available: res.usdt_available_balance,
         openCount: Array.isArray(res.open_exchange_positions) ? res.open_exchange_positions.length : 0,
         withdrawWarning: res.withdraw_warning || '',
+        hedgeModeWarning: res.hedge_mode_warning || '',
         message: res.message,
         tips: [],
       })
@@ -830,6 +834,39 @@ export default function BotWorkspace({
       })
     } finally {
       setTestingAcctId('')
+    }
+  }
+
+  const handleSyncExchange = async (acct) => {
+    setSyncingAcctId(acct.id)
+    try {
+      const res = await botSyncExchange(acct.id)
+      const s = res.sync || {}
+      if (res.account) {
+        setOverview((prev) =>
+          prev
+            ? { ...prev, accounts: (prev.accounts || []).map((a) => (a.id === res.account.id ? res.account : a)) }
+            : prev,
+        )
+      }
+      await loadAllData()
+      const flowText =
+        s.flow_event === 'DEPOSIT'
+          ? ` · Nạp thêm +${fmtUsd(s.balance_delta)}`
+          : s.flow_event === 'WITHDRAWAL'
+          ? ` · Rút bớt -${fmtUsd(Math.abs(s.balance_delta || 0))}`
+          : ''
+      const extras = []
+      if (s.closed_externally > 0) extras.push(`đối soát đóng ${s.closed_externally} lệnh`)
+      if (s.sl_restored > 0) extras.push(`khôi phục ${s.sl_restored} SL sàn`)
+      notifyToast(
+        'success',
+        `🔄 Đã đồng bộ Binance: Số dư ${fmtUsd(s.usdt_wallet_balance)} (Khả dụng ${fmtUsd(s.usdt_available_balance)})${flowText}${extras.length ? ` · ${extras.join(', ')}` : ''}.`,
+      )
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setSyncingAcctId('')
     }
   }
 
@@ -1916,7 +1953,30 @@ export default function BotWorkspace({
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
                           <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
+                          {isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE') && (
+                            <>
+                              <span>
+                                Số dư sàn:{' '}
+                                <b style={{ color: '#34d399' }}>
+                                  {acct.last_exchange_sync_at ? fmtUsd(acct.exchange_wallet_usd) : 'Chưa đồng bộ'}
+                                </b>
+                              </span>
+                              {acct.last_exchange_sync_at && (
+                                <span>
+                                  Khả dụng: <b>{fmtUsd(acct.exchange_available_usd)}</b>
+                                </span>
+                              )}
+                              <span>
+                                Đồng bộ nạp/rút: <b>{acct.sync_exchange_balance !== false ? 'Tự động ✓' : 'Khóa vốn tay'}</b>
+                              </span>
+                            </>
+                          )}
                         </div>
+                        {acct.last_exchange_error && (
+                          <div className="tv-bot-error-box" style={{ marginTop: 6, marginBottom: 6, fontSize: 12 }}>
+                            ⚠️ Lỗi đồng bộ sàn gần nhất: {acct.last_exchange_error}
+                          </div>
+                        )}
 
                         {/* Write-Only Vault Status — Exchange-Aware (Binance API vs Exness CFD) */}
                         {isBinanceAccount(acct) ? (
@@ -1981,6 +2041,18 @@ export default function BotWorkspace({
                                         : 'Test Binance'}
                                     </span>
                                   </button>
+                                  {(acct.mode === 'TESTNET' || acct.mode === 'LIVE') && (
+                                    <button
+                                      type="button"
+                                      className="tv-bot-mini-btn"
+                                      disabled={syncingAcctId === acct.id}
+                                      onClick={() => handleSyncExchange(acct)}
+                                      title="Đồng bộ ngay số dư nạp/rút mới nhất và đối soát vị thế/SL thật trên Binance"
+                                    >
+                                      <RefreshCw size={13} className={syncingAcctId === acct.id ? 'tv-spin' : ''} />
+                                      <span>{syncingAcctId === acct.id ? 'Đang đồng bộ...' : '🔄 Đồng bộ sàn'}</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className="tv-bot-mini-btn danger"
@@ -2809,7 +2881,9 @@ export default function BotWorkspace({
                   <li><strong>Khóa cứng ISOLATED + Trần đòn bẩy:</strong> Hủy lệnh ngay nếu không khóa được Isolated (0% rủi ro Cross Margin) &amp; khóa cứng trần x8 Vàng / x3 Crypto.</li>
                   <li><strong>Tự đóng khẩn cấp nếu lỗi SL:</strong> Luôn gắn <code>STOP_MARKET</code> trên server Binance ngay khi khớp; nếu lỗi SL sẽ tự đóng lệnh ngay để không bao giờ chạy trần.</li>
                   <li><strong>Dời SL không hở 1 mili-giây (Place-Before-Cancel):</strong> Đặt SL mới thành công xong mới hủy SL cũ.</li>
-                  <li><strong>Chặn bật LIVE khi thiếu an toàn:</strong> Tự động từ chối bật LIVE nếu chưa bật 2FA/PIN, gắn nhầm Key Testnet, hoặc API Key lỡ bật quyền Rút tiền!</li>
+                  <li><strong>Chặn bật LIVE khi thiếu an toàn:</strong> Tự động từ chối bật LIVE nếu chưa bật 2FA/PIN, gắn nhầm Key Testnet, đang bật Hedge Mode, hoặc API Key lỡ bật quyền Rút tiền!</li>
+                  <li><strong>Tự động đồng bộ Nạp / Rút tiền &amp; Đối soát sàn mỗi 5 phút:</strong> Khi bạn nạp thêm USDT vào ví Futures, Bot tự nâng vốn đánh lệnh tiếp theo; khi rút bớt tiền, Bot tự điều chỉnh mốc Peak/Ngày để <strong>không báo lỗi Drawdown giả</strong>. Nếu bạn tự đóng lệnh tay trên app Binance hoặc dính SL sàn, Bot tự đối soát chốt sổ &amp; tự gắn lại SL nếu phát hiện lệnh đang mở bị mất SL!</li>
+                  <li><strong>Bảo vệ lệnh tay &amp; ký quỹ khả dụng:</strong> Không mở đè lên mã bạn đang tự trade tay trên sàn, tự co khối lượng theo <code>availableBalance</code> thật và kiểm tra <code>MIN_NOTIONAL</code> để tránh lỗi từ chối lệnh.</li>
                   <li><strong>Két sắt AES-256-GCM + Cloud Vault Supabase:</strong> Mã hóa Write-Only, nút <strong>🚨 PANIC CLOSE ALL</strong> đóng khẩn cấp toàn bộ trong 1 chạm.</li>
                 </ul>
               </div>
@@ -3191,6 +3265,18 @@ export default function BotWorkspace({
                   <option value="0">Tắt · Chốt 100% tại TP cố định</option>
                 </select>
               </label>
+              {isBinanceAccount(editingAcct) && (
+                <label className="tv-bot-field">
+                  <span>Đồng bộ số dư nạp/rút từ sàn Binance</span>
+                  <select
+                    value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
+                    onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
+                  >
+                    <option value="1">💰 BẬT · Tự động cập nhật số tiền mới khi nạp thêm / rút bớt (Không báo DD giả)</option>
+                    <option value="0">🔒 TẮT · Chỉ đánh cố định trong vốn phân bổ đã cài</option>
+                  </select>
+                </label>
+              )}
               <label className="tv-bot-field">
                 <span>Trần Funding / 8h (VD: 0.0005 = 0.05%)</span>
                 <input
@@ -3489,6 +3575,11 @@ export default function BotWorkspace({
                       <strong>Quyền API Key an toàn ✓</strong> — Sẵn sàng đổi chế độ hoạt động sang{' '}
                       <code>{testResultModal.environment.includes('LIVE') ? 'LIVE' : 'TESTNET'}</code> để Bot tự động khớp lệnh!
                     </span>
+                  </div>
+                )}
+                {testResultModal.hedgeModeWarning && (
+                  <div className="tv-bot-live-guide-box" style={{ marginTop: 8 }}>
+                    <strong>{testResultModal.hedgeModeWarning}</strong>
                   </div>
                 )}
               </>

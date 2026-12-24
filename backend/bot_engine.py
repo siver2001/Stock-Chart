@@ -681,8 +681,11 @@ def _close_position_internal(
     exit_price: float,
     reason: str,
     bar_ts_for_cooldown: Optional[int] = None,
+    skip_exchange_close: bool = False,
+    override_realized_pnl: Optional[float] = None,
+    override_exit_fee: Optional[float] = None,
 ) -> Dict[str, Any]:
-    if _is_live_binance_account(account, pos["symbol"]):
+    if (not skip_exchange_close) and _is_live_binance_account(account, pos["symbol"]):
         ex_res = bot_binance.close_futures_position(
             account["id"], account["mode"], pos["symbol"], pos["side"], float(pos["qty"])
         )
@@ -695,19 +698,21 @@ def _close_position_internal(
     entry_price = float(pos["entry_price"])
     margin = max(float(pos["margin_usd"]), 1e-6)
     notional_exit = abs(qty * exit_price)
-    exit_fee = notional_exit * fee_rate
+    exit_fee = float(override_exit_fee) if override_exit_fee is not None else (notional_exit * fee_rate)
     total_fee = float(pos.get("fee_paid_usd") or 0.0) + exit_fee
     funding = float(pos.get("funding_paid_usd") or 0.0)
 
-    if pos["side"].upper() == "LONG":
-        gross_pnl = (exit_price - entry_price) * qty
+    if override_realized_pnl is not None:
+        net_pnl = float(override_realized_pnl) - exit_fee
     else:
-        gross_pnl = (entry_price - exit_price) * qty
-
-    net_pnl = gross_pnl - total_fee - funding
-    # Isolated margin loss cannot exceed margin
-    if net_pnl < -margin:
-        net_pnl = -margin
+        if pos["side"].upper() == "LONG":
+            gross_pnl = (exit_price - entry_price) * qty
+        else:
+            gross_pnl = (entry_price - exit_price) * qty
+        net_pnl = gross_pnl - total_fee - funding
+        # Isolated margin loss cannot exceed margin
+        if net_pnl < -margin:
+            net_pnl = -margin
     prior_partial = float(pos.get("realized_partial_usd") or 0.0)
     total_trade_pnl = net_pnl + prior_partial
     orig_margin = margin * 2.0 if bool(pos.get("partial_tp_done")) else margin
@@ -959,6 +964,324 @@ def compute_risk_sized_order(
     return qty, notional, margin, eff_lev
 
 
+_LAST_EXCHANGE_ERR_ALERT_TS: Dict[str, float] = {}
+
+
+def reconcile_binance_account(
+    account: Dict[str, Any],
+    snapshot: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Production Real-Money Exchange Reconciliation Engine for Binance TESTNET & LIVE:
+    1. Reconciles Ghost Positions (closed on Binance by server STOP_MARKET / liquidation / manual app close)
+    2. Reconciles Manual Partial Closes on Binance app (syncs remaining qty & margin)
+    3. Missing Server STOP_MARKET Watchdog (auto-reattaches SL if missing on any open Bot position)
+    4. Auto-Syncs Real USDT Wallet Balance & Detects Deposits / Withdrawals WITHOUT false Circuit Breakers
+    5. Protects External Manual Positions opened by user on Binance app (prevents collision / double-entry)
+    6. Sends rate-limited Telegram alerts on API Key / IP / Geo auth failures
+    """
+    aid = account["id"]
+    uid = account["user_id"]
+    mode = str(account.get("mode") or "").upper()
+    if not _is_live_binance_account(account):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "not_live_binance",
+            "external_positions": {},
+            "closed_externally": 0,
+            "sl_restored": 0,
+            "balance_delta": 0.0,
+        }
+
+    snap = snapshot if snapshot is not None else bot_binance.get_exchange_snapshot(aid, mode, include_open_orders=True)
+    now_iso = _utc_iso()
+
+    if not snap.get("ok"):
+        err_msg = str(snap.get("error") or "Không thể đồng bộ sàn Binance.")
+        code = snap.get("code")
+        with db_conn() as conn:
+            conn.execute(
+                "UPDATE bot_accounts SET last_exchange_error = ?, updated_at = ? WHERE id = ?",
+                (err_msg[:300], now_iso, aid),
+            )
+        low = err_msg.lower()
+        is_critical_auth = (
+            code in (-2015, -2014, -1022, 451, 401, 403)
+            or any(k in low for k in ("invalid api-key", "permissions", "signature", "451", "restricted", "ip"))
+        )
+        if is_critical_auth:
+            last_ts = _LAST_EXCHANGE_ERR_ALERT_TS.get(aid, 0.0)
+            if (time.time() - last_ts) >= 3600.0:
+                _LAST_EXCHANGE_ERR_ALERT_TS[aid] = time.time()
+                append_audit_log(
+                    user_id=uid,
+                    account_id=aid,
+                    event_type="EXCHANGE_AUTH_ERROR",
+                    severity="CRITICAL",
+                    summary=f"Lỗi đồng bộ Binance ({account['name']}): {err_msg}",
+                )
+                notify_security_event(
+                    uid,
+                    f"⚠️ LỖI KẾT NỐI SÀN BINANCE · {account['name']}",
+                    f"{err_msg}\nHãy kiểm tra API Key, hạn 90 ngày, quyền Enable Futures hoặc IP Whitelist trên Binance!",
+                )
+        return {
+            "ok": False,
+            "error": err_msg,
+            "external_positions": {},
+            "closed_externally": 0,
+            "sl_restored": 0,
+            "balance_delta": 0.0,
+        }
+
+    wallet_bal = float(snap.get("usdt_wallet_balance") or 0.0)
+    avail_bal = float(snap.get("usdt_available_balance") or 0.0)
+    ex_positions: Dict[str, Dict[str, Any]] = snap.get("positions") or {}
+    ex_orders: Dict[str, List[Dict[str, Any]]] = snap.get("open_orders") or {}
+
+    # STEP A: Reconcile Bot DB OPEN positions against live Binance positions FIRST
+    # (So realized trade PnL updates equity_usd before Step B detects Deposit/Withdrawal!)
+    with db_conn() as conn:
+        db_open_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+                (aid,),
+            ).fetchall()
+        ]
+
+    closed_externally = 0
+    partial_synced = 0
+    sl_restored = 0
+    bot_open_syms = set()
+
+    for pos in db_open_rows:
+        sym = str(pos["symbol"]).upper()
+        ex_p = ex_positions.get(sym)
+        if not ex_p or abs(float(ex_p.get("positionAmt") or 0.0)) <= 0:
+            # Ghost position: closed on Binance (by server STOP_MARKET, liquidation, or user manual close!)
+            bot_binance._cancel_symbol_orders(aid, mode, sym)
+            opened_ms = int(_parse_iso(pos.get("opened_at") or now_iso).timestamp() * 1000)
+            fill_info = bot_binance.get_recent_close_fill(aid, mode, sym, since_ms=opened_ms)
+            exit_px = (
+                float(fill_info["exit_price"])
+                if (fill_info and float(fill_info.get("exit_price") or 0.0) > 0)
+                else float(pos.get("hard_stop_price") or pos.get("current_price") or pos["entry_price"])
+            )
+            override_rpnl = float(fill_info["realized_pnl"]) if (fill_info and "realized_pnl" in fill_info) else None
+            override_fee = float(fill_info["commission"]) if (fill_info and "commission" in fill_info) else None
+            _close_position_internal(
+                account,
+                pos,
+                exit_px,
+                "EXCHANGE_SL_OR_MANUAL_CLOSE",
+                skip_exchange_close=True,
+                override_realized_pnl=override_rpnl,
+                override_exit_fee=override_fee,
+            )
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="EXCHANGE_POSITION_RECONCILED_CLOSED",
+                severity="INFO",
+                summary=f"Đối soát sàn {sym}: vị thế đã đóng trên Binance (SL sàn hoặc đóng tay) @ {exit_px:,.4f}.",
+            )
+            closed_externally += 1
+            continue
+
+        bot_open_syms.add(sym)
+        ex_qty = float(ex_p.get("qty") or abs(float(ex_p.get("positionAmt") or 0.0)))
+        db_qty = float(pos["qty"] or 0.0)
+
+        # Case B: User manually closed part of the position on Binance app
+        if db_qty > 0 and ex_qty > 0 and ex_qty < db_qty * 0.98:
+            ratio = ex_qty / db_qty
+            new_margin = round(float(pos["margin_usd"]) * ratio, 2)
+            ref_px = float(pos["current_price"] or pos["entry_price"])
+            new_notional = round(ex_qty * ref_px, 2)
+            with db_conn() as conn:
+                conn.execute(
+                    "UPDATE bot_positions SET qty = ?, margin_usd = ?, notional_usd = ? WHERE id = ?",
+                    (ex_qty, new_margin, new_notional, pos["id"]),
+                )
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="EXCHANGE_PARTIAL_SYNC",
+                severity="INFO",
+                summary=f"Đồng bộ khối lượng {sym} từ Binance: {db_qty:g} → {ex_qty:g} (bạn đã chốt bớt 1 phần trên sàn).",
+            )
+            partial_synced += 1
+
+        # Case C: Missing Server STOP_MARKET Watchdog (auto-reattach SL if missing on Binance!)
+        hard_sl = float(pos.get("hard_stop_price") or 0.0)
+        if hard_sl > 0:
+            sym_orders = ex_orders.get(sym, [])
+            has_sl = any(
+                str(o.get("type", "")).upper() in ("STOP_MARKET", "STOP")
+                and (bool(o.get("closePosition")) or bool(o.get("reduceOnly")))
+                for o in sym_orders
+            )
+            if not has_sl:
+                re_ok, _ = bot_binance._place_server_stop_loss(aid, mode, sym, pos["side"], hard_sl)
+                if re_ok:
+                    sl_restored += 1
+                    msg = f"Phát hiện vị thế {pos['side']} {sym} bị thiếu lệnh STOP_MARKET trên sàn Binance — Bot đã TỰ ĐỘNG gắn lại SL @ {hard_sl:,.4f}!"
+                    append_audit_log(
+                        user_id=uid,
+                        account_id=aid,
+                        event_type="EXCHANGE_SL_RESTORED",
+                        severity="WARN",
+                        summary=msg,
+                    )
+                    notify_security_event(uid, f"🛡️ TỰ KHÔI PHỤC STOP LOSS · {sym}", msg)
+                else:
+                    msg = f"CẢNH BÁO: Vị thế {pos['side']} {sym} trên sàn Binance KHÔNG có lệnh STOP_MARKET và Bot không gắn lại được @ {hard_sl:,.4f}. Hãy kiểm tra app Binance ngay!"
+                    append_audit_log(
+                        user_id=uid,
+                        account_id=aid,
+                        event_type="EXCHANGE_SL_MISSING_CRITICAL",
+                        severity="CRITICAL",
+                        summary=msg,
+                    )
+                    notify_security_event(uid, f"🚨 THIẾU STOP LOSS TRÊN SÀN · {sym}", msg)
+
+    # STEP B: Auto-Sync Real USDT Wallet Balance & Detect Deposits / Withdrawals cleanly
+    balance_delta = 0.0
+    flow_event = ""
+    fresh = get_account(aid, uid) or account
+    prev_sync_at = str(fresh.get("last_exchange_sync_at") or "").strip()
+    sync_balance_enabled = bool(fresh.get("sync_exchange_balance", True))
+    cur_equity = float(fresh.get("equity_usd") or fresh.get("capital_usd") or 0.0)
+    cur_capital = float(fresh.get("capital_usd") or 0.0)
+    cur_peak = float(fresh.get("peak_equity_usd") or cur_equity)
+    cur_day_start = float(fresh.get("daily_start_equity_usd") or cur_equity)
+
+    with db_conn() as conn:
+        if sync_balance_enabled and wallet_bal >= 0:
+            if not prev_sync_at:
+                # First-ever real exchange sync: adopt real Binance Futures wallet as clean baseline!
+                base_val = max(wallet_bal, 0.0)
+                conn.execute(
+                    """
+                    UPDATE bot_accounts
+                    SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?,
+                        exchange_wallet_usd = ?, exchange_available_usd = ?,
+                        last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        round(base_val, 2),
+                        round(base_val, 2),
+                        round(base_val, 2),
+                        round(base_val, 2),
+                        round(wallet_bal, 2),
+                        round(avail_bal, 2),
+                        now_iso,
+                        now_iso,
+                        aid,
+                    ),
+                )
+                balance_delta = round(base_val - cur_equity, 2)
+                flow_event = "INITIAL_EXCHANGE_SYNC"
+            else:
+                delta = round(wallet_bal - cur_equity, 2)
+                # Treat >= $2 and >= 0.5% unexplained difference (after trade sync) as Deposit or Withdrawal!
+                flow_threshold = max(2.0, cur_equity * 0.005)
+                if abs(delta) >= flow_threshold:
+                    balance_delta = delta
+                    new_cap = max(50.0, round(cur_capital + delta, 2))
+                    new_peak = max(wallet_bal, round(cur_peak + delta, 2))
+                    new_day_start = max(50.0, round(cur_day_start + delta, 2))
+                    conn.execute(
+                        """
+                        UPDATE bot_accounts
+                        SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?,
+                            exchange_wallet_usd = ?, exchange_available_usd = ?,
+                            last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            new_cap,
+                            round(wallet_bal, 2),
+                            round(new_peak, 2),
+                            round(new_day_start, 2),
+                            round(wallet_bal, 2),
+                            round(avail_bal, 2),
+                            now_iso,
+                            now_iso,
+                            aid,
+                        ),
+                    )
+                    flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
+                else:
+                    # Minor funding/fee drift: gently sync exact exchange wallet without touching capital_usd
+                    conn.execute(
+                        """
+                        UPDATE bot_accounts
+                        SET equity_usd = ?, peak_equity_usd = ?,
+                            exchange_wallet_usd = ?, exchange_available_usd = ?,
+                            last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            round(wallet_bal, 2),
+                            round(max(cur_peak, wallet_bal), 2),
+                            round(wallet_bal, 2),
+                            round(avail_bal, 2),
+                            now_iso,
+                            now_iso,
+                            aid,
+                        ),
+                    )
+        else:
+            conn.execute(
+                """
+                UPDATE bot_accounts
+                SET exchange_wallet_usd = ?, exchange_available_usd = ?,
+                    last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                WHERE id = ?
+                """,
+                (round(wallet_bal, 2), round(avail_bal, 2), now_iso, now_iso, aid),
+            )
+
+    if flow_event == "DEPOSIT":
+        msg = (
+            f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} USDT vào ví Binance Futures ({fresh['name']})! "
+            f"Số dư mới: ${wallet_bal:,.2f} USDT (Khả dụng: ${avail_bal:,.2f}) — Bot đã tự động nâng vốn tính khối lượng các lệnh tiếp theo."
+        )
+        append_audit_log(user_id=uid, account_id=aid, event_type="EXCHANGE_DEPOSIT_DETECTED", severity="INFO", summary=msg)
+        notify_security_event(uid, f"💰 ĐÃ ĐỒNG BỘ TIỀN NẠP · {fresh['name']}", msg)
+    elif flow_event == "WITHDRAWAL":
+        msg = (
+            f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} USDT khỏi ví Binance Futures ({fresh['name']})! "
+            f"Số dư mới: ${wallet_bal:,.2f} USDT — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
+        )
+        append_audit_log(user_id=uid, account_id=aid, event_type="EXCHANGE_WITHDRAWAL_DETECTED", severity="INFO", summary=msg)
+        notify_security_event(uid, f"💸 ĐÃ ĐỒNG BỘ TIỀN RÚT · {fresh['name']}", msg)
+
+    # STEP C: Collect external manual positions on Binance that Bot doesn't own (so Bot never collides with them)
+    external_positions = {
+        sym: p for sym, p in ex_positions.items() if sym not in bot_open_syms
+    }
+
+    return {
+        "ok": True,
+        "environment": snap.get("environment", "BINANCE FUTURES"),
+        "usdt_wallet_balance": round(wallet_bal, 2),
+        "usdt_available_balance": round(avail_bal, 2),
+        "closed_externally": closed_externally,
+        "partial_synced": partial_synced,
+        "sl_restored": sl_restored,
+        "balance_delta": balance_delta,
+        "flow_event": flow_event,
+        "external_positions": external_positions,
+        "open_exchange_count": len(ex_positions),
+        "synced_at": now_iso,
+    }
+
+
 def run_bot_cycle(
     user_id: Optional[str] = None,
     account_id: Optional[str] = None,
@@ -1027,6 +1350,15 @@ def run_bot_cycle(
         strat = STRATEGY_CATALOG.get(strat_id, STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
         trail_mult = float(strat.get("trail_atr_mult") or 0.0)
 
+        # 0. Real-Money Exchange Reconciliation (Sync real balance, deposits/withdrawals, ghost SL closes, missing SL watchdog!)
+        external_ex_positions: Dict[str, Dict[str, Any]] = {}
+        if _is_live_binance_account(acct):
+            rec = reconcile_binance_account(acct)
+            if rec.get("ok"):
+                total_closed += int(rec.get("closed_externally") or 0)
+                external_ex_positions = rec.get("external_positions") or {}
+                acct = get_account(aid, uid) or acct
+
         # 1. Manage existing OPEN positions
         with db_conn() as conn:
             open_rows = [dict(r) for r in conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND status = 'OPEN'", (aid,)).fetchall()]
@@ -1034,6 +1366,10 @@ def run_bot_cycle(
         open_symbols: Dict[str, str] = {}  # sym -> side
         existing_notional = 0.0
         total_upnl = 0.0
+        # Include user's manual external positions on Binance so Bot NEVER collides or over-leverages!
+        for ext_sym, ext_p in external_ex_positions.items():
+            open_symbols[ext_sym] = str(ext_p.get("side") or "LONG").upper()
+            existing_notional += float(ext_p.get("notional") or 0.0)
         for pos in open_rows:
             sym = pos["symbol"]
             ev = eval_results.get((sym, strat_id))
@@ -1273,6 +1609,7 @@ def run_bot_cycle(
         # Phase B: Sort simultaneous signals strictly by Multi-Factor ScoreRank (HIGHEST -> LOWEST!)
         ranked_candidates.sort(key=lambda x: x[0], reverse=True)
         opened_this_account = 0
+        avail_margin_remaining = float(fresh_acct.get("exchange_available_usd") or 0.0)
 
         for rank_idx, (sig_score, sym, ev, sig_side, eval_bar_ts, cd_until_ts) in enumerate(ranked_candidates, start=1):
             # Lock this bar immediately as processed
@@ -1338,7 +1675,24 @@ def run_bot_cycle(
                     max_slots=max_slots,
                     existing_total_notional=existing_notional,
                 )
-                if qty <= 0:
+                # Real-Money Available-Margin Safety Guard (prevents Binance -2019 Margin is insufficient!)
+                margin_insufficient = False
+                if qty > 0 and _is_live_binance_account(fresh_acct, sym) and fresh_acct.get("last_exchange_sync_at"):
+                    usable_margin = max(0.0, avail_margin_remaining) * 0.92  # Keep 8% safety cushion for fees & slippage
+                    if margin_usd > usable_margin:
+                        if usable_margin < 10.0:
+                            qty = 0.0
+                            margin_insufficient = True
+                        else:
+                            scale = usable_margin / max(margin_usd, 1e-6)
+                            qty = qty * scale
+                            notional_usd = notional_usd * scale
+                            margin_usd = usable_margin
+
+                if margin_insufficient:
+                    sig_status = "SKIPPED_INSUFFICIENT_MARGIN"
+                    note = f"{rank_tag}Số dư khả dụng trên Binance (${avail_margin_remaining:,.2f}) không đủ ký quỹ tối thiểu cho lệnh mới."
+                elif qty <= 0:
                     sig_status = "SKIPPED_RISK_CAP"
                     note = "Đã chạm trần tổng đòn bẩy danh mục hoặc khoảng SL không hợp lệ."
                 else:
@@ -1427,6 +1781,7 @@ def run_bot_cycle(
                             )
                         open_symbols[sym] = sig_side
                         existing_notional += notional_usd
+                        avail_margin_remaining = max(0.0, avail_margin_remaining - margin_usd)
                         total_opened += 1
                         opened_this_account += 1
                         sig_status = f"EXECUTED_{exec_mode}"
