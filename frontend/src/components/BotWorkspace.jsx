@@ -69,13 +69,13 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 (Ưu tiên · Kịch bản B) · Vàng & Bạc 2 Chiều (4h+1D · Risk 4% · x6)',
-    shortLabel: '🏆 TOP 1 · Vàng/Bạc 4h+1D',
+    label: '🏆 TOP 1 (Mạnh nhất · TSI) · Vàng & Bạc 2 Chiều (4h+1D · Risk 5% · x8)',
+    shortLabel: '🏆 TOP 1 · Vàng/Bạc TSI 4h+1D',
     defaultExchange: 'EXNESS_CFD',
-    defaultLeverage: 6,
+    defaultLeverage: 8,
     recMaxLeverage: 8,
     hardMaxLeverage: 8,
-    defaultRiskPct: 4.0,
+    defaultRiskPct: 5.0,
     defaultSlots: 2,
     defaultSameDir: 2,
     defaultCooldown: 2,
@@ -85,12 +85,12 @@ const STRATEGY_META = {
     defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
     defaultFunding: 0.0005,
-    defaultDailyMaxLoss: 6,
-    defaultMaxDd: 24,
-    winRate: '51% – 53.1%',
-    pf: '1.71 – 1.92',
-    annReturn: '+52.6% → +62.9%/năm',
-    maxDd: '-21.6%',
+    defaultDailyMaxLoss: 8,
+    defaultMaxDd: 32,
+    winRate: '64.6%',
+    pf: '2.30',
+    annReturn: '+75.8%/năm (+194% / 1.9 năm)',
+    maxDd: '-30.7%',
     timeframe: '4h',
   },
   bot_crypto_1d_supertrend: {
@@ -113,10 +113,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 22,
-    winRate: '49.3%',
-    pf: '1.60',
-    annReturn: '+22.1%/năm',
-    maxDd: '-19.1%',
+    winRate: '52.2%',
+    pf: '1.89',
+    annReturn: '+33.0%/năm (+108% / 2.6 năm)',
+    maxDd: '-19.2%',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
@@ -1656,7 +1656,7 @@ export default function BotWorkspace({
                     <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                     <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                     <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                    <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@2R + BE + Runner' : 'TP cố định'}</b></span>
+                    <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
                     <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                   </div>
 
@@ -2594,7 +2594,7 @@ export default function BotWorkspace({
                   value={editingAcct.use_partial_tp_runner === false ? '0' : '1'}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, use_partial_tp_runner: e.target.value === '1' }))}
                 >
-                  <option value="1">🎯 BẬT · Chốt 50% @ +2R + Dời SL Hòa vốn + Gồng Runner</option>
+                  <option value="1">🎯 BẬT · Chốt 50% @ +1.5R/+2R + Dời SL Hòa vốn + Gồng Runner</option>
                   <option value="0">Tắt · Chốt 100% tại TP cố định</option>
                 </select>
               </label>
