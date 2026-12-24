@@ -72,6 +72,9 @@ const STRATEGY_META = {
     rank: 1,
     label: '🏆 TOP 1 (Đa khung 4h+1D+1W · TSI) · Vàng & Bạc 2 Chiều (Risk 5% · x8)',
     shortLabel: '🏆 TOP 1 · Vàng/Bạc 4h+1D+1W',
+    defaultName: '🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (Risk 5% · x8)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 4h+1D+1W',
+    defaultCapital: 7500,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 8,
     recMaxLeverage: 8,
@@ -98,6 +101,9 @@ const STRATEGY_META = {
     rank: 2,
     label: '🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Top-30 (BTC/ETH/BNB... · x2)',
     shortLabel: '🥈 TOP 2 · Crypto Top-30 (1W+1D)',
+    defaultName: '🥈 TOP 2 · Crypto Top-30 1W+1D (Risk 3% · x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-30 1W+1D',
+    defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
     recMaxLeverage: 2,
@@ -124,6 +130,9 @@ const STRATEGY_META = {
     rank: 3,
     label: '🥉 TOP 3 (Win Rate 71.3%) · Cổ phiếu Mỹ Mega-15 1D (Long Only · Exness CFD)',
     shortLabel: '🥉 TOP 3 · CP Mỹ 1D RSI2',
+    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Mega-15 1D (Long · x2)',
+    defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Mega-15',
+    defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 2,
     recMaxLeverage: 3,
@@ -150,6 +159,9 @@ const STRATEGY_META = {
     rank: 4,
     label: '🏅 TOP 4 · Cổ phiếu VN Sniper 1D (Long Only)',
     shortLabel: 'VN Sniper 1D',
+    defaultName: '🏅 TOP 4 · Cổ phiếu VN Sniper 1D',
+    defaultLiveName: '💰 LIVE · Cổ phiếu VN Sniper 1D',
+    defaultCapital: 5000,
     defaultExchange: 'PAPER_ENGINE',
     defaultLeverage: 1,
     recMaxLeverage: 1,
@@ -176,6 +188,9 @@ const STRATEGY_META = {
     rank: 5,
     label: '⚠️ Thử nghiệm · Crypto 4h+1D Mean-Rev (Biên mỏng)',
     shortLabel: 'Crypto 4h+1D [Exp]',
+    defaultName: '⚠️ Thử nghiệm · Crypto 4h+1D',
+    defaultLiveName: '💰 LIVE · Crypto 4h+1D',
+    defaultCapital: 2000,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
     recMaxLeverage: 2,
@@ -198,6 +213,38 @@ const STRATEGY_META = {
     maxDd: '-26.0%',
     timeframe: '4h',
   },
+}
+
+const AUTO_DEFAULT_NAMES = new Set(
+  Object.values(STRATEGY_META).flatMap((m) => [m.defaultName, m.defaultLiveName]),
+)
+const AUTO_DEFAULT_CAPITALS = new Set([
+  1000,
+  ...Object.values(STRATEGY_META).map((m) => m.defaultCapital),
+])
+
+function buildStrategyDefaults(strategyKey, forLive = false) {
+  const st = STRATEGY_META[strategyKey] || STRATEGY_META.bot_gold_4h1d_keltner
+  return {
+    name: forLive ? st.defaultLiveName : st.defaultName,
+    exchange: st.defaultExchange || 'EXNESS_CFD',
+    mode: forLive ? 'ALERT_ONLY' : 'PAPER',
+    strategy: strategyKey,
+    direction: st.defaultDirection || 'BOTH',
+    capital_usd: forLive ? 1000 : (st.defaultCapital ?? 5000),
+    leverage: st.defaultLeverage ?? 2,
+    risk_per_trade_pct: st.defaultRiskPct ?? 2.5,
+    max_slots: st.defaultSlots ?? 5,
+    max_same_dir_slots: st.defaultSameDir ?? 3,
+    cooldown_bars: st.defaultCooldown ?? 2,
+    spike_guard_atr: st.defaultSpikeGuard ?? 0,
+    entry_style: st.defaultEntryStyle || 'LIMIT_RETEST_CLOSE',
+    use_partial_tp_runner: st.defaultPartialRunner ?? true,
+    order_type: st.defaultOrderType || 'LIMIT_MAKER',
+    max_funding_rate_8h: st.defaultFunding ?? 0.0005,
+    daily_max_loss_pct: st.defaultDailyMaxLoss ?? 6,
+    max_dd_pct: st.defaultMaxDd ?? 22,
+  }
 }
 
 function fmtUsd(val, showSign = false) {
@@ -280,26 +327,7 @@ export default function BotWorkspace({
 
   // Account Create / Edit / Vault modals
   const [showCreateAcct, setShowCreateAcct] = useState(false)
-  const [newAcct, setNewAcct] = useState({
-    name: '',
-    exchange: 'FOREX_CFD',
-    mode: 'PAPER',
-    strategy: 'bot_gold_4h1d_keltner',
-    direction: 'BOTH',
-    capital_usd: 7500,
-    leverage: 6,
-    risk_per_trade_pct: 4.0,
-    max_slots: 2,
-    max_same_dir_slots: 2,
-    cooldown_bars: 2,
-    spike_guard_atr: 0,
-    entry_style: 'LIMIT_RETEST_CLOSE',
-    use_partial_tp_runner: true,
-    order_type: 'LIMIT_MAKER',
-    max_funding_rate_8h: 0.0005,
-    daily_max_loss_pct: 6,
-    max_dd_pct: 24,
-  })
+  const [newAcct, setNewAcct] = useState(() => buildStrategyDefaults('bot_gold_4h1d_keltner', false))
   const [editingAcct, setEditingAcct] = useState(null)
   const [vaultAcct, setVaultAcct] = useState(null)
   const [vaultForm, setVaultForm] = useState({
@@ -600,27 +628,7 @@ export default function BotWorkspace({
   const handleOpenCreateAccountModal = (forLive = false) => {
     setCreatingForLive(forLive)
     const defaultStrat = forLive ? 'bot_crypto_1d_supertrend' : 'bot_gold_4h1d_keltner'
-    const st = STRATEGY_META[defaultStrat]
-    setNewAcct({
-      name: forLive ? '💰 LIVE · Binance Futures Crypto 1D' : '',
-      exchange: st?.defaultExchange || 'BINANCE_FUTURES',
-      mode: forLive ? 'ALERT_ONLY' : 'PAPER',
-      strategy: defaultStrat,
-      direction: st?.defaultDirection || 'BOTH',
-      capital_usd: forLive ? 1000 : 2500,
-      leverage: st?.defaultLeverage || 2,
-      risk_per_trade_pct: st?.defaultRiskPct ?? 3.0,
-      max_slots: st?.defaultSlots || 5,
-      max_same_dir_slots: st?.defaultSameDir || 3,
-      cooldown_bars: st?.defaultCooldown ?? 2,
-      spike_guard_atr: st?.defaultSpikeGuard ?? 2.8,
-      entry_style: st?.defaultEntryStyle || 'LIMIT_RETEST_CLOSE',
-      use_partial_tp_runner: st?.defaultPartialRunner ?? true,
-      order_type: st?.defaultOrderType || 'LIMIT_MAKER',
-      max_funding_rate_8h: st?.defaultFunding ?? 0.0005,
-      daily_max_loss_pct: st?.defaultDailyMaxLoss ?? 6,
-      max_dd_pct: st?.defaultMaxDd ?? 22,
-    })
+    setNewAcct(buildStrategyDefaults(defaultStrat, forLive))
     setShowCreateAcct(true)
   }
 
@@ -2852,7 +2860,7 @@ export default function BotWorkspace({
               <div className="tv-bot-info-banner" style={{ marginBottom: 8 }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
                 <span>
-                  <strong>Backtest thực tế:</strong> Win Rate{' '}
+                  <strong>Backtest thực tế (đã tự điền tham số tối ưu):</strong> Win Rate{' '}
                   <strong>{STRATEGY_META[newAcct.strategy].winRate}</strong> · Profit Factor{' '}
                   <strong>{STRATEGY_META[newAcct.strategy].pf}</strong> · Lợi nhuận{' '}
                   <strong>{STRATEGY_META[newAcct.strategy].annReturn}</strong> · Max DD{' '}
@@ -2860,6 +2868,13 @@ export default function BotWorkspace({
                 </span>
               </div>
             )}
+            <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
+              <span>✨ Tự động cài chuẩn:</span>
+              <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
+              <span>Chốt lời: <b>{newAcct.use_partial_tp_runner ? (newAcct.strategy === 'bot_gold_4h1d_keltner' ? '50%@+1.5R + BE + Runner' : '50%@+2R + BE + Runner') : 'Thoát theo tín hiệu'}</b></span>
+              <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
+              <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
+            </div>
             <div className="tv-bot-form-grid">
               <label className="tv-bot-field">
                 <span>Tên tài khoản</span>
@@ -2875,22 +2890,19 @@ export default function BotWorkspace({
                 <select
                   value={newAcct.strategy}
                   onChange={(e) => {
-                    const st = STRATEGY_META[e.target.value]
-                    setNewAcct((p) => ({
-                      ...p,
-                      strategy: e.target.value,
-                      exchange: st?.defaultExchange || 'PAPER_ENGINE',
-                      leverage: st?.defaultLeverage || 2,
-                      risk_per_trade_pct: st?.defaultRiskPct ?? 2.0,
-                      max_slots: st?.defaultSlots || 5,
-                      max_same_dir_slots: st?.defaultSameDir || 3,
-                      cooldown_bars: st?.defaultCooldown ?? 2,
-                      spike_guard_atr: st?.defaultSpikeGuard ?? 2.8,
-                      direction: st?.defaultDirection || 'BOTH',
-                      use_partial_tp_runner: st?.defaultPartialRunner ?? true,
-                      daily_max_loss_pct: st?.defaultDailyMaxLoss ?? 6,
-                      max_dd_pct: st?.defaultMaxDd ?? 22,
-                    }))
+                    const nextStrat = e.target.value
+                    const best = buildStrategyDefaults(nextStrat, creatingForLive)
+                    setNewAcct((p) => {
+                      const keepCustomName = p.name && !AUTO_DEFAULT_NAMES.has(p.name)
+                      const keepCustomCap =
+                        p.capital_usd !== '' &&
+                        !AUTO_DEFAULT_CAPITALS.has(Number(p.capital_usd))
+                      return {
+                        ...best,
+                        name: keepCustomName ? p.name : best.name,
+                        capital_usd: keepCustomCap ? p.capital_usd : best.capital_usd,
+                      }
+                    })
                   }}
                 >
                   {Object.entries(STRATEGY_META).map(([k, v]) => (
@@ -2923,11 +2935,12 @@ export default function BotWorkspace({
                 </select>
               </label>
               <label className="tv-bot-field">
-                <span>Vốn phân bổ (USD)</span>
+                <span>Vốn phân bổ (USD · tối thiểu $50)</span>
                 <input
                   type="number"
                   min={50}
-                  step={100}
+                  max={10000000}
+                  step="any"
                   value={newAcct.capital_usd}
                   onChange={(e) => setNewAcct((p) => ({ ...p, capital_usd: e.target.value }))}
                 />
@@ -2938,7 +2951,7 @@ export default function BotWorkspace({
                   type="number"
                   min={1}
                   max={STRATEGY_META[newAcct.strategy]?.hardMaxLeverage || 5}
-                  step={0.5}
+                  step="any"
                   value={newAcct.leverage}
                   onChange={(e) => setNewAcct((p) => ({ ...p, leverage: e.target.value }))}
                 />
@@ -2947,9 +2960,9 @@ export default function BotWorkspace({
                 <span>Rủi ro / 1 lệnh SL (% vốn · Khuyến nghị 2–5%)</span>
                 <input
                   type="number"
-                  min={0.5}
+                  min={0.25}
                   max={6}
-                  step={0.5}
+                  step="any"
                   value={newAcct.risk_per_trade_pct}
                   onChange={(e) => setNewAcct((p) => ({ ...p, risk_per_trade_pct: e.target.value }))}
                 />
@@ -2961,6 +2974,7 @@ export default function BotWorkspace({
                     type="number"
                     min={1}
                     max={12}
+                    step={1}
                     value={newAcct.max_slots}
                     onChange={(e) => setNewAcct((p) => ({ ...p, max_slots: e.target.value }))}
                   />
@@ -2968,6 +2982,7 @@ export default function BotWorkspace({
                     type="number"
                     min={1}
                     max={12}
+                    step={1}
                     value={newAcct.max_same_dir_slots}
                     onChange={(e) => setNewAcct((p) => ({ ...p, max_same_dir_slots: e.target.value }))}
                   />
@@ -2980,6 +2995,7 @@ export default function BotWorkspace({
                     type="number"
                     min={1}
                     max={30}
+                    step="any"
                     value={newAcct.daily_max_loss_pct}
                     onChange={(e) => setNewAcct((p) => ({ ...p, daily_max_loss_pct: e.target.value }))}
                   />
@@ -2987,15 +3003,33 @@ export default function BotWorkspace({
                     type="number"
                     min={3}
                     max={50}
+                    step="any"
                     value={newAcct.max_dd_pct}
                     onChange={(e) => setNewAcct((p) => ({ ...p, max_dd_pct: e.target.value }))}
                   />
                 </div>
               </label>
             </div>
-            <div className="tv-bot-modal-foot">
-              <button type="button" className="tv-bot-ghost-btn" onClick={() => setShowCreateAcct(false)}>Hủy</button>
-              <button type="submit" className="tv-bot-primary-btn compact">Tạo tài khoản</button>
+            <div className="tv-bot-modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="tv-bot-mini-btn"
+                onClick={() => {
+                  const best = buildStrategyDefaults(newAcct.strategy, creatingForLive)
+                  setNewAcct((p) => ({
+                    ...best,
+                    name: p.name && !AUTO_DEFAULT_NAMES.has(p.name) ? p.name : best.name,
+                  }))
+                  notifyToast('info', 'Đã nạp lại toàn bộ tham số mặc định tốt nhất theo Backtest!')
+                }}
+              >
+                <RefreshCw size={13} />
+                <span>↺ Mặc định tốt nhất</span>
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="tv-bot-ghost-btn" onClick={() => setShowCreateAcct(false)}>Hủy</button>
+                <button type="submit" className="tv-bot-primary-btn compact">Tạo tài khoản</button>
+              </div>
             </div>
           </form>
         </div>
@@ -3063,10 +3097,12 @@ export default function BotWorkspace({
                 </select>
               </label>
               <label className="tv-bot-field">
-                <span>Vốn phân bổ (USD)</span>
+                <span>Vốn phân bổ (USD · tối thiểu $50)</span>
                 <input
                   type="number"
                   min={50}
+                  max={10000000}
+                  step="any"
                   value={editingAcct.capital_usd}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, capital_usd: e.target.value }))}
                 />
@@ -3077,7 +3113,7 @@ export default function BotWorkspace({
                   type="number"
                   min={1}
                   max={STRATEGY_META[editingAcct.strategy]?.hardMaxLeverage || 10}
-                  step={0.5}
+                  step="any"
                   value={editingAcct.leverage}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, leverage: e.target.value }))}
                 />
@@ -3086,9 +3122,9 @@ export default function BotWorkspace({
                 <span>Rủi ro / 1 lệnh SL (% vốn · Risk Sizing)</span>
                 <input
                   type="number"
-                  min={0.5}
+                  min={0.25}
                   max={6}
-                  step={0.5}
+                  step="any"
                   value={editingAcct.risk_per_trade_pct ?? 2.5}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, risk_per_trade_pct: e.target.value }))}
                 />
@@ -3100,6 +3136,7 @@ export default function BotWorkspace({
                     type="number"
                     min={1}
                     max={12}
+                    step={1}
                     value={editingAcct.max_slots}
                     onChange={(e) => setEditingAcct((p) => ({ ...p, max_slots: e.target.value }))}
                   />
@@ -3107,6 +3144,7 @@ export default function BotWorkspace({
                     type="number"
                     min={1}
                     max={12}
+                    step={1}
                     value={editingAcct.max_same_dir_slots ?? editingAcct.max_slots}
                     onChange={(e) => setEditingAcct((p) => ({ ...p, max_same_dir_slots: e.target.value }))}
                   />
@@ -3119,6 +3157,7 @@ export default function BotWorkspace({
                     type="number"
                     min={0}
                     max={20}
+                    step={1}
                     value={editingAcct.cooldown_bars ?? 2}
                     onChange={(e) => setEditingAcct((p) => ({ ...p, cooldown_bars: e.target.value }))}
                   />
@@ -3126,7 +3165,7 @@ export default function BotWorkspace({
                     type="number"
                     min={0}
                     max={10}
-                    step={0.2}
+                    step="any"
                     value={editingAcct.spike_guard_atr ?? 0}
                     onChange={(e) => setEditingAcct((p) => ({ ...p, spike_guard_atr: e.target.value }))}
                   />
@@ -3158,7 +3197,7 @@ export default function BotWorkspace({
                   type="number"
                   min={0}
                   max={0.01}
-                  step={0.0001}
+                  step="any"
                   value={editingAcct.max_funding_rate_8h}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, max_funding_rate_8h: e.target.value }))}
                 />
@@ -3169,6 +3208,7 @@ export default function BotWorkspace({
                   type="number"
                   min={1}
                   max={50}
+                  step="any"
                   value={editingAcct.daily_max_loss_pct}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, daily_max_loss_pct: e.target.value }))}
                 />
@@ -3179,6 +3219,7 @@ export default function BotWorkspace({
                   type="number"
                   min={3}
                   max={60}
+                  step="any"
                   value={editingAcct.max_dd_pct}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, max_dd_pct: e.target.value }))}
                 />
