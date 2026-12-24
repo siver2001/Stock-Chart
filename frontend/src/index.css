@@ -8609,7 +8609,7 @@ body.theme-light .tv-bot-modal {
   margin-top: 8px;
 }
 
-/* Mobile Bottom 5-Tab Bar inside Bot Workspace */
+/* Mobile Bottom 6-Tab Bar inside Bot Workspace */
 .tv-bot-mob-nav {
   position: fixed;
   left: 0;
@@ -8617,10 +8617,10 @@ body.theme-light .tv-bot-modal {
   bottom: 0;
   z-index: 660;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   background-color: #161b26;
   border-top: 1px solid #262c3a;
-  padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) 4px;
+  padding: 6px 2px calc(6px + env(safe-area-inset-bottom, 0px)) 2px;
 }
 body.theme-light .tv-bot-mob-nav {
   background-color: #ffffff;

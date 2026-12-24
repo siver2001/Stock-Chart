@@ -27,6 +27,7 @@ import {
   Sliders,
   X,
   ExternalLink,
+  BookOpen,
 } from 'lucide-react'
 import {
   getBotToken,
@@ -1355,11 +1356,12 @@ export default function BotWorkspace({
   // RENDER: Main Full-Screen Dedicated Bot Workspace
   // -------------------------------------------------------------------------
   const navItems = [
-    { id: 'overview', label: 'Tổng quan', icon: Activity },
-    { id: 'accounts', label: 'Tài khoản', icon: Wallet },
-    { id: 'positions', label: 'Vị thế', icon: TrendingUp },
-    { id: 'signals', label: 'Tín hiệu & TG', icon: Radio },
-    { id: 'security', label: 'Bảo mật', icon: Shield },
+    { id: 'overview', label: 'Tổng quan', mobLabel: 'Tổng quan', icon: Activity },
+    { id: 'accounts', label: 'Tài khoản', mobLabel: 'Ví', icon: Wallet },
+    { id: 'positions', label: 'Vị thế', mobLabel: 'Vị thế', icon: TrendingUp },
+    { id: 'signals', label: 'Tín hiệu & TG', mobLabel: 'Tín hiệu', icon: Radio },
+    { id: 'security', label: 'Bảo mật', mobLabel: 'Bảo mật', icon: Shield },
+    { id: 'guide', label: 'Hướng dẫn', mobLabel: 'Hướng dẫn', icon: BookOpen },
   ]
 
   return (
@@ -2589,9 +2591,226 @@ export default function BotWorkspace({
             </div>
           </div>
         )}
+
+        {/* ================= TAB 6: COMPLETE LIVE & DEMO USER GUIDE ================= */}
+        {activeTab === 'guide' && (
+          <div className="tv-bot-section">
+            <div className="tv-bot-block-head">
+              <div>
+                <h3>📖 Cẩm nang vận hành Bot Trade 2 Chiều (Demo → Tiền Thật)</h3>
+                <p className="tv-bot-muted">
+                  Hướng dẫn đầy đủ từng bước kết nối Binance Demo, Binance LIVE (tiền thật), Exness LIVE (Vàng/Bạc), Telegram &amp; 2FA ngay trên giao diện.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="tv-bot-mini-btn primary"
+                  onClick={() => {
+                    setAccountsZone('TEST')
+                    setActiveTab('accounts')
+                  }}
+                >
+                  <span>🧪 Mở khu vực TEST</span>
+                </button>
+                <button
+                  type="button"
+                  className="tv-bot-live-add-btn"
+                  onClick={() => {
+                    setAccountsZone('LIVE')
+                    setActiveTab('accounts')
+                  }}
+                >
+                  <span>💰 Mở khu vực LIVE</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 1. 3-Week Safe Ramp-Up Roadmap */}
+            <div className="tv-bot-panel-card">
+              <div className="tv-bot-panel-head">
+                <h3>🗓️ 1. Lộ trình 3 tuần đưa tiền thật vào an toàn (Khuyên tuân thủ)</h3>
+                <span className="tv-bot-pill green">Tỷ lệ vàng: 75% Vàng/Bạc · 25% Crypto</span>
+              </div>
+              <div className="tv-bot-setup-steps">
+                <div className="tv-bot-setup-step">
+                  <div className="tv-bot-setup-step-top">
+                    <span className="tv-bot-step-num">T1</span>
+                    <strong>Tuần 1 · Chạy Demo ($0)</strong>
+                  </div>
+                  <p className="tv-bot-muted">
+                    Bật <strong>Binance Demo (TESTNET)</strong> cho TOP 2 Crypto + <strong>Paper Telegram</strong> cho TOP 1 Vàng/Bạc. Kiểm tra Bot quét 15p/lần, gắn SL và chốt 50% chuẩn 100%.
+                  </p>
+                </div>
+                <div className="tv-bot-setup-step">
+                  <div className="tv-bot-setup-step-top">
+                    <span className="tv-bot-step-num">T2</span>
+                    <strong>Tuần 2 · Vốn nhỏ ($200–$500/sàn)</strong>
+                  </div>
+                  <p className="tv-bot-muted">
+                    Nạp vốn nhỏ trải nghiệm spread, trượt giá &amp; tâm lý tiền thật trong 1–2 lệnh đầu tiên trên Binance LIVE &amp; Exness LIVE.
+                  </p>
+                </div>
+                <div className="tv-bot-setup-step">
+                  <div className="tv-bot-setup-step-top">
+                    <span className="tv-bot-step-num">T3</span>
+                    <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
+                  </div>
+                  <p className="tv-bot-muted">
+                    <strong>75% vốn cho TOP 1 Vàng/Bạc Exness</strong> (WR 65.9%, PF 2.73, +80.8%/năm) + <strong>25% vốn cho TOP 2 Crypto Top-30 Binance</strong> (PF 2.02, MaxDD -11.5%, 0 cháy).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Binance Demo & Binance LIVE side-by-side */}
+            <div className="tv-bot-sec-grid">
+              {/* Binance DEMO */}
+              <div className="tv-bot-panel-card">
+                <div className="tv-bot-panel-head">
+                  <h3>🧪 2. Kết nối Binance DEMO / Testnet (Crypto Top-30)</h3>
+                  <span className="tv-bot-pill blue">Miễn phí · Không cần IP tĩnh</span>
+                </div>
+                <ol className="tv-bot-guide-list" style={{ marginTop: 6 }}>
+                  <li>
+                    Truy cập{' '}
+                    <a href="https://demo.binance.com" target="_blank" rel="noreferrer">
+                      <strong>demo.binance.com ↗</strong>
+                    </a>{' '}
+                    (tặng sẵn $5,000–$15,000 USDT tiền ảo, không cần KYC).
+                  </li>
+                  <li>
+                    Vào <strong>API Management → Create API → Chọn <code>System generated</code> (HMAC)</strong> → tích{' '}
+                    <code>✅ Enable Futures</code> → copy ngay <strong>API Key</strong> và <strong>Secret Key</strong>.
+                  </li>
+                  <li>
+                    Vào tab <strong>Tài khoản → 🧪 Khu vực TEST / DEMO</strong> → ở ví <strong>🥈 TOP 2 Crypto</strong> bấm{' '}
+                    <strong>Gắn API Key Testnet</strong> → lưu lại.
+                  </li>
+                  <li>
+                    Bấm <strong>Test Binance</strong> thấy popup xanh hiện số dư USDT → bấm nút xanh{' '}
+                    <strong>🚀 Bật chạy TESTNET (DEMO) ngay</strong> là xong!
+                  </li>
+                </ol>
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="tv-bot-mini-btn primary"
+                    onClick={() => {
+                      setAccountsZone('TEST')
+                      setActiveTab('accounts')
+                    }}
+                  >
+                    <span>Đi tới ví Binance Demo →</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Binance LIVE */}
+              <div className="tv-bot-panel-card" style={{ borderColor: 'rgba(245, 158, 11, 0.45)' }}>
+                <div className="tv-bot-panel-head">
+                  <h3>💰 3. Kết nối Binance THẬT (LIVE · Tiền thật)</h3>
+                  <span className="tv-bot-pill red">Bảo vệ 2FA/PIN + Khóa Rút tiền</span>
+                </div>
+                <ol className="tv-bot-guide-list" style={{ marginTop: 6 }}>
+                  <li>
+                    Hoàn tất <strong>KYC (CCCD)</strong> trên{' '}
+                    <a href="https://www.binance.com" target="_blank" rel="noreferrer">
+                      <strong>binance.com ↗</strong>
+                    </a>{' '}
+                    → nạp USDT và <strong>chuyển riêng khoản muốn chạy Bot sang ví <code>USDⓈ-M Futures</code></strong> (Bot không đụng được ví Spot).
+                  </li>
+                  <li>
+                    <strong>⚠️ BẮT BUỘC:</strong> Vào Binance Futures → Cài đặt (Preferences) → Position Mode → chọn{' '}
+                    <strong><code>One-Way Mode</code> (Chế độ Một chiều)</strong>.
+                  </li>
+                  <li>
+                    <strong>⚠️ Lưu ý IP tĩnh cho LIVE:</strong> Binance thật bắt điền <strong>IP tĩnh</strong> mới cho tích{' '}
+                    <code>Enable Futures</code>. Khi lên tiền thật tự động 24/7, nên thuê 1 <strong>VPS Singapore IP tĩnh (~$4–$6/tháng)</strong> rồi điền đúng IP đó vào{' '}
+                    <code>Restrict access to trusted IPs only</code> (vừa né chặn vùng 451, vừa khóa chống trộm Key 100%).
+                  </li>
+                  <li>
+                    Tạo API Key <code>System generated (HMAC)</code> → chỉ tích <code>✅ Enable Reading</code> +{' '}
+                    <code>✅ Enable Futures</code> → <strong>TUYỆT ĐỐI TẮT <code>Enable Withdrawals</code></strong>.
+                  </li>
+                  <li>
+                    Vào <strong>Tài khoản → 💰 Khu vực TRADE THẬT (LIVE)</strong> → bấm{' '}
+                    <strong>+ Kết nối Ví Trade Thật (LIVE)</strong> → gắn Key → bấm <strong>Test Binance</strong> xanh → bấm{' '}
+                    <strong>🚀 Kích hoạt LIVE</strong> và nhập mã <strong>2FA / PIN</strong>.
+                  </li>
+                </ol>
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="tv-bot-live-add-btn"
+                    onClick={() => {
+                      setAccountsZone('LIVE')
+                      setActiveTab('accounts')
+                    }}
+                  >
+                    <span>Đi tới Khu vực TRADE THẬT (LIVE) →</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Exness LIVE (Gold & Silver) */}
+            <div className="tv-bot-panel-card">
+              <div className="tv-bot-panel-head">
+                <h3>🏆 4. Hướng dẫn mở ví &amp; chạy Exness THẬT (Vàng XAUUSD &amp; Bạc XAGUSD · +80.8%/năm)</h3>
+                <span className="tv-bot-pill green">Raw Spread + Swap-Free Việt Nam</span>
+              </div>
+              <ol className="tv-bot-guide-list" style={{ marginTop: 6 }}>
+                <li>
+                  Đăng nhập{' '}
+                  <a href="https://www.exness.com" target="_blank" rel="noreferrer">
+                    <strong>exness.com ↗</strong>
+                  </a>{' '}
+                  (hoàn tất KYC) → mở tài khoản <strong>MT5 loại <code>Raw Spread</code> (hoặc <code>Zero</code>)</strong> để spread Vàng chỉ ~0.0–0.3 pip (tránh loại Standard).
+                </li>
+                <li>
+                  <strong>Lợi thế cực lớn ở VN:</strong> Exness mặc định bật <strong><code>Extended Swap-Free</code> (Miễn phí qua đêm Vàng)</strong> — giúp lãi thực tế còn cao hơn cả Backtest!
+                </li>
+                <li>
+                  <strong>Nạp tiền:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí, vào trong 1 phút). Đòn bẩy tài khoản để <code>1:100</code> hoặc <code>1:200</code>, nhưng vào khối lượng đúng theo <strong>Risk 5% (hiệu dụng ≤ x8)</strong> Bot tính sẵn.
+                </li>
+                <li>
+                  <strong>Cách vào lệnh siêu nhàn:</strong> Giữ ví <strong>🏆 TOP 1 Vàng &amp; Bạc</strong> ở chế độ <code>PAPER</code> + bật <strong>Telegram 24/7</strong>. Cả tuần chỉ nổ ~1–2 kèo 4h+1D+1W chất lượng (lúc đóng nến <code>03h, 07h, 11h, 15h, 19h, 23h</code> giờ VN) → mở app <strong>Exness Trade</strong> bấm khớp đúng Entry / SL / TP1 (+1.5R) trong 10 giây; khi Telegram báo <code>PARTIAL_TP50</code> thì chốt 50% khối lượng &amp; kéo SL hòa vốn! *(Nếu muốn tự động 100% trên Exness, có thể gắn file EA <code>.mq5</code> lên VPS Windows miễn phí do Exness tặng cho tài khoản từ $500).*
+                </li>
+              </ol>
+            </div>
+
+            {/* 5. 6 Real-Money Safety Guards & Quick Links */}
+            <div className="tv-bot-panel-card">
+              <div className="tv-bot-panel-head">
+                <h3>🛡️ 5. 6 Lớp Bảo Vệ Tiền Thật đang hoạt động tự động</h3>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="tv-bot-mini-btn" onClick={handleOpenTelegramGuide}>
+                    <Send size={13} />
+                    <span>Cài Telegram 24/7</span>
+                  </button>
+                  <button type="button" className="tv-bot-mini-btn" onClick={handleOpen2faGuide}>
+                    <ShieldCheck size={13} />
+                    <span>Cài 2FA &amp; PIN</span>
+                  </button>
+                </div>
+              </div>
+              <div className="tv-bot-guide-box" style={{ marginTop: 4 }}>
+                <ul className="tv-bot-guide-list">
+                  <li><strong>Chống mở trùng lệnh trên sàn:</strong> Hỏi trực tiếp Binance trước mỗi lần mở lệnh — không bao giờ vào đúp 2 lệnh.</li>
+                  <li><strong>Khóa cứng ISOLATED + Trần đòn bẩy:</strong> Hủy lệnh ngay nếu không khóa được Isolated (0% rủi ro Cross Margin) &amp; khóa cứng trần x8 Vàng / x3 Crypto.</li>
+                  <li><strong>Tự đóng khẩn cấp nếu lỗi SL:</strong> Luôn gắn <code>STOP_MARKET</code> trên server Binance ngay khi khớp; nếu lỗi SL sẽ tự đóng lệnh ngay để không bao giờ chạy trần.</li>
+                  <li><strong>Dời SL không hở 1 mili-giây (Place-Before-Cancel):</strong> Đặt SL mới thành công xong mới hủy SL cũ.</li>
+                  <li><strong>Chặn bật LIVE khi thiếu an toàn:</strong> Tự động từ chối bật LIVE nếu chưa bật 2FA/PIN, gắn nhầm Key Testnet, hoặc API Key lỡ bật quyền Rút tiền!</li>
+                  <li><strong>Két sắt AES-256-GCM + Cloud Vault Supabase:</strong> Mã hóa Write-Only, nút <strong>🚨 PANIC CLOSE ALL</strong> đóng khẩn cấp toàn bộ trong 1 chạm.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
 
-      {/* Mobile Dedicated Bottom 5-Tab Bar */}
+      {/* Mobile Dedicated Bottom 6-Tab Bar */}
       {isMobile && (
         <nav className="tv-bot-mob-nav">
           {navItems.map((item) => {
@@ -2603,8 +2822,8 @@ export default function BotWorkspace({
                 className={`tv-bot-mob-nav-btn ${activeTab === item.id ? 'active' : ''}`}
                 onClick={() => setActiveTab(item.id)}
               >
-                <Icon size={18} />
-                <span>{item.label}</span>
+                <Icon size={17} />
+                <span>{item.mobLabel || item.label}</span>
               </button>
             )
           })}
