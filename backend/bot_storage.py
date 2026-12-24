@@ -571,8 +571,18 @@ def validate_session(session_id: str, user_id: str) -> Optional[Dict[str, Any]]:
         ).fetchone()
         if not row:
             return None
-        conn.execute("UPDATE bot_sessions SET last_seen_at = ? WHERE id = ?", (_utc_iso(), session_id))
-        return dict(row)
+        rec = dict(row)
+        # Only touch last_seen_at if >5 minutes stale — avoids unnecessary Cloud Vault pushes on every read!
+        should_touch = True
+        try:
+            prev_dt = datetime.strptime(str(rec.get("last_seen_at") or ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if (now_ts - int(prev_dt.timestamp())) < 300:
+                should_touch = False
+        except Exception:
+            should_touch = True
+        if should_touch:
+            conn.execute("UPDATE bot_sessions SET last_seen_at = ? WHERE id = ?", (_utc_iso(), session_id))
+        return rec
 
 
 def list_sessions(user_id: str) -> List[Dict[str, Any]]:
@@ -607,8 +617,8 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc 4h+1D (Kịch bản B · Risk 4% · x6)",
-            "exchange": "FOREX_CFD",
+            "name": "🏆 TOP 1 · Vàng & Bạc TSI 4h+1D (Risk 5% · x8)",
+            "exchange": "EXNESS_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
             "market": "GOLD",
@@ -616,8 +626,8 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "htf_timeframe": "1D",
             "direction": "BOTH",
             "capital_usd": 7500.0,
-            "leverage": 6.0,
-            "risk_per_trade_pct": 4.0,
+            "leverage": 8.0,
+            "risk_per_trade_pct": 5.0,
             "max_slots": 2,
             "max_same_dir_slots": 2,
             "cooldown_bars": 2,
@@ -626,8 +636,8 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
-            "daily_max_loss_pct": 6.0,
-            "max_dd_pct": 24.0,
+            "daily_max_loss_pct": 8.0,
+            "max_dd_pct": 32.0,
         },
         {
             "name": "🥈 TOP 2 · Crypto Top-15 1D (Kịch bản B · Risk 3% · x2)",

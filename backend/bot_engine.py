@@ -926,24 +926,33 @@ def run_bot_cycle(
             hard_sl = float(pos["hard_stop_price"] or 0.0)
             close_sl = float(pos["stop_loss_price"] or 0.0)
             tp = float(pos["take_profit_price"] or 0.0)
+            opened_dt = _parse_iso(pos.get("opened_at") or now_iso)
+            opened_ms = int(opened_dt.timestamp() * 1000)
+            bar_close_ms = eval_bar_ts + int(strat.get("bar_ms") or (4 * 3600 * 1000))
+            # BUG FIX #1: Only use closed-bar extremes (eval_l/eval_h/eval_c) if that closed bar
+            # finished strictly AFTER the position was opened! Otherwise check live_p only.
+            bar_after_open = bar_close_ms > (opened_ms + 60_000)
+            days_held = (now_dt - opened_dt).total_seconds() / 86400.0
 
             if side == "LONG":
-                if hard_sl > 0 and (live_p <= hard_sl or eval_l <= hard_sl):
+                if hard_sl > 0 and (live_p <= hard_sl or (bar_after_open and eval_l <= hard_sl)):
                     exit_reason, exit_p = "HARD_STOP_LOSS", hard_sl
-                elif tp > 0 and (live_p >= tp or eval_h >= tp):
+                elif tp > 0 and (live_p >= tp or (bar_after_open and eval_h >= tp)):
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", tp
-                elif close_sl > 0 and eval_c <= close_sl:
+                elif close_sl > 0 and bar_after_open and eval_c <= close_sl:
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
-                elif ev.get("exit_long_signal"):
+                elif bar_after_open and ev.get("exit_long_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
+                elif strat_id == "us_mega15_1d_rsi2" and days_held >= 16.0:
+                    exit_reason, exit_p = "TIME_EXIT_12D", live_p
             else:
-                if hard_sl > 0 and (live_p >= hard_sl or eval_h >= hard_sl):
+                if hard_sl > 0 and (live_p >= hard_sl or (bar_after_open and eval_h >= hard_sl)):
                     exit_reason, exit_p = "HARD_STOP_LOSS", hard_sl
-                elif tp > 0 and (live_p <= tp or eval_l <= tp):
+                elif tp > 0 and (live_p <= tp or (bar_after_open and eval_l <= tp)):
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", tp
-                elif close_sl > 0 and eval_c >= close_sl:
+                elif close_sl > 0 and bar_after_open and eval_c >= close_sl:
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
-                elif ev.get("exit_short_signal"):
+                elif bar_after_open and ev.get("exit_short_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
 
             if exit_reason:
@@ -951,8 +960,9 @@ def run_bot_cycle(
                 _close_position_internal(acct, pos, exit_p, exit_reason, bar_ts_for_cooldown=eval_bar_ts)
                 total_closed += 1
             else:
-                # TOP 1 MECHANISM: Partial TP 50% @ +2R + Move SL to Breakeven + Chandelier Runner!
-                use_partial = bool(acct.get("use_partial_tp_runner", True)) and float(strat.get("partial_tp_r") or 0.0) > 0
+                # TOP 1 MECHANISM: Partial TP 50% @ +1.5R/+2R + Move SL to Breakeven + Chandelier Runner!
+                partial_r_cfg = float(strat.get("partial_tp_r") or 0.0)
+                use_partial = bool(acct.get("use_partial_tp_runner", True)) and partial_r_cfg > 0
                 partial_done = bool(pos.get("partial_tp_done"))
                 partial_tp_p = float(pos.get("partial_tp_price") or 0.0)
                 realized_part = float(pos.get("realized_partial_usd") or 0.0)
@@ -962,8 +972,8 @@ def run_bot_cycle(
 
                 if use_partial and not partial_done and partial_tp_p > 0:
                     hit_partial = (
-                        (side == "LONG" and (live_p >= partial_tp_p or eval_h >= partial_tp_p))
-                        or (side == "SHORT" and (live_p <= partial_tp_p or eval_l <= partial_tp_p))
+                        (side == "LONG" and (live_p >= partial_tp_p or (bar_after_open and eval_h >= partial_tp_p)))
+                        or (side == "SHORT" and (live_p <= partial_tp_p or (bar_after_open and eval_l <= partial_tp_p)))
                     )
                     if hit_partial:
                         half_qty = qty * 0.5
@@ -1003,7 +1013,7 @@ def run_bot_cycle(
                                 (
                                     str(uuid.uuid4()), aid, pos["id"], sym, side, acct["order_type"], acct["mode"],
                                     partial_tp_p, half_qty, round(abs(half_qty * partial_tp_p), 2), round(half_fee, 4),
-                                    "Chốt 50% @ +2R · Kéo SL Hòa vốn · Gồng Runner", now_iso,
+                                    f"Chốt 50% @ +{partial_r_cfg:g}R · Kéo SL Hòa vốn · Gồng Runner", now_iso,
                                 ),
                             )
                             eq_row = conn.execute("SELECT equity_usd, peak_equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
@@ -1025,7 +1035,7 @@ def run_bot_cycle(
                             leverage=float(pos["leverage"]),
                             pnl_usd=net_half,
                             pnl_pct=(net_half / max(margin, 1e-6)) * 100.0,
-                            reason="Đã chốt 50% @ +2R & dời SL lên Hòa vốn · 50% còn lại gồng Chandelier Runner!",
+                            reason=f"Đã chốt 50% @ +{partial_r_cfg:g}R & dời SL lên Hòa vốn · 50% còn lại gồng Chandelier Runner!",
                         )
 
                 # Causal Chandelier Trailing Stop update (after exit check)
@@ -1034,7 +1044,7 @@ def run_bot_cycle(
                     (not strat.get("trail_after_partial_only", False)) or partial_done
                 )
                 if side == "LONG":
-                    best_p = max(best_p, eval_h, live_p)
+                    best_p = max(best_p, eval_h if bar_after_open else live_p, live_p)
                     if trail_allowed:
                         cand_sl = round(best_p - trail_mult * cur_atr, 6)
                         if cand_sl > new_hard_sl:
@@ -1044,7 +1054,7 @@ def run_bot_cycle(
                             if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (new_hard_sl - prev_sl) / prev_sl >= 0.0025):
                                 bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
                 else:
-                    best_p = min(best_p, eval_l, live_p)
+                    best_p = min(best_p, eval_l if bar_after_open else live_p, live_p)
                     if trail_allowed:
                         cand_sl = round(best_p + trail_mult * cur_atr, 6)
                         if new_hard_sl <= 0 or cand_sl < new_hard_sl:

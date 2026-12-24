@@ -94,7 +94,7 @@ def notify_signal(
     if not creds["notify_signals"] or not creds["bot_token"] or not creds["chat_id"]:
         return False, "skipped"
     arrow = "🟢 LONG ↑" if side.upper() == "LONG" else "🔴 SHORT ↓"
-    tp_line = f"\n🎯 TP: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Đóng theo Z-Score đảo chiều</i>"
+    tp_line = f"\n🎯 TP1: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Chốt 50% + Dời SL Hòa vốn + Gồng Chandelier Trail</i>"
     note_line = f"\n📝 {note}" if note else ""
     msg = (
         f"<b>📡 TÍN HIỆU BOT 2 CHIỀU · {arrow}</b>\n"

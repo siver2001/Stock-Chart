@@ -2390,11 +2390,11 @@ export default function BotWorkspace({
                 />
               </label>
               <label className="tv-bot-field">
-                <span>Rủi ro / 1 lệnh SL (% vốn · Khuyến nghị 2–3%)</span>
+                <span>Rủi ro / 1 lệnh SL (% vốn · Khuyến nghị 2–5%)</span>
                 <input
                   type="number"
                   min={0.5}
-                  max={5}
+                  max={6}
                   step={0.5}
                   value={newAcct.risk_per_trade_pct}
                   onChange={(e) => setNewAcct((p) => ({ ...p, risk_per_trade_pct: e.target.value }))}
@@ -2533,7 +2533,7 @@ export default function BotWorkspace({
                 <input
                   type="number"
                   min={0.5}
-                  max={5}
+                  max={6}
                   step={0.5}
                   value={editingAcct.risk_per_trade_pct ?? 2.5}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, risk_per_trade_pct: e.target.value }))}
