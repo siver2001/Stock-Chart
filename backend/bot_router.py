@@ -839,6 +839,11 @@ def bot_save_credentials(account_id: str, req: CredentialsRequest, request: Requ
     existing = get_account(account_id, ctx["user"]["id"])
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if "BINANCE" not in str(existing.get("exchange") or "").upper() and str(existing.get("market") or "").upper() != "CRYPTO":
+        raise HTTPException(
+            status_code=400,
+            detail="Tài khoản này thuộc sàn Exness CFD / Cổ phiếu (không phải Binance Crypto) nên không dùng API Key Binance. Hãy gắn API Key Binance vào ví Crypto Top-15!",
+        )
     if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
         _verify_sensitive_action(ctx["user"], req.confirm_code)
 
@@ -1062,6 +1067,11 @@ def bot_test_exchange(
     acct = get_account(account_id, ctx["user"]["id"])
     if not acct:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if "BINANCE" not in str(acct.get("exchange") or "").upper() and str(acct.get("market") or "").upper() != "CRYPTO":
+        raise HTTPException(
+            status_code=400,
+            detail="Ví này giao dịch Vàng/Bạc hoặc Cổ phiếu (Exness CFD), không hỗ trợ API Binance. Vàng/Bạc chạy Paper + gửi tín hiệu Telegram để khớp trên Exness!",
+        )
     if not acct.get("credentials", {}).get("configured"):
         raise HTTPException(status_code=400, detail="Tài khoản chưa gắn API Key trong két sắt mã hóa.")
     is_live_tagged = (

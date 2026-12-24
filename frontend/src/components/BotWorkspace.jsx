@@ -333,6 +333,14 @@ export default function BotWorkspace({
   const [showSetupGuide, setShowSetupGuide] = useState(true)
   const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
   const [creatingForLive, setCreatingForLive] = useState(false)
+  const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, onConfirm }
+  const [confirmBusy, setConfirmBusy] = useState(false)
+  const [testResultModal, setTestResultModal] = useState(null) // { ok, accountName, environment, balance, available, openCount, withdrawWarning, message, tips }
+  const [exnessGuideAcct, setExnessGuideAcct] = useState(null)
+
+  const isBinanceAccount = (acct) =>
+    String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
+    String(acct?.market || '').toUpperCase() === 'CRYPTO'
 
   useEffect(() => {
     let active = true
@@ -691,15 +699,18 @@ export default function BotWorkspace({
     }
   }
 
-  const handleDeleteAcct = async (acct) => {
-    if (!window.confirm(`Xóa tài khoản "${acct.name}"?`)) return
-    try {
-      await botDeleteAccount(acct.id)
-      await loadAllData()
-      notifyToast('info', `Đã xóa tài khoản ${acct.name}.`)
-    } catch (err) {
-      notifyToast('error', extractApiError(err))
-    }
+  const handleDeleteAcct = (acct) => {
+    setConfirmDialog({
+      title: 'Xóa tài khoản Bot?',
+      message: `Bạn có chắc muốn xóa tài khoản "${acct.name}" khỏi danh sách? Toàn bộ cấu hình và API Key gắn với ví này sẽ bị xóa sạch.`,
+      confirmLabel: 'Xóa tài khoản',
+      danger: true,
+      onConfirm: async () => {
+        await botDeleteAccount(acct.id)
+        await loadAllData()
+        notifyToast('info', `Đã xóa tài khoản ${acct.name}.`)
+      },
+    })
   }
 
   const handleSaveVault = async (e) => {
@@ -723,24 +734,60 @@ export default function BotWorkspace({
     }
   }
 
-  const handleDeleteVault = async (acct) => {
-    if (!window.confirm(`Xóa API Key mã hóa khỏi "${acct.name}"?`)) return
-    try {
-      await botDeleteCredentials(acct.id)
-      await loadAllData()
-      notifyToast('info', 'Đã xóa API Key khỏi két sắt mã hóa.')
-    } catch (err) {
-      notifyToast('error', extractApiError(err))
-    }
+  const handleDeleteVault = (acct) => {
+    setConfirmDialog({
+      title: 'Gỡ API Key khỏi két sắt?',
+      message: `Xóa API Key mã hóa đang gắn trên ví "${acct.name}"? Ví sẽ quay về chế độ an toàn không đặt lệnh sàn cho tới khi bạn gắn Key mới.`,
+      confirmLabel: 'Xóa API Key',
+      danger: true,
+      onConfirm: async () => {
+        await botDeleteCredentials(acct.id)
+        await loadAllData()
+        notifyToast('info', 'Đã xóa API Key khỏi két sắt mã hóa.')
+      },
+    })
   }
 
   const handleTestExchange = async (acct) => {
     setTestingAcctId(acct.id)
     try {
       const res = await botTestExchange(acct.id)
-      notifyToast(res.withdraw_warning ? 'error' : 'success', res.message)
+      setTestResultModal({
+        ok: true,
+        accountName: acct.name,
+        environment: res.environment || 'BINANCE FUTURES',
+        balance: res.usdt_wallet_balance,
+        available: res.usdt_available_balance,
+        openCount: Array.isArray(res.open_exchange_positions) ? res.open_exchange_positions.length : 0,
+        withdrawWarning: res.withdraw_warning || '',
+        message: res.message,
+        tips: [],
+      })
     } catch (err) {
-      notifyToast('error', extractApiError(err))
+      const errMsg = extractApiError(err)
+      const lower = errMsg.toLowerCase()
+      const tips = []
+      if (lower.includes('451') || lower.includes('restricted') || lower.includes('eligibility')) {
+        tips.push('Máy chủ Vercel đang đặt ở Mỹ nên bị Binance chặn vùng (HTTP 451).')
+        tips.push('Cách sửa 15 giây: Vào Vercel → stock-chart-c3m6 → Settings → Functions → Function Region → đổi sang Singapore (sin1) → bấm Save rồi Redeploy!')
+      } else if (lower.includes('-2015') || lower.includes('invalid api-key') || lower.includes('permissions')) {
+        tips.push('Kiểm tra bạn đã tạo đúng loại System generated (HMAC) và đã tích bật quyền ✅ Enable Futures chưa.')
+        tips.push('Kiểm tra không gắn nhầm Key Demo (demo.binance.com) sang ví LIVE (binance.com) hoặc ngược lại.')
+        tips.push('Nếu trên Binance có bật giới hạn IP (IP Whitelist) thì tạm bỏ giới hạn IP khi test trên Vercel.')
+      } else if (lower.includes('-1022') || lower.includes('signature')) {
+        tips.push('Secret Key bị thiếu ký tự hoặc dính khoảng trắng khi copy. Hãy tạo Key mới và copy bằng nút Copy của Binance.')
+      } else if (lower.includes('exness') || lower.includes('vàng')) {
+        tips.push('Ví Vàng/Bạc (XAUUSD, XAGUSD) chạy trên Exness CFD — không kết nối qua API Binance.')
+      } else {
+        tips.push('Kiểm tra lại API Key & Secret Key, đảm bảo đã tích Enable Reading + Enable Futures (tắt Withdrawals).')
+      }
+      setTestResultModal({
+        ok: false,
+        accountName: acct.name,
+        environment: acct.mode === 'LIVE' ? 'BINANCE FUTURES LIVE' : 'BINANCE FUTURES TESTNET',
+        message: errMsg,
+        tips,
+      })
     } finally {
       setTestingAcctId('')
     }
@@ -938,16 +985,19 @@ export default function BotWorkspace({
     }
   }
 
-  const handleLogoutAll = async () => {
-    if (!window.confirm('Đăng xuất toàn bộ thiết bị đang kết nối Bot Workspace?')) return
-    try {
-      await botLogoutAll()
-      setBotToken('')
-      setUser(null)
-      notifyToast('info', 'Đã thu hồi toàn bộ phiên đăng nhập trên mọi thiết bị.')
-    } catch (err) {
-      notifyToast('error', extractApiError(err))
-    }
+  const handleLogoutAll = () => {
+    setConfirmDialog({
+      title: 'Đăng xuất toàn bộ thiết bị?',
+      message: 'Tất cả phiên đăng nhập Bot Workspace trên máy tính và điện thoại sẽ bị thu hồi ngay lập tức (kênh Telegram 24/7 vẫn chạy bình thường).',
+      confirmLabel: 'Đăng xuất tất cả',
+      danger: true,
+      onConfirm: async () => {
+        await botLogoutAll()
+        setBotToken('')
+        setUser(null)
+        notifyToast('info', 'Đã thu hồi toàn bộ phiên đăng nhập trên mọi thiết bị.')
+      },
+    })
   }
 
   const handleResetEditToDefaults = () => {
@@ -1827,75 +1877,111 @@ export default function BotWorkspace({
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                         </div>
 
-                        {/* Write-Only Vault Status */}
-                        <div className="tv-bot-vault-strip">
-                          <div className="tv-bot-vault-info">
-                            <KeyRound size={15} color={acct.credentials?.configured ? '#10b981' : '#94a3b8'} />
-                            {acct.credentials?.configured ? (
-                              <span>
-                                {acct.mode === 'LIVE' ? '💰 API Key LIVE' : '🧪 API Key'}:{' '}
-                                <code>{acct.credentials.api_key_mask}</code> ·{' '}
-                                <em>{acct.credentials.permissions_note}</em> (Write-Only)
-                              </span>
-                            ) : (
-                              <span>
-                                {acctIsLiveZone
-                                  ? 'Chưa gắn API Key LIVE từ binance.com — bấm "Gắn API Key LIVE" bên phải'
-                                  : 'Chưa gắn API Key sàn — đang chạy an toàn bằng Paper / Alert-Only'}
-                              </span>
-                            )}
+                        {/* Write-Only Vault Status — Exchange-Aware (Binance API vs Exness CFD) */}
+                        {isBinanceAccount(acct) ? (
+                          <div className="tv-bot-vault-strip">
+                            <div className="tv-bot-vault-info">
+                              <KeyRound size={15} color={acct.credentials?.configured ? '#10b981' : '#94a3b8'} />
+                              {acct.credentials?.configured ? (
+                                <span>
+                                  {acct.mode === 'LIVE' ? '💰 API Key Binance LIVE' : '🧪 API Key Binance Demo'}:{' '}
+                                  <code>{acct.credentials.api_key_mask}</code> ·{' '}
+                                  <em>{acct.credentials.permissions_note}</em> (Write-Only)
+                                </span>
+                              ) : (
+                                <span>
+                                  {acctIsLiveZone
+                                    ? 'Chưa gắn API Key LIVE từ binance.com — bấm "Gắn API Key LIVE" bên phải'
+                                    : 'Chưa gắn API Key Binance Demo — đang chạy an toàn bằng Paper / Alert-Only'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="tv-bot-vault-btns">
+                              <button
+                                type="button"
+                                className="tv-bot-mini-btn"
+                                onClick={() => {
+                                  setVaultAcct(acct)
+                                  setVaultForm({
+                                    api_key: '',
+                                    api_secret: '',
+                                    passphrase: '',
+                                    key_label: acct.credentials?.key_label || (acctIsLiveZone ? 'Binance LIVE' : 'Binance Demo/Testnet'),
+                                    permissions_note:
+                                      acct.credentials?.permissions_note ||
+                                      (acctIsLiveZone ? 'LIVE Futures Only (No Withdraw)' : 'Testnet Demo Futures'),
+                                    confirm_code: '',
+                                  })
+                                }}
+                              >
+                                <KeyRound size={13} />
+                                <span>
+                                  {acct.credentials?.configured
+                                    ? 'Đổi API Key'
+                                    : acctIsLiveZone
+                                    ? 'Gắn API Key LIVE'
+                                    : 'Gắn API Key Testnet'}
+                                </span>
+                              </button>
+                              {acct.credentials?.configured && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="tv-bot-mini-btn primary"
+                                    disabled={testingAcctId === acct.id}
+                                    onClick={() => handleTestExchange(acct)}
+                                  >
+                                    <RefreshCw size={13} className={testingAcctId === acct.id ? 'tv-spin' : ''} />
+                                    <span>
+                                      {testingAcctId === acct.id
+                                        ? 'Đang kiểm tra...'
+                                        : acct.mode === 'LIVE'
+                                        ? 'Test Binance LIVE'
+                                        : 'Test Binance'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="tv-bot-mini-btn danger"
+                                    title="Gỡ API Key"
+                                    onClick={() => handleDeleteVault(acct)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
-                          <div className="tv-bot-vault-btns">
-                            <button
-                              type="button"
-                              className="tv-bot-mini-btn"
-                              onClick={() => {
-                                setVaultAcct(acct)
-                                setVaultForm({
-                                  api_key: '',
-                                  api_secret: '',
-                                  passphrase: '',
-                                  key_label: acct.credentials?.key_label || (acctIsLiveZone ? 'Binance LIVE' : 'Binance Demo/Testnet'),
-                                  permissions_note:
-                                    acct.credentials?.permissions_note ||
-                                    (acctIsLiveZone ? 'LIVE Futures Only (No Withdraw)' : 'Testnet Demo Futures'),
-                                  confirm_code: '',
-                                })
-                              }}
-                            >
-                              <KeyRound size={13} />
+                        ) : (
+                          <div className="tv-bot-vault-strip">
+                            <div className="tv-bot-vault-info">
+                              <ShieldCheck size={15} color="#38bdf8" />
                               <span>
-                                {acct.credentials?.configured
-                                  ? 'Đổi API Key'
-                                  : acctIsLiveZone
-                                  ? 'Gắn API Key LIVE'
-                                  : 'Gắn API Key Testnet'}
+                                <strong>Sàn Exness CFD / Cổ phiếu</strong> — không dùng API Key Binance · Chạy{' '}
+                                <strong>Paper + Báo kèo Telegram 24/7</strong> để khớp trên Exness.
                               </span>
-                            </button>
-                            {acct.credentials?.configured && (
-                              <>
+                            </div>
+                            <div className="tv-bot-vault-btns">
+                              <button
+                                type="button"
+                                className="tv-bot-mini-btn primary"
+                                onClick={() => setExnessGuideAcct(acct)}
+                              >
+                                <span>📖 Hướng dẫn Exness</span>
+                              </button>
+                              {acct.credentials?.configured && (
                                 <button
                                   type="button"
-                                  className="tv-bot-mini-btn primary"
-                                  disabled={testingAcctId === acct.id}
-                                  onClick={() => handleTestExchange(acct)}
+                                  className="tv-bot-mini-btn danger"
+                                  onClick={() => handleDeleteVault(acct)}
                                 >
-                                  <RefreshCw size={13} className={testingAcctId === acct.id ? 'tv-spin' : ''} />
-                                  <span>
-                                    {testingAcctId === acct.id
-                                      ? 'Đang test...'
-                                      : acct.mode === 'LIVE'
-                                      ? 'Test Binance LIVE'
-                                      : 'Test Binance'}
-                                  </span>
-                                </button>
-                                <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVault(acct)}>
                                   <Trash2 size={13} />
+                                  <span>Gỡ Key Binance thừa</span>
                                 </button>
-                              </>
-                            )}
+                              )}
+                            </div>
                           </div>
-                        </div>
+                        )}
 
                         <div className="tv-bot-acct-actions">
                           {acctIsLiveZone && acct.mode !== 'LIVE' && acct.credentials?.configured && (
@@ -2994,6 +3080,179 @@ export default function BotWorkspace({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ================= MODAL: CUSTOM BEAUTIFUL CONFIRMATION POPUP ================= */}
+      {confirmDialog && (
+        <div className="tv-bot-modal-backdrop" onClick={() => !confirmBusy && setConfirmDialog(null)}>
+          <div
+            className={`tv-bot-modal ${confirmDialog.danger ? 'danger' : ''}`}
+            style={{ maxWidth: 440 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="tv-bot-modal-head">
+              <h3>
+                {confirmDialog.danger ? '⚠️ ' : 'ℹ️ '}
+                {confirmDialog.title}
+              </h3>
+              <button type="button" disabled={confirmBusy} onClick={() => setConfirmDialog(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <p className="tv-bot-muted" style={{ fontSize: 13.5, lineHeight: 1.55, margin: '4px 0 14px 0' }}>
+              {confirmDialog.message}
+            </p>
+            <div className="tv-bot-modal-foot">
+              <button
+                type="button"
+                className="tv-bot-ghost-btn"
+                disabled={confirmBusy}
+                onClick={() => setConfirmDialog(null)}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                className={confirmDialog.danger ? 'tv-bot-panic-btn' : 'tv-bot-primary-btn compact'}
+                disabled={confirmBusy}
+                onClick={async () => {
+                  setConfirmBusy(true)
+                  try {
+                    await confirmDialog.onConfirm?.()
+                    setConfirmDialog(null)
+                  } catch (err) {
+                    notifyToast('error', extractApiError(err))
+                  } finally {
+                    setConfirmBusy(false)
+                  }
+                }}
+              >
+                {confirmBusy ? 'Đang xử lý...' : confirmDialog.confirmLabel || 'Xác nhận'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: BINANCE CONNECTION TEST RESULT & TROUBLESHOOTING ================= */}
+      {testResultModal && (
+        <div className="tv-bot-modal-backdrop" onClick={() => setTestResultModal(null)}>
+          <div
+            className={`tv-bot-modal ${testResultModal.ok && !testResultModal.withdrawWarning ? '' : 'danger'}`}
+            style={{ maxWidth: 500 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="tv-bot-modal-head">
+              <h3>
+                {testResultModal.ok
+                  ? testResultModal.withdrawWarning
+                    ? '🚨 Cảnh báo bảo mật API Key!'
+                    : '✅ Kết nối Binance thành công!'
+                  : '❌ Không kết nối được Binance'}
+              </h3>
+              <button type="button" onClick={() => setTestResultModal(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="tv-bot-muted" style={{ fontSize: 12.5 }}>
+              Ví: <strong>{testResultModal.accountName}</strong> · Môi trường:{' '}
+              <strong>{testResultModal.environment}</strong>
+            </div>
+
+            {testResultModal.ok ? (
+              <>
+                <div className="tv-bot-pos-grid" style={{ marginTop: 6 }}>
+                  <div>
+                    <span>Số dư ví Futures</span>
+                    <b style={{ color: '#34d399', fontSize: 15 }}>{fmtUsd(testResultModal.balance)}</b>
+                  </div>
+                  <div>
+                    <span>Số dư khả dụng</span>
+                    <b style={{ fontSize: 15 }}>{fmtUsd(testResultModal.available)}</b>
+                  </div>
+                  <div>
+                    <span>Lệnh đang mở trên sàn</span>
+                    <b style={{ fontSize: 15 }}>{testResultModal.openCount} lệnh</b>
+                  </div>
+                </div>
+                {testResultModal.withdrawWarning ? (
+                  <div className="tv-bot-live-guide-box" style={{ marginTop: 8 }}>
+                    <strong>{testResultModal.withdrawWarning}</strong>
+                  </div>
+                ) : (
+                  <div className="tv-bot-info-banner" style={{ marginTop: 8 }}>
+                    <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                    <span>
+                      <strong>Quyền API Key an toàn ✓</strong> — Sẵn sàng đổi chế độ hoạt động sang{' '}
+                      <code>{testResultModal.environment.includes('LIVE') ? 'LIVE' : 'TESTNET'}</code> để Bot tự động khớp lệnh!
+                    </span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="tv-bot-error-box" style={{ marginTop: 6 }}>
+                  {testResultModal.message}
+                </div>
+                {testResultModal.tips?.length > 0 && (
+                  <div className="tv-bot-guide-box" style={{ marginTop: 8 }}>
+                    <div className="tv-bot-guide-title">🔧 Hướng dẫn xử lý nhanh:</div>
+                    <ul className="tv-bot-guide-list">
+                      {testResultModal.tips.map((tip, idx) => (
+                        <li key={idx}>{tip}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-primary-btn compact" onClick={() => setTestResultModal(null)}>
+                Đã hiểu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: EXNESS CFD CONNECTION GUIDE ================= */}
+      {exnessGuideAcct && (
+        <div className="tv-bot-modal-backdrop" onClick={() => setExnessGuideAcct(null)}>
+          <div className="tv-bot-modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>📊 Hướng dẫn giao dịch trên Exness · {exnessGuideAcct.name}</h3>
+              <button type="button" onClick={() => setExnessGuideAcct(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="tv-bot-guide-box">
+              <div className="tv-bot-guide-title">Vì sao ví Vàng/Bạc &amp; CP Mỹ không dùng API Key Binance?</div>
+              <p style={{ margin: '4px 0 8px 0' }}>
+                Binance chỉ hỗ trợ Crypto (<code>BTCUSDT, ETHUSDT...</code>), không có Vàng <code>XAUUSD</code> / Bạc{' '}
+                <code>XAGUSD</code> chuẩn CFD. Riêng <strong>Exness</strong> không mở REST API web công khai như Binance.
+              </p>
+              <div className="tv-bot-guide-title">2 cách chạy chuẩn với Exness:</div>
+              <ol className="tv-bot-guide-list">
+                <li>
+                  <strong>Chạy ngay hôm nay (0 cài đặt):</strong> Để ví ở chế độ <code>PAPER</code> + bật{' '}
+                  <strong>Telegram 24/7</strong>. Khi có kèo 4h đóng nến, Bot gửi đủ <strong>Entry · SL · TP1 (+1.5R)</strong> về
+                  Telegram để bạn bấm khớp trong 10 giây trên app <strong>Exness Trade / Demo</strong>.
+                </li>
+                <li>
+                  <strong>Tự động khớp 100% (Exness MT5 EA):</strong> Dùng file cầu nối Expert Advisor (<code>.mq5</code>) cài
+                  vào phần mềm <strong>MetaTrader 5</strong> trên VPS miễn phí của Exness — không cần đưa mật khẩu Exness lên web!
+                </li>
+              </ol>
+            </div>
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-primary-btn compact" onClick={() => setExnessGuideAcct(null)}>
+                Đóng hướng dẫn
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
