@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from bot_storage import decrypt_account_credentials_internal
 
+DEMO_FAPI_BASE = "https://demo-fapi.binance.com"
 TESTNET_FAPI_BASE = "https://testnet.binancefuture.com"
 LIVE_FAPI_BASE = "https://fapi.binance.com"
 LIVE_SAPI_BASE = "https://api.binance.com"
@@ -32,10 +33,15 @@ LIVE_SAPI_BASE = "https://api.binance.com"
 _EXCHANGE_INFO_LOCK = threading.Lock()
 _EXCHANGE_INFO_CACHE: Dict[str, Dict[str, Any]] = {}
 _EXCHANGE_INFO_TTL_SEC = 3600.0
+_PREFERRED_TESTNET_BASE: Dict[str, str] = {}
 
 
-def _base_url_for_mode(mode: str) -> str:
-    return LIVE_FAPI_BASE if str(mode or "").upper() == "LIVE" else TESTNET_FAPI_BASE
+def _base_url_for_mode(mode: str, account_id: str = "") -> str:
+    if str(mode or "").upper() == "LIVE":
+        return LIVE_FAPI_BASE
+    if account_id and account_id in _PREFERRED_TESTNET_BASE:
+        return _PREFERRED_TESTNET_BASE[account_id]
+    return DEMO_FAPI_BASE
 
 
 def _sign_query(params: Dict[str, Any], api_secret: str) -> str:
@@ -84,10 +90,32 @@ def _signed_fapi(
     if not creds or not creds.get("api_key") or not creds.get("api_secret"):
         return False, {"code": -401, "msg": "Tài khoản chưa gắn API Key Binance trong két sắt mã hóa."}
 
-    base = _base_url_for_mode(mode)
+    is_live = str(mode or "").upper() == "LIVE"
+    primary_base = _base_url_for_mode(mode, account_id)
     signed_qs = _sign_query(dict(params or {}), creds["api_secret"])
-    url = f"{base}{path}?{signed_qs}"
-    return _http_request(url, method=method, headers={"X-MBX-APIKEY": creds["api_key"]})
+    ok, data = _http_request(
+        f"{primary_base}{path}?{signed_qs}",
+        method=method,
+        headers={"X-MBX-APIKEY": creds["api_key"]},
+    )
+    if ok:
+        if not is_live:
+            _PREFERRED_TESTNET_BASE[account_id] = primary_base
+        return True, data
+
+    # Auto-fallback between official Demo Trading (demo-fapi.binance.com) and legacy Testnet (testnet.binancefuture.com)
+    if not is_live:
+        alt_base = TESTNET_FAPI_BASE if primary_base == DEMO_FAPI_BASE else DEMO_FAPI_BASE
+        signed_qs_alt = _sign_query(dict(params or {}), creds["api_secret"])
+        ok2, data2 = _http_request(
+            f"{alt_base}{path}?{signed_qs_alt}",
+            method=method,
+            headers={"X-MBX-APIKEY": creds["api_key"]},
+        )
+        if ok2:
+            _PREFERRED_TESTNET_BASE[account_id] = alt_base
+            return True, data2
+    return False, data
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +131,8 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
             return cached["symbols"].get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001"})
 
     ok, data = _http_request(f"{base}/fapi/v1/exchangeInfo", method="GET", timeout=12)
+    if (not ok) and str(mode or "").upper() != "LIVE":
+        ok, data = _http_request(f"{TESTNET_FAPI_BASE}/fapi/v1/exchangeInfo", method="GET", timeout=12)
     if ok and isinstance(data, dict) and "symbols" in data:
         sym_map: Dict[str, Dict[str, str]] = {}
         for s in data.get("symbols", []):
