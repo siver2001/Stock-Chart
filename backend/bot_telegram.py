@@ -89,18 +89,21 @@ def notify_signal(
     take_profit: float,
     status_label: str,
     note: str = "",
+    lot_hint: str = "",
 ) -> Tuple[bool, str]:
     creds = get_user_telegram_credentials(user_id)
     if not creds["notify_signals"] or not creds["bot_token"] or not creds["chat_id"]:
         return False, "skipped"
     arrow = "🟢 LONG ↑" if side.upper() == "LONG" else "🔴 SHORT ↓"
     tp_line = f"\n🎯 TP1: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Chốt 50% + Dời SL Hòa vốn + Gồng Chandelier Trail</i>"
+    lot_line = f"\n📦 Khối lượng chuẩn: <b>{lot_hint}</b>" if lot_hint else ""
     note_line = f"\n📝 {note}" if note else ""
     msg = (
         f"<b>📡 TÍN HIỆU BOT 2 CHIỀU · {arrow}</b>\n"
         f"📌 Mã: <b>{symbol}</b> ({timeframe} + HTF {htf_timeframe or 'None'})\n"
         f"💼 Tài khoản: <i>{account_name}</i>\n"
-        f"💰 Giá tín hiệu: <code>{price:,.4f}</code>\n"
+        f"💰 Giá tín hiệu: <code>{price:,.4f}</code>"
+        f"{lot_line}\n"
         f"🛑 SL đóng nến: <code>{stop_loss:,.4f}</code> | Hard SL: <code>{hard_stop:,.4f}</code>"
         f"{tp_line}\n"
         f"⚙️ Trạng thái: <b>{status_label}</b>{note_line}"
@@ -121,6 +124,7 @@ def notify_trade_execution(
     pnl_usd: Optional[float] = None,
     pnl_pct: Optional[float] = None,
     reason: str = "",
+    lot_hint: str = "",
 ) -> Tuple[bool, str]:
     creds = get_user_telegram_credentials(user_id)
     if not creds["notify_trades"] or not creds["bot_token"] or not creds["chat_id"]:
@@ -132,10 +136,11 @@ def notify_trade_execution(
         pct_str = f" ({sign}{pnl_pct:.2f}%)" if pnl_pct is not None else ""
         pnl_line = f"\n💵 PnL thực nhận: <b>{sign}${pnl_usd:,.2f}{pct_str}</b>"
     reason_line = f"\n📌 Lý do: {reason}" if reason else ""
+    kl_text = lot_hint if lot_hint else f"{qty:,.5f}"
     msg = (
         f"<b>{emoji} [{mode}] {action} {side} · {symbol}</b>\n"
         f"💼 Tài khoản: <i>{account_name}</i> (x{leverage:g})\n"
-        f"💰 Giá khớp: <code>{price:,.4f}</code> · KL: <code>{qty:,.5f}</code>"
+        f"💰 Giá khớp: <code>{price:,.4f}</code> · KL: <code>{kl_text}</code>"
         f"{pnl_line}{reason_line}"
     )
     return send_telegram_raw(creds["bot_token"], creds["chat_id"], msg)

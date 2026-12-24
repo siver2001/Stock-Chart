@@ -64,6 +64,10 @@ import {
   botTestTelegram,
   botTestExchange,
   botSyncExchange,
+  botAdjustBalance,
+  botGenerateMt5Token,
+  botRevokeMt5Token,
+  botDownloadMt5Ea,
   botGetScheduler,
   botToggleScheduler,
 } from '../api/botApi'
@@ -277,6 +281,25 @@ function fmtTime(iso) {
   }
 }
 
+function fmtExnessLotHint(symbol, qty, strategy = '') {
+  const s = String(symbol || '').toUpperCase()
+  const q = Math.abs(Number(qty || 0))
+  if (!q) return ''
+  if (s === 'XAUUSD' || s === 'GC=F') {
+    const lots = Math.max(0.01, Math.floor((q / 100) * 100) / 100)
+    return `${lots.toFixed(2)} Lot Exness (${q.toFixed(1)} oz)`
+  }
+  if (s === 'XAGUSD' || s === 'SI=F') {
+    const lots = Math.max(0.01, Math.floor((q / 5000) * 100) / 100)
+    return `${lots.toFixed(2)} Lot Exness (${q.toFixed(0)} oz)`
+  }
+  if (strategy === 'us_mega15_1d_rsi2' || (!s.endsWith('USDT') && s.length <= 5 && /^[A-Z]+$/.test(s))) {
+    const lots = Math.max(0.01, Math.floor((q / 100) * 100) / 100)
+    return `${lots.toFixed(2)} Lot Exness (${q.toFixed(1)} CP)`
+  }
+  return ''
+}
+
 export default function BotWorkspace({
   isOpen,
   onClose,
@@ -368,6 +391,13 @@ export default function BotWorkspace({
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [testResultModal, setTestResultModal] = useState(null) // { ok, accountName, environment, balance, available, openCount, withdrawWarning, message, tips }
   const [exnessGuideAcct, setExnessGuideAcct] = useState(null)
+  const [balanceModalAcct, setBalanceModalAcct] = useState(null)
+  const [balanceForm, setBalanceForm] = useState({ action: 'DEPOSIT', amount_usd: '', note: '' })
+  const [balanceBusy, setBalanceBusy] = useState(false)
+  const [mt5ModalAcct, setMt5ModalAcct] = useState(null)
+  const [mt5ConfirmCode, setMt5ConfirmCode] = useState('')
+  const [mt5GeneratedToken, setMt5GeneratedToken] = useState('')
+  const [mt5Busy, setMt5Busy] = useState(false)
 
   const isBinanceAccount = (acct) =>
     String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
@@ -867,6 +897,98 @@ export default function BotWorkspace({
       notifyToast('error', extractApiError(err))
     } finally {
       setSyncingAcctId('')
+    }
+  }
+
+  const handleAdjustBalanceSubmit = async (e) => {
+    e.preventDefault()
+    if (!balanceModalAcct) return
+    const amt = Number(balanceForm.amount_usd)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      notifyToast('error', 'Vui lòng nhập số tiền USD hợp lệ (> 0).')
+      return
+    }
+    setBalanceBusy(true)
+    try {
+      const res = await botAdjustBalance(balanceModalAcct.id, {
+        action: balanceForm.action,
+        amount_usd: amt,
+        note: balanceForm.note.trim(),
+      })
+      if (res.account) {
+        setOverview((prev) =>
+          prev
+            ? { ...prev, accounts: (prev.accounts || []).map((a) => (a.id === res.account.id ? res.account : a)) }
+            : prev,
+        )
+      }
+      setBalanceModalAcct(null)
+      setBalanceForm({ action: 'DEPOSIT', amount_usd: '', note: '' })
+      await loadAllData()
+      notifyToast('success', res.message || 'Đã cập nhật số dư vốn thành công!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setBalanceBusy(false)
+    }
+  }
+
+  const handleGenerateMt5Token = async (e) => {
+    e.preventDefault()
+    if (!mt5ModalAcct) return
+    setMt5Busy(true)
+    try {
+      const res = await botGenerateMt5Token(mt5ModalAcct.id, mt5ConfirmCode.trim())
+      setMt5GeneratedToken(res.bridge_token || '')
+      setMt5ConfirmCode('')
+      if (res.account) {
+        setMt5ModalAcct(res.account)
+        setOverview((prev) =>
+          prev
+            ? { ...prev, accounts: (prev.accounts || []).map((a) => (a.id === res.account.id ? res.account : a)) }
+            : prev,
+        )
+      }
+      await loadAllData()
+      notifyToast('success', res.message || 'Đã tạo Token Cầu nối Exness MT5 EA!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setMt5Busy(false)
+    }
+  }
+
+  const handleRevokeMt5Token = (acct) => {
+    setConfirmDialog({
+      title: 'Thu hồi Token Cầu nối Exness MT5?',
+      message: `EA MT5 đang chạy trên ví "${acct.name}" sẽ mất kết nối ngay lập tức và toàn bộ lệnh đang chờ sẽ bị hủy.`,
+      confirmLabel: 'Thu hồi Token',
+      danger: true,
+      onConfirm: async () => {
+        const res = await botRevokeMt5Token(acct.id)
+        setMt5GeneratedToken('')
+        if (res.account) setMt5ModalAcct(res.account)
+        await loadAllData()
+        notifyToast('info', 'Đã thu hồi Token Cầu nối MT5.')
+      },
+    })
+  }
+
+  const handleDownloadMt5Ea = async (acct) => {
+    try {
+      const src = await botDownloadMt5Ea(acct.id)
+      const blob = new Blob([src], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'VNStockPro_Exness_Bridge.mq5'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      notifyToast('success', 'Đã tải file VNStockPro_Exness_Bridge.mq5! Copy vào thư mục MQL5/Experts/ trên Exness MT5.')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
     }
   }
 
@@ -2068,19 +2190,43 @@ export default function BotWorkspace({
                         ) : (
                           <div className="tv-bot-vault-strip">
                             <div className="tv-bot-vault-info">
-                              <ShieldCheck size={15} color="#38bdf8" />
-                              <span>
-                                <strong>Sàn Exness CFD / Cổ phiếu</strong> — không dùng API Key Binance · Chạy{' '}
-                                <strong>Paper + Báo kèo Telegram 24/7</strong> để khớp trên Exness.
-                              </span>
+                              <ShieldCheck size={15} color={acct.mt5_bridge?.online ? '#10b981' : '#38bdf8'} />
+                              {acct.mt5_bridge?.configured ? (
+                                <span>
+                                  <strong>
+                                    {acct.mt5_bridge.online ? '🟢 Exness MT5 EA ĐANG KẾT NỐI' : '🟡 Exness MT5 EA đã tạo Token'}
+                                  </strong>{' '}
+                                  (<code>{acct.mt5_bridge.token_mask}</code>)
+                                  {acct.mt5_bridge.broker_info ? ` · ${acct.mt5_bridge.broker_info}` : ''}
+                                  {acct.last_exchange_sync_at
+                                    ? ` · Số dư MT5: ${fmtUsd(acct.exchange_wallet_usd)} (Khả dụng ${fmtUsd(acct.exchange_available_usd)})`
+                                    : ' · Chờ EA MT5 gửi nhịp đầu tiên (10s)'}
+                                </span>
+                              ) : (
+                                <span>
+                                  <strong>Sàn Exness CFD / Cổ phiếu</strong> — Chạy <strong>Paper + Telegram (có sẵn số Lot Exness)</strong>, hoặc gắn <strong>Cầu nối Exness MT5 EA (.mq5)</strong> để tự động đồng bộ nạp/rút &amp; khớp lệnh 100%!
+                                </span>
+                              )}
                             </div>
                             <div className="tv-bot-vault-btns">
                               <button
                                 type="button"
                                 className="tv-bot-mini-btn primary"
+                                onClick={() => {
+                                  setMt5ModalAcct(acct)
+                                  setMt5GeneratedToken('')
+                                  setMt5ConfirmCode('')
+                                }}
+                              >
+                                <KeyRound size={13} />
+                                <span>{acct.mt5_bridge?.configured ? '🔌 Quản lý MT5 EA' : '🔌 Kết nối Exness MT5 EA'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="tv-bot-mini-btn"
                                 onClick={() => setExnessGuideAcct(acct)}
                               >
-                                <span>📖 Hướng dẫn Exness</span>
+                                <span>📖 Hướng dẫn</span>
                               </button>
                               {acct.credentials?.configured && (
                                 <button
@@ -2107,7 +2253,7 @@ export default function BotWorkspace({
                               <span>🚀 Bật chạy TESTNET (DEMO) ngay</span>
                             </button>
                           )}
-                          {acctIsLiveZone && acct.mode !== 'LIVE' && acct.credentials?.configured && (
+                          {acctIsLiveZone && acct.mode !== 'LIVE' && (acct.credentials?.configured || acct.mt5_bridge?.configured) && (
                             <button
                               type="button"
                               className="tv-bot-live-add-btn"
@@ -2116,6 +2262,18 @@ export default function BotWorkspace({
                               <span>🚀 Kích hoạt LIVE (Tiền thật)</span>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            className="tv-bot-mini-btn"
+                            onClick={() => {
+                              setBalanceModalAcct(acct)
+                              setBalanceForm({ action: 'DEPOSIT', amount_usd: '', note: '' })
+                            }}
+                            title="Cập nhật nhanh khi nạp thêm / rút bớt vốn trên Exness, chứng khoán hoặc khớp lại số dư thực tế (không báo lỗi Drawdown giả)"
+                          >
+                            <Wallet size={13} />
+                            <span>💵 Nạp / Rút vốn</span>
+                          </button>
                           <button
                             type="button"
                             className="tv-bot-mini-btn primary"
@@ -2194,6 +2352,11 @@ export default function BotWorkspace({
                               {pos.side} x{pos.leverage}
                             </span>
                             <strong>{pos.symbol}</strong>
+                            {fmtExnessLotHint(pos.symbol, pos.qty, pos.strategy) && (
+                              <span className="tv-bot-pill blue">
+                                📦 {fmtExnessLotHint(pos.symbol, pos.qty, pos.strategy)}
+                              </span>
+                            )}
                             {Boolean(pos.partial_tp_done) && (
                               <span className="tv-bot-pill green">
                                 🎯 Đã chốt 50% ({fmtUsd(pos.realized_partial_usd, true)}) · SL Hòa vốn · Runner
@@ -3265,18 +3428,16 @@ export default function BotWorkspace({
                   <option value="0">Tắt · Chốt 100% tại TP cố định</option>
                 </select>
               </label>
-              {isBinanceAccount(editingAcct) && (
-                <label className="tv-bot-field">
-                  <span>Đồng bộ số dư nạp/rút từ sàn Binance</span>
-                  <select
-                    value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
-                    onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
-                  >
-                    <option value="1">💰 BẬT · Tự động cập nhật số tiền mới khi nạp thêm / rút bớt (Không báo DD giả)</option>
-                    <option value="0">🔒 TẮT · Chỉ đánh cố định trong vốn phân bổ đã cài</option>
-                  </select>
-                </label>
-              )}
+              <label className="tv-bot-field">
+                <span>Đồng bộ số dư nạp/rút từ sàn (Binance / Exness MT5)</span>
+                <select
+                  value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
+                >
+                  <option value="1">💰 BẬT · Tự động cập nhật số tiền mới khi nạp thêm / rút bớt (Không báo DD giả)</option>
+                  <option value="0">🔒 TẮT · Chỉ đánh cố định trong vốn phân bổ đã cài</option>
+                </select>
+              </label>
               <label className="tv-bot-field">
                 <span>Trần Funding / 8h (VD: 0.0005 = 0.05%)</span>
                 <input
@@ -3653,8 +3814,209 @@ export default function BotWorkspace({
               </ol>
             </div>
             <div className="tv-bot-modal-foot">
+              <button
+                type="button"
+                className="tv-bot-scan-btn"
+                onClick={() => {
+                  const target = exnessGuideAcct
+                  setExnessGuideAcct(null)
+                  setMt5ModalAcct(target)
+                  setMt5GeneratedToken('')
+                  setMt5ConfirmCode('')
+                }}
+              >
+                <span>🔌 Cài Cầu nối Exness MT5 EA (.mq5)</span>
+              </button>
               <button type="button" className="tv-bot-primary-btn compact" onClick={() => setExnessGuideAcct(null)}>
                 Đóng hướng dẫn
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: UNIVERSAL DEPOSIT / WITHDRAW / BALANCE SYNC ================= */}
+      {balanceModalAcct && (
+        <div className="tv-bot-modal-backdrop" onClick={() => !balanceBusy && setBalanceModalAcct(null)}>
+          <form className="tv-bot-modal" style={{ maxWidth: 480 }} onSubmit={handleAdjustBalanceSubmit} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>💵 Nạp / Rút vốn &amp; Khớp số dư · {balanceModalAcct.name}</h3>
+              <button type="button" disabled={balanceBusy} onClick={() => setBalanceModalAcct(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="tv-bot-info-banner" style={{ marginBottom: 10 }}>
+              <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+              <span>
+                Số dư hiện tại: <strong>{fmtUsd(balanceModalAcct.live_equity_usd)}</strong> (Vốn gốc:{' '}
+                <strong>{fmtUsd(balanceModalAcct.capital_usd)}</strong>). Mọi thao tác nạp/rút ở đây tự điều chỉnh mốc Peak &amp; Lỗ Ngày để{' '}
+                <strong>KHÔNG báo lỗi Drawdown giả</strong> và tự tính lại số <strong>Lot Exness / CP Mỹ</strong> mới nhất!
+              </span>
+            </div>
+            <label className="tv-bot-field">
+              <span>Loại giao dịch</span>
+              <select
+                value={balanceForm.action}
+                onChange={(e) => setBalanceForm((p) => ({ ...p, action: e.target.value }))}
+              >
+                <option value="DEPOSIT">💰 Nạp thêm vốn (+ USD vào ví)</option>
+                <option value="WITHDRAWAL">💸 Rút bớt vốn / rút lãi (- USD khỏi ví)</option>
+                <option value="SET_BALANCE">⚖️ Khớp đúng số dư thực tế trên sàn Exness / MT5 (= USD)</option>
+              </select>
+            </label>
+            <label className="tv-bot-field">
+              <span>
+                {balanceForm.action === 'SET_BALANCE'
+                  ? 'Nhập tổng số dư thực tế hiện có trên sàn (USD)'
+                  : balanceForm.action === 'DEPOSIT'
+                  ? 'Số tiền nạp thêm (USD)'
+                  : 'Số tiền rút bớt (USD)'}
+              </span>
+              <input
+                type="number"
+                required
+                min={1}
+                max={10000000}
+                step="any"
+                placeholder={balanceForm.action === 'SET_BALANCE' ? 'VD: 8450.50' : 'VD: 2000'}
+                value={balanceForm.amount_usd}
+                onChange={(e) => setBalanceForm((p) => ({ ...p, amount_usd: e.target.value }))}
+              />
+            </label>
+            <label className="tv-bot-field">
+              <span>Ghi chú (tùy chọn)</span>
+              <input
+                placeholder="VD: Nạp thêm VietQR Exness ngày 24/12"
+                value={balanceForm.note}
+                onChange={(e) => setBalanceForm((p) => ({ ...p, note: e.target.value }))}
+              />
+            </label>
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" disabled={balanceBusy} onClick={() => setBalanceModalAcct(null)}>
+                Hủy
+              </button>
+              <button type="submit" className="tv-bot-primary-btn compact" disabled={balanceBusy}>
+                {balanceBusy ? 'Đang cập nhật...' : 'Xác nhận cập nhật số dư'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL: EXNESS / UNIVERSAL MT5 EA BRIDGE ================= */}
+      {mt5ModalAcct && (
+        <div className="tv-bot-modal-backdrop" onClick={() => !mt5Busy && setMt5ModalAcct(null)}>
+          <div className="tv-bot-modal" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>🔌 Cầu nối Tự động Exness MT5 EA (Vàng / Bạc / CP Mỹ)</h3>
+              <button type="button" disabled={mt5Busy} onClick={() => setMt5ModalAcct(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="tv-bot-info-banner" style={{ marginBottom: 10 }}>
+              <ShieldCheck size={17} color="#10b981" style={{ flexShrink: 0 }} />
+              <span>
+                <strong>Zero-Trust 100% — KHÔNG cần đưa mật khẩu Exness lên web!</strong> File EA (<code>.mq5</code>) chạy trực tiếp trong{' '}
+                <strong>MetaTrader 5</strong> (PC hoặc VPS Windows miễn phí của Exness) — tự động đồng bộ số dư nạp/rút mỗi 10 giây, tự khớp lệnh, chốt 50% + dời SL hòa vốn, tự đối soát khi bạn đóng tay trên app Exness Trade, và hỗ trợ <strong>mọi sàn MT5</strong> (Exness, ICMarkets, XM, Tickmill...).
+              </span>
+            </div>
+
+            <div className="tv-bot-pos-grid" style={{ marginBottom: 10 }}>
+              <div>
+                <span>Trạng thái Cầu nối</span>
+                <b style={{ color: mt5ModalAcct.mt5_bridge?.online ? '#34d399' : '#fbbf24' }}>
+                  {mt5ModalAcct.mt5_bridge?.online
+                    ? '🟢 ĐANG KẾT NỐI'
+                    : mt5ModalAcct.mt5_bridge?.configured
+                    ? '🟡 Đã tạo Token (chờ EA)'
+                    : '⚪ Chưa cài'}
+                </b>
+              </div>
+              <div>
+                <span>Token hiện tại</span>
+                <b>{mt5ModalAcct.mt5_bridge?.configured ? mt5ModalAcct.mt5_bridge.token_mask : 'Chưa có'}</b>
+              </div>
+              <div>
+                <span>Số dư MT5 đồng bộ</span>
+                <b>{mt5ModalAcct.last_exchange_sync_at ? fmtUsd(mt5ModalAcct.exchange_wallet_usd) : '—'}</b>
+              </div>
+            </div>
+
+            {mt5GeneratedToken && (
+              <div className="tv-bot-live-guide-box" style={{ marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                  🔑 Token Cầu nối MT5 của bạn (chỉ hiển thị 1 lần duy nhất — hãy copy ngay!):
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <code style={{ wordBreak: 'break-all', fontSize: 12.5 }}>{mt5GeneratedToken}</code>
+                  <button
+                    type="button"
+                    className="tv-bot-mini-btn primary"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(mt5GeneratedToken)
+                      notifyToast('success', 'Đã copy MT5 Bridge Token!')
+                    }}
+                  >
+                    <Copy size={13} />
+                    <span>Copy Token</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleGenerateMt5Token} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
+              {(user.totp_enabled || user.pin_configured) && (
+                <label className="tv-bot-field" style={{ flex: 1, minWidth: 180, marginBottom: 0 }}>
+                  <span>Mã PIN hoặc 2FA để tạo / đổi Token</span>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Nhập PIN / 2FA 6 số"
+                    value={mt5ConfirmCode}
+                    onChange={(e) => setMt5ConfirmCode(e.target.value)}
+                  />
+                </label>
+              )}
+              <button type="submit" className="tv-bot-primary-btn compact" disabled={mt5Busy}>
+                <KeyRound size={14} />
+                <span>{mt5Busy ? 'Đang tạo...' : mt5ModalAcct.mt5_bridge?.configured ? '🔄 Đổi Token mới' : '🔑 Tạo Token Cầu nối MT5'}</span>
+              </button>
+              <button type="button" className="tv-bot-scan-btn" onClick={() => handleDownloadMt5Ea(mt5ModalAcct)}>
+                <span>⬇️ Tải file EA Exness (.mq5)</span>
+              </button>
+              {mt5ModalAcct.mt5_bridge?.configured && (
+                <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleRevokeMt5Token(mt5ModalAcct)}>
+                  <Trash2 size={13} />
+                  <span>Thu hồi</span>
+                </button>
+              )}
+            </form>
+
+            <div className="tv-bot-guide-box">
+              <div className="tv-bot-guide-title">📋 4 bước gắn vào Exness MT5 (chạy được cả Exness Demo &amp; Exness LIVE):</div>
+              <ol className="tv-bot-guide-list">
+                <li>
+                  Bấm <strong>🔑 Tạo Token Cầu nối MT5</strong> → copy Token, rồi bấm <strong>⬇️ Tải file EA Exness (.mq5)</strong>.
+                </li>
+                <li>
+                  Mở <strong>Exness MetaTrader 5</strong> → <code>Tools → Options → Expert Advisors</code> → tích bật{' '}
+                  <strong>Allow algorithmic trading</strong> và thêm URL{' '}
+                  <code>{typeof window !== 'undefined' ? window.location.origin : 'https://stock-chart-c3m6.vercel.app'}</code>{' '}
+                  vào mục <strong>Allow WebRequest for listed URL</strong>.
+                </li>
+                <li>
+                  Copy file <code>VNStockPro_Exness_Bridge.mq5</code> vào <code>File → Open Data Folder → MQL5 → Experts</code> → mở trong MetaEditor bấm <strong>F7 (Compile)</strong>.
+                </li>
+                <li>
+                  Kéo EA vào bất kỳ chart nào (VD: <code>XAUUSDm</code>) → dán Token vào ô <code>InpBridgeToken</code> → bật <strong>Algo Trading</strong> xanh! *(Sau khi thấy đèn 🟢 ĐANG KẾT NỐI, đổi chế độ ví sang <code>TESTNET</code> cho Exness Demo hoặc <code>LIVE</code> cho Exness Thật).*
+                </li>
+              </ol>
+            </div>
+
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-primary-btn compact" onClick={() => setMt5ModalAcct(null)}>
+                Đóng
               </button>
             </div>
           </div>

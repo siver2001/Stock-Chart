@@ -40,9 +40,11 @@ import pandas as pd
 
 from backtester import _build_htf_trend_masks
 import bot_binance
+import bot_mt5_bridge
 from bot_storage import (
     append_audit_log,
     db_conn,
+    enqueue_mt5_command,
     get_account,
     init_bot_db,
     list_accounts,
@@ -675,6 +677,21 @@ def _is_live_binance_account(account: Dict[str, Any], symbol: str = "") -> bool:
     return bool(account.get("credentials", {}).get("configured"))
 
 
+def _is_mt5_bridge_account(account: Dict[str, Any]) -> bool:
+    mode = str(account.get("mode") or "").upper()
+    ex = str(account.get("exchange") or "").upper()
+    if mode not in ("TESTNET", "LIVE") or "BINANCE" in ex:
+        return False
+    return bool((account.get("mt5_bridge") or {}).get("configured"))
+
+
+def _format_lot_hint_for_market(symbol: str, qty: float, market: str) -> str:
+    m = str(market or "").upper()
+    if m in ("GOLD", "FOREX", "US_STOCK", "US_STOCKS"):
+        return bot_mt5_bridge.compute_mt5_lots(symbol, qty, m)["lot_hint"]
+    return ""
+
+
 def _close_position_internal(
     account: Dict[str, Any],
     pos: Dict[str, Any],
@@ -691,6 +708,14 @@ def _close_position_internal(
         )
         if ex_res.get("ok") and float(ex_res.get("fill_price") or 0.0) > 0:
             exit_price = float(ex_res["fill_price"])
+    elif (not skip_exchange_close) and _is_mt5_bridge_account(account):
+        enqueue_mt5_command(
+            account_id=account["id"],
+            action="CLOSE",
+            symbol=pos["symbol"],
+            side=pos["side"],
+            position_id=pos["id"],
+        )
 
     strat = STRATEGY_CATALOG.get(account["strategy"], STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
     fee_rate = strat["fee_taker"] if any(k in reason.upper() for k in ("HARD", "PANIC", "SL", "TRAIL")) else strat["fee_maker"]
@@ -779,6 +804,7 @@ def _close_position_internal(
         pnl_usd=total_trade_pnl,
         pnl_pct=net_pnl_pct,
         reason=reason,
+        lot_hint=_format_lot_hint_for_market(pos["symbol"], qty, strat.get("market", "")),
     )
     return {
         "position_id": pos["id"],
@@ -845,9 +871,11 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
             exit_p = float(pos["current_price"] or pos["entry_price"])
             closed_list.append(_close_position_internal(acct, pos, exit_p, "PANIC_CLOSE_ALL"))
 
-        # Also sweep ANY residual open positions directly on Binance exchange!
+        # Also sweep ANY residual open positions directly on Binance exchange or Exness MT5 Bridge!
         if _is_live_binance_account(acct):
             bot_binance.panic_close_all_on_exchange(acct["id"], acct["mode"])
+        elif _is_mt5_bridge_account(acct):
+            enqueue_mt5_command(account_id=acct["id"], action="PANIC_CLOSE_ALL", symbol="ALL")
 
         with db_conn() as conn:
             conn.execute(
@@ -1282,6 +1310,239 @@ def reconcile_binance_account(
     }
 
 
+def reconcile_mt5_heartbeat(
+    account: Dict[str, Any],
+    balance: float,
+    equity: float,
+    free_margin: float,
+    mt5_positions: List[Dict[str, Any]],
+    broker_info: str = "",
+) -> Dict[str, Any]:
+    """
+    Universal Real-Money Exchange Reconciliation for Exness & ALL MT5 Brokers (Gold, Silver, US Stocks):
+    - Reconciles Ghost Positions (SL/TP hit on Exness server or manual close on Exness Trade app)
+    - Reconciles Manual Partial Closes on Exness app
+    - Auto-queues missing server SL restoration if an open Bot position has sl == 0
+    - Auto-syncs real MT5 Balance & Free Margin, detects Deposits (+$) & Withdrawals (-$) WITHOUT false Circuit Breakers
+    """
+    aid = account["id"]
+    uid = account["user_id"]
+    now_iso = _utc_iso()
+    now_dt = _utc_now()
+    strat = STRATEGY_CATALOG.get(account["strategy"], STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
+    market = str(strat.get("market") or account.get("market") or "GOLD").upper()
+
+    # Map live MT5 positions by normalized canonical symbol (e.g. XAUUSDm -> XAUUSD, AAPLm -> AAPL)
+    pos_by_sym: Dict[str, Dict[str, Any]] = {}
+    for p in mt5_positions or []:
+        canon = bot_mt5_bridge.normalize_mt5_symbol(str(p.get("symbol") or ""))
+        if not canon:
+            continue
+        lots = abs(float(p.get("lots") or 0.0))
+        if lots <= 0:
+            continue
+        prev = pos_by_sym.get(canon)
+        if not prev or bool(p.get("is_bot")):
+            pos_by_sym[canon] = {
+                "symbol": canon,
+                "side": str(p.get("side") or "LONG").upper(),
+                "lots": lots,
+                "entry_price": float(p.get("entry_price") or 0.0),
+                "sl": float(p.get("sl") or 0.0),
+                "profit": float(p.get("profit") or 0.0),
+                "is_bot": bool(p.get("is_bot", True)),
+            }
+
+    # STEP A: Reconcile Bot DB OPEN positions against live MT5 positions FIRST
+    with db_conn() as conn:
+        db_open_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+                (aid,),
+            ).fetchall()
+        ]
+        pending_open_syms = {
+            str(r["symbol"]).upper()
+            for r in conn.execute(
+                "SELECT DISTINCT symbol FROM bot_mt5_commands WHERE account_id = ? AND action = 'OPEN' AND status = 'PENDING'",
+                (aid,),
+            ).fetchall()
+        }
+
+    closed_externally = 0
+    partial_synced = 0
+    sl_queued = 0
+
+    for pos in db_open_rows:
+        sym = str(pos["symbol"]).upper()
+        if sym in pending_open_syms:
+            continue  # Open command hasn't been picked up by EA yet
+        opened_age_sec = (now_dt - _parse_iso(pos.get("opened_at") or now_iso)).total_seconds()
+        ex_p = pos_by_sym.get(sym)
+
+        if not ex_p:
+            if opened_age_sec < 30.0:
+                continue  # Grace period for in-flight MT5 fill
+            exit_px = float(pos.get("hard_stop_price") or pos.get("current_price") or pos["entry_price"])
+            _close_position_internal(
+                account,
+                pos,
+                exit_px,
+                "EXNESS_SL_OR_MANUAL_CLOSE",
+                skip_exchange_close=True,
+            )
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="MT5_POSITION_RECONCILED_CLOSED",
+                severity="INFO",
+                summary=f"Đối soát Exness/MT5 {sym}: vị thế đã đóng trên sàn (SL/TP sàn hoặc đóng tay trên app).",
+            )
+            closed_externally += 1
+            continue
+
+        # Check manual partial close on Exness app
+        spec = bot_mt5_bridge.get_mt5_contract_spec(sym, market)
+        db_lots = abs(float(pos["qty"] or 0.0)) / max(float(spec["contract_size"]), 1e-9)
+        ex_lots = float(ex_p["lots"])
+        if db_lots > 0 and ex_lots > 0 and ex_lots < db_lots * 0.94:
+            ratio = ex_lots / db_lots
+            new_qty = ex_lots * float(spec["contract_size"])
+            new_margin = round(float(pos["margin_usd"]) * ratio, 2)
+            ref_px = float(pos["current_price"] or pos["entry_price"])
+            with db_conn() as conn:
+                conn.execute(
+                    "UPDATE bot_positions SET qty = ?, margin_usd = ?, notional_usd = ? WHERE id = ?",
+                    (round(new_qty, 6), new_margin, round(new_qty * ref_px, 2), pos["id"]),
+                )
+            partial_synced += 1
+
+        # Missing server SL Watchdog on MT5!
+        hard_sl = float(pos.get("hard_stop_price") or 0.0)
+        if hard_sl > 0 and float(ex_p.get("sl") or 0.0) <= 0:
+            enqueue_mt5_command(
+                account_id=aid,
+                action="UPDATE_SL",
+                symbol=sym,
+                side=pos["side"],
+                stop_loss=hard_sl,
+                position_id=pos["id"],
+            )
+            sl_queued += 1
+
+    # STEP B: Auto-Sync Real MT5 Balance & Detect Deposits / Withdrawals (ZERO false Circuit Breakers!)
+    fresh = get_account(aid, uid) or account
+    prev_sync_at = str(fresh.get("last_exchange_sync_at") or "").strip()
+    sync_balance_enabled = bool(fresh.get("sync_exchange_balance", True))
+    cur_equity = float(fresh.get("equity_usd") or fresh.get("capital_usd") or 0.0)
+    cur_capital = float(fresh.get("capital_usd") or 0.0)
+    cur_peak = float(fresh.get("peak_equity_usd") or cur_equity)
+    cur_day_start = float(fresh.get("daily_start_equity_usd") or cur_equity)
+
+    wallet_bal = round(float(balance or 0.0), 2)
+    avail_bal = round(float(free_margin or 0.0), 2)
+    balance_delta = 0.0
+    flow_event = ""
+
+    with db_conn() as conn:
+        if sync_balance_enabled and wallet_bal >= 0:
+            if not prev_sync_at:
+                conn.execute(
+                    """
+                    UPDATE bot_accounts
+                    SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?,
+                        exchange_wallet_usd = ?, exchange_available_usd = ?,
+                        last_exchange_sync_at = ?, last_exchange_error = '',
+                        mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        wallet_bal, wallet_bal, wallet_bal, wallet_bal,
+                        wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid,
+                    ),
+                )
+                balance_delta = round(wallet_bal - cur_equity, 2)
+                flow_event = "INITIAL_EXCHANGE_SYNC"
+            else:
+                delta = round(wallet_bal - cur_equity, 2)
+                flow_threshold = max(2.0, cur_equity * 0.005)
+                if abs(delta) >= flow_threshold:
+                    balance_delta = delta
+                    new_cap = max(50.0, round(cur_capital + delta, 2))
+                    new_peak = max(wallet_bal, round(cur_peak + delta, 2))
+                    new_day_start = max(50.0, round(cur_day_start + delta, 2))
+                    conn.execute(
+                        """
+                        UPDATE bot_accounts
+                        SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?,
+                            exchange_wallet_usd = ?, exchange_available_usd = ?,
+                            last_exchange_sync_at = ?, last_exchange_error = '',
+                            mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            new_cap, wallet_bal, new_peak, new_day_start,
+                            wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid,
+                        ),
+                    )
+                    flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
+                else:
+                    conn.execute(
+                        """
+                        UPDATE bot_accounts
+                        SET equity_usd = ?, peak_equity_usd = ?,
+                            exchange_wallet_usd = ?, exchange_available_usd = ?,
+                            last_exchange_sync_at = ?, last_exchange_error = '',
+                            mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            wallet_bal, round(max(cur_peak, wallet_bal), 2),
+                            wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid,
+                        ),
+                    )
+        else:
+            conn.execute(
+                """
+                UPDATE bot_accounts
+                SET exchange_wallet_usd = ?, exchange_available_usd = ?,
+                    last_exchange_sync_at = ?, last_exchange_error = '',
+                    mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid),
+            )
+
+    if flow_event == "DEPOSIT":
+        msg = (
+            f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} vào tài khoản Exness/MT5 ({fresh['name']})! "
+            f"Số dư mới: ${wallet_bal:,.2f} (Free Margin: ${avail_bal:,.2f}) — Bot đã tự nâng Lot cho các lệnh tiếp theo."
+        )
+        append_audit_log(user_id=uid, account_id=aid, event_type="MT5_DEPOSIT_DETECTED", severity="INFO", summary=msg)
+        notify_security_event(uid, f"💰 ĐỒNG BỘ TIỀN NẠP EXNESS/MT5 · {fresh['name']}", msg)
+    elif flow_event == "WITHDRAWAL":
+        msg = (
+            f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} khỏi tài khoản Exness/MT5 ({fresh['name']})! "
+            f"Số dư mới: ${wallet_bal:,.2f} — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
+        )
+        append_audit_log(user_id=uid, account_id=aid, event_type="MT5_WITHDRAWAL_DETECTED", severity="INFO", summary=msg)
+        notify_security_event(uid, f"💸 ĐỒNG BỘ TIỀN RÚT EXNESS/MT5 · {fresh['name']}", msg)
+
+    return {
+        "ok": True,
+        "balance": wallet_bal,
+        "equity": round(float(equity or wallet_bal), 2),
+        "free_margin": avail_bal,
+        "closed_externally": closed_externally,
+        "partial_synced": partial_synced,
+        "sl_queued": sl_queued,
+        "balance_delta": balance_delta,
+        "flow_event": flow_event,
+        "synced_at": now_iso,
+    }
+
+
 def run_bot_cycle(
     user_id: Optional[str] = None,
     account_id: Optional[str] = None,
@@ -1477,10 +1738,21 @@ def run_bot_cycle(
                             new_hard_sl = min(new_hard_sl, be_sl) if new_hard_sl > 0 else be_sl
                             new_close_sl = min(new_close_sl, be_sl) if new_close_sl > 0 else be_sl
 
-                        # Execute Partial TP 50% + Breakeven SL directly on Binance Testnet/Live!
+                        # Execute Partial TP 50% + Breakeven SL directly on Binance or Exness MT5 Bridge!
                         if _is_live_binance_account(acct, sym):
                             bot_binance.execute_partial_tp_and_breakeven(
                                 acct["id"], acct["mode"], sym, side, half_qty, new_hard_sl
+                            )
+                        elif _is_mt5_bridge_account(acct):
+                            half_lot = bot_mt5_bridge.compute_mt5_lots(sym, half_qty, strat.get("market", ""))["lots"]
+                            enqueue_mt5_command(
+                                account_id=aid,
+                                action="PARTIAL_CLOSE",
+                                symbol=sym,
+                                side=side,
+                                lots=half_lot,
+                                stop_loss=new_hard_sl,
+                                position_id=pos["id"],
                             )
 
                         with db_conn() as conn:
@@ -1515,6 +1787,7 @@ def run_bot_cycle(
                             pnl_usd=net_half,
                             pnl_pct=(net_half / max(margin, 1e-6)) * 100.0,
                             reason=f"Đã chốt 50% @ +{partial_r_cfg:g}R & dời SL lên Hòa vốn · 50% còn lại gồng Chandelier Runner!",
+                            lot_hint=_format_lot_hint_for_market(sym, half_qty, strat.get("market", "")),
                         )
 
                 # Causal Chandelier Trailing Stop update (after exit check)
@@ -1532,6 +1805,8 @@ def run_bot_cycle(
                             new_close_sl = cand_sl
                             if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (new_hard_sl - prev_sl) / prev_sl >= 0.0025):
                                 bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
+                            elif _is_mt5_bridge_account(acct) and (prev_sl <= 0 or (new_hard_sl - prev_sl) / prev_sl >= 0.0025):
+                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                 else:
                     best_p = min(best_p, eval_l if bar_after_open else live_p, live_p)
                     if trail_allowed:
@@ -1542,6 +1817,8 @@ def run_bot_cycle(
                             new_close_sl = cand_sl
                             if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (prev_sl - new_hard_sl) / prev_sl >= 0.0025):
                                 bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
+                            elif _is_mt5_bridge_account(acct) and (prev_sl <= 0 or (prev_sl - new_hard_sl) / prev_sl >= 0.0025):
+                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
 
                 open_symbols[sym] = side
                 existing_notional += notional_now
@@ -1624,6 +1901,26 @@ def run_bot_cycle(
             same_dir_open = sum(1 for sd in open_symbols.values() if sd == sig_side)
             rank_tag = f"[Top #{rank_idx}/{len(ranked_candidates)} · {sig_score:.0f}/100] " if len(ranked_candidates) > 1 else ""
 
+            # Market Session & Rollover Spread-Spike Guard (Gold/Silver Weekend & 04:50-05:10 VN Rollover, US Stocks Weekend)
+            session_ok, session_reason = (
+                bot_mt5_bridge.check_market_session_open(strat.get("market", ""))
+                if inject_evaluations is None
+                else (True, "")
+            )
+            sig_lot_hint = ""
+            if strat.get("market") in ("GOLD", "FOREX", "US_STOCK", "US_STOCKS"):
+                est_qty, _, _, _ = compute_risk_sized_order(
+                    equity=max(float(fresh_acct["equity_usd"]), 50.0),
+                    entry_price=float(ev["live_price"]),
+                    stop_loss=float(ev["hard_stop"] or ev["stop_loss"]),
+                    risk_per_trade_pct=risk_pct,
+                    max_leverage=float(fresh_acct["leverage"]),
+                    max_slots=max_slots,
+                    existing_total_notional=existing_notional,
+                )
+                if est_qty > 0:
+                    sig_lot_hint = _format_lot_hint_for_market(sym, est_qty, strat.get("market", ""))
+
             if fresh_acct["is_locked"]:
                 sig_status = "ALERT_ONLY_LOCKED"
                 note = f"{rank_tag}Tài khoản đang KHÓA an toàn — chỉ gửi thông báo, không đặt lệnh."
@@ -1633,9 +1930,12 @@ def run_bot_cycle(
             elif fresh_acct["mode"] == "ALERT_ONLY":
                 sig_status = "ALERT_ONLY"
                 note = f"{rank_tag}Chế độ chỉ cảnh báo (Alert-Only)."
-            elif fresh_acct["mode"] in ("TESTNET", "LIVE") and not _is_live_binance_account(fresh_acct, sym):
+            elif fresh_acct["mode"] in ("TESTNET", "LIVE") and not _is_live_binance_account(fresh_acct, sym) and not _is_mt5_bridge_account(fresh_acct):
                 sig_status = "ALERT_ONLY_NO_CONNECTOR"
-                note = f"{rank_tag}Chế độ {fresh_acct['mode']} cần gắn API Key Binance & mã Futures USDT (đã gửi tín hiệu Telegram)."
+                note = f"{rank_tag}Chế độ {fresh_acct['mode']} cần gắn API Key Binance (Crypto) hoặc Cầu nối Exness MT5 EA (Vàng/CP Mỹ)."
+            elif not session_ok:
+                sig_status = "SKIPPED_MARKET_CLOSED"
+                note = f"{rank_tag}{session_reason}"
             elif sym in open_symbols:
                 sig_status = "SKIPPED_ALREADY_OPEN"
                 note = f"{rank_tag}Đang có vị thế mở trên {sym}."
@@ -1675,9 +1975,9 @@ def run_bot_cycle(
                     max_slots=max_slots,
                     existing_total_notional=existing_notional,
                 )
-                # Real-Money Available-Margin Safety Guard (prevents Binance -2019 Margin is insufficient!)
+                # Real-Money Available-Margin Safety Guard (Binance & Exness MT5 Bridge!)
                 margin_insufficient = False
-                if qty > 0 and _is_live_binance_account(fresh_acct, sym) and fresh_acct.get("last_exchange_sync_at"):
+                if qty > 0 and (_is_live_binance_account(fresh_acct, sym) or _is_mt5_bridge_account(fresh_acct)) and fresh_acct.get("last_exchange_sync_at"):
                     usable_margin = max(0.0, avail_margin_remaining) * 0.92  # Keep 8% safety cushion for fees & slippage
                     if margin_usd > usable_margin:
                         if usable_margin < 10.0:
@@ -1691,7 +1991,7 @@ def run_bot_cycle(
 
                 if margin_insufficient:
                     sig_status = "SKIPPED_INSUFFICIENT_MARGIN"
-                    note = f"{rank_tag}Số dư khả dụng trên Binance (${avail_margin_remaining:,.2f}) không đủ ký quỹ tối thiểu cho lệnh mới."
+                    note = f"{rank_tag}Số dư khả dụng trên sàn (${avail_margin_remaining:,.2f}) không đủ ký quỹ tối thiểu cho lệnh mới."
                 elif qty <= 0:
                     sig_status = "SKIPPED_RISK_CAP"
                     note = "Đã chạm trần tổng đòn bẩy danh mục hoặc khoảng SL không hợp lệ."
@@ -1700,6 +2000,7 @@ def run_bot_cycle(
                     exec_order_type = entry_style
                     exchange_ok = True
                     exchange_err = ""
+                    mt5_open_lots = 0.0
                     if _is_live_binance_account(fresh_acct, sym):
                         ex_open = bot_binance.open_futures_position(
                             account_id=aid,
@@ -1723,6 +2024,9 @@ def run_bot_cycle(
                                 notional_usd = qty * live_p
                                 margin_usd = notional_usd / max(1.0, max_lev)
                             exec_order_type = str(ex_open.get("order_type") or entry_style)
+                    elif _is_mt5_bridge_account(fresh_acct):
+                        mt5_open_lots = bot_mt5_bridge.compute_mt5_lots(sym, qty, strat.get("market", ""))["lots"]
+                        exec_order_type = "MT5_EA_BRIDGE"
 
                     if not exchange_ok:
                         sig_status = "EXCHANGE_ORDER_FAILED"
@@ -1747,6 +2051,17 @@ def run_bot_cycle(
                             else round(live_p - partial_r * sl_dist_open, 6)
                         ) if use_partial_open else 0.0
                         final_tp_p = 0.0 if use_partial_open else float(ev["take_profit"])
+                        if _is_mt5_bridge_account(fresh_acct) and mt5_open_lots > 0:
+                            enqueue_mt5_command(
+                                account_id=aid,
+                                action="OPEN",
+                                symbol=sym,
+                                side=sig_side,
+                                lots=mt5_open_lots,
+                                stop_loss=sl_ref,
+                                take_profit=final_tp_p,
+                                position_id=pos_id,
+                            )
                         with db_conn() as conn:
                             conn.execute(
                                 """
@@ -1786,6 +2101,7 @@ def run_bot_cycle(
                         opened_this_account += 1
                         sig_status = f"EXECUTED_{exec_mode}"
                         note = f"{rank_tag}Khớp {exec_mode} {sig_side} · Risk {risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
+                        sig_lot_hint = _format_lot_hint_for_market(sym, qty, strat.get("market", ""))
                         notify_trade_execution(
                             user_id=uid,
                             account_name=fresh_acct["name"],
@@ -1797,6 +2113,7 @@ def run_bot_cycle(
                             qty=qty,
                             leverage=eff_lev,
                             reason=f"Risk {risk_pct:g}% · {ev.get('score_text', '')}",
+                            lot_hint=sig_lot_hint,
                         )
             else:
                 sig_status = "ALERT_ONLY"
@@ -1833,6 +2150,7 @@ def run_bot_cycle(
                 take_profit=float(ev["take_profit"]),
                 status_label=sig_status,
                 note=note,
+                lot_hint=sig_lot_hint,
             )
 
         with db_conn() as conn:

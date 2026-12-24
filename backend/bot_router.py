@@ -17,6 +17,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from bot_engine import (
@@ -24,9 +25,15 @@ from bot_engine import (
     close_position_manual,
     panic_close_accounts,
     reconcile_binance_account,
+    reconcile_mt5_heartbeat,
     run_bot_cycle,
 )
 from bot_binance import ensure_one_way_mode, test_binance_connection
+from bot_mt5_bridge import (
+    generate_mt5_bridge_token,
+    generate_mt5_ea_source,
+    hash_mt5_token,
+)
 from bot_cloud_vault import get_storage_status, pull_vault_if_needed, push_vault_snapshot
 from bot_mailer import is_gmail_recovery_configured, send_password_reset_otp_email
 from bot_scheduler import get_scheduler_status, set_scheduler_enabled
@@ -46,6 +53,8 @@ from bot_security import (
     verify_totp,
 )
 from bot_storage import (
+    ack_mt5_command,
+    adjust_account_balance,
     append_audit_log,
     count_users,
     create_account,
@@ -54,7 +63,9 @@ from bot_storage import (
     create_user,
     delete_account,
     delete_account_credentials,
+    fetch_pending_mt5_commands,
     get_account,
+    get_account_by_mt5_token_hash,
     get_active_password_reset,
     get_auto_scan_config,
     get_db_path,
@@ -71,8 +82,10 @@ from bot_storage import (
     record_auto_scan_run,
     record_password_reset_attempt,
     revoke_all_sessions,
+    revoke_mt5_bridge_token,
     revoke_session,
     save_account_credentials,
+    save_mt5_bridge_token,
     update_account,
     update_user_password,
     update_user_pin,
@@ -186,6 +199,35 @@ class CredentialsRequest(BaseModel):
     key_label: str = Field(default="", max_length=80)
     permissions_note: str = Field(default="Trade-Only (No Withdraw)", max_length=120)
     confirm_code: Optional[str] = Field(default=None)
+
+
+class BalanceAdjustRequest(BaseModel):
+    action: str = Field(..., description="DEPOSIT | WITHDRAWAL | SET_BALANCE")
+    amount_usd: float = Field(..., gt=0.0, le=10_000_000.0)
+    note: Optional[str] = Field(default="")
+
+
+class Mt5TokenRequest(BaseModel):
+    confirm_code: Optional[str] = Field(default=None)
+
+
+class Mt5HeartbeatRequest(BaseModel):
+    broker: str = Field(default="")
+    login: int = Field(default=0)
+    is_demo: bool = Field(default=True)
+    balance: float = Field(default=0.0)
+    equity: float = Field(default=0.0)
+    free_margin: float = Field(default=0.0)
+    profit: float = Field(default=0.0)
+    positions: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class Mt5AckRequest(BaseModel):
+    command_id: str = Field(..., min_length=4)
+    ok: bool = Field(default=True)
+    fill_price: float = Field(default=0.0)
+    fill_lots: float = Field(default=0.0)
+    error: str = Field(default="")
 
 
 class PanicCloseRequest(BaseModel):
@@ -780,13 +822,19 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
         if new_mode not in ("ALERT_ONLY", "PAPER", "TESTNET", "LIVE"):
             raise HTTPException(status_code=400, detail="Chế độ không hợp lệ.")
         if new_mode == "LIVE" and existing["mode"] != "LIVE":
-            if not existing["credentials"]["configured"]:
-                raise HTTPException(status_code=400, detail="Chưa lưu API Key sàn mã hóa cho tài khoản này.")
+            target_exchange = str(updates.get("exchange", existing.get("exchange", ""))).upper()
+            is_binance = "BINANCE" in target_exchange
+            if is_binance and not existing["credentials"]["configured"]:
+                raise HTTPException(status_code=400, detail="Chưa lưu API Key sàn Binance mã hóa cho tài khoản này.")
+            if (not is_binance) and not (existing.get("mt5_bridge") or {}).get("configured"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Ví Exness / MT5 cần tạo Token Cầu nối MT5 EA (bấm 'Kết nối Exness MT5 EA') trước khi bật chế độ LIVE!",
+                )
             # STRICT REAL-MONEY GATE #1: Must have 2FA or PIN configured & verified!
             _verify_sensitive_action(ctx["user"], confirm_code, require_secret_configured=True)
             # STRICT REAL-MONEY GATE #2: For Binance, MUST pass live connection check AND have Withdrawals DISABLED!
-            target_exchange = str(updates.get("exchange", existing.get("exchange", ""))).upper()
-            if "BINANCE" in target_exchange:
+            if is_binance:
                 live_check = test_binance_connection(account_id, "LIVE")
                 if not live_check.get("ok"):
                     raise HTTPException(
@@ -1149,6 +1197,174 @@ def bot_sync_exchange(
         ),
     )
     return {"ok": True, "sync": rec, "account": refreshed}
+
+
+# ---------------------------------------------------------------------------
+# 5b. Universal Balance Adjust (Exness/Stocks/Paper) & Exness MT5 EA Bridge
+# ---------------------------------------------------------------------------
+
+@bot_router.post("/accounts/{account_id}/adjust-balance")
+def bot_adjust_balance(
+    account_id: str,
+    req: BalanceAdjustRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    act = str(req.action or "").upper().strip()
+    if act not in ("DEPOSIT", "WITHDRAWAL", "SET_BALANCE"):
+        raise HTTPException(status_code=400, detail="Hành động không hợp lệ (DEPOSIT / WITHDRAWAL / SET_BALANCE).")
+    res = adjust_account_balance(account_id, ctx["user"]["id"], act, req.amount_usd)
+    if not res:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    acct = res["account"]
+    delta = float(res["delta_usd"])
+    label = (
+        f"Nạp thêm +${abs(delta):,.2f}"
+        if act == "DEPOSIT"
+        else (f"Rút bớt -${abs(delta):,.2f}" if act == "WITHDRAWAL" else f"Khớp số dư sàn = ${res['new_equity_usd']:,.2f} ({delta:+,.2f}$)")
+    )
+    note_suffix = f" ({req.note.strip()})" if req.note and req.note.strip() else ""
+    summary = f"💵 {label} cho '{acct['name']}' → Vốn/Số dư mới: ${res['new_equity_usd']:,.2f} (không ảnh hưởng Drawdown){note_suffix}."
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type=f"BALANCE_{act}",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary=summary,
+    )
+    return {"ok": True, "account": acct, "delta_usd": delta, "message": summary}
+
+
+@bot_router.post("/accounts/{account_id}/mt5-token")
+def bot_generate_mt5_token(
+    account_id: str,
+    req: Mt5TokenRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+        _verify_sensitive_action(ctx["user"], req.confirm_code)
+
+    raw_token, token_hash, token_mask = generate_mt5_bridge_token()
+    updated = save_mt5_bridge_token(account_id, ctx["user"]["id"], token_hash, token_mask)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="MT5_BRIDGE_TOKEN_GENERATED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Tạo Token Cầu nối Exness MT5 EA ({token_mask}) cho '{existing['name']}'.",
+    )
+    return {
+        "ok": True,
+        "bridge_token": raw_token,
+        "token_mask": token_mask,
+        "account": updated,
+        "message": "Đã tạo Token Cầu nối MT5! Hãy copy ngay vì Token gốc chỉ hiển thị duy nhất 1 lần này.",
+    }
+
+
+@bot_router.delete("/accounts/{account_id}/mt5-token")
+def bot_revoke_mt5_token(
+    account_id: str,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    updated = revoke_mt5_bridge_token(account_id, ctx["user"]["id"])
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="MT5_BRIDGE_TOKEN_REVOKED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã thu hồi Token Cầu nối Exness MT5 EA của '{existing['name']}'.",
+    )
+    return {"ok": True, "account": updated}
+
+
+@bot_router.get("/accounts/{account_id}/mt5-ea")
+def bot_download_mt5_ea(
+    account_id: str,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    existing = get_account(account_id, ctx["user"]["id"])
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    origin = str(request.base_url).rstrip("/")
+    bridge_url = f"{origin}/api/bot/mt5"
+    src = generate_mt5_ea_source(bridge_url, existing.get("name") or "Exness MT5")
+    return PlainTextResponse(
+        content=src,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="VNStockPro_Exness_Bridge.mq5"'},
+    )
+
+
+def _require_mt5_account(x_mt5_bridge_token: Optional[str]) -> Dict[str, Any]:
+    tok = (x_mt5_bridge_token or "").strip()
+    if len(tok) < 12:
+        raise HTTPException(status_code=401, detail="Thiếu header X-MT5-Bridge-Token hợp lệ.")
+    pull_vault_if_needed(get_db_path())
+    acct = get_account_by_mt5_token_hash(hash_mt5_token(tok))
+    if not acct:
+        raise HTTPException(status_code=401, detail="MT5 Bridge Token không hợp lệ hoặc đã bị thu hồi.")
+    return acct
+
+
+@bot_router.post("/mt5/heartbeat")
+def bot_mt5_heartbeat(
+    req: Mt5HeartbeatRequest,
+    x_mt5_bridge_token: Optional[str] = Header(default=None),
+):
+    """Polled every ~10s by Exness / MT5 EA (.mq5). Syncs real MT5 balance/positions & returns pending commands."""
+    acct = _require_mt5_account(x_mt5_bridge_token)
+    broker_label = f"{req.broker} (#{req.login}{' Demo' if req.is_demo else ' LIVE'})".strip()
+    sync_res = reconcile_mt5_heartbeat(
+        account=acct,
+        balance=req.balance,
+        equity=req.equity,
+        free_margin=req.free_margin,
+        mt5_positions=req.positions,
+        broker_info=broker_label,
+    )
+    commands = fetch_pending_mt5_commands(acct["id"], limit=10)
+    return {"ok": True, "sync": sync_res, "commands": commands}
+
+
+@bot_router.post("/mt5/ack")
+def bot_mt5_ack(
+    req: Mt5AckRequest,
+    x_mt5_bridge_token: Optional[str] = Header(default=None),
+):
+    """Called by MT5 EA immediately after executing a queued command (OPEN / PARTIAL_CLOSE / UPDATE_SL / CLOSE)."""
+    acct = _require_mt5_account(x_mt5_bridge_token)
+    cmd = ack_mt5_command(
+        account_id=acct["id"],
+        command_id=req.command_id,
+        ok=req.ok,
+        fill_price=req.fill_price,
+        fill_lots=req.fill_lots,
+        error_msg=req.error,
+    )
+    if not cmd:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
+    if not req.ok:
+        append_audit_log(
+            user_id=acct["user_id"],
+            account_id=acct["id"],
+            event_type="MT5_ORDER_FAILED",
+            severity="CRITICAL",
+            summary=f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}",
+        )
+    return {"ok": True, "command": cmd}
 
 
 @bot_router.get("/scheduler")

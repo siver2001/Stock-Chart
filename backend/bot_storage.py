@@ -276,11 +276,31 @@ def init_bot_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS bot_mt5_commands (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                position_id TEXT DEFAULT '',
+                action TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                side TEXT DEFAULT '',
+                lots REAL DEFAULT 0.0,
+                stop_loss REAL DEFAULT 0.0,
+                take_profit REAL DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                fill_price REAL DEFAULT 0.0,
+                fill_lots REAL DEFAULT 0.0,
+                error_msg TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
             CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_signals_user ON bot_signals(user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_audit_user ON bot_audit_logs(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_bot_mt5_cmd_acct ON bot_mt5_commands(account_id, status, created_at ASC);
             """
         )
         # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
@@ -297,6 +317,10 @@ def init_bot_db() -> None:
             ("exchange_available_usd", "REAL DEFAULT 0.0"),
             ("last_exchange_sync_at", "TEXT DEFAULT ''"),
             ("last_exchange_error", "TEXT DEFAULT ''"),
+            ("mt5_token_hash", "TEXT DEFAULT ''"),
+            ("mt5_token_mask", "TEXT DEFAULT ''"),
+            ("mt5_connected_at", "TEXT DEFAULT ''"),
+            ("mt5_broker_info", "TEXT DEFAULT ''"),
         ]
         for col_name, col_def in migrations_acct:
             if col_name not in acct_cols:
@@ -690,6 +714,22 @@ def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = No
     d["exchange_available_usd"] = round(float(d.get("exchange_available_usd") or 0.0), 2)
     d["last_exchange_sync_at"] = str(d.get("last_exchange_sync_at") or "")
     d["last_exchange_error"] = str(d.get("last_exchange_error") or "")
+    mt5_hash = str(d.pop("mt5_token_hash", "") or "")
+    mt5_conn = str(d.get("mt5_connected_at") or "")
+    mt5_online = False
+    if mt5_conn:
+        try:
+            dt_conn = datetime.fromisoformat(mt5_conn.replace("Z", "+00:00"))
+            mt5_online = (datetime.now(timezone.utc) - dt_conn).total_seconds() <= 180.0
+        except Exception:
+            mt5_online = False
+    d["mt5_bridge"] = {
+        "configured": bool(mt5_hash),
+        "token_mask": str(d.get("mt5_token_mask") or ""),
+        "connected_at": mt5_conn,
+        "online": mt5_online,
+        "broker_info": str(d.get("mt5_broker_info") or ""),
+    }
     d["open_positions_count"] = int(open_positions_count)
     d["unrealized_pnl_usd"] = round(float(unrealized_pnl), 2)
     cap = float(d.get("capital_usd") or 0.0)
@@ -1125,3 +1165,201 @@ def record_auto_scan_run(reason: str, summary: Optional[Dict[str, Any]] = None) 
                 (k, v, now),
             )
     return get_auto_scan_config()
+
+
+# ---------------------------------------------------------------------------
+# Universal Deposit / Withdrawal / Exact Balance Sync (Exness, Stocks, Paper...)
+# ---------------------------------------------------------------------------
+
+def adjust_account_balance(
+    account_id: str,
+    user_id: str,
+    action: str,
+    amount_usd: float,
+) -> Optional[Dict[str, Any]]:
+    """
+    Safely adjusts capital_usd, equity_usd, peak_equity_usd, and daily_start_equity_usd
+    in lockstep so:
+    - DEPOSIT (+$): compounds future Lot sizing without creating fake trading PnL!
+    - WITHDRAWAL (-$): reduces capital/equity WITHOUT triggering false MaxDD / Daily Loss Circuit Breakers!
+    - SET_BALANCE (=$): aligns Bot equity to exact real Exness MT5 / Broker balance cleanly!
+    """
+    init_bot_db()
+    acct = get_account(account_id, user_id)
+    if not acct:
+        return None
+    act = str(action or "").upper().strip()
+    amt = float(amount_usd or 0.0)
+    cur_cap = float(acct.get("capital_usd") or 0.0)
+    cur_eq = float(acct.get("equity_usd") or cur_cap)
+    cur_peak = float(acct.get("peak_equity_usd") or cur_eq)
+    cur_day = float(acct.get("daily_start_equity_usd") or cur_eq)
+
+    if act == "DEPOSIT":
+        delta = max(0.0, amt)
+        new_eq = round(cur_eq + delta, 2)
+    elif act == "WITHDRAWAL":
+        delta = -min(max(0.0, amt), max(0.0, cur_eq - 50.0))
+        new_eq = round(max(50.0, cur_eq + delta), 2)
+    elif act == "SET_BALANCE":
+        new_eq = round(max(50.0, amt), 2)
+        delta = round(new_eq - cur_eq, 2)
+    else:
+        return None
+
+    new_cap = round(max(50.0, cur_cap + delta), 2)
+    new_peak = round(max(new_eq, cur_peak + delta), 2)
+    new_day = round(max(50.0, cur_day + delta), 2)
+    now = _utc_iso()
+
+    with db_conn() as conn:
+        conn.execute(
+            """
+            UPDATE bot_accounts
+            SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (new_cap, new_eq, new_peak, new_day, now, account_id, user_id),
+        )
+    refreshed = get_account(account_id, user_id)
+    return {"account": refreshed, "action": act, "delta_usd": round(delta, 2), "new_equity_usd": new_eq}
+
+
+# ---------------------------------------------------------------------------
+# Universal MT5 Bridge Token & Command Queue (Exness / ICMarkets / XM...)
+# ---------------------------------------------------------------------------
+
+def save_mt5_bridge_token(account_id: str, user_id: str, token_hash: str, token_mask: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            UPDATE bot_accounts
+            SET mt5_token_hash = ?, mt5_token_mask = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (token_hash, token_mask, now, account_id, user_id),
+        )
+    return get_account(account_id, user_id)
+
+
+def revoke_mt5_bridge_token(account_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            UPDATE bot_accounts
+            SET mt5_token_hash = '', mt5_token_mask = '', mt5_connected_at = '', mt5_broker_info = '', updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (now, account_id, user_id),
+        )
+        conn.execute(
+            "UPDATE bot_mt5_commands SET status = 'CANCELLED', updated_at = ? WHERE account_id = ? AND status = 'PENDING'",
+            (now, account_id),
+        )
+    return get_account(account_id, user_id)
+
+
+def get_account_by_mt5_token_hash(token_hash: str) -> Optional[Dict[str, Any]]:
+    if not token_hash:
+        return None
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT id, user_id FROM bot_accounts WHERE mt5_token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+    if not row:
+        return None
+    return get_account(row["id"], row["user_id"])
+
+
+def enqueue_mt5_command(
+    account_id: str,
+    action: str,
+    symbol: str,
+    side: str = "",
+    lots: float = 0.0,
+    stop_loss: float = 0.0,
+    take_profit: float = 0.0,
+    position_id: str = "",
+) -> Dict[str, Any]:
+    init_bot_db()
+    cmd_id = str(uuid.uuid4())
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_mt5_commands (
+                id, account_id, position_id, action, symbol, side, lots, stop_loss, take_profit,
+                status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+            """,
+            (
+                cmd_id,
+                account_id,
+                position_id or "",
+                str(action).upper(),
+                str(symbol).upper(),
+                str(side or "").upper(),
+                round(float(lots or 0.0), 2),
+                round(float(stop_loss or 0.0), 5),
+                round(float(take_profit or 0.0), 5),
+                now,
+                now,
+            ),
+        )
+    return {"id": cmd_id, "action": str(action).upper(), "symbol": str(symbol).upper(), "lots": round(float(lots or 0.0), 2)}
+
+
+def fetch_pending_mt5_commands(account_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, position_id, action, symbol, side, lots, stop_loss, take_profit, created_at
+            FROM bot_mt5_commands
+            WHERE account_id = ? AND status = 'PENDING'
+            ORDER BY created_at ASC, rowid ASC
+            LIMIT ?
+            """,
+            (account_id, max(1, min(int(limit), 25))),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ack_mt5_command(
+    account_id: str,
+    command_id: str,
+    ok: bool,
+    fill_price: float = 0.0,
+    fill_lots: float = 0.0,
+    error_msg: str = "",
+) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    now = _utc_iso()
+    status = "EXECUTED" if ok else "FAILED"
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM bot_mt5_commands WHERE id = ? AND account_id = ?",
+            (command_id, account_id),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            """
+            UPDATE bot_mt5_commands
+            SET status = ?, fill_price = ?, fill_lots = ?, error_msg = ?, updated_at = ?
+            WHERE id = ? AND account_id = ?
+            """,
+            (status, float(fill_price or 0.0), float(fill_lots or 0.0), str(error_msg or "")[:240], now, command_id, account_id),
+        )
+    out = dict(row)
+    out["status"] = status
+    out["fill_price"] = float(fill_price or 0.0)
+    out["fill_lots"] = float(fill_lots or 0.0)
+    out["error_msg"] = str(error_msg or "")
+    return out
