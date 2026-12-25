@@ -65,6 +65,7 @@ import {
   botTestExchange,
   botSyncExchange,
   botAdjustBalance,
+  botAutoAllocate,
   botGenerateMt5Token,
   botRevokeMt5Token,
   botDownloadMt5Ea,
@@ -427,6 +428,14 @@ export default function BotWorkspace({
   const [mt5ConfirmCode, setMt5ConfirmCode] = useState('')
   const [mt5GeneratedToken, setMt5GeneratedToken] = useState('')
   const [mt5Busy, setMt5Busy] = useState(false)
+  const [allocModalOpen, setAllocModalOpen] = useState(false)
+  const [allocZone, setAllocZone] = useState('TEST')
+  const [allocMode, setAllocMode] = useState('SYNCED_PER_EXCHANGE')
+  const [allocTotalUsd, setAllocTotalUsd] = useState('')
+  const [allocExnessUsd, setAllocExnessUsd] = useState('')
+  const [allocBinanceUsd, setAllocBinanceUsd] = useState('')
+  const [allocPreview, setAllocPreview] = useState(null)
+  const [allocBusy, setAllocBusy] = useState(false)
 
   const isBinanceAccount = (acct) =>
     String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
@@ -960,6 +969,60 @@ export default function BotWorkspace({
     } finally {
       setBalanceBusy(false)
     }
+  }
+
+  const runAutoAllocate = async ({
+    zone = allocZone,
+    mode = allocMode,
+    total = allocTotalUsd,
+    exness = allocExnessUsd,
+    binance = allocBinanceUsd,
+    syncFirst = false,
+    apply = false,
+  } = {}) => {
+    setAllocBusy(true)
+    try {
+      const payload = {
+        zone,
+        allocation_mode: mode,
+        sync_first: syncFirst,
+        apply_changes: apply,
+      }
+      if (mode === 'CUSTOM_TOTAL' && Number(total) > 0) {
+        payload.total_capital_usd = Number(total)
+      }
+      if (mode === 'SYNCED_PER_EXCHANGE') {
+        if (exness !== '' && Number(exness) >= 0) payload.exness_total_usd = Number(exness)
+        if (binance !== '' && Number(binance) >= 0) payload.binance_total_usd = Number(binance)
+      }
+      const res = await botAutoAllocate(payload)
+      setAllocPreview(res)
+      if (!apply && syncFirst) {
+        setAllocExnessUsd(String(res.observed?.exness_usd ?? 0))
+        setAllocBinanceUsd(String(res.observed?.binance_usd ?? 0))
+        setAllocTotalUsd(String(res.observed?.total_usd ?? 0))
+      }
+      if (apply) {
+        setAllocModalOpen(false)
+        await loadAllData()
+        notifyToast('success', res.message || 'Đã tự động chia vốn tối ưu vào các ví!')
+      }
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setAllocBusy(false)
+    }
+  }
+
+  const handleOpenAutoAllocate = () => {
+    const z = accountsZone === 'LIVE' ? 'LIVE' : 'TEST'
+    setAllocZone(z)
+    setAllocMode('SYNCED_PER_EXCHANGE')
+    setAllocExnessUsd('')
+    setAllocBinanceUsd('')
+    setAllocTotalUsd('')
+    setAllocModalOpen(true)
+    runAutoAllocate({ zone: z, mode: 'SYNCED_PER_EXCHANGE', exness: '', binance: '', total: '', syncFirst: true, apply: false })
   }
 
   const handleGenerateMt5Token = async (e) => {
@@ -1988,6 +2051,14 @@ export default function BotWorkspace({
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="tv-bot-scan-btn"
+                    onClick={handleOpenAutoAllocate}
+                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu lợi nhuận (55% Vàng/Bạc · 25% Crypto · 20% CP Mỹ)"
+                  >
+                    <span>⚖️ Tự động Chia vốn Tối ưu</span>
+                  </button>
                   <button
                     type="button"
                     className="tv-bot-mini-btn primary"
@@ -4102,6 +4173,181 @@ export default function BotWorkspace({
             <div className="tv-bot-modal-foot">
               <button type="button" className="tv-bot-primary-btn compact" onClick={() => setMt5ModalAcct(null)}>
                 Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {allocModalOpen && (
+        <div className="tv-bot-modal-backdrop" onClick={() => !allocBusy && setAllocModalOpen(false)}>
+          <div className="tv-bot-modal" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>⚖️ Tự động Chia vốn Tối ưu · Đồng bộ Số dư thật</h3>
+              <button type="button" disabled={allocBusy} onClick={() => setAllocModalOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 12.5 }}>
+                Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng đạt lợi nhuận / rủi ro cao nhất:
+                {' '}<strong>55% 🏆 Vàng &amp; Bạc (Exness)</strong> · <strong>25% 🥈 Crypto Top-30 (Binance)</strong> · <strong>20% 🥉 Cổ phiếu Mỹ Top-120 (Exness)</strong>.
+              </div>
+            </div>
+
+            <div className="tv-bot-modal-grid" style={{ marginBottom: 10 }}>
+              <label className="tv-bot-field">
+                <span>Khu vực ví</span>
+                <select
+                  value={allocZone}
+                  onChange={(e) => {
+                    const z = e.target.value
+                    setAllocZone(z)
+                    runAutoAllocate({ zone: z, mode: allocMode, exness: '', binance: '', total: '', syncFirst: true, apply: false })
+                  }}
+                >
+                  <option value="TEST">🧪 Khu vực TEST / DEMO</option>
+                  <option value="LIVE">💰 Khu vực TRADE THẬT (LIVE)</option>
+                </select>
+              </label>
+              <label className="tv-bot-field">
+                <span>Cách tính chia vốn</span>
+                <select
+                  value={allocMode}
+                  onChange={(e) => {
+                    const m = e.target.value
+                    setAllocMode(m)
+                    runAutoAllocate({ zone: allocZone, mode: m, syncFirst: false, apply: false })
+                  }}
+                >
+                  <option value="SYNCED_PER_EXCHANGE">🔄 Chia theo số dư đang có trên từng sàn</option>
+                  <option value="CUSTOM_TOTAL">🎯 Nhập 1 tổng vốn tự chia chuẩn 55/25/20</option>
+                </select>
+              </label>
+            </div>
+
+            {allocMode === 'SYNCED_PER_EXCHANGE' ? (
+              <div className="tv-bot-modal-grid" style={{ marginBottom: 10 }}>
+                <label className="tv-bot-field">
+                  <span>
+                    Số dư Exness MT5 (USD){allocPreview?.observed?.exness_synced ? ' ✓ Đã đồng bộ' : ''}
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={allocExnessUsd}
+                    onChange={(e) => setAllocExnessUsd(e.target.value)}
+                    placeholder="VD: 10000"
+                  />
+                </label>
+                <label className="tv-bot-field">
+                  <span>
+                    Số dư Binance Futures (USDT){allocPreview?.observed?.binance_synced ? ' ✓ Đã đồng bộ' : ''}
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={allocBinanceUsd}
+                    onChange={(e) => setAllocBinanceUsd(e.target.value)}
+                    placeholder="VD: 5000"
+                  />
+                </label>
+              </div>
+            ) : (
+              <label className="tv-bot-field" style={{ marginBottom: 10 }}>
+                <span>Tổng vốn đầu tư (USD · VD: 10000 hoặc 4000)</span>
+                <input
+                  type="number"
+                  min="100"
+                  step="any"
+                  value={allocTotalUsd}
+                  onChange={(e) => setAllocTotalUsd(e.target.value)}
+                  placeholder="Nhập tổng USD muốn bot tự chia 55% / 25% / 20%"
+                />
+              </label>
+            )}
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              <button
+                type="button"
+                className="tv-bot-mini-btn"
+                disabled={allocBusy}
+                onClick={() => runAutoAllocate({ syncFirst: false, apply: false })}
+              >
+                <RefreshCw size={13} className={allocBusy ? 'tv-spin' : ''} />
+                <span>Tính lại bảng chia</span>
+              </button>
+              <button
+                type="button"
+                className="tv-bot-mini-btn"
+                disabled={allocBusy}
+                onClick={() => runAutoAllocate({ exness: '', binance: '', total: '', syncFirst: true, apply: false })}
+              >
+                <span>🔄 Đồng bộ số dư thật từ sàn</span>
+              </button>
+            </div>
+
+            {allocPreview?.plan && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                {allocPreview.plan.map((item) => (
+                  <div
+                    key={item.strategy}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(15, 23, 42, 0.72)',
+                      border: '1px solid rgba(148, 163, 184, 0.16)',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>
+                        {item.rank} · {item.title}
+                      </div>
+                      <div className="tv-bot-muted" style={{ fontSize: 11.5 }}>
+                        Sàn: {item.exchange === 'BINANCE_FUTURES' ? 'Binance Futures' : 'Exness CFD (MT5)'} ·{' '}
+                        {item.exists ? `Đang đặt: ${fmtUsd(item.current_usd)}` : 'Sẽ tự tạo ví mới'}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontWeight: 700, color: '#34d399', fontSize: 14 }}>
+                        {fmtUsd(item.target_usd)}
+                      </div>
+                      <div className="tv-bot-muted" style={{ fontSize: 11.5 }}>
+                        {item.pct_of_total}% tổng vốn
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {allocPreview?.rebalance_advice && (
+              <div className="tv-bot-guide-box" style={{ marginBottom: 10, borderColor: 'rgba(245, 158, 11, 0.4)' }}>
+                <div style={{ fontSize: 12.5, color: '#fde68a' }}>
+                  💡 <strong>Gợi ý tối đa hóa lợi nhuận:</strong> {allocPreview.rebalance_advice}
+                </div>
+              </div>
+            )}
+
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" disabled={allocBusy} onClick={() => setAllocModalOpen(false)}>
+                Đóng
+              </button>
+              <button
+                type="button"
+                className="tv-bot-primary-btn compact"
+                disabled={allocBusy || !allocPreview || Number(allocPreview?.effective?.total_usd || 0) <= 0}
+                onClick={() => runAutoAllocate({ syncFirst: false, apply: true })}
+              >
+                <span>{allocBusy ? 'Đang áp dụng...' : '✅ Áp dụng chia vốn vào ví ngay'}</span>
               </button>
             </div>
           </div>

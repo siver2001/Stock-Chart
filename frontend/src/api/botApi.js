@@ -100,6 +100,8 @@ export const botTestExchange = async (accountId) => (await botHttp.post(`/accoun
 export const botSyncExchange = async (accountId) => (await botHttp.post(`/accounts/${accountId}/sync-exchange`)).data
 export const botAdjustBalance = async (accountId, payload) =>
   (await botHttp.post(`/accounts/${accountId}/adjust-balance`, payload)).data
+export const botAutoAllocate = async (payload) =>
+  (await botHttp.post('/accounts/auto-allocate', payload)).data
 export const botGenerateMt5Token = async (accountId, confirm_code = '') =>
   (await botHttp.post(`/accounts/${accountId}/mt5-token`, { confirm_code: confirm_code || null })).data
 export const botRevokeMt5Token = async (accountId) =>

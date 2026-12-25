@@ -208,6 +208,16 @@ class BalanceAdjustRequest(BaseModel):
     note: Optional[str] = Field(default="")
 
 
+class AutoAllocateRequest(BaseModel):
+    zone: str = Field(default="TEST", description="TEST | LIVE")
+    allocation_mode: str = Field(default="SYNCED_PER_EXCHANGE", description="SYNCED_PER_EXCHANGE | CUSTOM_TOTAL")
+    total_capital_usd: Optional[float] = Field(default=None, ge=0.0, le=10_000_000.0)
+    exness_total_usd: Optional[float] = Field(default=None, ge=0.0, le=10_000_000.0)
+    binance_total_usd: Optional[float] = Field(default=None, ge=0.0, le=10_000_000.0)
+    sync_first: bool = Field(default=True)
+    apply_changes: bool = Field(default=False)
+
+
 class Mt5TokenRequest(BaseModel):
     confirm_code: Optional[str] = Field(default=None)
 
@@ -1235,6 +1245,260 @@ def bot_adjust_balance(
         summary=summary,
     )
     return {"ok": True, "account": acct, "delta_usd": delta, "message": summary}
+
+
+_ALLOC_PILLARS = [
+    {
+        "strategy": "bot_gold_4h1d_keltner",
+        "rank": "🏆 TOP 1",
+        "title": "Vàng & Bạc (4h+1D · Chốt 3 Bậc G6)",
+        "exchange": "EXNESS_CFD",
+        "market": "GOLD",
+        "weight_global": 0.55,
+        "default_name_test": "🏆 TOP 1 · Vàng & Bạc 4h+1D (Auto Split · x6)",
+        "default_name_live": "💰 LIVE · Exness Vàng & Bạc 4h+1D (x6)",
+        "default_leverage": 6.0,
+        "default_risk_pct": 4.0,
+        "default_direction": "BOTH",
+    },
+    {
+        "strategy": "bot_crypto_1d_supertrend",
+        "rank": "🥈 TOP 2",
+        "title": "Crypto Top-30 (1D+1W · ScoreRank + Short Elite)",
+        "exchange": "BINANCE_FUTURES",
+        "market": "CRYPTO",
+        "weight_global": 0.25,
+        "default_name_test": "🥈 TOP 2 · Crypto Top-30 1D (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Binance Crypto Top-30 1D (x2)",
+        "default_leverage": 2.0,
+        "default_risk_pct": 3.0,
+        "default_direction": "BOTH",
+    },
+    {
+        "strategy": "us_mega15_1d_rsi2",
+        "rank": "🥉 TOP 3",
+        "title": "Cổ phiếu Mỹ Top-120 (1D · RS60 Pro)",
+        "exchange": "EXNESS_CFD",
+        "market": "US_STOCK",
+        "weight_global": 0.20,
+        "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 1D (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 (x2)",
+        "default_leverage": 2.0,
+        "default_risk_pct": 2.5,
+        "default_direction": "LONG",
+    },
+]
+
+
+def _is_live_zone_acct(a: Dict[str, Any]) -> bool:
+    return (
+        str(a.get("mode") or "").upper() == "LIVE"
+        or "LIVE" in str(a.get("name") or "").upper()
+        or "LIVE" in str((a.get("credentials") or {}).get("permissions_note") or "").upper()
+    )
+
+
+@bot_router.post("/accounts/auto-allocate")
+def bot_auto_allocate(
+    req: AutoAllocateRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """
+    Reads real synced balances from Binance & Exness MT5 (or custom total capital)
+    and calculates / applies the optimal 3-pillar profit split:
+      - 55% TOP 1 Gold & Silver (Exness)
+      - 25% TOP 2 Crypto Top-30 (Binance Futures)
+      - 20% TOP 3 US Stocks Top-120 (Exness)
+    Within each exchange (SYNCED_PER_EXCHANGE), allocates 100% Binance -> Crypto
+    and splits Exness 73.3% Gold/Silver + 26.7% US Stocks cleanly.
+    """
+    uid = ctx["user"]["id"]
+    zone = "LIVE" if str(req.zone or "").upper() == "LIVE" else "TEST"
+    mode = "CUSTOM_TOTAL" if str(req.allocation_mode or "").upper() == "CUSTOM_TOTAL" else "SYNCED_PER_EXCHANGE"
+
+    all_accts = list_accounts(uid)
+    zone_accts = [a for a in all_accts if (_is_live_zone_acct(a) if zone == "LIVE" else not _is_live_zone_acct(a))]
+
+    # Sync real Binance balance first so observed numbers reflect live USDT wallet
+    if req.sync_first:
+        for a in zone_accts:
+            ex = str(a.get("exchange") or "").upper()
+            creds = a.get("credentials") or {}
+            if "BINANCE" in ex and creds.get("configured") and str(a.get("mode") or "").upper() in ("TESTNET", "LIVE"):
+                try:
+                    reconcile_binance_account(a)
+                except Exception:
+                    pass
+        all_accts = list_accounts(uid)
+        zone_accts = [a for a in all_accts if (_is_live_zone_acct(a) if zone == "LIVE" else not _is_live_zone_acct(a))]
+
+    # Pick one primary wallet per strategy in the zone (preferring live-synced & highest equity)
+    primary_by_strat: Dict[str, Dict[str, Any]] = {}
+    multi_warnings = []
+    for p in _ALLOC_PILLARS:
+        cands = [a for a in zone_accts if a.get("strategy") == p["strategy"]]
+        if cands:
+            cands.sort(
+                key=lambda x: (
+                    1 if x.get("last_exchange_sync_at") else 0,
+                    float(x.get("exchange_wallet_usd") or x.get("equity_usd") or 0.0),
+                ),
+                reverse=True,
+            )
+            primary_by_strat[p["strategy"]] = cands[0]
+            if len(cands) > 1:
+                multi_warnings.append(f"{p['rank']} đang có {len(cands)} ví trùng chiến lược")
+
+    # Observed Exness & Binance balances (from real exchange sync if available, else current bot equity)
+    def _obs_bal(a: Optional[Dict[str, Any]]) -> Tuple[float, bool]:
+        if not a:
+            return 0.0, False
+        if a.get("last_exchange_sync_at") and float(a.get("exchange_wallet_usd") or 0.0) > 0:
+            return round(float(a["exchange_wallet_usd"]), 2), True
+        return round(float(a.get("equity_usd") or a.get("capital_usd") or 0.0), 2), False
+
+    gold_bal, gold_synced = _obs_bal(primary_by_strat.get("bot_gold_4h1d_keltner"))
+    us_bal, us_synced = _obs_bal(primary_by_strat.get("us_mega15_1d_rsi2"))
+    bin_bal, bin_synced = _obs_bal(primary_by_strat.get("bot_crypto_1d_supertrend"))
+    exness_obs = round(gold_bal + us_bal, 2)
+    binance_obs = round(bin_bal, 2)
+
+    exness_in = round(float(req.exness_total_usd), 2) if req.exness_total_usd is not None else exness_obs
+    binance_in = round(float(req.binance_total_usd), 2) if req.binance_total_usd is not None else binance_obs
+    total_in = (
+        round(float(req.total_capital_usd), 2)
+        if (mode == "CUSTOM_TOTAL" and req.total_capital_usd is not None and float(req.total_capital_usd) > 0)
+        else round(exness_in + binance_in, 2)
+    )
+
+    if mode == "CUSTOM_TOTAL":
+        t_gold = round(total_in * 0.55, 2)
+        t_crypto = round(total_in * 0.25, 2)
+        t_us = round(max(0.0, total_in - t_gold - t_crypto), 2)
+        rebalance_advice = (
+            f"Để đạt cấu trúc lợi nhuận tối ưu 55/25/20 từ ${total_in:,.2f}: "
+            f"nạp/giữ ${t_gold + t_us:,.2f} (75%) ở Exness và ${t_crypto:,.2f} (25%) ở Binance."
+        )
+    else:
+        t_crypto = round(binance_in, 2)
+        t_gold = round(exness_in * (55.0 / 75.0), 2)
+        t_us = round(max(0.0, exness_in - t_gold), 2)
+        ideal_exness = round(total_in * 0.75, 2)
+        diff_ex = round(ideal_exness - exness_in, 2)
+        if total_in <= 0:
+            rebalance_advice = "Chưa có số dư sàn để chia — hãy nhập vốn hoặc bấm Test/Đồng bộ Binance & Exness."
+        elif diff_ex > 100.0:
+            rebalance_advice = (
+                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn chuẩn 25%). "
+                f"Để tối đa hóa lãi kép, bạn có thể chuyển ~${diff_ex:,.0f} từ Binance sang Exness (hoặc nạp thêm vào Exness)."
+            )
+        elif diff_ex < -100.0:
+            rebalance_advice = (
+                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn chuẩn 75%). "
+                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để bắt sóng Crypto 24/7."
+            )
+        else:
+            rebalance_advice = "Tuyệt vời! Tỷ trọng giữa Exness (~75%) & Binance (~25%) đang đúng vùng tối ưu lợi nhuận."
+    if multi_warnings:
+        rebalance_advice = f"{rebalance_advice} (Lưu ý: {'; '.join(multi_warnings)} — Bot sẽ ưu tiên chia vốn vào ví chính; bạn nên xóa ví trùng để không chia đôi rủi ro)."
+
+    targets = {
+        "bot_gold_4h1d_keltner": t_gold,
+        "bot_crypto_1d_supertrend": t_crypto,
+        "us_mega15_1d_rsi2": t_us,
+    }
+    plan: List[Dict[str, Any]] = []
+    updated_names: List[str] = []
+
+    for p in _ALLOC_PILLARS:
+        sid = p["strategy"]
+        target_usd = float(targets[sid])
+        acct = primary_by_strat.get(sid)
+        cur_usd = round(float(acct.get("equity_usd") or acct.get("capital_usd") or 0.0), 2) if acct else 0.0
+        pct_of_total = round((target_usd / total_in) * 100.0, 1) if total_in > 0 else round(p["weight_global"] * 100.0, 1)
+        synced_flag = bool(acct and acct.get("last_exchange_sync_at"))
+
+        if req.apply_changes and target_usd >= 50.0:
+            if not acct:
+                strat_cfg = STRATEGY_CATALOG[sid]
+                new_name = p["default_name_live"] if zone == "LIVE" else p["default_name_test"]
+                created = create_account(
+                    uid,
+                    {
+                        "name": new_name,
+                        "exchange": p["exchange"],
+                        "mode": "PAPER",
+                        "strategy": sid,
+                        "market": p["market"],
+                        "timeframe": strat_cfg["timeframe"],
+                        "htf_timeframe": strat_cfg["htf_timeframe"],
+                        "direction": p["default_direction"],
+                        "capital_usd": round(target_usd, 2),
+                        "leverage": float(p["default_leverage"]),
+                        "max_slots": int(strat_cfg["default_slots"]),
+                        "max_same_dir_slots": int(strat_cfg["default_same_dir"]),
+                        "risk_per_trade_pct": float(p["default_risk_pct"]),
+                        "cooldown_bars": int(strat_cfg["default_cooldown"]),
+                        "spike_guard_atr": float(strat_cfg["default_spike_guard"]),
+                    },
+                )
+                acct = created
+                updated_names.append(f"+Tạo {p['rank']} (${target_usd:,.0f})")
+            else:
+                # Keep Binance wallet strictly matched to real exchange balance if in SYNCED_PER_EXCHANGE mode
+                if abs(cur_usd - target_usd) >= 1.0:
+                    adjust_account_balance(acct["id"], uid, "SET_BALANCE", round(target_usd, 2))
+                updated_names.append(f"{p['rank']} → ${target_usd:,.0f}")
+
+        plan.append({
+            "strategy": sid,
+            "rank": p["rank"],
+            "title": p["title"],
+            "exchange": p["exchange"],
+            "account_id": acct["id"] if acct else "",
+            "account_name": acct["name"] if acct else (p["default_name_live"] if zone == "LIVE" else p["default_name_test"]),
+            "exists": bool(acct),
+            "synced_from_exchange": synced_flag,
+            "current_usd": cur_usd,
+            "target_usd": round(target_usd, 2),
+            "pct_of_total": pct_of_total,
+        })
+
+    if req.apply_changes:
+        msg = f"⚖️ Đã tự động phân bổ vốn tối ưu ({zone} · ${total_in:,.2f}): " + " · ".join(updated_names)
+        append_audit_log(
+            user_id=uid,
+            event_type="AUTO_ALLOCATE_APPLIED",
+            severity="INFO",
+            ip_address=_client_ip(request),
+            summary=msg,
+            detail={"zone": zone, "mode": mode, "total_usd": total_in, "targets": targets},
+        )
+    else:
+        msg = "Xem trước phân bổ vốn tối ưu 55/25/20."
+
+    return {
+        "ok": True,
+        "zone": zone,
+        "allocation_mode": mode,
+        "applied": bool(req.apply_changes),
+        "observed": {
+            "exness_usd": exness_obs,
+            "binance_usd": binance_obs,
+            "exness_synced": bool(gold_synced or us_synced),
+            "binance_synced": bool(bin_synced),
+            "total_usd": round(exness_obs + binance_obs, 2),
+        },
+        "effective": {
+            "exness_usd": round(t_gold + t_us, 2),
+            "binance_usd": round(t_crypto, 2),
+            "total_usd": round(t_gold + t_us + t_crypto, 2),
+        },
+        "plan": plan,
+        "rebalance_advice": rebalance_advice,
+        "message": msg,
+    }
 
 
 @bot_router.post("/accounts/{account_id}/mt5-token")
