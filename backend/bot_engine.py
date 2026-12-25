@@ -157,15 +157,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
         "backtest_win_rate": 61.8,
-        "backtest_pf": 1.73,
-        "backtest_ann_pct": 33.4,
+        "backtest_win_rate": 66.4,
+        "backtest_pf": 2.14,
+        "backtest_ann_pct": 46.9,
         "backtest_max_dd": -24.9,
-        "summary": "TOP 2 Crypto Top-30: LONG SuperTrend+1W+BTC>50 (+Climax Lock ≥+3R & RSI2>95 nến đỏ) & Asym SHORT ELITE_V1 (EMA20 Rej+5CB≥3+60%@1.1R+PanicCover): 3Y WR 61.8%, PF 1.73, +33.4%/năm!",
+        "summary": "TOP 2 Crypto Top-30: LONG (ST↑ + 1W↑ + BTC↑ + ADX>16 + CMF>-0.02 + Climax Lock) & Asym SHORT ELITE_V1 (EMA20 Rej + 5CB≥3 + 60%@1.1R + PanicCover): 3Y WR 66.4%, PF 2.14, +46.9%/năm (2× phí PF 2.10 · 0% Ruin)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (120 mã Mỹ · ScoreRank RS60) · Cổ phiếu Mỹ & ETF 1D RSI(2)<10 (Exness CFD · x2)",
+        "name": "🥉 TOP 3 (120 mã Mỹ · ScoreRank Pro +CMF/+ADX) · Cổ phiếu Mỹ & ETF 1D RSI(2)<10 (Exness CFD · x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -187,11 +188,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 69.0,
-        "backtest_pf": 1.43,
-        "backtest_ann_pct": 42.7,
-        "backtest_max_dd": -18.3,
-        "summary": "TOP 3 Quét toàn bộ 120 Cổ phiếu Mỹ & ETF lớn (S&P 100 + Nasdaq 100) + Chấm điểm ScoreRank RS60 chọn mã mạnh nhất: 4.9 lệnh/tuần, WR 69.0%, PF 1.43, +42.7%/năm (Risk 2%), MaxDD -18.3%, WF 4/4 năm dương, MC 100%!",
+        "backtest_win_rate": 69.3,
+        "backtest_pf": 1.40,
+        "backtest_ann_pct": 45.2,
+        "backtest_max_dd": -20.2,
+        "summary": "TOP 3 Quét 120 Cổ phiếu Mỹ & ETF + ScoreRank Pro (RSI2 + RS60 + CMF>0 + ADX): 3Y WR 69.3%, PF 1.40, +45.2%/năm (4.2Y gồm Bear 2022: +40.1%/năm · MaxDD -20.2% · 0% Ruin)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -567,6 +568,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     vol_s = df["volume"].astype(float) if "volume" in df.columns else pd.Series(np.ones(len(df)))
     vol_ma20_s = vol_s.rolling(20, min_periods=10).mean().replace(0, 1e-9)
     vol_ratio_v = float(vol_s.iloc[eval_idx] / vol_ma20_s.iloc[eval_idx]) if not np.isnan(vol_ma20_s.iloc[eval_idx]) else 1.0
+    hl_rng_s = (high_s - low_s).replace(0, np.nan)
+    mfv_s = (((close_s - low_s) - (high_s - close_s)) / hl_rng_s).fillna(0.0) * vol_s
+    cmf_s = (mfv_s.rolling(20, min_periods=10).sum() / vol_s.rolling(20, min_periods=10).sum().replace(0, np.nan)).fillna(0.0)
+    cmf_v = float(cmf_s.iloc[eval_idx]) if not np.isnan(cmf_s.iloc[eval_idx]) else 0.0
     ret20_v = float((close_s.iloc[eval_idx] / close_s.iloc[max(0, eval_idx - 20)]) - 1.0) if eval_idx >= 20 else 0.0
     signal_score = 50.0
 
@@ -660,6 +665,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and eval_close > e50_v
             and weekly_bull_ok
             and btc_regime_ok
+            and adx_val > 16.0
+            and cmf_v > -0.02
             and direction in ("BOTH", "LONG")
         ):
             signal_side = "LONG"
@@ -667,7 +674,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0  # Chandelier Trail 3.0*ATR + SuperTrend Flip Exit
-            score_text = f"1D ST↑ + 1W↑ + BTC↑ · Điểm ưu tiên {signal_score:.0f}/100"
+            score_text = f"1D ST↑ + 1W↑ + BTC↑ + ADX={adx_val:.0f} + CMF={cmf_v:+.2f} · Điểm {signal_score:.0f}/100"
         elif (
             btc_bear_ok
             and eval_close < e50_v
@@ -733,12 +740,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         uptrend_ok = bool(eval_close > ma200_v and ema50_v > ma200_v and _is_spy_bullish())
         if uptrend_ok and rsi2_v < 10.0 and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
-            # ScoreRank RS60: prioritize strongest 60-day US market leaders (matches +42.7%/yr PF 1.43 backtest!)
-            signal_score = round(max(0.0, min(100.0, 50.0 + ret60_v * 120.0 + (10.0 - rsi2_v) * 0.5)), 1)
+            # ScoreRank Pro U_B1: prioritize oversold RSI(2), RS60 leaders, CMF>0 money flow & ADX trend!
+            raw_us_rank = (100.0 - rsi2_v) + ret60_v * 100.0 + (15.0 if cmf_v > 0.0 else 0.0) + min(max(adx_val, 0.0), 40.0) * 0.4
+            signal_score = round(max(0.0, min(100.0, raw_us_rank * 0.5)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 2)
             hard_stop = stop_loss
             take_profit = round(live_price + 2.5 * atr_val, 2)
-            score_text = f"US120 Uptrend + SPY>MA50 + RSI(2)={rsi2_v:.1f} + RS60={ret60_v*100:+.1f}% · Điểm {signal_score:.0f}/100"
+            score_text = f"US120 Uptrend + RSI2={rsi2_v:.1f} + RS60={ret60_v*100:+.1f}% + CMF={cmf_v:+.2f} + ADX={adx_val:.0f} · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
