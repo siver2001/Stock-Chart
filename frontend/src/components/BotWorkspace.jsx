@@ -1590,6 +1590,10 @@ export default function BotWorkspace({
                 scheduler.enabled
                   ? `ĐANG BẬT (${scheduler.mode_label || 'Auto 24/7'}) · Đã chạy ${scheduler.runs_count || 0} chu kỳ${
                       scheduler.last_run_at ? ` · Gần nhất: ${fmtTime(scheduler.last_run_at)}` : ''
+                    }${
+                      scheduler.last_summary
+                        ? ` (${scheduler.last_summary.scanned_symbols || 0} mã · ${scheduler.last_summary.signals_found || 0} tín hiệu)`
+                        : ''
                     }. Bấm để TẠM TẮT.`
                   : 'ĐANG TẮT quét tự động 24/7 (Cron & Scheduler đều tạm dừng). Bấm để BẬT LẠI.'
               }
@@ -1834,9 +1838,20 @@ export default function BotWorkspace({
                           {stepAutoDone
                             ? `Đang chạy qua ${scheduler?.mode_label || 'Cloud Cron'} · Đã chạy ${scheduler?.runs_count || 0} chu kỳ${
                                 scheduler?.last_run_at ? ` · Gần nhất: ${fmtTime(scheduler.last_run_at)}` : ' (chờ chu kỳ cron tiếp theo)'
+                              }${
+                                scheduler?.last_summary
+                                  ? ` · Quét ${scheduler.last_summary.scanned_symbols || 0} mã (${scheduler.last_summary.signals_found || 0} tín hiệu)`
+                                  : ''
                               }.`
                             : 'Đang tạm dừng toàn bộ lịch quét tự động 24/7. Bấm nút dưới để bật lại ngay.'}
                         </p>
+                        {stepAutoDone && scheduler?.is_vercel && Number(scheduler?.seconds_since_last_run || 0) > 1800 && (
+                          <p className="tv-bot-muted" style={{ color: '#f59e0b', marginTop: 4 }}>
+                            ⏳ Lần Cron gần nhất cách đây {Math.round(Number(scheduler.seconds_since_last_run) / 60)} phút
+                            {' '}(GitHub Actions miễn phí hay dồn/trễ lịch). Nếu muốn ping chuẩn đúng mỗi 5 phút 24/7,
+                            bạn có thể tạo lịch miễn phí tại cron-job.org gọi POST <code>/api/bot/cron-tick</code>.
+                          </p>
+                        )}
                         <button
                           type="button"
                           className={`tv-bot-mini-btn ${stepAutoDone ? 'danger' : 'primary'}`}

@@ -142,6 +142,10 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
     dt = now_utc or datetime.now(timezone.utc)
     wd = dt.weekday()  # Mon=0 .. Fri=4, Sat=5, Sun=6
     mins = dt.hour * 60 + dt.minute
+    mmdd = dt.strftime("%m-%d")
+
+    if m in ("GOLD", "FOREX", "FOREX_CFD", "EXNESS_CFD", "US_STOCK", "US_STOCKS") and mmdd in ("12-25", "01-01"):
+        return False, f"Thị trường quốc tế nghỉ Lễ ({'Giáng sinh 25/12' if mmdd == '12-25' else 'Tết Dương lịch 01/01'}) — thanh khoản đóng cửa."
 
     if m in ("GOLD", "FOREX", "FOREX_CFD", "EXNESS_CFD"):
         # Weekend closed: Friday >= 21:55 UTC, all Saturday, Sunday < 22:05 UTC

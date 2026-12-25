@@ -2,11 +2,15 @@ name: Bot Trade 24/7 Auto-Scan (Vercel + Telegram)
 
 on:
   schedule:
-    # Runs automatically every 5 minutes 24/7 (fastest native GitHub Actions cron!)
+    # Off-peak 5-min offset (:02, :07, :12...) reduces GitHub Actions :00/:05 queue drops!
     # Monitors open positions (Partial TP +1.5R/+2R, Breakeven SL, Chandelier Trail)
     # and catches every 4h & 1D candle close to push Telegram alerts & execute trades!
-    - cron: '*/5 * * * *'
+    - cron: '2-59/5 * * * *'
   workflow_dispatch:
+
+concurrency:
+  group: bot-cron-tick
+  cancel-in-progress: false
 
 jobs:
   bot-cron-tick:

@@ -86,6 +86,7 @@ from bot_storage import (
     revoke_session,
     save_account_credentials,
     save_mt5_bridge_token,
+    should_log_auto_cron_audit,
     update_account,
     update_user_password,
     update_user_pin,
@@ -1430,5 +1431,21 @@ def bot_cron_tick(
         }
     res = run_bot_cycle(user_id=None)
     record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
+    if (
+        int(res.get("signals_found") or 0) > 0
+        or int(res.get("opened") or 0) > 0
+        or int(res.get("closed") or 0) > 0
+        or should_log_auto_cron_audit(3300)
+    ):
+        append_audit_log(
+            user_id="",
+            event_type="BOT_AUTO_CRON_TICK",
+            severity="INFO",
+            summary=(
+                f"Auto Cron 24/7 quét {res['scanned_symbols']} mã: "
+                f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh."
+            ),
+            detail=res,
+        )
     push_vault_snapshot(get_db_path())
     return {"ok": True, **res, "scheduler": get_scheduler_status(), "storage": get_storage_status()}

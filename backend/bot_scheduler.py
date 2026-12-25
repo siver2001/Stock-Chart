@@ -54,7 +54,15 @@ def get_scheduler_status() -> Dict[str, Any]:
     active = bool(enabled and running)
     last_run_at = persisted.get("last_run_at") or st.get("last_run_at") or ""
     last_run_reason = persisted.get("last_run_reason") or st.get("last_run_reason") or ""
+    last_summary = persisted.get("last_summary") or st.get("last_summary")
     runs_count = max(int(persisted.get("runs_count", 0) or 0), int(st.get("runs_count", 0) or 0))
+    seconds_since_last_run: Optional[int] = None
+    if last_run_at:
+        try:
+            dt = datetime.strptime(str(last_run_at), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            seconds_since_last_run = max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+        except Exception:
+            seconds_since_last_run = None
 
     return {
         "enabled": enabled,
@@ -66,6 +74,8 @@ def get_scheduler_status() -> Dict[str, Any]:
         "cron_secret_configured": cron_secret_ok,
         "last_run_at": last_run_at,
         "last_run_reason": last_run_reason,
+        "last_summary": last_summary,
+        "seconds_since_last_run": seconds_since_last_run,
         "runs_count": runs_count,
     }
 

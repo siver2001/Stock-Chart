@@ -277,12 +277,21 @@ _CRYPTO_EXTRA_15_FALLBACK = [
 ]
 
 
+_CRYPTO_TRADFI_SKIP = {
+    "XAUUSDT", "XAGUSDT", "PAXGUSDT", "SOXLUSDT", "SOXSUSDT", "NVDAUSDT",
+    "MSTRUSDT", "TSLAUSDT", "AAPLUSDT", "AMZNUSDT", "MSFTUSDT", "GOOGLUSDT",
+    "METAUSDT", "SNDKUSDT", "MUUSDT", "KORUUSDT", "COINUSDT", "HOODUSDT",
+    "INTCUSDT", "AMDUSDT", "NFLXUSDT", "SPXUSDT", "NDXUSDT", "GBPUSDT", "JPYUSDT",
+}
+
+
 def _get_crypto_top30_universe() -> List[str]:
     """
-    Returns optimal 30 high-liquidity Binance Futures USDT symbols:
+    Returns optimal 30 high-liquidity Binance Futures USDT Crypto symbols:
     - ALWAYS anchors Core-15 Blue-Chips (BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT...)
     - Dynamically tops up to 30 using top 24h USDT quoteVolume perpetuals (>= $15M/day),
-      excluding stablecoins and index contracts. Cached for 6 hours.
+      excluding stablecoins, TradFi/stock/commodity perpetuals, and futures-only listings
+      without Spot OHLCV history so all 30/30 symbols scan cleanly!
     """
     now_ts = _utc_now().timestamp()
     cached = _CRYPTO_TOP30_CACHE.get("symbols") or []
@@ -291,6 +300,27 @@ def _get_crypto_top30_universe() -> List[str]:
 
     merged: List[str] = list(_CRYPTO_CORE_15)
     try:
+        # Cross-check against Binance Spot 24hr tickers so we exclude stock/commodity perps & brand-new tokens
+        spot_liquid: set[str] = set()
+        for spot_url in (
+            "https://data-api.binance.vision/api/v3/ticker/24hr",
+            "https://api.binance.com/api/v3/ticker/24hr",
+        ):
+            try:
+                sreq = urllib.request.Request(spot_url, headers={"User-Agent": "VNStockProBot/3.0"})
+                with urllib.request.urlopen(sreq, timeout=8) as sresp:
+                    srows = json.loads(sresp.read().decode("utf-8", errors="ignore"))
+                if isinstance(srows, list) and len(srows) > 50:
+                    spot_liquid = {
+                        str(r.get("symbol", "")).upper()
+                        for r in srows
+                        if str(r.get("symbol", "")).upper().endswith("USDT")
+                        and float(r.get("quoteVolume") or 0.0) >= 3_000_000.0
+                    }
+                    break
+            except Exception:
+                continue
+
         req = urllib.request.Request(
             "https://fapi.binance.com/fapi/v1/ticker/24hr",
             headers={"User-Agent": "VNStockProBot/3.0"},
@@ -300,9 +330,11 @@ def _get_crypto_top30_universe() -> List[str]:
         cands = []
         for r in rows:
             s = str(r.get("symbol", "")).upper()
-            if not s.endswith("USDT") or s in _CRYPTO_STABLE_SKIP or "_" in s:
+            if not s.endswith("USDT") or s in _CRYPTO_STABLE_SKIP or s in _CRYPTO_TRADFI_SKIP or "_" in s:
                 continue
             if s.startswith(("BTCDOM", "DEFI")) or s in merged:
+                continue
+            if spot_liquid and s not in spot_liquid:
                 continue
             qv = float(r.get("quoteVolume") or 0.0)
             if qv >= 15_000_000.0:

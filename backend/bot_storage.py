@@ -1134,11 +1134,19 @@ def get_auto_scan_config() -> Dict[str, Any]:
         runs_count = int(kv.get("auto_scan_runs_count", "0") or 0)
     except Exception:
         runs_count = 0
+    last_summary = None
+    raw_sum = kv.get("auto_scan_last_summary", "")
+    if raw_sum:
+        try:
+            last_summary = json.loads(raw_sum)
+        except Exception:
+            last_summary = None
     return {
         "enabled": enabled,
         "last_run_at": kv.get("auto_scan_last_run_at", ""),
         "last_run_reason": kv.get("auto_scan_last_run_reason", ""),
         "runs_count": runs_count,
+        "last_summary": last_summary,
     }
 
 
@@ -1152,11 +1160,19 @@ def record_auto_scan_run(reason: str, summary: Optional[Dict[str, Any]] = None) 
     now = _utc_iso()
     cfg = get_auto_scan_config()
     next_count = int(cfg.get("runs_count", 0)) + 1
+    compact_sum = {
+        "scanned_symbols": int((summary or {}).get("scanned_symbols") or 0),
+        "signals_found": int((summary or {}).get("signals_found") or 0),
+        "opened": int((summary or {}).get("opened") or 0),
+        "closed": int((summary or {}).get("closed") or 0),
+        "accounts_processed": int((summary or {}).get("accounts_processed") or 0),
+    }
     with db_conn() as conn:
         for k, v in [
             ("auto_scan_last_run_at", now),
             ("auto_scan_last_run_reason", str(reason or "Auto Scan")),
             ("auto_scan_runs_count", str(next_count)),
+            ("auto_scan_last_summary", json.dumps(compact_sum, ensure_ascii=False)),
         ]:
             conn.execute(
                 """
@@ -1167,6 +1183,22 @@ def record_auto_scan_run(reason: str, summary: Optional[Dict[str, Any]] = None) 
                 (k, v, now),
             )
     return get_auto_scan_config()
+
+
+def should_log_auto_cron_audit(min_interval_seconds: int = 3300) -> bool:
+    """Throttle routine 0-signal cron audit logs to ~1 entry/hour so DB stays compact."""
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT created_at FROM bot_audit_logs WHERE event_type = 'BOT_AUTO_CRON_TICK' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    if not row or not row["created_at"]:
+        return True
+    try:
+        prev_dt = datetime.strptime(str(row["created_at"]), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - prev_dt).total_seconds() >= float(min_interval_seconds)
+    except Exception:
+        return True
 
 
 # ---------------------------------------------------------------------------

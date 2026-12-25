@@ -533,17 +533,21 @@ def fetch_binance_ohlcv(
     if end_ms > 0:
         params += f"&endTime={end_ms}"
 
-    hosts = ("https://data-api.binance.vision", "https://api.binance.com")
+    hosts = (
+        "https://data-api.binance.vision/api/v3/klines",
+        "https://api.binance.com/api/v3/klines",
+        "https://fapi.binance.com/fapi/v1/klines",
+    )
     raw_rows = None
-    for host in hosts:
-        url = f"{host}/api/v3/klines?{params}"
+    for endpoint in hosts:
+        url = f"{endpoint}?{params}"
         try:
             parsed = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
             if isinstance(parsed, list) and len(parsed) > 0:
                 raw_rows = parsed
                 break
         except Exception as e:
-            logger.debug(f"Binance klines failed on {host} for {binance_sym}: {e}")
+            logger.debug(f"Binance klines failed on {endpoint} for {binance_sym}: {e}")
 
     if not raw_rows:
         return None
