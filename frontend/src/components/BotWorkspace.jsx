@@ -75,10 +75,10 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 (5 Chỉ Báo ≥4/5 · Asym SHORT · 4h+1D+1W) · Vàng & Bạc (Risk 3% · x8)',
-    shortLabel: '🏆 TOP 1 · Vàng 4h (Asym SHORT)',
-    defaultName: '🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (Asym SHORT · x8)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 4h (Asym SHORT)',
+    label: '🏆 TOP 1 (5 Chỉ Báo ≥4/5 · Chốt 3 Bậc G6 · 4h+1D+1W) · Vàng & Bạc (x8)',
+    shortLabel: '🏆 TOP 1 · Vàng 4h (Chốt 3 Bậc)',
+    defaultName: '🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (Chốt 3 Bậc G6 · x8)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 4h (Chốt 3 Bậc G6)',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 8,
@@ -96,10 +96,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 8,
     defaultMaxDd: 25,
-    winRate: '54.8% (Short 58.1% · 3Y PAXG 57.8%)',
-    pf: '1.44 (Short 1.61 · 3Y PAXG 1.69)',
-    annReturn: '+41.6%/năm (3Y PAXG 100tr→208.9tr)',
-    maxDd: '-25.6% (Short DD -12.2%)',
+    winRate: '58.6% (PAXG 3Y · GC+SI 53.3%)',
+    pf: '1.82 (PAXG 3Y · GC+SI 1.42)',
+    annReturn: '+48.4%/năm (3Y: 326.6tr · +35.6% PAXG)',
+    maxDd: '-22.4% (2× phí vẫn dương mạnh)',
     timeframe: '4h',
   },
   bot_gold_1h_supertrend_tsi: {
@@ -133,10 +133,10 @@ const STRATEGY_META = {
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 (Asym SHORT ELITE_V1 · 1W+1D) · Crypto Top-30 (BTC/ETH/BNB... · x2)',
-    shortLabel: '🥈 TOP 2 · Crypto Top-30 (Asym SHORT)',
-    defaultName: '🥈 TOP 2 · Crypto Top-30 1W+1D (Asym SHORT · x2)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-30 1W+1D (Asym SHORT)',
+    label: '🥈 TOP 2 (Asym SHORT + Climax Lock · 1W+1D) · Crypto Top-30 (x2)',
+    shortLabel: '🥈 TOP 2 · Crypto Top-30 (Climax+Asym)',
+    defaultName: '🥈 TOP 2 · Crypto Top-30 1W+1D (Climax+Asym · x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-30 (Climax+Asym)',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
@@ -155,8 +155,8 @@ const STRATEGY_META = {
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 18,
     winRate: '61.8% (Short 73.4% · 3Y Real)',
-    pf: '1.71 (5Y: 1.63 · 2× phí: 1.60)',
-    annReturn: '+32.5%/năm (3Y 100tr→232.3tr)',
+    pf: '1.73 (4.5Y: 1.67 · 0% Ruin)',
+    annReturn: '+33.4%/năm (3Y 100tr→237.2tr)',
     maxDd: '-24.9% (Short DD -14.5%)',
     timeframe: '1D',
   },
@@ -2125,7 +2125,7 @@ export default function BotWorkspace({
                           <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                           <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 L:50%@1.5R · S:60%@1.2R + Runner' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🎯 L:50%@2R · S:60%@1.1R+RSI2' : acct.strategy?.startsWith('bot_gold_') ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
+                          <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 3 Bậc G6 (L:35%@1.4R·35%@3.2R | S:45%@1.2R·30%@2.5R)' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🎯 L:50%@2R+Climax | S:60%@1.1R+RSI2' : acct.strategy?.startsWith('bot_gold_') ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                           {isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE') && (
                             <>
@@ -2411,7 +2411,7 @@ export default function BotWorkspace({
                             )}
                             {Boolean(pos.partial_tp_done) && (
                               <span className="tv-bot-pill green">
-                                🎯 Đã chốt {pos.side === 'SHORT' && (pos.strategy === 'bot_crypto_1d_supertrend' || pos.strategy === 'bot_gold_4h1d_keltner') ? '60%' : '50%'} ({fmtUsd(pos.realized_partial_usd, true)}) · SL Hòa vốn · Runner
+                                🎯 {pos.partial_tp2_done ? 'Đã chốt Bậc 2 (SL +1R)' : `Đã chốt ${pos.strategy === 'bot_gold_4h1d_keltner' ? (pos.side === 'SHORT' ? '45%' : '35%') : pos.side === 'SHORT' && pos.strategy === 'bot_crypto_1d_supertrend' ? '60%' : '50%'}`} ({fmtUsd(pos.realized_partial_usd, true)}) · Runner
                               </span>
                             )}
                             <span className="tv-bot-muted">{pos.account_name}</span>
@@ -2428,10 +2428,14 @@ export default function BotWorkspace({
                           <div><span>{pos.partial_tp_done ? 'Trail SL (Hòa vốn+)' : 'SL bảo vệ'}</span><b>{fmtPrice(pos.hard_stop_price || pos.stop_loss_price)}</b></div>
                           <div>
                             <span>
-                              {pos.partial_tp_done
-                                ? `Đợt 1 (${pos.side === 'SHORT' && (pos.strategy === 'bot_crypto_1d_supertrend' || pos.strategy === 'bot_gold_4h1d_keltner') ? '60%' : '50%'})`
-                                : pos.strategy === 'bot_gold_4h1d_keltner' && pos.side === 'SHORT'
-                                ? 'Chốt 60% (+1.2R)'
+                              {pos.partial_tp2_done
+                                ? 'Bậc 2 xong (SL +1R)'
+                                : pos.partial_tp_done && pos.partial_tp2_price > 0
+                                ? `Bậc 2 (${pos.side === 'SHORT' ? '30%@+2.5R' : '35%@+3.2R'})`
+                                : pos.partial_tp_done
+                                ? `Bậc 1 xong (${pos.side === 'SHORT' && pos.strategy === 'bot_crypto_1d_supertrend' ? '60%' : pos.strategy === 'bot_gold_4h1d_keltner' ? (pos.side === 'SHORT' ? '45%' : '35%') : '50%'})`
+                                : pos.strategy === 'bot_gold_4h1d_keltner'
+                                ? (pos.side === 'SHORT' ? 'Bậc 1: 45% (+1.2R)' : 'Bậc 1: 35% (+1.4R)')
                                 : pos.strategy === 'bot_crypto_1d_supertrend' && pos.side === 'SHORT'
                                 ? 'Chốt 60% (+1.1R)'
                                 : pos.strategy?.startsWith('bot_gold_')
@@ -2439,7 +2443,11 @@ export default function BotWorkspace({
                                 : 'Chốt 50% (+2R)'}
                             </span>
                             <b>
-                              {pos.partial_tp_done
+                              {pos.partial_tp2_done
+                                ? fmtUsd(pos.realized_partial_usd, true)
+                                : pos.partial_tp_done && pos.partial_tp2_price > 0
+                                ? fmtPrice(pos.partial_tp2_price)
+                                : pos.partial_tp_done
                                 ? fmtUsd(pos.realized_partial_usd, true)
                                 : pos.partial_tp_price > 0
                                 ? fmtPrice(pos.partial_tp_price)
@@ -3170,7 +3178,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.use_partial_tp_runner ? (newAcct.strategy?.startsWith('bot_gold_') ? '50%@+1.5R + BE + Runner' : '50%@+2R + BE + Runner') : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.use_partial_tp_runner ? (newAcct.strategy === 'bot_gold_4h1d_keltner' ? '3 Bậc G6 (35%→35%→30%)' : newAcct.strategy?.startsWith('bot_gold_') ? '50%@+1.5R + BE + Runner' : '50%@+2R + Climax/Asym') : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>

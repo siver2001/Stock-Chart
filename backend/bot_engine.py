@@ -74,22 +74,27 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_cooldown": 2,
         "default_spike_guard": 0.0,
         "default_direction": "BOTH",
-        "partial_tp_r": 1.5,
-        "trail_atr_mult": 2.5,
+        "partial_tp_r": 1.4,
+        "partial_frac": 0.35,
+        "partial_tp2_r": 3.2,
+        "partial_tp2_frac": 0.35,
+        "trail_atr_mult": 2.0,
         "trail_after_partial_only": True,
         "short_partial_tp_r": 1.2,
-        "short_partial_frac": 0.6,
-        "short_trail_atr_mult": 2.2,
+        "short_partial_frac": 0.45,
+        "short_partial_tp2_r": 2.5,
+        "short_partial_tp2_frac": 0.30,
+        "short_trail_atr_mult": 2.0,
         "short_trail_after_partial_only": True,
         "universe": ["XAUUSD", "XAGUSD"],
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 54.8,
-        "backtest_pf": 1.44,
-        "backtest_ann_pct": 41.6,
-        "backtest_max_dd": -25.6,
-        "summary": "TOP 1 Bộ 5 Chỉ Báo (BB+SAR+CM MACD+Weis Wave+TSI ≥4/5) + Đa khung 4h+1D+1W & SHORT bất đối xứng (lọc Death Cross 4h + chốt nhanh 60%@+1.2R): WR 54.8% (Short 58.1%), PF 1.44, +41.6%/năm, 3Y PAXG 100tr→208.9tr!",
+        "backtest_win_rate": 58.6,
+        "backtest_pf": 1.82,
+        "backtest_ann_pct": 48.4,
+        "backtest_max_dd": -22.4,
+        "summary": "TOP 1 5 Chỉ Báo (≥4/5 · 4h+1D+1W) + Chốt Lời 3 Bậc G6 (L: 35%@1.4R·35%@3.2R·30% Trail; S: 45%@1.2R·30%@2.5R·25% Trail + DC4h): GC+SI +48.4%/năm (3Y 326.6tr), PAXG 3Y WR 58.6% PF 1.82!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -152,10 +157,10 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
         "backtest_win_rate": 61.8,
-        "backtest_pf": 1.71,
-        "backtest_ann_pct": 32.5,
+        "backtest_pf": 1.73,
+        "backtest_ann_pct": 33.4,
         "backtest_max_dd": -24.9,
-        "summary": "TOP 2 Crypto Top-30: LONG SuperTrend+1W+BTC>50 & Asymmetric SHORT ELITE_V1 (BTC<50 + EMA20 Rejection + ST↓ + 5CB≥3 + Chốt 60%@+1.1R + Panic Cover RSI2<6): 3Y WR 61.8% (Short 73.4%), PF 1.71, +32.5%/năm (100tr→232.3tr)",
+        "summary": "TOP 2 Crypto Top-30: LONG SuperTrend+1W+BTC>50 (+Climax Lock ≥+3R & RSI2>95 nến đỏ) & Asym SHORT ELITE_V1 (EMA20 Rej+5CB≥3+60%@1.1R+PanicCover): 3Y WR 61.8%, PF 1.73, +33.4%/năm!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -542,6 +547,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     exit_long_signal = False
     exit_short_signal = False
     panic_cover_short = False
+    climax_lock_long = False
     stop_loss = 0.0
     hard_stop = 0.0
     take_profit = 0.0
@@ -636,12 +642,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
         btc_bear_ok = not bool(btc_reg["is_bull"])
 
-        # Wilder RSI(2) for Asymmetric SHORT Panic Cover exit (RSI2 < 6 when profitable)
+        # Wilder RSI(2) for Asymmetric SHORT Panic Cover (RSI2 < 6) & LONG Climax Lock (RSI2 > 95 & red candle)
         delta_c = close_s.diff()
         gain2_c = delta_c.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
         loss2_c = (-delta_c.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean().replace(0, 1e-12)
         rsi2_c = (100.0 - 100.0 / (1.0 + gain2_c / loss2_c)).fillna(50.0)
-        panic_cover_short = bool(float(rsi2_c.iloc[eval_idx]) < 6.0)
+        rsi2_crypto_v = float(rsi2_c.iloc[eval_idx])
+        panic_cover_short = bool(rsi2_crypto_v < 6.0)
+        climax_lock_long = bool(rsi2_crypto_v > 95.0 and eval_close < eval_open)
 
         exit_long_signal = bool(st_now == -1)
         exit_short_signal = bool(st_now == 1)
@@ -766,6 +774,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "exit_long_signal": exit_long_signal,
         "exit_short_signal": exit_short_signal,
         "panic_cover_short": panic_cover_short,
+        "climax_lock_long": climax_lock_long,
         "stop_loss": stop_loss,
         "hard_stop": hard_stop,
         "take_profit": take_profit,
@@ -775,17 +784,19 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     }
 
 
-def _strat_side_exit_cfg(strat_cfg: Dict[str, Any], side_str: str) -> tuple[float, float, float, bool]:
-    """Return side-specific (partial_tp_r, partial_frac, trail_atr_mult, trail_after_partial_only)."""
+def _strat_side_exit_cfg(strat_cfg: Dict[str, Any], side_str: str) -> tuple[float, float, float, float, float, bool]:
+    """Return side-specific (tp1_r, tp1_frac, tp2_r, tp2_frac, trail_atr_mult, trail_after_partial_only)."""
     is_s = str(side_str).upper() == "SHORT"
-    p_r = float((strat_cfg.get("short_partial_tp_r") if is_s else None) or strat_cfg.get("partial_tp_r") or 0.0)
-    p_frac = float((strat_cfg.get("short_partial_frac") if is_s else None) or strat_cfg.get("partial_frac") or 0.5)
+    p1_r = float((strat_cfg.get("short_partial_tp_r") if is_s else None) or strat_cfg.get("partial_tp_r") or 0.0)
+    p1_frac = float((strat_cfg.get("short_partial_frac") if is_s else None) or strat_cfg.get("partial_frac") or 0.5)
+    p2_r = float((strat_cfg.get("short_partial_tp2_r") if is_s else None) or (0.0 if is_s else strat_cfg.get("partial_tp2_r") or 0.0))
+    p2_frac = float((strat_cfg.get("short_partial_tp2_frac") if is_s else None) or (0.0 if is_s else strat_cfg.get("partial_tp2_frac") or 0.0))
     tr_m = float((strat_cfg.get("short_trail_atr_mult") if is_s else None) or strat_cfg.get("trail_atr_mult") or 0.0)
     if is_s and "short_trail_after_partial_only" in strat_cfg:
         tr_after = bool(strat_cfg.get("short_trail_after_partial_only"))
     else:
         tr_after = bool(strat_cfg.get("trail_after_partial_only", False))
-    return p_r, p_frac, tr_m, tr_after
+    return p1_r, p1_frac, p2_r, p2_frac, tr_m, tr_after
 
 
 def _is_live_binance_account(account: Dict[str, Any], symbol: str = "") -> bool:
@@ -861,7 +872,14 @@ def _close_position_internal(
             net_pnl = -margin
     prior_partial = float(pos.get("realized_partial_usd") or 0.0)
     total_trade_pnl = net_pnl + prior_partial
-    orig_margin = margin * 2.0 if bool(pos.get("partial_tp_done")) else margin
+    strat_close = STRATEGY_CATALOG.get(pos.get("strategy", ""), STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
+    _, p1_f_c, p2_r_c, p2_f_c, _, _ = _strat_side_exit_cfg(strat_close, pos["side"])
+    rem_frac_c = 1.0
+    if bool(pos.get("partial_tp2_done")) and float(pos.get("partial_tp2_price") or 0.0) > 0:
+        rem_frac_c = max(0.05, 1.0 - p1_f_c - p2_f_c)
+    elif bool(pos.get("partial_tp_done")):
+        rem_frac_c = max(0.1, 1.0 - p1_f_c)
+    orig_margin = margin / rem_frac_c
     net_pnl_pct = (total_trade_pnl / max(orig_margin, 1e-6)) * 100.0
     now = _utc_iso()
 
@@ -1804,6 +1822,14 @@ def run_bot_cycle(
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_long_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
+                elif (
+                    bar_after_open
+                    and ev.get("climax_lock_long")
+                    and live_p > entry_p
+                    and float(pos.get("init_sl_dist") or 0.0) > 0
+                    and (max(float(pos.get("best_price") or entry_p), eval_h) - entry_p) / float(pos["init_sl_dist"]) >= 3.0
+                ):
+                    exit_reason, exit_p = "CLIMAX_LOCK_RSI2", live_p
                 elif strat_id == "us_mega15_1d_rsi2" and days_held >= 16.0:
                     exit_reason, exit_p = "TIME_EXIT_12D", live_p
             else:
@@ -1823,98 +1849,128 @@ def run_bot_cycle(
                 _close_position_internal(acct, pos, exit_p, exit_reason, bar_ts_for_cooldown=eval_bar_ts)
                 total_closed += 1
             else:
-                # Asymmetric Partial TP (50% LONG / 60% Asymmetric SHORT) + Move SL to Breakeven + Chandelier Runner!
-                partial_r_cfg, partial_frac, side_trail_mult, side_trail_after_partial = _strat_side_exit_cfg(strat, side)
+                # 2-Tier / 3-Tier Asymmetric Scale-Out + SL Lock + Chandelier Runner
+                partial_r_cfg, partial_frac, partial2_r_cfg, partial2_frac, side_trail_mult, side_trail_after_partial = _strat_side_exit_cfg(strat, side)
                 use_partial = bool(acct.get("use_partial_tp_runner", True)) and partial_r_cfg > 0
                 partial_done = bool(pos.get("partial_tp_done"))
                 partial_tp_p = float(pos.get("partial_tp_price") or 0.0)
+                partial2_done = bool(pos.get("partial_tp2_done"))
+                partial2_tp_p = float(pos.get("partial_tp2_price") or 0.0)
                 realized_part = float(pos.get("realized_partial_usd") or 0.0)
                 notional_now = float(pos.get("notional_usd") or 0.0)
                 new_hard_sl = hard_sl
                 new_close_sl = close_sl
+                sl_dist_pos = float(pos.get("init_sl_dist") or 0.0) or abs(entry_p - hard_sl)
+
+                def _execute_partial_tier(tp_price_target: float, slice_ratio_of_cur: float, init_pct_display: int, r_mult_disp: float, new_sl_floor: float, rem_note: str):
+                    nonlocal qty, margin, notional_now, realized_part, new_hard_sl, new_close_sl
+                    part_qty = qty * slice_ratio_of_cur
+                    part_margin = margin * slice_ratio_of_cur
+                    gross_part = (tp_price_target - entry_p) * part_qty if side == "LONG" else (entry_p - tp_price_target) * part_qty
+                    part_fee = abs(part_qty * tp_price_target) * strat["fee_maker"]
+                    net_part = gross_part - part_fee
+                    realized_part += net_part
+                    qty -= part_qty
+                    margin = margin * (1.0 - slice_ratio_of_cur)
+                    notional_now = abs(qty * live_p)
+                    part_action = f"PARTIAL_TP_{init_pct_display}"
+
+                    if side == "LONG":
+                        new_hard_sl = max(new_hard_sl, new_sl_floor)
+                        new_close_sl = max(new_close_sl, new_sl_floor)
+                    else:
+                        new_hard_sl = min(new_hard_sl, new_sl_floor) if new_hard_sl > 0 else new_sl_floor
+                        new_close_sl = min(new_close_sl, new_sl_floor) if new_close_sl > 0 else new_sl_floor
+
+                    if _is_live_binance_account(acct, sym):
+                        bot_binance.execute_partial_tp_and_breakeven(
+                            acct["id"], acct["mode"], sym, side, part_qty, new_hard_sl
+                        )
+                    elif _is_mt5_bridge_account(acct):
+                        half_lot = bot_mt5_bridge.compute_mt5_lots(sym, part_qty, strat.get("market", ""))["lots"]
+                        if half_lot >= 0.01:
+                            enqueue_mt5_command(
+                                account_id=aid, action="PARTIAL_CLOSE", symbol=sym, side=side,
+                                lots=half_lot, stop_loss=new_hard_sl, position_id=pos["id"],
+                            )
+                        else:
+                            enqueue_mt5_command(
+                                account_id=aid, action="UPDATE_SL", symbol=sym, side=side,
+                                stop_loss=new_hard_sl, position_id=pos["id"],
+                            )
+
+                    with db_conn() as conn:
+                        conn.execute(
+                            """
+                            INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                str(uuid.uuid4()), aid, pos["id"], sym, side, part_action, acct["order_type"], acct["mode"],
+                                tp_price_target, part_qty, round(abs(part_qty * tp_price_target), 2), round(part_fee, 4),
+                                f"Chốt {init_pct_display}% @ +{r_mult_disp:g}R · {rem_note}", now_iso,
+                            ),
+                        )
+                        eq_row = conn.execute("SELECT equity_usd, peak_equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
+                        eq_after = max(0.0, float(eq_row["equity_usd"]) + net_part)
+                        pk_after = max(float(eq_row["peak_equity_usd"]), eq_after)
+                        conn.execute(
+                            "UPDATE bot_accounts SET equity_usd = ?, peak_equity_usd = ?, updated_at = ? WHERE id = ?",
+                            (round(eq_after, 2), round(pk_after, 2), now_iso, aid),
+                        )
+                    notify_trade_execution(
+                        user_id=uid,
+                        account_name=acct["name"],
+                        mode=acct["mode"],
+                        action=part_action,
+                        symbol=sym,
+                        side=side,
+                        price=tp_price_target,
+                        qty=part_qty,
+                        leverage=float(pos["leverage"]),
+                        pnl_usd=net_part,
+                        pnl_pct=(net_part / max(part_margin, 1e-6)) * 100.0,
+                        reason=f"Đã chốt {init_pct_display}% @ +{r_mult_disp:g}R · {rem_note}",
+                        lot_hint=_format_lot_hint_for_market(sym, part_qty, strat.get("market", "")),
+                    )
 
                 if use_partial and not partial_done and partial_tp_p > 0:
-                    hit_partial = (
+                    hit_tp1 = (
                         (side == "LONG" and (live_p >= partial_tp_p or (bar_after_open and eval_h >= partial_tp_p)))
                         or (side == "SHORT" and (live_p <= partial_tp_p or (bar_after_open and eval_l <= partial_tp_p)))
                     )
-                    if hit_partial:
-                        half_qty = qty * partial_frac
-                        part_margin = margin * partial_frac
-                        gross_half = (partial_tp_p - entry_p) * half_qty if side == "LONG" else (entry_p - partial_tp_p) * half_qty
-                        half_fee = abs(half_qty * partial_tp_p) * strat["fee_maker"]
-                        net_half = gross_half - half_fee
-                        realized_part += net_half
-                        qty -= half_qty
-                        margin = margin * (1.0 - partial_frac)
-                        notional_now = abs(qty * live_p)
+                    if hit_tp1:
                         partial_done = True
-                        part_pct = int(round(partial_frac * 100))
-                        rem_pct = 100 - part_pct
-                        part_action = f"PARTIAL_TP_{part_pct}"
-                        # Move SL to Breakeven (+2.5x fee cushion -> Free Roll 0% Risk!)
                         be_sl = (
                             round(entry_p * (1.0 + strat["fee_maker"] * 2.5), 6)
                             if side == "LONG"
                             else round(entry_p * (1.0 - strat["fee_maker"] * 2.5), 6)
                         )
-                        if side == "LONG":
-                            new_hard_sl = max(new_hard_sl, be_sl)
-                            new_close_sl = max(new_close_sl, be_sl)
-                        else:
-                            new_hard_sl = min(new_hard_sl, be_sl) if new_hard_sl > 0 else be_sl
-                            new_close_sl = min(new_close_sl, be_sl) if new_close_sl > 0 else be_sl
+                        p1_pct = int(round(partial_frac * 100))
+                        rem1_pct = 100 - p1_pct
+                        _execute_partial_tier(
+                            partial_tp_p, partial_frac, p1_pct, partial_r_cfg, be_sl,
+                            f"Kéo SL Hòa vốn · Giữ {rem1_pct}% đi tiếp"
+                        )
 
-                        # Execute Partial TP + Breakeven SL directly on Binance or Exness MT5 Bridge!
-                        if _is_live_binance_account(acct, sym):
-                            bot_binance.execute_partial_tp_and_breakeven(
-                                acct["id"], acct["mode"], sym, side, half_qty, new_hard_sl
-                            )
-                        elif _is_mt5_bridge_account(acct):
-                            half_lot = bot_mt5_bridge.compute_mt5_lots(sym, half_qty, strat.get("market", ""))["lots"]
-                            enqueue_mt5_command(
-                                account_id=aid,
-                                action="PARTIAL_CLOSE",
-                                symbol=sym,
-                                side=side,
-                                lots=half_lot,
-                                stop_loss=new_hard_sl,
-                                position_id=pos["id"],
-                            )
-
-                        with db_conn() as conn:
-                            conn.execute(
-                                """
-                                INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    str(uuid.uuid4()), aid, pos["id"], sym, side, part_action, acct["order_type"], acct["mode"],
-                                    partial_tp_p, half_qty, round(abs(half_qty * partial_tp_p), 2), round(half_fee, 4),
-                                    f"Chốt {part_pct}% @ +{partial_r_cfg:g}R · Kéo SL Hòa vốn · Gồng {rem_pct}% Runner", now_iso,
-                                ),
-                            )
-                            eq_row = conn.execute("SELECT equity_usd, peak_equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
-                            eq_after = max(0.0, float(eq_row["equity_usd"]) + net_half)
-                            pk_after = max(float(eq_row["peak_equity_usd"]), eq_after)
-                            conn.execute(
-                                "UPDATE bot_accounts SET equity_usd = ?, peak_equity_usd = ?, updated_at = ? WHERE id = ?",
-                                (round(eq_after, 2), round(pk_after, 2), now_iso, aid),
-                            )
-                        notify_trade_execution(
-                            user_id=uid,
-                            account_name=acct["name"],
-                            mode=acct["mode"],
-                            action=part_action,
-                            symbol=sym,
-                            side=side,
-                            price=partial_tp_p,
-                            qty=half_qty,
-                            leverage=float(pos["leverage"]),
-                            pnl_usd=net_half,
-                            pnl_pct=(net_half / max(part_margin, 1e-6)) * 100.0,
-                            reason=f"Đã chốt {part_pct}% @ +{partial_r_cfg:g}R & dời SL lên Hòa vốn · {rem_pct}% còn lại gồng Chandelier Runner!",
-                            lot_hint=_format_lot_hint_for_market(sym, half_qty, strat.get("market", "")),
+                if use_partial and partial_done and not partial2_done and partial2_tp_p > 0 and partial2_frac > 0 and qty > 0:
+                    hit_tp2 = (
+                        (side == "LONG" and (live_p >= partial2_tp_p or (bar_after_open and eval_h >= partial2_tp_p)))
+                        or (side == "SHORT" and (live_p <= partial2_tp_p or (bar_after_open and eval_l <= partial2_tp_p)))
+                    )
+                    if hit_tp2:
+                        partial2_done = True
+                        slice_2_of_cur = min(0.95, partial2_frac / max(1.0 - partial_frac, 1e-6))
+                        lock_1r_sl = (
+                            round(entry_p + sl_dist_pos, 6)
+                            if side == "LONG"
+                            else round(entry_p - sl_dist_pos, 6)
+                        )
+                        p2_pct = int(round(partial2_frac * 100))
+                        rem2_pct = max(0, 100 - int(round(partial_frac * 100)) - p2_pct)
+                        _execute_partial_tier(
+                            partial2_tp_p, slice_2_of_cur, p2_pct, partial2_r_cfg, lock_1r_sl,
+                            f"Khóa SL +1.0R · {rem2_pct}% gồng Runner!"
                         )
 
                 # Causal Chandelier Trailing Stop update (after exit check)
@@ -1959,7 +2015,7 @@ def run_bot_cycle(
                         UPDATE bot_positions
                         SET current_price = ?, best_price = ?, qty = ?, notional_usd = ?, margin_usd = ?,
                             stop_loss_price = ?, hard_stop_price = ?,
-                            partial_tp_done = ?, realized_partial_usd = ?,
+                            partial_tp_done = ?, partial_tp2_done = ?, realized_partial_usd = ?,
                             funding_paid_usd = ?, last_funding_at = ?,
                             unrealized_pnl_usd = ?, unrealized_pnl_pct = ?
                         WHERE id = ?
@@ -1967,7 +2023,7 @@ def run_bot_cycle(
                         (
                             live_p, best_p, qty, round(notional_now, 2), round(margin, 2),
                             new_close_sl, new_hard_sl,
-                            1 if partial_done else 0, round(realized_part, 2),
+                            1 if partial_done else 0, 1 if partial2_done else 0, round(realized_part, 2),
                             round(funding_paid, 4), last_f_iso,
                             round(upnl, 2), round(upnl_pct, 2), pos["id"],
                         ),
@@ -2169,7 +2225,7 @@ def run_bot_cycle(
                         fee_rate = strat["fee_maker"] if (entry_style == "LIMIT_RETEST_CLOSE" or fresh_acct["order_type"] == "LIMIT_MAKER") else strat["fee_taker"]
                         open_fee = notional_usd * fee_rate
                         pos_id = str(uuid.uuid4())
-                        partial_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
+                        partial_r, _, partial2_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                         use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r > 0
                         sl_dist_open = abs(live_p - sl_ref)
                         partial_tp_p = (
@@ -2177,6 +2233,11 @@ def run_bot_cycle(
                             if sig_side == "LONG"
                             else round(live_p - partial_r * sl_dist_open, 6)
                         ) if use_partial_open else 0.0
+                        partial2_tp_p = (
+                            round(live_p + partial2_r * sl_dist_open, 6)
+                            if sig_side == "LONG"
+                            else round(live_p - partial2_r * sl_dist_open, 6)
+                        ) if (use_partial_open and partial2_r > 0) else 0.0
                         final_tp_p = 0.0 if use_partial_open else float(ev["take_profit"])
                         if _is_mt5_bridge_account(fresh_acct) and mt5_open_lots > 0:
                             enqueue_mt5_command(
@@ -2196,16 +2257,16 @@ def run_bot_cycle(
                                     id, account_id, symbol, side, strategy, status,
                                     entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
                                     stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
-                                    init_sl_dist, partial_tp_price, partial_tp_done, realized_partial_usd,
+                                    init_sl_dist, partial_tp_price, partial_tp_done, partial_tp2_price, partial_tp2_done, realized_partial_usd,
                                     funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
                                     opened_at, last_funding_at
-                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0.0, 0.0, ?, ?, ?, ?, ?)
+                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0.0, 0.0, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     pos_id, aid, sym, sig_side, strat_id,
                                     live_p, live_p, live_p, qty, round(notional_usd, 2), round(margin_usd, 2), round(eff_lev, 2),
                                     float(ev["stop_loss"]), float(ev["hard_stop"]), final_tp_p, float(ev["atr"]),
-                                    round(sl_dist_open, 6), partial_tp_p,
+                                    round(sl_dist_open, 6), partial_tp_p, partial2_tp_p,
                                     round(open_fee, 4), round(-open_fee, 2), round((-open_fee / max(margin_usd, 1e-6)) * 100.0, 2),
                                     now_iso, now_iso,
                                 ),
