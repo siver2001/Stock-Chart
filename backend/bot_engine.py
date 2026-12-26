@@ -2175,10 +2175,12 @@ def run_bot_cycle(
     total_signals = 0
     total_opened = 0
     total_closed = 0
+    account_errors: List[str] = []
     now_dt = _utc_now()
     now_iso = _utc_iso()
 
     for acct in accounts:
+      try:
         aid = acct["id"]
         uid = acct["user_id"]
         strat_id = acct["strategy"]
@@ -2206,6 +2208,7 @@ def run_bot_cycle(
             open_symbols[ext_sym] = str(ext_p.get("side") or "LONG").upper()
             existing_notional += float(ext_p.get("notional") or 0.0)
         for pos in open_rows:
+          try:
             sym = pos["symbol"]
             ev = eval_results.get((sym, strat_id))
             if not ev:
@@ -2215,6 +2218,21 @@ def run_bot_cycle(
                 continue
 
             live_p = float(ev["live_price"])
+            # Bad-Tick / Data-Glitch Circuit Breaker (>35% single-cycle price jump on unverified feed):
+            # Server-side STOP_MARKET / MT5 SL handles genuine crashes instantly; refuse false software SL/TP/Trail!
+            last_ref_p = float(pos.get("current_price") or pos.get("entry_price") or 0.0)
+            if last_ref_p > 0 and live_p > 0 and (abs(live_p - last_ref_p) / last_ref_p) > 0.35:
+                append_audit_log(
+                    user_id=uid,
+                    account_id=aid,
+                    event_type="BAD_TICK_SKIPPED",
+                    severity="WARN",
+                    summary=f"Bỏ qua giá bất thường {sym}: {last_ref_p:,.4f} → {live_p:,.4f} (>35% trong 1 chu kỳ) — chờ tick chuẩn tiếp theo.",
+                )
+                open_symbols[sym] = pos["side"].upper()
+                existing_notional += float(pos.get("notional_usd") or 0.0)
+                total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
+                continue
             eval_c = float(ev["eval_close"])
             eval_h = float(ev["eval_high"])
             eval_l = float(ev["eval_low"])
@@ -2513,6 +2531,16 @@ def run_bot_cycle(
                             round(upnl, 2), round(upnl_pct, 2), pos["id"],
                         ),
                     )
+          except Exception as pos_exc:
+            open_symbols[str(pos.get("symbol") or "").upper()] = str(pos.get("side") or "LONG").upper()
+            existing_notional += float(pos.get("notional_usd") or 0.0)
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="POSITION_CYCLE_ERROR",
+                severity="CRITICAL",
+                summary=f"Lỗi xử lý vị thế {pos.get('symbol', '?')} ({pos_exc}) — bỏ qua an toàn để tiếp tục giám sát các lệnh khác.",
+            )
 
         # Check Circuit Breakers
         fresh_acct = get_account(aid, uid) or acct
@@ -2883,6 +2911,19 @@ def run_bot_cycle(
 
         with db_conn() as conn:
             conn.execute("UPDATE bot_accounts SET last_scan_at = ? WHERE id = ?", (now_iso, aid))
+      except Exception as acct_exc:
+        err_lbl = f"{acct.get('name', acct.get('id', '?'))}: {acct_exc}"
+        account_errors.append(err_lbl)
+        try:
+            append_audit_log(
+                user_id=str(acct.get("user_id") or ""),
+                account_id=str(acct.get("id") or ""),
+                event_type="BOT_ACCOUNT_CYCLE_ERROR",
+                severity="CRITICAL",
+                summary=f"Lỗi bất ngờ chu kỳ tài khoản {err_lbl} — Bot đã cách ly lỗi và tiếp tục quét các ví còn lại!",
+            )
+        except Exception:
+            pass
 
     return {
         "scanned_symbols": len(eval_results),
@@ -2890,5 +2931,7 @@ def run_bot_cycle(
         "opened": total_opened,
         "closed": total_closed,
         "accounts_processed": len(accounts),
+        "errors_count": len(account_errors),
+        "account_errors": account_errors,
         "scanned_at": now_iso,
     }

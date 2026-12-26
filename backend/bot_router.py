@@ -869,48 +869,53 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
         updates["timeframe"] = st["timeframe"]
         updates["htf_timeframe"] = st["htf_timeframe"]
 
+    target_mode = str(updates.get("mode", existing["mode"])).upper()
     if "mode" in updates:
-        new_mode = str(updates["mode"]).upper()
+        new_mode = target_mode
         if new_mode not in ("ALERT_ONLY", "PAPER", "TESTNET", "LIVE"):
             raise HTTPException(status_code=400, detail="Chế độ không hợp lệ.")
         if new_mode in ("PAPER", "TESTNET", "LIVE") and existing["mode"] != new_mode:
             updates.setdefault("is_paused", False)
             updates.setdefault("circuit_breaker_reason", "")
-        if new_mode == "LIVE" and existing["mode"] != "LIVE":
-            target_exchange = str(updates.get("exchange", existing.get("exchange", ""))).upper()
-            is_binance = "BINANCE" in target_exchange
-            if is_binance and not existing["credentials"]["configured"]:
-                raise HTTPException(status_code=400, detail="Chưa lưu API Key sàn Binance mã hóa cho tài khoản này.")
-            if (not is_binance) and not (existing.get("mt5_bridge") or {}).get("configured"):
+    exchange_changed = (
+        "exchange" in updates
+        and str(updates["exchange"]).upper() != str(existing.get("exchange", "")).upper()
+    )
+    if target_mode == "LIVE" and (existing["mode"] != "LIVE" or exchange_changed):
+        target_exchange = str(updates.get("exchange", existing.get("exchange", ""))).upper()
+        is_binance = "BINANCE" in target_exchange
+        if is_binance and not existing["credentials"]["configured"]:
+            raise HTTPException(status_code=400, detail="Chưa lưu API Key sàn Binance mã hóa cho tài khoản này.")
+        if (not is_binance) and not (existing.get("mt5_bridge") or {}).get("configured"):
+            raise HTTPException(
+                status_code=400,
+                detail="Ví Exness / MT5 cần tạo Token Cầu nối MT5 EA (bấm 'Kết nối Exness MT5 EA') trước khi bật chế độ LIVE!",
+            )
+        # STRICT REAL-MONEY GATE #1: Must have 2FA or PIN configured & verified!
+        _verify_sensitive_action(ctx["user"], confirm_code, require_secret_configured=True)
+        # STRICT REAL-MONEY GATE #2: For Binance, MUST pass live connection check AND have Withdrawals DISABLED!
+        if is_binance:
+            live_check = test_binance_connection(account_id, "LIVE")
+            if not live_check.get("ok"):
+                detail_msg = (
+                    live_check.get("message", "")
+                    if live_check.get("geo_blocked")
+                    else f"TỪ CHỐI BẬT LIVE: API Key không kết nối được Binance LIVE thật ({live_check.get('message', '')}). Kiểm tra xem bạn có gắn nhầm Key Testnet không!"
+                )
+                raise HTTPException(status_code=400, detail=detail_msg)
+            if live_check.get("withdraw_warning"):
+                raise HTTPException(
+                    status_code=403,
+                    detail="TỪ CHỐI BẬT LIVE: API Key Binance này đang BẬT quyền RÚT TIỀN (Enable Withdrawals)! Vào binance.com tắt quyền rút tiền trước để bảo vệ tài sản!",
+                )
+            if not live_check.get("can_trade", True):
                 raise HTTPException(
                     status_code=400,
-                    detail="Ví Exness / MT5 cần tạo Token Cầu nối MT5 EA (bấm 'Kết nối Exness MT5 EA') trước khi bật chế độ LIVE!",
+                    detail="TỪ CHỐI BẬT LIVE: API Key Binance này chưa bật quyền giao dịch Futures (Enable Futures).",
                 )
-            # STRICT REAL-MONEY GATE #1: Must have 2FA or PIN configured & verified!
-            _verify_sensitive_action(ctx["user"], confirm_code, require_secret_configured=True)
-            # STRICT REAL-MONEY GATE #2: For Binance, MUST pass live connection check AND have Withdrawals DISABLED!
-            if is_binance:
-                live_check = test_binance_connection(account_id, "LIVE")
-                if not live_check.get("ok"):
-                    detail_msg = (
-                        live_check.get("message", "")
-                        if live_check.get("geo_blocked")
-                        else f"TỪ CHỐI BẬT LIVE: API Key không kết nối được Binance LIVE thật ({live_check.get('message', '')}). Kiểm tra xem bạn có gắn nhầm Key Testnet không!"
-                    )
-                    raise HTTPException(status_code=400, detail=detail_msg)
-                if live_check.get("withdraw_warning"):
-                    raise HTTPException(
-                        status_code=403,
-                        detail="TỪ CHỐI BẬT LIVE: API Key Binance này đang BẬT quyền RÚT TIỀN (Enable Withdrawals)! Vào binance.com tắt quyền rút tiền trước để bảo vệ tài sản!",
-                    )
-                if not live_check.get("can_trade", True):
-                    raise HTTPException(
-                        status_code=400,
-                        detail="TỪ CHỐI BẬT LIVE: API Key Binance này chưa bật quyền giao dịch Futures (Enable Futures).",
-                    )
-                ow_ok, ow_msg = ensure_one_way_mode(account_id, "LIVE")
-                if not ow_ok:
-                    raise HTTPException(status_code=400, detail=f"TỪ CHỐI BẬT LIVE: {ow_msg}")
+            ow_ok, ow_msg = ensure_one_way_mode(account_id, "LIVE")
+            if not ow_ok:
+                raise HTTPException(status_code=400, detail=f"TỪ CHỐI BẬT LIVE: {ow_msg}")
 
     updated = update_account(account_id, ctx["user"]["id"], updates)
     eff_sync = bool(updated.get("sync_exchange_balance", True))
@@ -1109,6 +1114,11 @@ def bot_close_position(position_id: str, ctx: Dict[str, Any] = Depends(_require_
     closed = close_position_manual(ctx["user"]["id"], position_id)
     if not closed:
         raise HTTPException(status_code=404, detail="Không tìm thấy vị thế đang mở.")
+    if closed.get("exchange_close_failed"):
+        raise HTTPException(
+            status_code=502,
+            detail=f"Chưa đóng được trên sàn Binance: {closed.get('error', '')}. Vị thế vẫn giữ OPEN để đảm bảo an toàn — hãy thử lại hoặc đóng tay trên app Binance!",
+        )
     return {"closed": closed}
 
 
@@ -1614,6 +1624,9 @@ def bot_download_mt5_ea(
     )
 
 
+_LAST_MT5_MISMATCH_ALERT_TS: Dict[str, float] = {}
+
+
 def _require_mt5_account(x_mt5_bridge_token: Optional[str]) -> Dict[str, Any]:
     tok = (x_mt5_bridge_token or "").strip()
     if len(tok) < 12:
@@ -1672,13 +1685,43 @@ def bot_mt5_heartbeat(
         if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
             need_history.append(f"{sym_h}:1D")
 
-    commands = fetch_pending_mt5_commands(acct["id"], limit=10)
+    # Hard Demo vs LIVE Environment-Match Guard:
+    # NEVER dispatch TESTNET/Demo Bot orders onto a REAL-MONEY LIVE Exness account!
+    acct_mode = str(acct.get("mode") or "").upper()
+    env_warning = ""
+    env_blocked = False
+    if acct_mode == "TESTNET" and not req.is_demo:
+        env_blocked = True
+        env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt TESTNET (Demo) nhưng MT5 đang đăng nhập tài khoản TIỀN THẬT (LIVE)! Đã khóa phát lệnh để bảo vệ tiền."
+    elif acct_mode == "LIVE" and req.is_demo:
+        env_warning = "CẢNH BÁO: Ví Bot đang đặt LIVE nhưng MT5 đang đăng nhập tài khoản DEMO! Hãy kiểm tra đúng BridgeToken."
+
+    if env_warning:
+        last_ts = _LAST_MT5_MISMATCH_ALERT_TS.get(acct["id"], 0.0)
+        if (time.time() - last_ts) >= 3600.0:
+            _LAST_MT5_MISMATCH_ALERT_TS[acct["id"]] = time.time()
+            append_audit_log(
+                user_id=acct["user_id"],
+                account_id=acct["id"],
+                event_type="MT5_ENV_MISMATCH",
+                severity="CRITICAL" if env_blocked else "WARN",
+                summary=env_warning,
+            )
+            notify_security_event(
+                acct["user_id"],
+                "🚨 LỆCH MÔI TRƯỜNG DEMO / LIVE TRÊN EXNESS MT5",
+                env_warning,
+            )
+
+    commands = [] if env_blocked else fetch_pending_mt5_commands(acct["id"], limit=10)
     return {
         "ok": True,
         "sync": sync_res,
         "quotes_saved": quotes_saved,
         "bars_saved": bars_saved,
         "need_history": need_history,
+        "env_warning": env_warning,
+        "env_blocked": env_blocked,
         "commands": commands,
     }
 

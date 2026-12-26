@@ -105,6 +105,12 @@ def get_master_key() -> bytes:
             _CACHED_MASTER_KEY = env_key
             return _CACHED_MASTER_KEY
 
+        if os.environ.get("VERCEL") == "1":
+            raise RuntimeError(
+                "CRITICAL: BOT_MASTER_KEY thiếu hoặc ngắn hơn 16 ký tự trên Vercel — "
+                "từ chối tự sinh khóa tạm trong /tmp để tránh mất vĩnh viễn toàn bộ API Key mã hóa!"
+            )
+
         key_file = resolve_bot_data_dir() / ".bot_master.key"
         if key_file.exists():
             parsed = _parse_master_key(key_file.read_text(encoding="utf-8"))
