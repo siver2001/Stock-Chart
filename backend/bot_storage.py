@@ -690,14 +690,14 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (G6 3 Bậc · Risk 2% · x6)",
+            "name": "🏆 TOP 1 · Vàng & Bạc LONG (BE+0.15R@1.2R + HTF · Risk 2% · x6)",
             "exchange": "EXNESS_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
             "market": "GOLD",
             "timeframe": "4h",
             "htf_timeframe": "1D",
-            "direction": "BOTH",
+            "direction": "LONG",
             "capital_usd": 7500.0,
             "leverage": 6.0,
             "risk_per_trade_pct": 2.0,
@@ -713,19 +713,19 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "max_dd_pct": 25.0,
         },
         {
-            "name": "🥈 TOP 2 · Crypto Top-50 1D (T1b 3 Bậc · Risk 2.5% · x2)",
+            "name": "🥈 TOP 2 · Crypto Top-50 LONG (ST_RAW · BE+0.12R@1.5R · Risk 2.5% · x2)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",
             "market": "CRYPTO",
             "timeframe": "1D",
             "htf_timeframe": "",
-            "direction": "BOTH",
+            "direction": "LONG",
             "capital_usd": 2500.0,
             "leverage": 2.0,
             "risk_per_trade_pct": 2.5,
             "max_slots": 5,
-            "max_same_dir_slots": 3,
+            "max_same_dir_slots": 5,
             "cooldown_bars": 2,
             "spike_guard_atr": 2.8,
             "entry_style": "LIMIT_RETEST_CLOSE",
@@ -733,7 +733,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
             "daily_max_loss_pct": 6.0,
-            "max_dd_pct": 20.0,
+            "max_dd_pct": 30.0,
         },
     ]
     for cfg in defaults:

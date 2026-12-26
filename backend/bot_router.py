@@ -154,7 +154,7 @@ class AccountCreateRequest(BaseModel):
     exchange: str = Field(default="FOREX_CFD")
     mode: str = Field(default="PAPER")
     strategy: str = Field(default="bot_gold_4h1d_keltner")
-    direction: str = Field(default="BOTH")
+    direction: str = Field(default="LONG")
     capital_usd: float = Field(default=7500.0, ge=10.0, le=10_000_000.0)
     sync_exchange_balance: bool = Field(default=True)
     leverage: float = Field(default=6.0, ge=1.0, le=8.0)
@@ -1308,33 +1308,33 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_gold_4h1d_keltner",
         "rank": "🏆 TOP 1",
-        "title": "Vàng & Bạc (4h+1D · Chốt 3 Bậc G6)",
+        "title": "Vàng & Bạc LONG (BE+0.15R@1.2R + HTF)",
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
         "weight_global": 0.55,
-        "default_name_test": "🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (Auto Split · x6)",
-        "default_name_live": "💰 LIVE · Exness Vàng & Bạc 4h+1D+1W (x6)",
+        "default_name_test": "🏆 TOP 1 · Vàng & Bạc LONG (Auto Split · x6)",
+        "default_name_live": "💰 LIVE · Exness Vàng & Bạc LONG (x6)",
         "default_leverage": 6.0,
         "default_risk_pct": 2.0,
-        "default_direction": "BOTH",
+        "default_direction": "LONG",
     },
     {
         "strategy": "bot_crypto_1d_supertrend",
         "rank": "🥈 TOP 2",
-        "title": "Crypto Dynamic Top-50 (1D+1W · T1b 3 Bậc + ScoreRank)",
+        "title": "Crypto Dynamic Top-50 LONG (ST_RAW · BE+0.12R@1.5R + Trail 4×ATR)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
         "weight_global": 0.25,
-        "default_name_test": "🥈 TOP 2 · Crypto Top-50 1D (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Binance Crypto Top-50 1D (x2)",
+        "default_name_test": "🥈 TOP 2 · Crypto Top-50 LONG (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Binance Crypto Top-50 LONG (x2)",
         "default_leverage": 2.0,
         "default_risk_pct": 2.5,
-        "default_direction": "BOTH",
+        "default_direction": "LONG",
     },
     {
         "strategy": "us_mega15_1d_rsi2",
         "rank": "🥉 TOP 3",
-        "title": "Cổ phiếu Mỹ Top-120 (1D · RS60 Pro)",
+        "title": "Cổ phiếu Mỹ Top-120 (NO_TP · E5/RSI75)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
         "weight_global": 0.20,

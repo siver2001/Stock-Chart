@@ -62,7 +62,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 (5 Chỉ Báo ≥4/5 · 4h+1D+1W) · Vàng & Bạc 2 Chiều (Risk 2% · x6)",
+        "name": "🏆 TOP 1 (Pareto · 5CB≥4/5 · BE+0.15R@1.2R + HTF) · Vàng & Bạc LONG (Risk 2% · x6)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -75,13 +75,15 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_same_dir": 2,
         "default_cooldown": 2,
         "default_spike_guard": 0.0,
-        "default_direction": "BOTH",
-        "partial_tp_r": 1.4,
-        "partial_frac": 0.35,
-        "partial_tp2_r": 3.2,
-        "partial_tp2_frac": 0.35,
-        "trail_atr_mult": 2.0,
-        "trail_after_partial_only": True,
+        "default_direction": "LONG",
+        "partial_tp_r": 0.0,
+        "partial_frac": 0.0,
+        "partial_tp2_r": 0.0,
+        "partial_tp2_frac": 0.0,
+        "be_lock_r": 1.2,
+        "be_plus_r": 0.15,
+        "trail_atr_mult": 0.0,
+        "trail_after_partial_only": False,
         "short_partial_tp_r": 1.2,
         "short_partial_frac": 0.45,
         "short_partial_tp2_r": 2.5,
@@ -92,11 +94,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 58.6,
-        "backtest_pf": 1.82,
-        "backtest_ann_pct": 48.4,
-        "backtest_max_dd": -22.4,
-        "summary": "TOP 1 5 Chỉ Báo (≥4/5 · 4h+1D+1W) + Chốt Lời 3 Bậc G6 (L: 35%@1.4R·35%@3.2R·30% Trail; S: 45%@1.2R·30%@2.5R·25% Trail + DC4h) · Điểm ngọt 5Y x6/Risk 2% (PAXG Raw+ZeroSwap): +11.8%/năm, DD -32.7%, MC50 0.0%!",
+        "backtest_win_rate": 45.2,
+        "backtest_pf": 2.80,
+        "backtest_ann_pct": 16.7,
+        "backtest_max_dd": -16.6,
+        "summary": "TOP 1 Vàng & Bạc Pareto (5CB≥4/5 + 1D+1W · LONG · Khóa lãi +0.15R khi chạm +1.2R + Thoát 1D gãy Bear): PAXG 5Y $21,625 (WR 45.2%, PF 2.80, DD -16.6%, MC50 0.0%), GC+SI 2Y $36,257, 10Y $25,522 (WR 50.0%, PF 3.32)!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -131,7 +133,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Dynamic Top-50 (Core-5 + Vol/Momentum · x2)",
+        "name": "🥈 TOP 2 (Pareto · ST_RAW LONG · BE+0.12R@1.5R + Trail 4×ATR) · Crypto Dynamic Top-50 (x2)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -141,15 +143,17 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "hard_max_leverage": 3.0,
         "default_risk_pct": 2.5,
         "default_slots": 5,
-        "default_same_dir": 3,
+        "default_same_dir": 5,
         "default_cooldown": 2,
         "default_spike_guard": 2.8,
-        "default_direction": "BOTH",
-        "partial_tp_r": 1.5,
-        "partial_frac": 0.35,
-        "partial_tp2_r": 3.0,
-        "partial_tp2_frac": 0.35,
-        "trail_atr_mult": 2.5,
+        "default_direction": "LONG",
+        "partial_tp_r": 0.0,
+        "partial_frac": 0.0,
+        "partial_tp2_r": 0.0,
+        "partial_tp2_frac": 0.0,
+        "be_lock_r": 1.5,
+        "be_plus_r": 0.12,
+        "trail_atr_mult": 4.0,
         "trail_after_partial_only": False,
         "short_partial_tp_r": 1.1,
         "short_partial_frac": 0.6,
@@ -161,11 +165,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 63.8,
-        "backtest_pf": 1.73,
-        "backtest_ann_pct": 27.1,
-        "backtest_max_dd": -14.4,
-        "summary": "TOP 2 Crypto Dynamic Top-50 (Core-5 + Vol/Momentum ≥$15M/ngày) · Chốt 3 bậc T1b (L: 35%@1.5R·35%@3.0R·30% Trail 2.5×ATR + LIMIT TP1 Maker; S: 60%@1.1R·Trail 2.0): 2.3Y Futures WR 63.8%, PF 1.73, +27.1%/năm, MaxDD -14.4% (thắng cả 2 nửa OOS)!",
+        "backtest_win_rate": 46.2,
+        "backtest_pf": 2.30,
+        "backtest_ann_pct": 28.1,
+        "backtest_max_dd": -22.7,
+        "summary": "TOP 2 Crypto Pareto (ST_RAW LONG + EMA50/140 + BTC>EMA50 · Khóa lãi +0.12R khi chạm +1.5R + Trail 4.0×ATR): 2.3Y $21,730 (WR 52.3%, PF 2.44) · 5Y Futures $34,442 (+28.1%/năm, WR 46.2%, PF 2.30, DD -22.7%, 0 Liqs, MC50 0.0%) · 10Y $464,358!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -193,11 +197,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 69.3,
-        "backtest_pf": 1.40,
-        "backtest_ann_pct": 45.2,
-        "backtest_max_dd": -20.2,
-        "summary": "TOP 3 Quét 120 mã lõi Mỹ + tự động nạp Leader nóng Yahoo Screener · Điểm ngọt 5Y x2/Risk 2.5% (có lãi margin 6.5%/năm + gap SL): +27.8%/năm, WR 69.9%, PF 1.31, DD -28.4%, MC50 0.0%!",
+        "backtest_win_rate": 69.8,
+        "backtest_pf": 1.31,
+        "backtest_ann_pct": 28.7,
+        "backtest_max_dd": -28.4,
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (NO_TP: thoát EMA5 / RSI2>75 / 12d · x2/Risk 2.5%, đã trừ margin 6.5%/năm + gap SL): 5Y $35,235 (+28.7%/năm, WR 69.8%, PF 1.31, DD -28.4%, MC50 0.0%) · 9.2Y $35,347!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -849,21 +853,23 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
 
     if strategy_id == "bot_gold_4h1d_keltner":
-        # TOP 1 UPGRADED: User's 5 Core Indicators (BB + SAR + CM MACD + Weis Wave + TSI >= 4/5) + 1D + 1W
-        # + Asymmetric SHORT: requires 4h Death Cross (EMA20 < EMA50) + fast 60%@1.2R & tight 2.2xATR trail!
+        # TOP 1 PARETO: 5 Core Indicators (BB + SAR + CM MACD + Weis Wave + TSI >= 4/5) + 1D + 1W
+        # LONG: Profit-Lock BE+0.15R @ +1.2R + Hold until 1D HTF flips Bear (htf_bear) or Hard SL 2.0xATR!
+        # SHORT branch remains available only if user explicitly selects BOTH/SHORT.
         ema20_4h = close_s.ewm(span=20, adjust=False).mean()
         ema50_4h = close_s.ewm(span=50, adjust=False).mean()
         dc_4h_bear = bool(float(ema20_4h.iloc[eval_idx]) < float(ema50_4h.iloc[eval_idx]))
         long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4)
         short_ok = htf_bear and htf_wk_bear and dc_4h_bear and (c5_s_now >= 4) and (c5_s_prev < 4)
+        exit_long_signal = bool(htf_bear)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             signal_score = _calc_priority_score("LONG")
             stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price + 3.0 * atr_val, 4)  # +1.5R TP1 anchor
-            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5: BB·SAR·MACD·WW·TSI)↑ · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R lock @ +1.2R
+            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.2R + Giữ HTF · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             signal_score = _calc_priority_score("SHORT")
@@ -917,7 +923,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         rsi2_c = (100.0 - 100.0 / (1.0 + gain2_c / loss2_c)).fillna(50.0)
         rsi2_crypto_v = float(rsi2_c.iloc[eval_idx])
         panic_cover_short = bool(rsi2_crypto_v < 6.0)
-        climax_lock_long = bool(rsi2_crypto_v > 95.0 and eval_close < eval_open)
+        climax_lock_long = False  # Disabled: Pareto ST_RAW Full-Trend + Trail 4.0xATR beats early climax exit!
 
         exit_long_signal = bool(st_now == -1)
         exit_short_signal = bool(st_now == 1)
@@ -928,16 +934,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and eval_close > e50_v
             and weekly_bull_ok
             and btc_regime_ok
-            and adx_val > 16.0
-            and cmf_v > -0.02
             and direction in ("BOTH", "LONG")
         ):
             signal_side = "LONG"
             signal_score = _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"]))
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
-            take_profit = 0.0  # Chandelier Trail 3.0*ATR + SuperTrend Flip Exit
-            score_text = f"1D ST↑ + 1W↑ + BTC↑ + ADX={adx_val:.0f} + CMF={cmf_v:+.2f} · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # Pareto: BE+0.12R @ +1.5R + Trail 4.0xATR + SuperTrend Flip Exit
+            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · Khóa +0.12R@1.5R + Trail 4×ATR · Điểm {signal_score:.0f}/100"
         elif (
             btc_bear_ok
             and eval_close < e50_v
@@ -1008,8 +1012,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = round(max(0.0, min(100.0, raw_us_rank * 0.5)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 2)
             hard_stop = stop_loss
-            take_profit = round(live_price + 2.5 * atr_val, 2)
-            score_text = f"US120 Uptrend + RSI2={rsi2_v:.1f} + RS60={ret60_v*100:+.1f}% + CMF={cmf_v:+.2f} + ADX={adx_val:.0f} · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # NO_TP: exit on EMA5 / RSI2>75 / time exit (beats TP=1R on both 5Y & 9.2Y!)
+            score_text = f"US120 Uptrend + RSI2={rsi2_v:.1f} + RS60={ret60_v*100:+.1f}% + CMF={cmf_v:+.2f} + NO_TP · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
@@ -2677,6 +2681,38 @@ def run_bot_cycle(
                         ):
                             partial2_done = True
 
+                # Pareto Profit-Lock (NO partial sell — keeps 100% size for monster waves while lifting WR!)
+                be_lock_r_cfg = float(strat.get("be_lock_r") or 0.0) if side == "LONG" else 0.0
+                be_plus_r_cfg = float(strat.get("be_plus_r") or 0.0)
+                if be_lock_r_cfg > 0 and sl_dist_pos > 0 and not partial_done:
+                    be_trigger_p = entry_p + be_lock_r_cfg * sl_dist_pos
+                    be_lock_sl = round(min(entry_p + be_plus_r_cfg * sl_dist_pos, live_p * 0.998), 6)
+                    be_hit = live_p >= be_trigger_p or ((not is_live_managed) and bar_after_open and eval_h >= be_trigger_p)
+                    if be_hit and be_lock_sl > new_hard_sl:
+                        if _is_live_binance_account(acct, sym):
+                            if bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, be_lock_sl):
+                                new_hard_sl = be_lock_sl
+                                new_close_sl = max(new_close_sl, be_lock_sl)
+                                _notify_security_throttled(
+                                    uid,
+                                    f"be_lock:{aid}:{pos['id']}",
+                                    f"🔒 ĐÃ KHÓA LÃI +{be_plus_r_cfg:g}R · {sym}",
+                                    f"{sym} đạt +{be_lock_r_cfg:g}R — Bot đã dời SL lên {be_lock_sl:,.4f} (khóa lãi +{be_plus_r_cfg:g}R, giữ 100% vị thế gồng sóng lớn!).",
+                                    86400.0,
+                                )
+                        else:
+                            new_hard_sl = be_lock_sl
+                            new_close_sl = max(new_close_sl, be_lock_sl)
+                            if _is_mt5_bridge_account(acct):
+                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
+                            _notify_security_throttled(
+                                uid,
+                                f"be_lock:{aid}:{pos['id']}",
+                                f"🔒 ĐÃ KHÓA LÃI +{be_plus_r_cfg:g}R · {sym}",
+                                f"{sym} đạt +{be_lock_r_cfg:g}R — Bot đã dời SL lên {be_lock_sl:,.4f} (khóa lãi +{be_plus_r_cfg:g}R, giữ 100% vị thế gồng sóng lớn!).",
+                                86400.0,
+                            )
+
                 # Causal Chandelier Trailing Stop update (after exit check)
                 # Clamped >=0.2% from live price to prevent Binance -2021 ("Order would immediately trigger"),
                 # and DB SL only advances on live Binance accounts if update_server_stop_loss() succeeds!
@@ -3031,7 +3067,15 @@ def run_bot_cycle(
                             if sig_side == "LONG"
                             else round(live_p - partial2_r * sl_dist_open, 6)
                         ) if (use_partial_open and partial2_r > 0) else 0.0
-                        final_tp_p = 0.0 if use_partial_open else float(ev["take_profit"])
+                        final_tp_p = (
+                            0.0
+                            if (
+                                use_partial_open
+                                or float(strat.get("be_lock_r") or 0.0) > 0
+                                or strat_id == "us_mega15_1d_rsi2"
+                            )
+                            else float(ev["take_profit"])
+                        )
                         tp_dist_open = abs(final_tp_p - live_p) if final_tp_p > 0 else 0.0
                         if _is_mt5_bridge_account(fresh_acct) and mt5_open_lots > 0:
                             enqueue_mt5_command(
