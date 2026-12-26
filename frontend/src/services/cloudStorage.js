@@ -225,6 +225,9 @@ export async function syncChartSettingsCloud({
   hiddenIndicators = [],
   indicatorParams = {},
   favoritePeriods = ['1m', '5m', '15m', '1H', '1D', '1W'],
+  favoriteDrawingTools,
+  favoriteDrawingToolsUpdatedAt,
+  showFavoriteToolbar,
 }) {
   if (!isCloudEnabled()) {
     return { success: false, reason: 'cloud_disabled' }
@@ -241,6 +244,31 @@ export async function syncChartSettingsCloud({
     }
     if (Array.isArray(hiddenIndicators) && hiddenIndicators.length > 0) {
       mergedParams._hidden = hiddenIndicators
+    }
+    // Preserve / sync favorite drawing tools inside existing JSONB column (zero schema migration!)
+    if (Array.isArray(favoriteDrawingTools)) {
+      mergedParams._favoriteDrawingTools = favoriteDrawingTools
+      mergedParams._favoriteDrawingToolsUpdatedAt = Number(favoriteDrawingToolsUpdatedAt || Date.now())
+    } else {
+      try {
+        const rawFav = localStorage.getItem('vn_favorite_drawing_tools')
+        if (rawFav) {
+          const parsedFav = JSON.parse(rawFav)
+          if (Array.isArray(parsedFav)) {
+            mergedParams._favoriteDrawingTools = parsedFav
+            const rawTs = Number(localStorage.getItem('vn_favorite_drawing_tools_updated_at') || 0)
+            if (rawTs > 0) mergedParams._favoriteDrawingToolsUpdatedAt = rawTs
+          }
+        }
+      } catch {}
+    }
+    if (typeof showFavoriteToolbar === 'boolean') {
+      mergedParams._showFavoriteToolbar = showFavoriteToolbar
+    } else {
+      try {
+        const rawShow = localStorage.getItem('vn_show_favorite_toolbar')
+        if (rawShow !== null) mergedParams._showFavoriteToolbar = rawShow === 'true'
+      } catch {}
     }
 
     const payload = {
@@ -298,6 +326,14 @@ export async function fetchChartSettingsCloud() {
       const hidden = Array.isArray(data.indicator_params?._hidden)
         ? data.indicator_params._hidden
         : []
+      const favTools = Array.isArray(data.indicator_params?._favoriteDrawingTools)
+        ? data.indicator_params._favoriteDrawingTools
+        : null
+      const favToolsUpdatedAt = Number(data.indicator_params?._favoriteDrawingToolsUpdatedAt || 0)
+      const showFavBar =
+        typeof data.indicator_params?._showFavoriteToolbar === 'boolean'
+          ? data.indicator_params._showFavoriteToolbar
+          : null
       return {
         theme: data.theme,
         chartType: data.chart_type,
@@ -305,6 +341,9 @@ export async function fetchChartSettingsCloud() {
         hiddenIndicators: hidden,
         indicatorParams: data.indicator_params || {},
         favoritePeriods: data.favorite_periods || [],
+        favoriteDrawingTools: favTools,
+        favoriteDrawingToolsUpdatedAt: favToolsUpdatedAt,
+        showFavoriteToolbar: showFavBar,
         updatedAt: data.updated_at,
       }
     }

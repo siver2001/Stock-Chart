@@ -5804,6 +5804,23 @@ body.theme-light .tv-scr-strategy-panel {
 }
 .tv-scr-pg-title.pull { color: #34d399; }
 .tv-scr-pg-title.trend { color: #38bdf8; }
+.tv-scr-pg-title.bot { color: #f59e0b; }
+.tv-scr-pg-col.bot-featured {
+  grid-column: 1 / -1;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(56, 189, 248, 0.05));
+}
+.tv-scr-pg-list.bot-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 900px) {
+  .tv-scr-pg-list.bot-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .tv-scr-pg-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

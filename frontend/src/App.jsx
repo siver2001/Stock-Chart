@@ -587,6 +587,111 @@ export default function App() {
     return saved !== null ? saved === 'true' : true
   })
 
+  // Refs to keep cloud sync callbacks 100% fresh with zero stale closures
+  const themeRef = useRef(theme)
+  themeRef.current = theme
+  const chartTypeRef = useRef(chartType)
+  chartTypeRef.current = chartType
+  const hiddenIndicatorsRef = useRef(hiddenIndicators)
+  hiddenIndicatorsRef.current = hiddenIndicators
+  const favoritesRef = useRef(favorites)
+  favoritesRef.current = favorites
+  const showFavoriteToolbarRef = useRef(showFavoriteToolbar)
+  showFavoriteToolbarRef.current = showFavoriteToolbar
+  const chartSettingsTimerRef = useRef(null)
+
+  const readLocalFavUpdatedAt = () => {
+    try {
+      return Number(localStorage.getItem('vn_favorite_drawing_tools_updated_at') || 0)
+    } catch {
+      return 0
+    }
+  }
+
+  const scheduleCloudSettingsSync = useCallback((overrides = {}) => {
+    if (!isCloudEnabled()) return
+    let pMap = {}
+    try {
+      const rawP = localStorage.getItem(STORAGE_KEYS.INDICATOR_PARAMS)
+      if (rawP) pMap = JSON.parse(rawP) || {}
+    } catch {}
+    const indsToSave =
+      overrides.activeIndicators ||
+      (activeIndicatorsRef.current || []).map((i) => ({ name: i.name, isOverlay: i.isOverlay }))
+    const hiddenToSave =
+      overrides.hiddenIndicators !== undefined ? overrides.hiddenIndicators : hiddenIndicatorsRef.current
+    const favToSave =
+      Array.isArray(overrides.favoriteDrawingTools) ? overrides.favoriteDrawingTools : favoritesRef.current
+    const favTsToSave = Number(overrides.favoriteDrawingToolsUpdatedAt || readLocalFavUpdatedAt() || 0)
+    const showFavToSave =
+      typeof overrides.showFavoriteToolbar === 'boolean'
+        ? overrides.showFavoriteToolbar
+        : showFavoriteToolbarRef.current
+
+    if (chartSettingsTimerRef.current) clearTimeout(chartSettingsTimerRef.current)
+    chartSettingsTimerRef.current = setTimeout(() => {
+      syncChartSettingsCloud({
+        theme: themeRef.current,
+        chartType: chartTypeRef.current,
+        activeIndicators: indsToSave,
+        hiddenIndicators: hiddenToSave,
+        indicatorParams: pMap,
+        favoriteDrawingTools: favToSave,
+        favoriteDrawingToolsUpdatedAt: favTsToSave,
+        showFavoriteToolbar: showFavToSave,
+      })
+    }, 600)
+  }, [])
+
+  const applyCloudFavoriteDrawingTools = useCallback((cloudSettings, pushIfLocalNewer = false) => {
+    if (!cloudSettings) return
+    const cloudFav = cloudSettings.favoriteDrawingTools
+    const cloudTs = Number(cloudSettings.favoriteDrawingToolsUpdatedAt || 0)
+    const localTs = readLocalFavUpdatedAt()
+
+    if (Array.isArray(cloudFav)) {
+      const shouldPull = localTs === 0 || cloudTs >= localTs
+      if (shouldPull) {
+        const nextJson = JSON.stringify(cloudFav)
+        const prevJson = JSON.stringify(favoritesRef.current || [])
+        if (prevJson !== nextJson) {
+          setFavorites(cloudFav)
+          favoritesRef.current = cloudFav
+          try {
+            localStorage.setItem('vn_favorite_drawing_tools', nextJson)
+          } catch {}
+        }
+        if (cloudTs > 0) {
+          try {
+            localStorage.setItem('vn_favorite_drawing_tools_updated_at', String(cloudTs))
+          } catch {}
+        }
+      } else if (pushIfLocalNewer) {
+        scheduleCloudSettingsSync({
+          favoriteDrawingTools: favoritesRef.current,
+          favoriteDrawingToolsUpdatedAt: localTs,
+          showFavoriteToolbar: showFavoriteToolbarRef.current,
+        })
+      }
+    } else if (pushIfLocalNewer && localTs > 0) {
+      scheduleCloudSettingsSync({
+        favoriteDrawingTools: favoritesRef.current,
+        favoriteDrawingToolsUpdatedAt: localTs,
+        showFavoriteToolbar: showFavoriteToolbarRef.current,
+      })
+    }
+
+    if (typeof cloudSettings.showFavoriteToolbar === 'boolean') {
+      if (localTs === 0 || cloudTs >= localTs) {
+        setShowFavoriteToolbar(cloudSettings.showFavoriteToolbar)
+        showFavoriteToolbarRef.current = cloudSettings.showFavoriteToolbar
+        try {
+          localStorage.setItem('vn_show_favorite_toolbar', String(cloudSettings.showFavoriteToolbar))
+        } catch {}
+      }
+    }
+  }, [scheduleCloudSettingsSync])
+
   // Auxiliary Drawing Modes: Continuous Drawing, Magnet Mode, Lock All, Hide All
   const [isContinuousDrawing, setIsContinuousDrawing] = useState(false)
   const isContinuousDrawingRef = useRef(false)
@@ -599,26 +704,57 @@ export default function App() {
   const [isDrawingsLocked, setIsDrawingsLocked] = useState(false)
   const [isDrawingsHidden, setIsDrawingsHidden] = useState(false)
 
-  // Handlers for Favorites & Auxiliary Modes
+  // Handlers for Favorites & Auxiliary Modes (2-way Desktop <-> Mobile Cloud + Realtime Sync!)
   const handleToggleFavorite = useCallback((toolId) => {
     setFavorites((prev) => {
       const next = prev.includes(toolId) ? prev.filter((id) => id !== toolId) : [...prev, toolId]
+      const ts = Date.now()
+      favoritesRef.current = next
       try {
         localStorage.setItem('vn_favorite_drawing_tools', JSON.stringify(next))
+        localStorage.setItem('vn_favorite_drawing_tools_updated_at', String(ts))
       } catch {}
+      if (isCloudEnabled()) {
+        // Broadcast favorites only (omitting activeIndicators so mobile chart NEVER flickers!)
+        broadcastSettingsSync({
+          favoriteDrawingTools: next,
+          favoriteDrawingToolsUpdatedAt: ts,
+          showFavoriteToolbar: showFavoriteToolbarRef.current,
+        })
+        scheduleCloudSettingsSync({
+          favoriteDrawingTools: next,
+          favoriteDrawingToolsUpdatedAt: ts,
+          showFavoriteToolbar: showFavoriteToolbarRef.current,
+        })
+      }
       return next
     })
-  }, [])
+  }, [scheduleCloudSettingsSync])
 
   const handleToggleFavoriteToolbar = useCallback(() => {
     setShowFavoriteToolbar((prev) => {
       const next = !prev
+      const ts = Date.now()
+      showFavoriteToolbarRef.current = next
       try {
         localStorage.setItem('vn_show_favorite_toolbar', String(next))
+        localStorage.setItem('vn_favorite_drawing_tools_updated_at', String(ts))
       } catch {}
+      if (isCloudEnabled()) {
+        broadcastSettingsSync({
+          favoriteDrawingTools: favoritesRef.current,
+          favoriteDrawingToolsUpdatedAt: ts,
+          showFavoriteToolbar: next,
+        })
+        scheduleCloudSettingsSync({
+          favoriteDrawingTools: favoritesRef.current,
+          favoriteDrawingToolsUpdatedAt: ts,
+          showFavoriteToolbar: next,
+        })
+      }
       return next
     })
-  }, [])
+  }, [scheduleCloudSettingsSync])
 
   const handleToggleContinuousDrawing = useCallback(() => {
     setIsContinuousDrawing((prev) => !prev)
@@ -1348,11 +1484,12 @@ export default function App() {
       setActiveIndicators(createdActive)
       setHiddenIndicators(savedHidden)
 
-      // Background check Supabase Cloud for updated indicators across devices
+      // Background check Supabase Cloud for updated indicators & favorite drawing tools across devices
       if (isCloudEnabled()) {
         fetchChartSettingsCloud()
           .then((cloudSettings) => {
             if (!cloudSettings) return
+            applyCloudFavoriteDrawingTools(cloudSettings, true)
             const rawLocal = localStorage.getItem(STORAGE_KEYS.ACTIVE_INDICATORS)
             let hasValidLocal = false
             try {
@@ -1671,9 +1808,6 @@ export default function App() {
     }
   }
 
-  // Debounce ref for syncing chart settings & indicators to Supabase Cloud
-  const chartSettingsTimerRef = useRef(null)
-
   // Persist Active & Hidden Indicators to localStorage & Supabase Cloud (+ Realtime Broadcast)
   const persistActiveIndicators = (indicators, hidden) => {
     try {
@@ -1696,18 +1830,15 @@ export default function App() {
           activeIndicators: toSave,
           hiddenIndicators: nextHidden,
           indicatorParams: pMap,
+          favoriteDrawingTools: favoritesRef.current,
+          favoriteDrawingToolsUpdatedAt: readLocalFavUpdatedAt(),
+          showFavoriteToolbar: showFavoriteToolbarRef.current,
         })
 
-        if (chartSettingsTimerRef.current) clearTimeout(chartSettingsTimerRef.current)
-        chartSettingsTimerRef.current = setTimeout(() => {
-          syncChartSettingsCloud({
-            theme,
-            chartType,
-            activeIndicators: toSave,
-            hiddenIndicators: nextHidden,
-            indicatorParams: pMap,
-          })
-        }, 1000)
+        scheduleCloudSettingsSync({
+          activeIndicators: toSave,
+          hiddenIndicators: nextHidden,
+        })
       }
     } catch (e) {
       console.warn('Failed to persist active indicators:', e)
@@ -1774,12 +1905,13 @@ export default function App() {
     } catch {}
   }, [])
 
-  // Lắng nghe sự kiện đổi Sync Key hoặc ép đồng bộ để tải lại chỉ báo
+  // Lắng nghe sự kiện đổi Sync Key hoặc ép đồng bộ để tải lại chỉ báo & công cụ vẽ yêu thích
   useEffect(() => {
     const handleReload = () => {
       if (!isCloudEnabled()) return
       fetchChartSettingsCloud().then((cloudSettings) => {
         if (!cloudSettings) return
+        applyCloudFavoriteDrawingTools(cloudSettings, false)
         if (Array.isArray(cloudSettings.activeIndicators) && cloudSettings.activeIndicators.length > 0) {
           applyCloudIndicators(cloudSettings.activeIndicators, cloudSettings.hiddenIndicators, cloudSettings.indicatorParams)
         }
@@ -1789,7 +1921,7 @@ export default function App() {
     return () => {
       window.removeEventListener('vn_stock_reload_cloud_indicators', handleReload)
     }
-  }, [applyCloudIndicators])
+  }, [applyCloudIndicators, applyCloudFavoriteDrawingTools])
 
   // Real-time Cross-Device Sync Listener (Drawings & Indicators live across open machines!)
   useEffect(() => {
@@ -1826,6 +1958,9 @@ export default function App() {
             payload.indicatorParams || {}
           )
         }
+        if (Array.isArray(payload?.favoriteDrawingTools) || typeof payload?.showFavoriteToolbar === 'boolean') {
+          applyCloudFavoriteDrawingTools(payload, false)
+        }
       },
     })
 
@@ -1835,6 +1970,11 @@ export default function App() {
         if (activeSymbolRef.current) {
           restoreDrawingsForSymbol(activeSymbolRef.current)
         }
+        fetchChartSettingsCloud()
+          .then((cloudSettings) => {
+            if (cloudSettings) applyCloudFavoriteDrawingTools(cloudSettings, true)
+          })
+          .catch(() => {})
       }
     }
     document.addEventListener('visibilitychange', handleVisibility)
@@ -1843,7 +1983,7 @@ export default function App() {
       unsub()
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [renderOverlaysOnChart, restoreDrawingsForSymbol, applyCloudIndicators])
+  }, [renderOverlaysOnChart, restoreDrawingsForSymbol, applyCloudIndicators, applyCloudFavoriteDrawingTools])
 
   // Add / Remove Indicator
   const handleToggleIndicator = (indicatorName) => {

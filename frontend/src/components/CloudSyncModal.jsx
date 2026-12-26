@@ -112,10 +112,13 @@ export default function CloudSyncModal({
         await syncWatchlistCloud(localWatchlist, localFlags)
       }
 
-      // 2. Đồng bộ Chỉ báo
+      // 2. Đồng bộ Chỉ báo & Công cụ vẽ yêu thích
       let localInds = []
       let localHidden = []
       let localParams = {}
+      let localFavTools = null
+      let localFavTs = 0
+      let localShowFavBar = null
       try {
         const rawI = localStorage.getItem('vn_active_indicators')
         if (rawI) localInds = JSON.parse(rawI)
@@ -123,13 +126,23 @@ export default function CloudSyncModal({
         if (rawH) localHidden = JSON.parse(rawH)
         const rawP = localStorage.getItem('vn_indicator_calc_params')
         if (rawP) localParams = JSON.parse(rawP)
+        const rawFav = localStorage.getItem('vn_favorite_drawing_tools')
+        if (rawFav) {
+          const parsedFav = JSON.parse(rawFav)
+          if (Array.isArray(parsedFav)) localFavTools = parsedFav
+        }
+        localFavTs = Number(localStorage.getItem('vn_favorite_drawing_tools_updated_at') || 0)
+        const rawShow = localStorage.getItem('vn_show_favorite_toolbar')
+        if (rawShow !== null) localShowFavBar = rawShow === 'true'
       } catch {}
 
-      if (localInds.length > 0) {
+      if (localInds.length > 0 || Array.isArray(localFavTools)) {
         await syncChartSettingsCloud({
           activeIndicators: localInds,
           hiddenIndicators: localHidden,
           indicatorParams: localParams,
+          ...(Array.isArray(localFavTools) ? { favoriteDrawingTools: localFavTools, favoriteDrawingToolsUpdatedAt: localFavTs || Date.now() } : {}),
+          ...(typeof localShowFavBar === 'boolean' ? { showFavoriteToolbar: localShowFavBar } : {}),
         })
       }
 

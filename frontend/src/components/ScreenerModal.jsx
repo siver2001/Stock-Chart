@@ -159,8 +159,92 @@ function normalizeLegacyUniverse(u) {
   return u
 }
 
-// Clean, grouped presets without ugly low-% labels
+// Clean, grouped presets featuring the live Bot Champions (TOP 1–3 + TOP 1B) right at the top
 const STRATEGY_PRESETS = [
+  // Group 0: Active Siêu Bộ Bot Champions (DUAL-ENGINE + RISK-FREE PYRAMIDING)
+  {
+    id: 'bot_gold_4h1d_keltner',
+    group: 'BOT',
+    label: '🏆 TOP 1 Bot · Vàng & Bạc DUAL88 + PYR 1.0×',
+    tag: 'WR 65.2% · 5Y $53.2k',
+    desc: 'Siêu Bộ đang chạy Bot: 1W+1D Bull + 5CB (BB+SAR+MACD+WW+TSI ≥4/5) LONG · Bear 1W+1D + RSI(2)>88 SHORT · Khóa +0.15R@1.2R + Nhồi +1.0×@2.0R (SL +0.25R) · x6',
+    color: '#f59e0b',
+    indicators: ['BOLL', 'SAR', 'CM_MACD_MTF', 'WEIS_WAVE', 'TSI', 'RSI2'],
+    defaultMa100: false,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    defaultInterval: '4h',
+    defaultUniverse: 'GOLD_METALS',
+    defaultDirection: 'BOTH',
+    defaultHtfFilter: '1D',
+    defaultAtrSlMult: 2.0,
+    defaultAtrTpMult: 0,
+    defaultMinMatchPct: 67,
+    exitMode: 'atr_only',
+  },
+  {
+    id: 'bot_crypto_1d_supertrend',
+    group: 'BOT',
+    label: '🥈 TOP 2 Bot · Crypto DUAL12 + PYR 0.5×',
+    tag: 'WR 54.4% · 5Y $42.6k',
+    desc: 'Siêu Bộ đang chạy Bot: ST_RAW Trend (1D>EMA50/140 + BTC thuận) + Nhồi +0.5×@1.8R + Trail 4×ATR · Bắt đáy RSI(2)<12 (tối đa 2 slot) · Top-50 Dynamic · x2',
+    color: '#38bdf8',
+    indicators: ['SUPERTREND', 'RSI2'],
+    defaultMa100: false,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    defaultInterval: '1D',
+    defaultUniverse: 'CRYPTO_TOP50',
+    defaultDirection: 'LONG',
+    defaultHtfFilter: '1W',
+    defaultAtrSlMult: 2.5,
+    defaultAtrTpMult: 0,
+    defaultMinMatchPct: 50,
+    exitMode: 'supertrend',
+  },
+  {
+    id: 'us_mega15_1d_rsi2',
+    group: 'BOT',
+    label: '🥉 TOP 3 Bot · Cổ phiếu Mỹ RSI(2)<20 + CMF>0',
+    tag: 'WR 68.2% · 5Y $56.9k',
+    desc: 'Siêu Bộ đang chạy Bot: Top-120 Mỹ (Giá>MA200 & EMA50>MA200 + SPY thuận) + RSI(2)<20 + CMF(20)>0 · NO_TP (thoát EMA5 / RSI2>75 / 12d) · x2. (Trên Bộ lọc dùng tín hiệu RSI(2)<5 chặt hơn để chọn mã quá bán sâu nhất)',
+    color: '#10b981',
+    indicators: ['CMF', 'RSI2'],
+    defaultMa100: false,
+    defaultGoldenCross: true,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    defaultInterval: '1D',
+    defaultUniverse: 'US_ALL',
+    defaultDirection: 'LONG',
+    defaultAtrSlMult: 2.5,
+    defaultAtrTpMult: 0,
+    defaultMinMatchPct: 100,
+    exitMode: 'sma5_rebound',
+  },
+  {
+    id: 'bot_gold_1h_supertrend_tsi',
+    group: 'BOT',
+    label: '⚡ TOP 1B Bot · Vàng & Bạc 1h Keltner/ST + 5CB',
+    tag: '2.5 lệnh/tuần · +57%/năm',
+    desc: 'Bộ nhanh trên Bot: 1h+1D+1W (Keltner/SuperTrend + lọc 5 chỉ báo ≥3/5, SL 2×ATR / TP 3×ATR, x6)',
+    color: '#a855f7',
+    indicators: ['KELTNER_BO', 'SUPERTREND', 'TSI'],
+    defaultMa100: false,
+    defaultGoldenCross: false,
+    defaultVniRegime: false,
+    core5GateWindow: 0,
+    defaultInterval: '1h',
+    defaultUniverse: 'GOLD_METALS',
+    defaultDirection: 'BOTH',
+    defaultHtfFilter: '1D',
+    defaultAtrSlMult: 2.0,
+    defaultAtrTpMult: 3.0,
+    defaultMinMatchPct: 67,
+    exitMode: 'atr_only',
+  },
   // Group 1: High Win-Rate & Low Drawdown (Sniper VNI Regime, Golden Cross MA50>200, 2-Stage Core 5, Quant RSI2)
   {
     id: 'sniper_gc_vni_obv_zscore',
@@ -283,27 +367,6 @@ const STRATEGY_PRESETS = [
     exitMode: 'pullback_rebound',
   },
   {
-    id: 'bot_gold_4h1d_keltner',
-    group: 'TREND',
-    label: 'Bot Vàng XAUUSD 2 chiều (4h+1D · x5): Keltner + ADX',
-    tag: '2 chiều · x5 · PF 2.30',
-    desc: 'Breakout Keltner (2×ATR) + ADX > 22 thuận pha 1D trên khung 4h (SL cứng 1.5×ATR / TP 3.0×ATR, đòn bẩy tối ưu x5)',
-    color: '#eab308',
-    indicators: ['KELTNER_BO', 'ADX_DI'],
-    defaultMa100: false,
-    defaultGoldenCross: false,
-    defaultVniRegime: false,
-    core5GateWindow: 0,
-    defaultInterval: '4h',
-    defaultUniverse: 'GOLD_METALS',
-    defaultDirection: 'BOTH',
-    defaultHtfFilter: '1D',
-    defaultAtrSlMult: 1.5,
-    defaultAtrTpMult: 3.0,
-    defaultMinMatchPct: 100,
-    exitMode: 'atr_only',
-  },
-  {
     id: 'user_5_bb_sar_macd_ww_tsi',
     group: 'TREND',
     label: '5 chỉ báo + SuperTrend (Gồng sóng)',
@@ -384,6 +447,7 @@ const STRATEGY_PRESETS = [
   },
 ]
 
+const BOT_PRESETS = STRATEGY_PRESETS.filter((p) => p.group === 'BOT')
 const PULLBACK_PRESETS = STRATEGY_PRESETS.filter((p) => p.group === 'PULLBACK')
 const TREND_PRESETS = STRATEGY_PRESETS.filter((p) => p.group === 'TREND')
 
@@ -625,7 +689,7 @@ export default function ScreenerModal({
     } else if (p.group === 'PULLBACK') {
       setMinMatchPct(100)
     }
-    if (p.group === 'TREND' && minWinRatePct >= 50) {
+    if ((p.group === 'TREND' || p.group === 'BOT') && minWinRatePct >= 50) {
       setMinWinRatePct(0)
     } else if (p.group === 'PULLBACK' && minWinRatePct === 0) {
       setMinWinRatePct(50)
@@ -1483,6 +1547,62 @@ export default function ScreenerModal({
             {/* TAB 1: Curated Presets */}
             {strategyTab === 'PRESETS' && (
               <div className="tv-scr-preset-groups">
+                <div className="tv-scr-pg-col bot-featured">
+                  <div className="tv-scr-pg-title bot">
+                    <Award size={12} /> Siêu Bộ Bot Đang Chạy (TOP 1–3 · Dual-Engine + Pyramid)
+                  </div>
+                  <div className="tv-scr-pg-list bot-grid">
+                    {BOT_PRESETS.map((p) => {
+                      const active = selectedPresetId === p.id && !activeSavedId
+                      return (
+                        <div
+                          key={p.id}
+                          className={`tv-scr-pcard ${active ? 'active' : ''}`}
+                          style={active ? { borderColor: p.color, backgroundColor: `${p.color}22` } : { borderColor: `${p.color}44` }}
+                          onClick={() => handleSelectPreset(p)}
+                          title={p.desc}
+                        >
+                          <div className="tv-scr-pcard-main">
+                            <span className="tv-scr-pcard-dot" style={{ backgroundColor: p.color }} />
+                            <span className="tv-scr-pcard-name">{p.label}</span>
+                            <span className="tv-scr-pcard-tag">{p.tag}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="tv-scr-pcard-run"
+                            title="Áp dụng & Quét ngay siêu bộ Bot này"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleSelectPreset(p)
+                              handleScan({
+                                selectedPresetId: p.id,
+                                activeSavedId: null,
+                                indicators: p.indicators,
+                                universe: p.defaultUniverse ?? universe,
+                                interval: p.defaultInterval ?? interval,
+                                confirmIntervals: p.defaultInterval ? [] : confirmIntervals,
+                                useMa100Filter: Boolean(p.defaultMa100),
+                                useGoldenCross: Boolean(p.defaultGoldenCross),
+                                useVniRegime: Boolean(p.defaultVniRegime),
+                                core5GateWindow: Number(p.core5GateWindow || 0),
+                                tradeDirection: p.defaultDirection || 'LONG',
+                                htfTrendFilter: p.defaultHtfFilter || '',
+                                atrSlMult: Number(p.defaultAtrSlMult || 0),
+                                atrTpMult: Number(p.defaultAtrTpMult || 0),
+                                exitMode: p.exitMode,
+                                minWinRatePct: 0,
+                                ...(p.defaultMinMatchPct != null ? { minMatchPct: p.defaultMinMatchPct } : {}),
+                              })
+                            }}
+                          >
+                            <Play size={10} />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+
                 <div className="tv-scr-pg-col">
                   <div className="tv-scr-pg-title pull">
                     <ShieldCheck size={12} /> Nhóm Tỷ lệ thắng cao &amp; An toàn (Pullback MA100)

@@ -1251,6 +1251,9 @@ body.theme-light .tv-scr-mobile-page {
 .tv-scr-mobile-page .tv-scr-preset-groups {
   grid-template-columns: 1fr;
 }
+.tv-scr-mobile-page .tv-scr-pg-list.bot-grid {
+  grid-template-columns: 1fr;
+}
 .tv-scr-mobile-page .tv-scr-cp-grid {
   grid-template-columns: 1fr;
 }

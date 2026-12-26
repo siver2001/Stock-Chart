@@ -50,7 +50,7 @@ export default function MobileDrawingSheet({
       <div className="tv-mob-draw-controls">
         <button
           type="button"
-          className={`tv-mob-draw-ctrl ${magnetMode !== 'none' ? 'active' : ''}`}
+          className={`tv-mob-draw-ctrl ${magnetMode !== 'off' ? 'active' : ''}`}
           onClick={onToggleMagnetMode}
         >
           <Magnet size={14} />
