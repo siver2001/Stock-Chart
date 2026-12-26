@@ -275,11 +275,24 @@ function buildStrategyDefaults(strategyKey, forLive = false) {
     spike_guard_atr: st.defaultSpikeGuard ?? 0,
     entry_style: st.defaultEntryStyle || 'LIMIT_RETEST_CLOSE',
     use_partial_tp_runner: st.defaultPartialRunner ?? true,
+    sync_exchange_balance: true,
     order_type: st.defaultOrderType || 'LIMIT_MAKER',
     max_funding_rate_8h: st.defaultFunding ?? 0.0005,
     daily_max_loss_pct: st.defaultDailyMaxLoss ?? 6,
     max_dd_pct: st.defaultMaxDd ?? 22,
   }
+}
+
+function getMinCapitalGuidance(strategy, exchange) {
+  const s = String(strategy || '').toLowerCase()
+  const ex = String(exchange || '').toUpperCase()
+  if (s.includes('crypto') || ex.includes('BINANCE')) {
+    return 'Gợi ý vốn Binance Futures: từ ~$50–$100 đánh tốt các Altcoin (min $5/lệnh); ~$250+ để vào được cả BTC/ETH (BTC min $100). Nếu ví chưa đủ min 1 mã, Bot tự bỏ qua an toàn theo đúng % rủi ro và chọn mã khác phù hợp.'
+  }
+  if (s.includes('us_') || s.includes('stock')) {
+    return 'Gợi ý vốn Cổ phiếu Mỹ (Exness MT5): tối thiểu 0.01 cổ phiếu (~$2–$5/lệnh), nên vốn từ $50–$100+ đã chạy chuẩn chiến lược và tự lãi kép.'
+  }
+  return 'Lưu ý Vàng & Bạc (Exness MT5 tối thiểu 0.01 Lot = 1 oz Vàng): để SL chuẩn 4% rủi ro/lệnh trên LIVE, ví nên có từ ~$800–$1,200+ (nếu ví nhỏ hơn, Bot tự kiểm tra rủi ro trước khi vào lệnh để tránh cháy).'
 }
 
 function fmtUsd(val, showSign = false) {
@@ -715,6 +728,7 @@ export default function BotWorkspace({
         cooldown_bars: Number(newAcct.cooldown_bars),
         spike_guard_atr: Number(newAcct.spike_guard_atr),
         use_partial_tp_runner: Boolean(newAcct.use_partial_tp_runner),
+        sync_exchange_balance: Boolean(newAcct.sync_exchange_balance ?? true),
         max_funding_rate_8h: Number(newAcct.max_funding_rate_8h),
         daily_max_loss_pct: Number(newAcct.daily_max_loss_pct),
         max_dd_pct: Number(newAcct.max_dd_pct),
@@ -2204,7 +2218,15 @@ export default function BotWorkspace({
 
                         <div className="tv-bot-param-chips">
                           <span>Chiều: <b>{acct.direction}</b></span>
-                          <span>Vốn: <b>{fmtUsd(acct.capital_usd)}</b></span>
+                          <span>
+                            Chế độ vốn:{' '}
+                            <b>
+                              {acct.sync_exchange_balance !== false
+                                ? '🔄 Toàn ví (Lãi kép)'
+                                : `🔒 Cố định ${fmtUsd(acct.capital_usd)}`}
+                            </b>
+                          </span>
+                          <span>Vốn hiệu lực: <b>{fmtUsd(acct.equity_usd)}</b></span>
                           <span>Risk/lệnh: <b>{acct.risk_per_trade_pct ?? 2.5}%</b></span>
                           <span>Trần đòn bẩy: <b>x{acct.leverage}</b></span>
                           <span>Slots (Cùng chiều): <b>{acct.max_slots} ({acct.max_same_dir_slots ?? acct.max_slots})</b></span>
@@ -2213,10 +2235,10 @@ export default function BotWorkspace({
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
                           <span>Ra lệnh: <b>{acct.use_partial_tp_runner !== false ? (acct.strategy === 'bot_gold_4h1d_keltner' ? '🎯 3 Bậc G6 (L:35%@1.4R·35%@3.2R | S:45%@1.2R·30%@2.5R)' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🎯 L:50%@2R+Climax | S:60%@1.1R+RSI2' : acct.strategy?.startsWith('bot_gold_') ? '🎯 Chốt 50%@1.5R + BE + Runner' : '🎯 Chốt 50%@2R + BE + Runner') : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
-                          {isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE') && (
+                          {(acct.last_exchange_sync_at || (isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE'))) && (
                             <>
                               <span>
-                                Số dư sàn:{' '}
+                                Số dư thật trên sàn:{' '}
                                 <b style={{ color: '#34d399' }}>
                                   {acct.last_exchange_sync_at ? fmtUsd(acct.exchange_wallet_usd) : 'Chưa đồng bộ'}
                                 </b>
@@ -2226,9 +2248,6 @@ export default function BotWorkspace({
                                   Khả dụng: <b>{fmtUsd(acct.exchange_available_usd)}</b>
                                 </span>
                               )}
-                              <span>
-                                Đồng bộ nạp/rút: <b>{acct.sync_exchange_balance !== false ? 'Tự động ✓' : 'Khóa vốn tay'}</b>
-                              </span>
                             </>
                           )}
                         </div>
@@ -3327,11 +3346,25 @@ export default function BotWorkspace({
                   <option value="SHORT">Chỉ SHORT</option>
                 </select>
               </label>
+              <label className="tv-bot-field full">
+                <span>Chế độ phân bổ vốn</span>
+                <select
+                  value={newAcct.sync_exchange_balance === false ? '0' : '1'}
+                  onChange={(e) => setNewAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
+                >
+                  <option value="1">🔄 Dùng toàn bộ số tiền trong ví sàn (Lãi kép 100%)</option>
+                  <option value="0">🔒 Giới hạn vốn cố định ($ USD · tự kẹp theo ví thật nếu ví nhỏ hơn)</option>
+                </select>
+              </label>
               <label className="tv-bot-field">
-                <span>Vốn phân bổ (USD · tối thiểu $50)</span>
+                <span>
+                  {newAcct.sync_exchange_balance === false
+                    ? 'Hạn mức vốn cố định (USD · tối thiểu $10)'
+                    : 'Vốn khởi điểm dự kiến (USD · tự đọc ví sàn khi nối)'}
+                </span>
                 <input
                   type="number"
-                  min={50}
+                  min={10}
                   max={10000000}
                   step="any"
                   value={newAcct.capital_usd}
@@ -3349,6 +3382,9 @@ export default function BotWorkspace({
                   onChange={(e) => setNewAcct((p) => ({ ...p, leverage: e.target.value }))}
                 />
               </label>
+              <div className="tv-bot-guide-box" style={{ gridColumn: '1 / -1', margin: '2px 0', padding: '7px 10px', fontSize: 12 }}>
+                🛡️ {getMinCapitalGuidance(newAcct.strategy, newAcct.exchange)}
+              </div>
               <label className="tv-bot-field">
                 <span>Rủi ro / 1 lệnh SL (% vốn · Khuyến nghị 2–5%)</span>
                 <input
@@ -3489,16 +3525,35 @@ export default function BotWorkspace({
                   <option value="MARKET">MARKET (Khớp tức thì)</option>
                 </select>
               </label>
+              <label className="tv-bot-field full">
+                <span>Chế độ phân bổ vốn</span>
+                <select
+                  value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
+                >
+                  <option value="1">🔄 Dùng toàn bộ số tiền trong ví sàn (Lãi kép 100% · Tự đọc nạp/rút)</option>
+                  <option value="0">🔒 Giới hạn vốn cố định ($ USD · tự kẹp theo ví thật nếu ví nhỏ hơn)</option>
+                </select>
+              </label>
               <label className="tv-bot-field">
-                <span>Vốn phân bổ (USD · tối thiểu $50)</span>
+                <span>
+                  {editingAcct.sync_exchange_balance === false
+                    ? 'Hạn mức vốn cố định (USD · tối thiểu $10)'
+                    : 'Vốn khởi điểm / Đang đồng bộ (USD · tối thiểu $10)'}
+                </span>
                 <input
                   type="number"
-                  min={50}
+                  min={10}
                   max={10000000}
                   step="any"
                   value={editingAcct.capital_usd}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, capital_usd: e.target.value }))}
                 />
+                {editingAcct.last_exchange_sync_at && (
+                  <small className="tv-bot-muted" style={{ fontSize: 11, color: '#34d399', marginTop: 2 }}>
+                    Số dư thật đọc từ sàn: {fmtUsd(editingAcct.exchange_wallet_usd)} (Khả dụng {fmtUsd(editingAcct.exchange_available_usd)})
+                  </small>
+                )}
               </label>
               <label className="tv-bot-field">
                 <span>Đòn bẩy (Khuyến nghị ≤ x{STRATEGY_META[editingAcct.strategy]?.recMaxLeverage || 3})</span>
@@ -3511,6 +3566,9 @@ export default function BotWorkspace({
                   onChange={(e) => setEditingAcct((p) => ({ ...p, leverage: e.target.value }))}
                 />
               </label>
+              <div className="tv-bot-guide-box" style={{ gridColumn: '1 / -1', margin: '2px 0', padding: '7px 10px', fontSize: 12 }}>
+                🛡️ {getMinCapitalGuidance(editingAcct.strategy, editingAcct.exchange)}
+              </div>
               <label className="tv-bot-field">
                 <span>Rủi ro / 1 lệnh SL (% vốn · Risk Sizing)</span>
                 <input
@@ -3593,16 +3651,6 @@ export default function BotWorkspace({
                 >
                   <option value="1">🎯 BẬT · Chốt 50% @ +1.5R/+2R + Dời SL Hòa vốn + Gồng Runner</option>
                   <option value="0">Tắt · Chốt 100% tại TP cố định</option>
-                </select>
-              </label>
-              <label className="tv-bot-field full">
-                <span>Đồng bộ số dư nạp/rút từ sàn (Binance / Exness MT5)</span>
-                <select
-                  value={editingAcct.sync_exchange_balance === false ? '0' : '1'}
-                  onChange={(e) => setEditingAcct((p) => ({ ...p, sync_exchange_balance: e.target.value === '1' }))}
-                >
-                  <option value="1">💰 BẬT · Tự động cập nhật số tiền mới khi nạp thêm / rút bớt (Không báo DD giả)</option>
-                  <option value="0">🔒 TẮT · Chỉ đánh cố định trong vốn phân bổ đã cài</option>
                 </select>
               </label>
               <label className="tv-bot-field">

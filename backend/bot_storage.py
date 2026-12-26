@@ -765,7 +765,7 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
     init_bot_db()
     acct_id = str(uuid.uuid4())
     now = _utc_iso()
-    cap = max(50.0, float(data.get("capital_usd", 10000.0)))
+    cap = max(10.0, float(data.get("capital_usd", 10000.0)))
     strategy = str(data.get("strategy") or "bot_gold_4h1d_keltner")
     market = str(data.get("market") or ("GOLD" if "gold" in strategy else ("VN_STOCK" if "vn_" in strategy else "CRYPTO")))
     timeframe = str(data.get("timeframe") or ("1D" if ("1d" in strategy and "4h" not in strategy) else "4h"))
@@ -781,9 +781,10 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
                 capital_usd, equity_usd, peak_equity_usd, daily_start_equity_usd, daily_date,
                 leverage, max_slots, order_type, max_funding_rate_8h, daily_max_loss_pct, max_dd_pct,
                 risk_per_trade_pct, max_same_dir_slots, cooldown_bars, spike_guard_atr, entry_style, use_partial_tp_runner,
+                sync_exchange_balance,
                 is_locked, is_paused, circuit_breaker_reason, symbol_blacklist_json, custom_symbols_json,
                 last_scan_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, '', ?, ?)
             """,
             (
                 acct_id,
@@ -813,6 +814,7 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
                 float(data.get("spike_guard_atr", 0.0)),
                 str(data.get("entry_style") or "LIMIT_RETEST_CLOSE").upper(),
                 1 if data.get("use_partial_tp_runner", True) else 0,
+                1 if data.get("sync_exchange_balance", True) else 0,
                 bl,
                 cs,
                 now,
@@ -1233,17 +1235,17 @@ def adjust_account_balance(
         delta = max(0.0, amt)
         new_eq = round(cur_eq + delta, 2)
     elif act == "WITHDRAWAL":
-        delta = -min(max(0.0, amt), max(0.0, cur_eq - 50.0))
-        new_eq = round(max(50.0, cur_eq + delta), 2)
+        delta = -min(max(0.0, amt), max(0.0, cur_eq - 10.0))
+        new_eq = round(max(10.0, cur_eq + delta), 2)
     elif act == "SET_BALANCE":
-        new_eq = round(max(50.0, amt), 2)
+        new_eq = round(max(10.0, amt), 2)
         delta = round(new_eq - cur_eq, 2)
     else:
         return None
 
-    new_cap = round(max(50.0, cur_cap + delta), 2)
+    new_cap = round(max(10.0, cur_cap + delta), 2)
     new_peak = round(max(new_eq, cur_peak + delta), 2)
-    new_day = round(max(50.0, cur_day + delta), 2)
+    new_day = round(max(10.0, cur_day + delta), 2)
     now = _utc_iso()
 
     with db_conn() as conn:

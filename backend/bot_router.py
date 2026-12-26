@@ -148,7 +148,8 @@ class AccountCreateRequest(BaseModel):
     mode: str = Field(default="PAPER")
     strategy: str = Field(default="bot_gold_4h1d_keltner")
     direction: str = Field(default="BOTH")
-    capital_usd: float = Field(default=7500.0, ge=50.0, le=10_000_000.0)
+    capital_usd: float = Field(default=7500.0, ge=10.0, le=10_000_000.0)
+    sync_exchange_balance: bool = Field(default=True)
     leverage: float = Field(default=8.0, ge=1.0, le=8.0)
     risk_per_trade_pct: float = Field(default=5.0, ge=0.25, le=10.0)
     max_slots: int = Field(default=2, ge=1, le=15)
@@ -171,7 +172,7 @@ class AccountUpdateRequest(BaseModel):
     mode: Optional[str] = None
     strategy: Optional[str] = None
     direction: Optional[str] = None
-    capital_usd: Optional[float] = Field(default=None, ge=50.0, le=10_000_000.0)
+    capital_usd: Optional[float] = Field(default=None, ge=10.0, le=10_000_000.0)
     leverage: Optional[float] = Field(default=None, ge=1.0, le=10.0)
     risk_per_trade_pct: Optional[float] = Field(default=None, ge=0.25, le=10.0)
     max_slots: Optional[int] = Field(default=None, ge=1, le=15)
@@ -867,6 +868,19 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
                     raise HTTPException(status_code=400, detail=f"TỪ CHỐI BẬT LIVE: {ow_msg}")
 
     updated = update_account(account_id, ctx["user"]["id"], updates)
+    eff_sync = bool(updated.get("sync_exchange_balance", True))
+    if (not eff_sync) and ("capital_usd" in updates or "sync_exchange_balance" in updates):
+        target_fixed = float(updates.get("capital_usd") or updated.get("capital_usd") or 0.0)
+        if target_fixed >= 10.0 and int(updated.get("open_positions_count") or 0) == 0:
+            adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", target_fixed)
+            if adj and adj.get("account"):
+                updated = adj["account"]
+    elif eff_sync and ("sync_exchange_balance" in updates) and updated.get("last_exchange_sync_at"):
+        ex_bal = float(updated.get("exchange_wallet_usd") or 0.0)
+        if ex_bal >= 10.0 and int(updated.get("open_positions_count") or 0) == 0:
+            adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", ex_bal)
+            if adj and adj.get("account"):
+                updated = adj["account"]
     # Auto-sync real balance & positions immediately upon switching into TESTNET / LIVE!
     if "mode" in updates and str(updated.get("mode") or "").upper() in ("TESTNET", "LIVE"):
         try:

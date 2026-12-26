@@ -1150,7 +1150,7 @@ def compute_risk_sized_order(
     AND never breaches per-slot or total portfolio leverage caps!
     """
     sl_dist = abs(entry_price - stop_loss)
-    if entry_price <= 0 or sl_dist <= 0 or equity <= 50:
+    if entry_price <= 0 or sl_dist <= 0 or equity < 10.0:
         return 0.0, 0.0, 0.0, 1.0
 
     risk_usd = equity * (max(0.25, min(float(risk_per_trade_pct), 10.0)) / 100.0)
@@ -1169,6 +1169,111 @@ def compute_risk_sized_order(
     margin = notional / max(1.0, float(max_leverage))
     eff_lev = min(float(max_leverage), notional / max(margin, 1e-6))
     return qty, notional, margin, eff_lev
+
+
+def _resolve_effective_trading_equity(acct: Dict[str, Any], sym: str = "") -> float:
+    """
+    Computes exact safe equity for order sizing:
+    - Full-Wallet Compounding (sync_exchange_balance=True): 100% live exchange wallet when connected.
+    - Fixed Capital Cap (sync_exchange_balance=False): capped at user's fixed capital_usd AND
+      clamped by actual real wallet balance so Bot NEVER over-allocates beyond real funds.
+    """
+    sync_on = bool(acct.get("sync_exchange_balance", True))
+    raw_eq = max(0.0, float(acct.get("equity_usd") or 0.0))
+    cap_usd = max(0.0, float(acct.get("capital_usd") or 0.0))
+    real_wallet = float(acct.get("exchange_wallet_usd") or 0.0)
+    has_sync = bool(acct.get("last_exchange_sync_at")) and (
+        _is_live_binance_account(acct, sym) or _is_mt5_bridge_account(acct)
+    )
+    if sync_on:
+        return real_wallet if (has_sync and real_wallet >= 0.0) else raw_eq
+    base_cap = min(raw_eq, cap_usd) if (cap_usd > 0.0 and raw_eq > cap_usd) else raw_eq
+    return min(base_cap, real_wallet) if (has_sync and real_wallet >= 0.0) else base_cap
+
+
+def _apply_exchange_minimum_guard(
+    acct: Dict[str, Any],
+    exec_mode: str,
+    sym: str,
+    strat_market: str,
+    live_p: float,
+    sl_ref: float,
+    eq_now: float,
+    risk_pct: float,
+    max_lev: float,
+    usable_margin: Optional[float],
+    qty: float,
+    notional_usd: float,
+    margin_usd: float,
+) -> Tuple[bool, float, float, float, str]:
+    """
+    Enforces exchange minimum order size (Binance minNotional/stepSize & Exness 0.01 lot)
+    WITHOUT breaking strategy risk discipline on smaller wallets:
+    - If below minimum but bumping to min stays safe (<= min(1.35x target risk, 6.5%) & fits margin), adjusts cleanly.
+    - Otherwise skips this symbol cleanly with SKIPPED_BELOW_EXCHANGE_MIN instead of forcing over-risk!
+    """
+    sl_dist = abs(live_p - sl_ref)
+    if live_p <= 0 or sl_dist <= 0 or qty <= 0 or eq_now < 10.0:
+        return False, 0.0, 0.0, 0.0, ""
+
+    max_safe_risk_pct = min(float(risk_pct) * 1.35, 6.5)
+
+    if _is_live_binance_account(acct, sym):
+        from decimal import Decimal, ROUND_CEILING
+        flt = bot_binance._get_symbol_filters(exec_mode, sym)
+        step_str = str(flt.get("stepSize") or "0.001")
+        min_qty = float(flt.get("minQty") or 0.001)
+        min_notional = float(flt.get("minNotional") or 5.0)
+        q_round = float(bot_binance.round_to_step(qty, step_str))
+        n_round = q_round * live_p
+        if q_round >= min_qty and n_round >= (min_notional * 1.02):
+            m_round = n_round / max(1.0, max_lev)
+            return True, q_round, n_round, m_round, ""
+
+        raw_req = max(min_qty, (min_notional * 1.05) / live_p)
+        try:
+            d_step = Decimal(step_str).normalize()
+            req_qty = float(((Decimal(str(raw_req)) / d_step).to_integral_value(rounding=ROUND_CEILING)) * d_step)
+        except Exception:
+            req_qty = raw_req
+        req_notional = req_qty * live_p
+        req_margin = req_notional / max(1.0, max_lev)
+        req_risk_pct = (req_qty * sl_dist / max(eq_now, 1e-6)) * 100.0
+        margin_ok = True if usable_margin is None else (req_margin <= usable_margin)
+        if margin_ok and req_risk_pct <= max_safe_risk_pct:
+            return True, req_qty, req_notional, req_margin, ""
+        need_eq = round((req_qty * sl_dist) / max(float(risk_pct) / 100.0, 1e-4), 0)
+        return (
+            False, 0.0, 0.0, 0.0,
+            f"Vốn hiện tại (${eq_now:,.2f}) chưa đủ lệnh tối thiểu sàn Binance cho {sym} (~${min_notional:,.0f} USDT; "
+            f"ép vào sẽ đẩy rủi ro lên {req_risk_pct:.1f}% > chuẩn {risk_pct:g}% — cần ~${need_eq:,.0f}). Bot bỏ qua an toàn theo đúng kỷ luật chiến lược.",
+        )
+
+    if _is_mt5_bridge_account(acct):
+        mt5_info = bot_mt5_bridge.compute_mt5_lots(sym, qty, strat_market)
+        min_lot = float(mt5_info["min_lot"])
+        cs = float(mt5_info["contract_size"])
+        if float(mt5_info["raw_lots"]) >= min_lot:
+            adj_qty = float(mt5_info["rounded_lots"]) * cs
+            adj_notional = adj_qty * live_p
+            adj_margin = adj_notional / max(1.0, max_lev)
+            return True, adj_qty, adj_notional, adj_margin, ""
+
+        min_units = min_lot * cs
+        req_notional = min_units * live_p
+        req_margin = req_notional / max(1.0, max_lev)
+        req_risk_pct = (min_units * sl_dist / max(eq_now, 1e-6)) * 100.0
+        margin_ok = True if usable_margin is None else (req_margin <= usable_margin or req_notional <= eq_now * max_lev * 1.25)
+        if margin_ok and req_risk_pct <= max_safe_risk_pct:
+            return True, min_units, req_notional, req_margin, ""
+        need_eq = round((min_units * sl_dist) / max(float(risk_pct) / 100.0, 1e-4), 0)
+        return (
+            False, 0.0, 0.0, 0.0,
+            f"Vốn hiện tại (${eq_now:,.2f}) chưa đủ mức tối thiểu {min_lot:.2f} Lot Exness cho {sym} "
+            f"(nếu ép vào sẽ đẩy rủi ro SL lên {req_risk_pct:.1f}% > chuẩn {risk_pct:g}% — cần tối thiểu ~${need_eq:,.0f}). Bot bỏ qua để bảo vệ lãi kép!",
+        )
+
+    return True, qty, notional_usd, margin_usd, ""
 
 
 _LAST_EXCHANGE_ERR_ALERT_TS: Dict[str, float] = {}
@@ -1398,9 +1503,9 @@ def reconcile_binance_account(
                 flow_threshold = max(2.0, cur_equity * 0.005)
                 if abs(delta) >= flow_threshold:
                     balance_delta = delta
-                    new_cap = max(50.0, round(cur_capital + delta, 2))
+                    new_cap = max(10.0, round(cur_capital + delta, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
-                    new_day_start = max(50.0, round(cur_day_start + delta, 2))
+                    new_day_start = max(10.0, round(cur_day_start + delta, 2))
                     conn.execute(
                         """
                         UPDATE bot_accounts
@@ -1648,9 +1753,9 @@ def reconcile_mt5_heartbeat(
                 flow_threshold = max(2.0, cur_equity * 0.005)
                 if abs(delta) >= flow_threshold:
                     balance_delta = delta
-                    new_cap = max(50.0, round(cur_capital + delta, 2))
+                    new_cap = max(10.0, round(cur_capital + delta, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
-                    new_day_start = max(50.0, round(cur_day_start + delta, 2))
+                    new_day_start = max(10.0, round(cur_day_start + delta, 2))
                     conn.execute(
                         """
                         UPDATE bot_accounts
@@ -2183,7 +2288,7 @@ def run_bot_cycle(
             elif can_auto_trade:
                 live_p = float(ev["live_price"])
                 sl_ref = float(ev["hard_stop"] or ev["stop_loss"])
-                eq_now = max(float(fresh_acct["equity_usd"]), 50.0)
+                eq_now = _resolve_effective_trading_equity(fresh_acct, sym)
                 max_lev = float(fresh_acct["leverage"])
                 # Safety cap: limit non-BTC/ETH altcoins to max 1.5x isolated to prevent flash-crash liquidation!
                 if strat["market"] == "CRYPTO" and sym.upper() not in ("BTCUSDT", "ETHUSDT"):
@@ -2200,24 +2305,48 @@ def run_bot_cycle(
                 )
                 # Real-Money Available-Margin Safety Guard (Binance & Exness MT5 Bridge!)
                 margin_insufficient = False
-                if qty > 0 and (_is_live_binance_account(fresh_acct, sym) or _is_mt5_bridge_account(fresh_acct)) and fresh_acct.get("last_exchange_sync_at"):
-                    usable_margin = max(0.0, avail_margin_remaining) * 0.92  # Keep 8% safety cushion for fees & slippage
-                    if margin_usd > usable_margin:
-                        if usable_margin < 10.0:
+                usable_margin_cap: Optional[float] = None
+                if (_is_live_binance_account(fresh_acct, sym) or _is_mt5_bridge_account(fresh_acct)) and fresh_acct.get("last_exchange_sync_at"):
+                    usable_margin_cap = max(0.0, avail_margin_remaining) * 0.92  # Keep 8% safety cushion for fees & slippage
+                    if qty > 0 and margin_usd > usable_margin_cap:
+                        if usable_margin_cap < 3.5:
                             qty = 0.0
                             margin_insufficient = True
                         else:
-                            scale = usable_margin / max(margin_usd, 1e-6)
+                            scale = usable_margin_cap / max(margin_usd, 1e-6)
                             qty = qty * scale
                             notional_usd = notional_usd * scale
-                            margin_usd = usable_margin
+                            margin_usd = usable_margin_cap
+
+                min_guard_reason = ""
+                if qty > 0 and not margin_insufficient:
+                    min_ok, qty, notional_usd, margin_usd, min_guard_reason = _apply_exchange_minimum_guard(
+                        fresh_acct,
+                        str(fresh_acct["mode"]),
+                        sym,
+                        str(strat.get("market") or ""),
+                        live_p,
+                        sl_ref,
+                        eq_now,
+                        risk_pct,
+                        max_lev,
+                        usable_margin_cap,
+                        qty,
+                        notional_usd,
+                        margin_usd,
+                    )
+                    if not min_ok:
+                        qty = 0.0
 
                 if margin_insufficient:
                     sig_status = "SKIPPED_INSUFFICIENT_MARGIN"
                     note = f"{rank_tag}Số dư khả dụng trên sàn (${avail_margin_remaining:,.2f}) không đủ ký quỹ tối thiểu cho lệnh mới."
+                elif min_guard_reason:
+                    sig_status = "SKIPPED_BELOW_EXCHANGE_MIN"
+                    note = f"{rank_tag}{min_guard_reason}"
                 elif qty <= 0:
                     sig_status = "SKIPPED_RISK_CAP"
-                    note = "Đã chạm trần tổng đòn bẩy danh mục hoặc khoảng SL không hợp lệ."
+                    note = "Vốn khả dụng (<$10) hoặc đã chạm trần tổng đòn bẩy danh mục / khoảng SL không hợp lệ."
                 else:
                     exec_mode = fresh_acct["mode"]
                     exec_order_type = entry_style

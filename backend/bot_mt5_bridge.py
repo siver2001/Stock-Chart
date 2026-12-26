@@ -96,6 +96,9 @@ def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any
     return {
         "mt5_symbol": spec["mt5_base"],
         "lots": lots,
+        "raw_lots": round(raw_lots, 5),
+        "rounded_lots": round(rounded, 2),
+        "min_lot": float(spec["min_lot"]),
         "contract_size": cs,
         "unit_label": spec["unit_label"],
         "lot_hint": hint,
