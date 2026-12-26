@@ -408,7 +408,7 @@ def bot_auth_status():
     init_bot_db()
     return {
         "initialized": count_users() > 0,
-        "strategies": list(STRATEGY_CATALOG.values()),
+        "strategies": [s for s in STRATEGY_CATALOG.values() if not s.get("deprecated")],
         "storage": get_storage_status(),
         "gmail_recovery_configured": is_gmail_recovery_configured(),
     }
@@ -540,7 +540,7 @@ def bot_auth_me(ctx: Dict[str, Any] = Depends(_require_auth)):
     return {
         "user": _sanitize_user(ctx["user"]),
         "session_id": ctx["session"]["id"],
-        "strategies": list(STRATEGY_CATALOG.values()),
+        "strategies": [s for s in STRATEGY_CATALOG.values() if not s.get("deprecated")],
     }
 
 

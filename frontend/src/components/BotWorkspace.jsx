@@ -104,35 +104,6 @@ const STRATEGY_META = {
     maxDd: '-25.1% (5Y Raw0 · Swap $31.1k)',
     timeframe: '4h',
   },
-  bot_gold_1h_supertrend_tsi: {
-    rank: 1.5,
-    label: '⚡ TOP 1B (Nhanh 2.5/tuần · 1h+1D+1W · Keltner/ST + 5CB ≥3/5) · Vàng & Bạc (Risk 2% · x6)',
-    shortLabel: '⚡ TOP 1B · Vàng 1h (5CB ≥3/5)',
-    defaultName: '⚡ TOP 1B · Vàng & Bạc 1h+1D+1W (5 Chỉ Báo · x6)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc 1h (5 Chỉ Báo)',
-    defaultCapital: 3000,
-    defaultExchange: 'EXNESS_CFD',
-    defaultLeverage: 6,
-    recMaxLeverage: 6,
-    hardMaxLeverage: 6,
-    defaultRiskPct: 2.0,
-    defaultSlots: 2,
-    defaultSameDir: 2,
-    defaultCooldown: 2,
-    defaultSpikeGuard: 2.8,
-    defaultDirection: 'BOTH',
-    defaultOrderType: 'LIMIT_MAKER',
-    defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
-    defaultPartialRunner: true,
-    defaultFunding: 0.0005,
-    defaultDailyMaxLoss: 6,
-    defaultMaxDd: 22,
-    winRate: '47.5% (WF 8/10 · MC 99.2%)',
-    pf: '1.34 (OOS 1.42)',
-    annReturn: '+57.0%/năm (2.5 lệnh/tuần · 2× phí: +35.3%)',
-    maxDd: '-18.8%',
-    timeframe: '1h',
-  },
   bot_crypto_1d_supertrend: {
     rank: 2,
     label: '🥈 TOP 2 (DUAL12 + PYR 0.5× · ST_RAW + RSI2<12) · Crypto Dynamic Top-50 (x2)',
@@ -3112,7 +3083,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>70% vốn cho Vàng/Bạc Exness</strong> (TOP 1 `4h` + TOP 1B `1h` · 5 Chỉ Báo · MaxDD giảm còn `-14.8%`) + <strong>30% vốn cho TOP 2 Crypto Top-30 Binance</strong> (PF 2.02, MaxDD -11.5%, 0 cháy).
+                    <strong>30% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0` · x6) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+PYR0.5` · x2) + <strong>30% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `RSI2&lt;20+CMF&gt;0` · x2) — 0 cháy, MC50 ≤ 1.4%.
                   </p>
                 </div>
               </div>

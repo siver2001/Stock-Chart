@@ -159,7 +159,7 @@ function normalizeLegacyUniverse(u) {
   return u
 }
 
-// Clean, grouped presets featuring the live Bot Champions (TOP 1–3 + TOP 1B) right at the top
+// Clean, grouped presets featuring the live Bot Champions (TOP 1–3) right at the top
 const STRATEGY_PRESETS = [
   // Group 0: Active Siêu Bộ Bot Champions (DUAL-ENGINE + RISK-FREE PYRAMIDING)
   {
@@ -223,27 +223,6 @@ const STRATEGY_PRESETS = [
     defaultAtrTpMult: 0,
     defaultMinMatchPct: 100,
     exitMode: 'sma5_rebound',
-  },
-  {
-    id: 'bot_gold_1h_supertrend_tsi',
-    group: 'BOT',
-    label: '⚡ TOP 1B Bot · Vàng & Bạc 1h Keltner/ST + 5CB',
-    tag: '2.5 lệnh/tuần · +57%/năm',
-    desc: 'Bộ nhanh trên Bot: 1h+1D+1W (Keltner/SuperTrend + lọc 5 chỉ báo ≥3/5, SL 2×ATR / TP 3×ATR, x6)',
-    color: '#a855f7',
-    indicators: ['KELTNER_BO', 'SUPERTREND', 'TSI'],
-    defaultMa100: false,
-    defaultGoldenCross: false,
-    defaultVniRegime: false,
-    core5GateWindow: 0,
-    defaultInterval: '1h',
-    defaultUniverse: 'GOLD_METALS',
-    defaultDirection: 'BOTH',
-    defaultHtfFilter: '1D',
-    defaultAtrSlMult: 2.0,
-    defaultAtrTpMult: 3.0,
-    defaultMinMatchPct: 67,
-    exitMode: 'atr_only',
   },
   // Group 1: High Win-Rate & Low Drawdown (Sniper VNI Regime, Golden Cross MA50>200, 2-Stage Core 5, Quant RSI2)
   {

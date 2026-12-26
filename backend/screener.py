@@ -322,22 +322,6 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
         ),
     },
     {
-        "id": "bot_gold_1h_supertrend_tsi",
-        "name": "⚡ TOP 1B Bot · Vàng & Bạc 1h Keltner/ST + 5CB≥3/5 (x6)",
-        "indicators": ["KELTNER_BO", "SUPERTREND", "TSI"],
-        "use_ma100_filter": False,
-        "trade_direction": "BOTH",
-        "htf_trend_filter": "1D",
-        "cfg": dict(
-            use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True,
-            extra_indicators=["KELTNER_BO", "TSI"],
-            combine_mode="MAJORITY",
-            use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1D",
-            exit_mode="atr_only", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
-            atr_sl_mult=2.0, atr_tp_mult=3.0, leverage=6.0, sl_on_close=False,
-        ),
-    },
-    {
         "id": "bot_crypto_4h1d_2way",
         "name": "Bot Crypto Top-15 2 chiều (4h+1D · x2): OBV + Z-Score",
         "indicators": ["OBV", "ZSCORE"],
