@@ -623,12 +623,25 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     df = df.reset_index(drop=True)
     df = attach_all_indicators(df)
 
-    # Always evaluate the last FULLY CLOSED bar (-2 for intraday/4h and daily when live bar is forming)
-    eval_idx = len(df) - 2 if len(df) >= 65 else len(df) - 1
+    # Causal closed-bar detection (prevents 1-day lag on US/VN 1D after close & 4h lag on Gold weekends,
+    # while NEVER evaluating a still-forming candle!).
+    ts_arr = df["timestamp"].to_numpy(dtype=np.int64)
+    now_ms = int(_utc_now().timestamp() * 1000)
+    bar_ms = int(strat.get("bar_ms") or 24 * 3600 * 1000)
+    if mkt in ("US_STOCK", "US_STOCKS") and tf.upper() == "1D":
+        # Yahoo 1D stamps session open (13:30 UTC EDT / 14:30 UTC EST); +7h is always 30m post-close (DST-invariant!)
+        close_offset_ms = 7 * 3600 * 1000
+    elif mkt == "VN_STOCK" and tf.upper() == "1D":
+        # VNDIRECT 1D stamps 00:00 UTC; HOSE/HNX closes 15:00 VN = 08:00 UTC (+8h15m safety margin)
+        close_offset_ms = 8 * 3600 * 1000 + 15 * 60 * 1000
+    else:
+        close_offset_ms = bar_ms
+    is_last_bar_closed = (int(ts_arr[-1]) + close_offset_ms) <= now_ms
+    eval_idx = (len(df) - 1) if (is_last_bar_closed and len(df) >= 65) else max(0, len(df) - 2)
     live_idx = len(df) - 1
 
-    ts_arr = df["timestamp"].to_numpy(dtype=np.int64)
     eval_bar_ts = int(ts_arr[eval_idx])
+    eval_bar_close_ms = eval_bar_ts + close_offset_ms
     live_bar_ts = int(ts_arr[live_idx])
 
     open_s = df["open"].astype(float)
@@ -944,6 +957,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "symbol": symbol,
         "origin": origin,
         "eval_bar_ts": eval_bar_ts,
+        "eval_bar_close_ms": eval_bar_close_ms,
         "live_bar_ts": live_bar_ts,
         "live_price": live_price,
         "eval_close": eval_close,
@@ -1806,11 +1820,17 @@ def reconcile_mt5_heartbeat(
                 (aid,),
             ).fetchall()
         ]
+        inflight_cutoff = datetime.fromtimestamp(now_dt.timestamp() - 180.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         pending_open_syms = {
             str(r["symbol"]).upper()
             for r in conn.execute(
-                "SELECT DISTINCT symbol FROM bot_mt5_commands WHERE account_id = ? AND action = 'OPEN' AND status = 'PENDING'",
-                (aid,),
+                """
+                SELECT DISTINCT symbol FROM bot_mt5_commands
+                WHERE account_id = ? AND action = 'OPEN' AND (
+                    status = 'PENDING' OR (status = 'DISPATCHED' AND dispatched_at >= ?)
+                )
+                """,
+                (aid, inflight_cutoff),
             ).fetchall()
         }
 
@@ -2140,7 +2160,7 @@ def run_bot_cycle(
             if hours_elapsed >= 8.0 and strat["default_funding_8h"] > 0:
                 periods = int(hours_elapsed // 8)
                 funding_paid += abs(qty * live_p) * strat["default_funding_8h"] * periods
-                last_f_iso = now_iso
+                last_f_iso = (last_f_dt + timedelta(hours=8 * periods)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
             exit_reason = None
             exit_p = live_p
@@ -2149,7 +2169,7 @@ def run_bot_cycle(
             tp = float(pos["take_profit_price"] or 0.0)
             opened_dt = _parse_iso(pos.get("opened_at") or now_iso)
             opened_ms = int(opened_dt.timestamp() * 1000)
-            bar_close_ms = eval_bar_ts + int(strat.get("bar_ms") or (4 * 3600 * 1000))
+            bar_close_ms = int(ev.get("eval_bar_close_ms") or (eval_bar_ts + int(strat.get("bar_ms") or (4 * 3600 * 1000))))
             # BUG FIX #1: Only use closed-bar extremes (eval_l/eval_h/eval_c) if that closed bar
             # finished strictly AFTER the position was opened! Otherwise check live_p only.
             bar_after_open = bar_close_ms > (opened_ms + 60_000)

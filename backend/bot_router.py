@@ -59,6 +59,7 @@ from bot_storage import (
     adjust_account_balance,
     anchor_mt5_position_fill,
     append_audit_log,
+    cancel_rejected_mt5_open_position,
     count_users,
     create_account,
     create_password_reset_otp,
@@ -1713,6 +1714,8 @@ def bot_mt5_ack(
             contract_size=float(spec["contract_size"]),
         )
     if not req.ok:
+        if str(cmd.get("action")).upper() == "OPEN" and cmd.get("position_id"):
+            cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
         append_audit_log(
             user_id=acct["user_id"],
             account_id=acct["id"],

@@ -139,12 +139,25 @@ def normalize_mt5_symbol(broker_symbol: str) -> str:
 # Market Session & Daily Rollover Spread-Spike Guard (Gold/Silver & US Stocks)
 # ---------------------------------------------------------------------------
 
+def _is_us_dst(dt_utc: datetime) -> bool:
+    """Pure-stdlib US Daylight Saving Time check (2nd Sun in Mar 07:00 UTC -> 1st Sun in Nov 06:00 UTC)."""
+    y = dt_utc.year
+    # 2nd Sunday in March
+    mar1_wd = datetime(y, 3, 1, tzinfo=timezone.utc).weekday()  # Mon=0 .. Sun=6
+    dst_start_day = 8 + ((6 - mar1_wd) % 7)
+    dst_start = datetime(y, 3, dst_start_day, 7, 0, tzinfo=timezone.utc)
+    # 1st Sunday in November
+    nov1_wd = datetime(y, 11, 1, tzinfo=timezone.utc).weekday()
+    dst_end_day = 1 + ((6 - nov1_wd) % 7)
+    dst_end = datetime(y, 11, dst_end_day, 6, 0, tzinfo=timezone.utc)
+    return dst_start <= dt_utc < dst_end
+
+
 def check_market_session_open(market: str, now_utc: datetime | None = None) -> Tuple[bool, str]:
     """
-    Protects Gold/Silver CFD and US Stock strategies from:
-    - Weekend market closure (Fri 21:55 UTC -> Sun 22:05 UTC)
-    - Daily Forex/Gold Rollover spread-spike window (21:50 -> 22:10 UTC, ~04:50-05:10 VN)
-    - Weekend US Stock closure
+    DST-exact market session & daily rollover spread-spike guard (Gold/Silver & US Stocks):
+    - Summer (EDT): NY close 21:00 UTC -> Fri close 20:55, Sun open 21:05, rollover 20:50-21:10 UTC
+    - Winter (EST): NY close 22:00 UTC -> Fri close 21:55, Sun open 22:05, rollover 21:50-22:10 UTC
     Crypto stays 24/7 open.
     """
     m = str(market or "").upper().strip()
@@ -160,22 +173,27 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
         return False, f"Thị trường quốc tế nghỉ Lễ ({'Giáng sinh 25/12' if mmdd == '12-25' else 'Tết Dương lịch 01/01'}) — thanh khoản đóng cửa."
 
     if m in ("GOLD", "FOREX", "FOREX_CFD", "EXNESS_CFD"):
-        # Weekend closed: Friday >= 21:55 UTC, all Saturday, Sunday < 22:05 UTC
+        ny_close_hour = 21 if _is_us_dst(dt) else 22
+        fri_close_min = (ny_close_hour - 1) * 60 + 55
+        sun_open_min = ny_close_hour * 60 + 5
+        roll_start = (ny_close_hour - 1) * 60 + 50
+        roll_end = ny_close_hour * 60 + 10
+        vn_open_str = "04:05" if ny_close_hour == 21 else "05:05"
+        vn_roll_str = "03:50–04:10" if ny_close_hour == 21 else "04:50–05:10"
         if wd == 5:
             return False, "Thị trường Vàng/Bạc CFD đóng cửa cuối tuần (Thứ 7)."
-        if wd == 4 and mins >= (21 * 60 + 55):
+        if wd == 4 and mins >= fri_close_min:
             return False, "Thị trường Vàng/Bạc CFD chuẩn bị đóng cửa cuối tuần (né gap cuối tuần)."
-        if wd == 6 and mins < (22 * 60 + 5):
-            return False, "Thị trường Vàng/Bạc CFD chưa mở cửa đầu tuần (mở lúc 05:05 Thứ 2 giờ VN)."
-        # Daily rollover spread-spike window: 21:50 - 22:10 UTC (04:50 - 05:10 VN)
-        if (21 * 60 + 50) <= mins <= (22 * 60 + 10):
-            return False, "Đang trong khung Rollover ngày (04:50–05:10 VN) spread giãn rất rộng — tạm hoãn mở lệnh mới."
+        if wd == 6 and mins < sun_open_min:
+            return False, f"Thị trường Vàng/Bạc CFD chưa mở cửa đầu tuần (mở lúc {vn_open_str} Thứ 2 giờ VN)."
+        if roll_start <= mins <= roll_end:
+            return False, f"Đang trong khung Rollover ngày ({vn_roll_str} VN) spread giãn rất rộng — tạm hoãn mở lệnh mới."
         return True, ""
 
     if m in ("US_STOCK", "US_STOCKS"):
         if wd in (5, 6):
             return False, "Thị trường Cổ phiếu Mỹ đóng cửa cuối tuần (Thứ 7 / Chủ Nhật)."
-        # Allow Mon-Fri during active US pre/regular/after-close window (13:30 - 22:15 UTC)
+        # Covers both EDT (13:30-20:00) and EST (14:30-21:00) + post-close buffer
         if mins < (13 * 60 + 30) or mins > (22 * 60 + 15):
             return False, "Ngoài khung giờ giao dịch phiên Mỹ (20:30–05:15 giờ VN) — đợi phiên mở để tránh trượt giá."
         return True, ""
@@ -210,7 +228,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.00"
+#property version   "2.01"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -232,6 +250,20 @@ datetime g_lastD1Bar[12];
 string   g_needHistKey     = "";
 string   g_feedSyms[12];
 int      g_feedSymCount    = 0;
+string   g_seenCmdIds[32];
+int      g_seenCmdCursor   = 0;
+
+bool HasExecutedCmd(string cmdId) {{
+   for(int i = 0; i < 32; i++) {{
+      if(g_seenCmdIds[i] == cmdId) return true;
+   }}
+   return false;
+}}
+
+void MarkCmdExecuted(string cmdId) {{
+   g_seenCmdIds[g_seenCmdCursor] = cmdId;
+   g_seenCmdCursor = (g_seenCmdCursor + 1) % 32;
+}}
 
 int OnInit() {{
    if(StringLen(InpBridgeToken) < 12) {{
@@ -518,6 +550,9 @@ void ExecuteCommandObject(string cmdObj) {{
    double slDist  = ExtractJsonDouble(cmdObj, "sl_dist");
    double tpDist  = ExtractJsonDouble(cmdObj, "tp_dist");
    if(StringLen(cmdId) == 0 || StringLen(action) == 0) return;
+   // Strict local dedup for OPEN & PARTIAL_CLOSE so HTTP retries NEVER double-execute!
+   if((action == "OPEN" || action == "PARTIAL_CLOSE") && HasExecutedCmd(cmdId)) return;
+   if(action == "OPEN" || action == "PARTIAL_CLOSE") MarkCmdExecuted(cmdId);
 
    string sym = ResolveBrokerSymbol(canon);
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);

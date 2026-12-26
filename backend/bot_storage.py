@@ -292,6 +292,7 @@ def init_bot_db() -> None:
                 take_profit REAL DEFAULT 0.0,
                 sl_dist REAL DEFAULT 0.0,
                 tp_dist REAL DEFAULT 0.0,
+                dispatched_at TEXT DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'PENDING',
                 fill_price REAL DEFAULT 0.0,
                 fill_lots REAL DEFAULT 0.0,
@@ -372,7 +373,11 @@ def init_bot_db() -> None:
                 conn.execute(f"ALTER TABLE bot_positions ADD COLUMN {col_name} {col_def}")
 
         mt5_cmd_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_mt5_commands)").fetchall()}
-        for col_name, col_def in (("sl_dist", "REAL DEFAULT 0.0"), ("tp_dist", "REAL DEFAULT 0.0")):
+        for col_name, col_def in (
+            ("sl_dist", "REAL DEFAULT 0.0"),
+            ("tp_dist", "REAL DEFAULT 0.0"),
+            ("dispatched_at", "TEXT DEFAULT ''"),
+        ):
             if col_name not in mt5_cmd_cols:
                 conn.execute(f"ALTER TABLE bot_mt5_commands ADD COLUMN {col_name} {col_def}")
 
@@ -1366,20 +1371,36 @@ def enqueue_mt5_command(
     init_bot_db()
     cmd_id = str(uuid.uuid4())
     now = _utc_iso()
+    act_u = str(action).upper()
+    sym_u = str(symbol).upper()
     with db_conn() as conn:
+        # Cross-Lambda duplicate-OPEN guard: refuse queueing a second OPEN for same (account, symbol) within 180s
+        if act_u == "OPEN":
+            cutoff_dup = datetime.fromtimestamp(_utc_now().timestamp() - 180.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            dup = conn.execute(
+                """
+                SELECT id FROM bot_mt5_commands
+                WHERE account_id = ? AND symbol = ? AND action = 'OPEN'
+                  AND status IN ('PENDING', 'DISPATCHED') AND created_at >= ?
+                LIMIT 1
+                """,
+                (account_id, sym_u, cutoff_dup),
+            ).fetchone()
+            if dup:
+                return {"id": str(dup["id"]), "action": act_u, "symbol": sym_u, "lots": round(float(lots or 0.0), 2), "deduped": True}
         conn.execute(
             """
             INSERT INTO bot_mt5_commands (
                 id, account_id, position_id, action, symbol, side, lots, stop_loss, take_profit,
-                sl_dist, tp_dist, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+                sl_dist, tp_dist, dispatched_at, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PENDING', ?, ?)
             """,
             (
                 cmd_id,
                 account_id,
                 position_id or "",
-                str(action).upper(),
-                str(symbol).upper(),
+                act_u,
+                sym_u,
                 str(side or "").upper(),
                 round(float(lots or 0.0), 2),
                 round(float(stop_loss or 0.0), 5),
@@ -1392,28 +1413,95 @@ def enqueue_mt5_command(
         )
     return {
         "id": cmd_id,
-        "action": str(action).upper(),
-        "symbol": str(symbol).upper(),
+        "action": act_u,
+        "symbol": sym_u,
         "lots": round(float(lots or 0.0), 2),
         "sl_dist": round(max(0.0, float(sl_dist or 0.0)), 5),
         "tp_dist": round(max(0.0, float(tp_dist or 0.0)), 5),
     }
 
 
-def fetch_pending_mt5_commands(account_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+def fetch_pending_mt5_commands(
+    account_id: str,
+    limit: int = 10,
+    open_ttl_sec: int = 900,
+    safety_retry_sec: int = 120,
+) -> List[Dict[str, Any]]:
+    """
+    At-most-once dispatcher for Exness MT5 commands:
+    - Expires stale PENDING 'OPEN' commands older than open_ttl_sec (default 15 min) so turning
+      an offline MT5 terminal back on NEVER enters ancient trades at stale prices!
+    - Marks dispatched commands as 'DISPATCHED' atomically so slow executions (>10s) NEVER
+      double-open a 2x position on the next 10s heartbeat!
+    - Safely re-dispatches unacked safety commands (CLOSE / UPDATE_SL / PANIC_CLOSE_ALL) after safety_retry_sec.
+    """
     init_bot_db()
+    now_dt = _utc_now()
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    open_cutoff = datetime.fromtimestamp(now_dt.timestamp() - max(60, int(open_ttl_sec)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    retry_cutoff = datetime.fromtimestamp(now_dt.timestamp() - max(30, int(safety_retry_sec)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with db_conn() as conn:
+        # 1. Expire stale OPEN commands (and clean any unexecuted phantom DB OPEN position tied to them!)
+        exp_rows = conn.execute(
+            """
+            SELECT id, position_id FROM bot_mt5_commands
+            WHERE account_id = ? AND action = 'OPEN' AND status = 'PENDING' AND created_at < ?
+            """,
+            (account_id, open_cutoff),
+        ).fetchall()
+        for er in exp_rows:
+            conn.execute(
+                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL (MT5 offline > 15p)', updated_at = ? WHERE id = ?",
+                (now_iso, er["id"]),
+            )
+            if er["position_id"]:
+                conn.execute(
+                    "UPDATE bot_positions SET status = 'CLOSED', closed_at = ?, exit_reason = 'MT5_OPEN_EXPIRED_TTL', realized_pnl_usd = 0.0, realized_pnl_pct = 0.0 WHERE id = ? AND account_id = ? AND status = 'OPEN'",
+                    (now_iso, er["position_id"], account_id),
+                )
+
+        # 2. Fetch fresh PENDING commands + unacked safety commands past retry_cutoff
         rows = conn.execute(
             """
             SELECT id, position_id, action, symbol, side, lots, stop_loss, take_profit, sl_dist, tp_dist, created_at
             FROM bot_mt5_commands
-            WHERE account_id = ? AND status = 'PENDING'
+            WHERE account_id = ? AND (
+                status = 'PENDING'
+                OR (status = 'DISPATCHED' AND action IN ('CLOSE', 'UPDATE_SL', 'PANIC_CLOSE_ALL') AND dispatched_at != '' AND dispatched_at <= ?)
+            )
             ORDER BY created_at ASC, rowid ASC
             LIMIT ?
             """,
-            (account_id, max(1, min(int(limit), 25))),
+            (account_id, retry_cutoff, max(1, min(int(limit), 25))),
         ).fetchall()
-    return [dict(r) for r in rows]
+        out = [dict(r) for r in rows]
+        if out:
+            ids = [r["id"] for r in out]
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(
+                f"UPDATE bot_mt5_commands SET status = 'DISPATCHED', dispatched_at = ?, updated_at = ? WHERE id IN ({placeholders})",
+                [now_iso, now_iso, *ids],
+            )
+    return out
+
+
+def cancel_rejected_mt5_open_position(account_id: str, position_id: str, reason: str = "MT5_OPEN_REJECTED") -> bool:
+    """Marks an unexecuted MT5 OPEN DB row CLOSED with $0 fake PnL when EA rejects OPEN."""
+    if not position_id:
+        return False
+    init_bot_db()
+    now_iso = _utc_iso()
+    with db_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE bot_positions
+            SET status = 'CLOSED', closed_at = ?, exit_reason = ?, exit_price = entry_price,
+                realized_pnl_usd = 0.0, realized_pnl_pct = 0.0
+            WHERE id = ? AND account_id = ? AND status = 'OPEN'
+            """,
+            (now_iso, str(reason)[:64], position_id, account_id),
+        )
+    return cur.rowcount > 0
 
 
 def anchor_mt5_position_fill(

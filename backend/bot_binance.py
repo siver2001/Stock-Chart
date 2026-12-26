@@ -449,7 +449,7 @@ def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
     if str(mode).upper() == "LIVE":
         creds = decrypt_account_credentials_internal(account_id)
         if creds:
-            qs = _sign_query({}, creds["api_secret"])
+            qs = _sign_query({}, creds["api_secret"], time_offset_ms=_TIME_OFFSET_MS.get(LIVE_FAPI_BASE, 0))
             ok_r, rdata = _http_request(
                 f"{LIVE_SAPI_BASE}/sapi/v1/account/apiRestrictions?{qs}",
                 method="GET",
