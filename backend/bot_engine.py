@@ -156,7 +156,6 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 61.8,
         "backtest_win_rate": 66.4,
         "backtest_pf": 2.14,
         "backtest_ann_pct": 46.9,
@@ -513,6 +512,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     eval_close = float(close_s.iloc[eval_idx])
     eval_high = float(high_s.iloc[eval_idx])
     eval_low = float(low_s.iloc[eval_idx])
+    if not (
+        np.isfinite(live_price) and live_price > 0
+        and np.isfinite(eval_close) and eval_close > 0
+        and np.isfinite(eval_high) and np.isfinite(eval_low)
+        and eval_high >= eval_low
+    ):
+        return None
 
     # ATR(14) & bar volatility ratio (for Spike Guard)
     prev_c = close_s.shift(1).fillna(close_s)
@@ -541,7 +547,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                 hc = htf_df["close"].astype(float)
                 he140 = hc.ewm(span=140, adjust=False).mean()
                 hts = htf_df["timestamp"].to_numpy(dtype=np.int64)
-                pos_w = int(np.searchsorted(hts, eval_bar_ts, side="right")) - 1
+                # Strictly use prior CLOSED daily bar (avoid intra-day look-ahead on forming 1D bar!)
+                pos_w = int(np.searchsorted(hts, eval_bar_ts - 86_400_000, side="right")) - 1
                 if pos_w >= 0:
                     htf_wk_bull = bool(float(hc.iloc[pos_w]) > float(he140.iloc[pos_w]))
                     htf_wk_bear = bool(float(hc.iloc[pos_w]) < float(he140.iloc[pos_w]))
@@ -2031,18 +2038,44 @@ def run_bot_cycle(
                 new_close_sl = close_sl
                 sl_dist_pos = float(pos.get("init_sl_dist") or 0.0) or abs(entry_p - hard_sl)
 
-                def _execute_partial_tier(tp_price_target: float, slice_ratio_of_cur: float, init_pct_display: int, r_mult_disp: float, new_sl_floor: float, rem_note: str):
+                def _execute_partial_tier(tp_price_target: float, slice_ratio_of_cur: float, init_pct_display: int, r_mult_disp: float, new_sl_floor: float, rem_note: str) -> bool:
                     nonlocal qty, margin, notional_now, realized_part, new_hard_sl, new_close_sl
                     part_qty = qty * slice_ratio_of_cur
                     part_margin = margin * slice_ratio_of_cur
-                    gross_part = (tp_price_target - entry_p) * part_qty if side == "LONG" else (entry_p - tp_price_target) * part_qty
-                    part_fee = abs(part_qty * tp_price_target) * strat["fee_maker"]
-                    net_part = gross_part - part_fee
-                    realized_part += net_part
-                    qty -= part_qty
-                    margin = margin * (1.0 - slice_ratio_of_cur)
-                    notional_now = abs(qty * live_p)
-                    part_action = f"PARTIAL_TP_{init_pct_display}"
+                    sl_target = max(new_hard_sl, new_sl_floor) if side == "LONG" else (min(new_hard_sl, new_sl_floor) if new_hard_sl > 0 else new_sl_floor)
+                    actual_exec_part = True
+
+                    if _is_live_binance_account(acct, sym):
+                        pt_res = bot_binance.execute_partial_tp_and_breakeven(
+                            acct["id"], acct["mode"], sym, side, part_qty, sl_target
+                        )
+                        if not pt_res.get("ok"):
+                            append_audit_log(
+                                user_id=uid,
+                                account_id=aid,
+                                event_type="PARTIAL_TP_RETRY_LATER",
+                                severity="WARN",
+                                summary=f"Chưa chốt từng phần {sym} trên Binance ({pt_res.get('error', '')}) — giữ nguyên vị thế & thử lại nhịp sau.",
+                            )
+                            return False
+                        if float(pt_res.get("fill_price") or 0.0) > 0:
+                            tp_price_target = float(pt_res["fill_price"])
+                    elif _is_mt5_bridge_account(acct):
+                        mt5_part = bot_mt5_bridge.compute_mt5_lots(sym, part_qty, strat.get("market", ""))
+                        mt5_rem = bot_mt5_bridge.compute_mt5_lots(sym, max(0.0, qty - part_qty), strat.get("market", ""))
+                        min_l = float(mt5_part["min_lot"])
+                        if float(mt5_part["rounded_lots"]) >= min_l and float(mt5_rem["rounded_lots"]) >= min_l:
+                            enqueue_mt5_command(
+                                account_id=aid, action="PARTIAL_CLOSE", symbol=sym, side=side,
+                                lots=float(mt5_part["rounded_lots"]), stop_loss=sl_target, position_id=pos["id"],
+                            )
+                        else:
+                            # Non-splittable minimum lot (e.g. 0.01 lot Gold): lock SL only, NEVER close 100% by mistake!
+                            enqueue_mt5_command(
+                                account_id=aid, action="UPDATE_SL", symbol=sym, side=side,
+                                stop_loss=sl_target, position_id=pos["id"],
+                            )
+                            actual_exec_part = False
 
                     if side == "LONG":
                         new_hard_sl = max(new_hard_sl, new_sl_floor)
@@ -2051,22 +2084,24 @@ def run_bot_cycle(
                         new_hard_sl = min(new_hard_sl, new_sl_floor) if new_hard_sl > 0 else new_sl_floor
                         new_close_sl = min(new_close_sl, new_sl_floor) if new_close_sl > 0 else new_sl_floor
 
-                    if _is_live_binance_account(acct, sym):
-                        bot_binance.execute_partial_tp_and_breakeven(
-                            acct["id"], acct["mode"], sym, side, part_qty, new_hard_sl
+                    if not actual_exec_part:
+                        append_audit_log(
+                            user_id=uid,
+                            account_id=aid,
+                            event_type="PARTIAL_TP_SL_LOCK_ONLY",
+                            severity="INFO",
+                            summary=f"{sym}: Khối lượng tối thiểu MT5 không tách đôi được — đã khóa SL bảo vệ @ {new_hard_sl:,.4f} thay vì đóng 100% lệnh.",
                         )
-                    elif _is_mt5_bridge_account(acct):
-                        half_lot = bot_mt5_bridge.compute_mt5_lots(sym, part_qty, strat.get("market", ""))["lots"]
-                        if half_lot >= 0.01:
-                            enqueue_mt5_command(
-                                account_id=aid, action="PARTIAL_CLOSE", symbol=sym, side=side,
-                                lots=half_lot, stop_loss=new_hard_sl, position_id=pos["id"],
-                            )
-                        else:
-                            enqueue_mt5_command(
-                                account_id=aid, action="UPDATE_SL", symbol=sym, side=side,
-                                stop_loss=new_hard_sl, position_id=pos["id"],
-                            )
+                        return True
+
+                    gross_part = (tp_price_target - entry_p) * part_qty if side == "LONG" else (entry_p - tp_price_target) * part_qty
+                    part_fee = abs(part_qty * tp_price_target) * strat["fee_maker"]
+                    net_part = gross_part - part_fee
+                    realized_part += net_part
+                    qty -= part_qty
+                    margin = margin * (1.0 - slice_ratio_of_cur)
+                    notional_now = abs(qty * live_p)
+                    part_action = f"PARTIAL_TP_{init_pct_display}"
 
                     with db_conn() as conn:
                         conn.execute(
@@ -2102,6 +2137,7 @@ def run_bot_cycle(
                         reason=f"Đã chốt {init_pct_display}% @ +{r_mult_disp:g}R · {rem_note}",
                         lot_hint=_format_lot_hint_for_market(sym, part_qty, strat.get("market", "")),
                     )
+                    return True
 
                 if use_partial and not partial_done and partial_tp_p > 0:
                     hit_tp1 = (
@@ -2109,7 +2145,6 @@ def run_bot_cycle(
                         or (side == "SHORT" and (live_p <= partial_tp_p or (bar_after_open and eval_l <= partial_tp_p)))
                     )
                     if hit_tp1:
-                        partial_done = True
                         be_sl = (
                             round(entry_p * (1.0 + strat["fee_maker"] * 2.5), 6)
                             if side == "LONG"
@@ -2117,10 +2152,11 @@ def run_bot_cycle(
                         )
                         p1_pct = int(round(partial_frac * 100))
                         rem1_pct = 100 - p1_pct
-                        _execute_partial_tier(
+                        if _execute_partial_tier(
                             partial_tp_p, partial_frac, p1_pct, partial_r_cfg, be_sl,
                             f"Kéo SL Hòa vốn · Giữ {rem1_pct}% đi tiếp"
-                        )
+                        ):
+                            partial_done = True
 
                 if use_partial and partial_done and not partial2_done and partial2_tp_p > 0 and partial2_frac > 0 and qty > 0:
                     hit_tp2 = (
@@ -2128,7 +2164,6 @@ def run_bot_cycle(
                         or (side == "SHORT" and (live_p <= partial2_tp_p or (bar_after_open and eval_l <= partial2_tp_p)))
                     )
                     if hit_tp2:
-                        partial2_done = True
                         slice_2_of_cur = min(0.95, partial2_frac / max(1.0 - partial_frac, 1e-6))
                         lock_1r_sl = (
                             round(entry_p + sl_dist_pos, 6)
@@ -2137,10 +2172,11 @@ def run_bot_cycle(
                         )
                         p2_pct = int(round(partial2_frac * 100))
                         rem2_pct = max(0, 100 - int(round(partial_frac * 100)) - p2_pct)
-                        _execute_partial_tier(
+                        if _execute_partial_tier(
                             partial2_tp_p, slice_2_of_cur, p2_pct, partial2_r_cfg, lock_1r_sl,
                             f"Khóa SL +1.0R · {rem2_pct}% gồng Runner!"
-                        )
+                        ):
+                            partial2_done = True
 
                 # Causal Chandelier Trailing Stop update (after exit check)
                 best_p = float(pos.get("best_price") or entry_p)
@@ -2241,8 +2277,7 @@ def run_bot_cycle(
         avail_margin_remaining = float(fresh_acct.get("exchange_available_usd") or 0.0)
 
         for rank_idx, (sig_score, sym, ev, sig_side, eval_bar_ts, cd_until_ts) in enumerate(ranked_candidates, start=1):
-            # Lock this bar immediately as processed
-            _update_bar_lock(aid, sym, last_bar_ts=eval_bar_ts)
+            # Defer locking bar_ts until we know whether block is transient (market closed / network error)!
             total_signals += 1
 
             funding_8h = float(ev.get("funding_rate_8h") or 0.0)
@@ -2421,6 +2456,10 @@ def run_bot_cycle(
                         partial_r, _, partial2_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                         use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r > 0
                         sl_dist_open = abs(live_p - sl_ref)
+                        if (sig_side == "LONG" and sl_ref >= live_p) or (sig_side == "SHORT" and sl_ref <= live_p) or sl_dist_open <= 0:
+                            atr_fb = max(float(ev.get("atr") or 0.0), live_p * 0.01)
+                            sl_ref = round(live_p - 2.0 * atr_fb, 6) if sig_side == "LONG" else round(live_p + 2.0 * atr_fb, 6)
+                            sl_dist_open = abs(live_p - sl_ref)
                         partial_tp_p = (
                             round(live_p + partial_r * sl_dist_open, 6)
                             if sig_side == "LONG"
@@ -2500,39 +2539,55 @@ def run_bot_cycle(
                 sig_status = "ALERT_ONLY"
                 note = "Chỉ ghi nhận tín hiệu."
 
-            record_signal(
-                user_id=uid,
-                account_id=aid,
-                symbol=sym,
-                strategy=strat_id,
-                timeframe=strat["timeframe"],
-                htf_timeframe=strat["htf_timeframe"],
-                side=sig_side,
-                price=float(ev["live_price"]),
-                stop_loss=float(ev["stop_loss"]),
-                hard_stop=float(ev["hard_stop"]),
-                take_profit=float(ev["take_profit"]),
-                atr=float(ev["atr"]),
-                funding_rate_8h=funding_8h,
-                score_text=ev.get("score_text", ""),
-                status=sig_status,
-                note=note,
-            )
-            notify_signal(
-                user_id=uid,
-                account_name=fresh_acct["name"],
-                symbol=sym,
-                side=sig_side,
-                timeframe=strat["timeframe"],
-                htf_timeframe=strat["htf_timeframe"],
-                price=float(ev["live_price"]),
-                stop_loss=float(ev["stop_loss"]),
-                hard_stop=float(ev["hard_stop"]),
-                take_profit=float(ev["take_profit"]),
-                status_label=sig_status,
-                note=note,
-                lot_hint=sig_lot_hint,
-            )
+            # Lock bar permanently EXCEPT on transient states (market rollover/pre-open or transient exchange error)
+            should_lock_bar = sig_status not in ("SKIPPED_MARKET_CLOSED", "EXCHANGE_ORDER_FAILED")
+            if should_lock_bar:
+                _update_bar_lock(aid, sym, last_bar_ts=eval_bar_ts)
+
+            should_notify = True
+            if not should_lock_bar:
+                with db_conn() as conn:
+                    dup_row = conn.execute(
+                        "SELECT 1 FROM bot_signals WHERE account_id = ? AND symbol = ? AND status = ? AND created_at >= ? LIMIT 1",
+                        (aid, sym, sig_status, (_utc_now() - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")),
+                    ).fetchone()
+                if dup_row:
+                    should_notify = False
+
+            if should_notify:
+                record_signal(
+                    user_id=uid,
+                    account_id=aid,
+                    symbol=sym,
+                    strategy=strat_id,
+                    timeframe=strat["timeframe"],
+                    htf_timeframe=strat["htf_timeframe"],
+                    side=sig_side,
+                    price=float(ev["live_price"]),
+                    stop_loss=float(ev["stop_loss"]),
+                    hard_stop=float(ev["hard_stop"]),
+                    take_profit=float(ev["take_profit"]),
+                    atr=float(ev["atr"]),
+                    funding_rate_8h=funding_8h,
+                    score_text=ev.get("score_text", ""),
+                    status=sig_status,
+                    note=note,
+                )
+                notify_signal(
+                    user_id=uid,
+                    account_name=fresh_acct["name"],
+                    symbol=sym,
+                    side=sig_side,
+                    timeframe=strat["timeframe"],
+                    htf_timeframe=strat["htf_timeframe"],
+                    price=float(ev["live_price"]),
+                    stop_loss=float(ev["stop_loss"]),
+                    hard_stop=float(ev["hard_stop"]),
+                    take_profit=float(ev["take_profit"]),
+                    status_label=sig_status,
+                    note=note,
+                    lot_hint=sig_lot_hint,
+                )
 
         with db_conn() as conn:
             conn.execute("UPDATE bot_accounts SET last_scan_at = ? WHERE id = ?", (now_iso, aid))

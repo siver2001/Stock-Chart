@@ -61,7 +61,7 @@ def _normalize_pem_key(raw_secret: str) -> bytes:
 def _sign_query(params: Dict[str, Any], api_secret: str) -> str:
     clean = {k: v for k, v in params.items() if v is not None}
     clean["timestamp"] = int(time.time() * 1000)
-    clean.setdefault("recvWindow", 5000)
+    clean.setdefault("recvWindow", 10000)
     qs = urllib.parse.urlencode(clean)
     sec_str = str(api_secret or "").strip()
     if "-----BEGIN" in sec_str and "PRIVATE KEY" in sec_str:

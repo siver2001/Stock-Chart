@@ -115,12 +115,16 @@ def normalize_mt5_symbol(broker_symbol: str) -> str:
         return "XAUUSD"
     if s.startswith("XAGUSD"):
         return "XAGUSD"
-    # Strip trailing Exness mini/cent suffix 'M' or 'C' from US stock tickers (e.g. AAPLM -> AAPL, NVDAM -> NVDA)
-    if len(s) >= 4 and s.endswith(("M", "C")) and s[:-1].isalpha():
-        known_stocks = {
-            "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "GOOG", "TSLA",
-            "AMD", "AVGO", "NFLX", "JPM", "COST", "ORCL", "LLY", "CRM", "ADBE",
-        }
+    # Strip trailing Exness mini/cent suffix 'M' or 'C' from ALL US Top-120 stock tickers (e.g. AAPLM -> AAPL, PLTRM -> PLTR)
+    if len(s) >= 2 and s.endswith(("M", "C")) and s[:-1].isalpha():
+        try:
+            from screener import SCREENER_PRESET_UNIVERSES
+            known_stocks = set(SCREENER_PRESET_UNIVERSES.get("US_ALL", ()))
+        except Exception:
+            known_stocks = {
+                "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "GOOG", "TSLA",
+                "AMD", "AVGO", "NFLX", "JPM", "COST", "ORCL", "LLY", "CRM", "ADBE",
+            }
         if s[:-1] in known_stocks:
             return s[:-1]
     return s
@@ -318,7 +322,7 @@ double ExtractJsonDouble(string obj, string key) {{
    int n = StringLen(obj);
    while(end < n) {{
       ushort ch = StringGetCharacter(obj, end);
-      if((ch >= '0' && ch <= '9') || ch == '.' || ch == '-') end++;
+      if((ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '+' || ch == 'e' || ch == 'E') end++;
       else break;
    }}
    return StringToDouble(StringSubstr(obj, start, end - start));
@@ -371,12 +375,20 @@ void ExecuteCommandObject(string cmdObj) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+            double curVol = PositionGetDouble(POSITION_VOLUME);
+            double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
             double closeVol = NormalizeLot(sym, lots);
-            ok = g_trade.PositionClosePartial(tk, closeVol);
-            fillPx = g_trade.ResultPrice();
-            fillLots = closeVol;
-            if(ok && slPrice > 0) g_trade.PositionModify(tk, slPrice, 0.0);
-            if(!ok) err = g_trade.ResultRetcodeDescription();
+            if(closeVol >= curVol - 0.0001 || (curVol - closeVol) < minLot - 0.0001) {{
+               if(slPrice > 0) ok = g_trade.PositionModify(tk, slPrice, 0.0);
+               else ok = true;
+               if(!ok) err = g_trade.ResultRetcodeDescription();
+            }} else {{
+               ok = g_trade.PositionClosePartial(tk, closeVol);
+               fillPx = g_trade.ResultPrice();
+               fillLots = closeVol;
+               if(ok && slPrice > 0) g_trade.PositionModify(tk, slPrice, 0.0);
+               if(!ok) err = g_trade.ResultRetcodeDescription();
+            }}
             break;
          }}
       }}
