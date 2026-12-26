@@ -367,12 +367,13 @@ def get_recent_close_fill(
     mode: str,
     symbol: str,
     since_ms: int = 0,
+    exact_start: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Fetches most recent closing trades on Binance for a symbol closed externally (server SL or manual close)."""
     sym = symbol.upper()
     params: Dict[str, Any] = {"symbol": sym, "limit": 20}
     if since_ms > 0:
-        params["startTime"] = max(0, int(since_ms) - 60_000)
+        params["startTime"] = int(since_ms) if exact_start else max(0, int(since_ms) - 60_000)
     ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/userTrades", params)
     if not ok or not isinstance(data, list) or not data:
         return None
@@ -854,16 +855,19 @@ def close_futures_position(
     if not is_binance_futures_symbol(sym):
         return {"ok": False, "error": "Not Binance symbol"}
 
-    # Check live position size first so closing an already-stopped position succeeds cleanly without error
+    # Check live position size first so closing an already-stopped position succeeds cleanly without error.
+    # Execute MARKET reduceOnly close FIRST; only cancel leftover STOP_MARKET orders AFTER close succeeds
+    # so a failed close NEVER leaves the position naked without SL on Binance!
     pos_ok, live_amt = _get_exchange_position_amt(account_id, mode, sym)
-    _cancel_symbol_orders(account_id, mode, sym)
     if pos_ok and abs(live_amt) <= 0:
+        _cancel_symbol_orders(account_id, mode, sym)
         return {"ok": True, "order_id": "", "fill_price": 0.0, "already_closed": True}
 
     flt = _get_symbol_filters(mode, sym)
     close_qty = abs(live_amt) if (pos_ok and abs(live_amt) > 0) else qty
     qty_str = round_to_step(close_qty, flt["stepSize"])
     if Decimal(qty_str) <= 0:
+        _cancel_symbol_orders(account_id, mode, sym)
         return {"ok": True, "order_id": "", "fill_price": 0.0}
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
     ok, res = _signed_fapi(
@@ -883,6 +887,7 @@ def close_futures_position(
     if not ok:
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": msg}
+    _cancel_symbol_orders(account_id, mode, sym)
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
@@ -891,11 +896,12 @@ def close_futures_position(
 
 
 def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
-    """Queries live positions on Binance and immediately closes ALL of them."""
+    """Queries live positions on Binance and immediately closes ALL of them, reporting any failures explicitly."""
     ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v2/positionRisk")
     if not ok or not isinstance(data, list):
-        return {"ok": False, "closed": 0, "error": str(data)}
+        return {"ok": False, "closed": 0, "failed_symbols": [], "error": str(data)}
     closed = 0
+    failed_symbols: List[str] = []
     for p in data:
         amt = float(p.get("positionAmt") or 0.0)
         if abs(amt) <= 0:
@@ -905,4 +911,11 @@ def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
         r = close_futures_position(account_id, mode, sym, side, abs(amt))
         if r.get("ok"):
             closed += 1
-    return {"ok": True, "closed": closed}
+        else:
+            failed_symbols.append(f"{sym} ({r.get('error', 'unknown')})")
+    return {
+        "ok": len(failed_symbols) == 0,
+        "closed": closed,
+        "failed_symbols": failed_symbols,
+        "error": "; ".join(failed_symbols) if failed_symbols else "",
+    }

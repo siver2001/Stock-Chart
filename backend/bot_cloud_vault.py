@@ -154,6 +154,9 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
                 return False
 
             raw_db = decode_db_bytes(ct)
+            # Validate SQLite header magic bytes before replacing local DB (blocks corrupt snapshots!)
+            if not raw_db or len(raw_db) < 100 or raw_db[:16] != b"SQLite format 3\x00":
+                return False
             db_path.parent.mkdir(parents=True, exist_ok=True)
             # Clean stale WAL/SHM before atomic swap
             for suffix in ("-wal", "-shm"):

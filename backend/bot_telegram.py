@@ -9,7 +9,9 @@ Architectural guarantee:
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
@@ -24,35 +26,43 @@ def send_telegram_raw(bot_token: str, chat_id: str, text: str, parse_mode: str =
         return False, "Chưa cấu hình Telegram Bot Token hoặc Chat ID."
 
     url = f"https://api.telegram.org/bot{tok}/sendMessage"
-    payload = json.dumps(
-        {
+
+    def _post(body_text: str, pm: Optional[str]) -> Tuple[bool, str, int]:
+        body_obj: Dict[str, Any] = {
             "chat_id": cid,
-            "text": text[:3900],
-            "parse_mode": parse_mode,
+            "text": body_text[:3900],
             "disable_web_page_preview": True,
         }
-    ).encode("utf-8")
-
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "VNStockProBot/1.0"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            if body.get("ok"):
-                return True, "Đã gửi thông báo Telegram thành công."
-            return False, str(body.get("description") or "Telegram API trả về lỗi.")
-    except urllib.error.HTTPError as e:
+        if pm:
+            body_obj["parse_mode"] = pm
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body_obj).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "VNStockProBot/1.0"},
+            method="POST",
+        )
         try:
-            err_body = e.read().decode("utf-8", errors="ignore")
-            return False, f"HTTP {e.code}: {err_body[:180]}"
-        except Exception:
-            return False, f"HTTP {e.code}"
-    except Exception as e:
-        return False, f"Không kết nối được Telegram API: {e}"
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if body.get("ok"):
+                    return True, "Đã gửi thông báo Telegram thành công.", 200
+                return False, str(body.get("description") or "Telegram API trả về lỗi."), 400
+        except urllib.error.HTTPError as e:
+            try:
+                err_body = e.read().decode("utf-8", errors="ignore")
+                return False, f"HTTP {e.code}: {err_body[:180]}", e.code
+            except Exception:
+                return False, f"HTTP {e.code}", e.code
+        except Exception as e:
+            return False, f"Không kết nối được Telegram API: {e}", 0
+
+    ok, msg, code = _post(text, parse_mode)
+    # Fallback to plain text if Telegram rejects HTML entities so NO critical alert is ever dropped!
+    if (not ok) and code == 400 and parse_mode and "parse entities" in msg.lower():
+        plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+        ok2, msg2, _ = _post(plain, None)
+        return ok2, msg2
+    return ok, msg
 
 
 def send_test_telegram(user_id: str, bot_token_override: Optional[str] = None, chat_id_override: Optional[str] = None) -> Tuple[bool, str]:
@@ -67,12 +77,16 @@ def send_test_telegram(user_id: str, bot_token_override: Optional[str] = None, c
     return send_telegram_raw(tok, cid, msg)
 
 
+def _esc(val: Any) -> str:
+    return html.escape(str(val if val is not None else ""), quote=False)
+
+
 def notify_security_event(user_id: str, title: str, detail: str, ip_address: str = "") -> Tuple[bool, str]:
     creds = get_user_telegram_credentials(user_id)
     if not creds["notify_security"] or not creds["bot_token"] or not creds["chat_id"]:
         return False, "skipped"
-    ip_line = f"\n🌐 IP: <code>{ip_address}</code>" if ip_address else ""
-    msg = f"<b>🛡 CẢNH BÁO BẢO MẬT BOT</b>\n<b>{title}</b>\n{detail}{ip_line}"
+    ip_line = f"\n🌐 IP: <code>{_esc(ip_address)}</code>" if ip_address else ""
+    msg = f"<b>🛡 CẢNH BÁO BẢO MẬT BOT</b>\n<b>{_esc(title)}</b>\n{_esc(detail)}{ip_line}"
     return send_telegram_raw(creds["bot_token"], creds["chat_id"], msg)
 
 
@@ -96,17 +110,17 @@ def notify_signal(
         return False, "skipped"
     arrow = "🟢 LONG ↑" if side.upper() == "LONG" else "🔴 SHORT ↓"
     tp_line = f"\n🎯 TP1: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Chốt 50% + Dời SL Hòa vốn + Gồng Chandelier Trail</i>"
-    lot_line = f"\n📦 Khối lượng chuẩn: <b>{lot_hint}</b>" if lot_hint else ""
-    note_line = f"\n📝 {note}" if note else ""
+    lot_line = f"\n📦 Khối lượng chuẩn: <b>{_esc(lot_hint)}</b>" if lot_hint else ""
+    note_line = f"\n📝 {_esc(note)}" if note else ""
     msg = (
         f"<b>📡 TÍN HIỆU BOT 2 CHIỀU · {arrow}</b>\n"
-        f"📌 Mã: <b>{symbol}</b> ({timeframe} + HTF {htf_timeframe or 'None'})\n"
-        f"💼 Tài khoản: <i>{account_name}</i>\n"
+        f"📌 Mã: <b>{_esc(symbol)}</b> ({_esc(timeframe)} + HTF {_esc(htf_timeframe or 'None')})\n"
+        f"💼 Tài khoản: <i>{_esc(account_name)}</i>\n"
         f"💰 Giá tín hiệu: <code>{price:,.4f}</code>"
         f"{lot_line}\n"
         f"🛑 SL đóng nến: <code>{stop_loss:,.4f}</code> | Hard SL: <code>{hard_stop:,.4f}</code>"
         f"{tp_line}\n"
-        f"⚙️ Trạng thái: <b>{status_label}</b>{note_line}"
+        f"⚙️ Trạng thái: <b>{_esc(status_label)}</b>{note_line}"
     )
     return send_telegram_raw(creds["bot_token"], creds["chat_id"], msg)
 
@@ -135,11 +149,11 @@ def notify_trade_execution(
         sign = "+" if pnl_usd >= 0 else ""
         pct_str = f" ({sign}{pnl_pct:.2f}%)" if pnl_pct is not None else ""
         pnl_line = f"\n💵 PnL thực nhận: <b>{sign}${pnl_usd:,.2f}{pct_str}</b>"
-    reason_line = f"\n📌 Lý do: {reason}" if reason else ""
-    kl_text = lot_hint if lot_hint else f"{qty:,.5f}"
+    reason_line = f"\n📌 Lý do: {_esc(reason)}" if reason else ""
+    kl_text = _esc(lot_hint) if lot_hint else f"{qty:,.5f}"
     msg = (
-        f"<b>{emoji} [{mode}] {action} {side} · {symbol}</b>\n"
-        f"💼 Tài khoản: <i>{account_name}</i> (x{leverage:g})\n"
+        f"<b>{emoji} [{_esc(mode)}] {_esc(action)} {_esc(side)} · {_esc(symbol)}</b>\n"
+        f"💼 Tài khoản: <i>{_esc(account_name)}</i> (x{leverage:g})\n"
         f"💰 Giá khớp: <code>{price:,.4f}</code> · KL: <code>{kl_text}</code>"
         f"{pnl_line}{reason_line}"
     )

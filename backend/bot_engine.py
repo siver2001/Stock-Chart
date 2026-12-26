@@ -1037,6 +1037,30 @@ def _close_position_internal(
         ex_res = bot_binance.close_futures_position(
             account["id"], account["mode"], pos["symbol"], pos["side"], float(pos["qty"])
         )
+        if (not ex_res.get("ok")) and str(reason).upper() != "PANIC_CLOSE_ALL":
+            err_msg = str(ex_res.get("error") or "Binance close failed")
+            append_audit_log(
+                user_id=account["user_id"],
+                account_id=account["id"],
+                event_type="EXCHANGE_CLOSE_FAILED",
+                severity="CRITICAL",
+                summary=f"Chưa đóng được vị thế {pos['side']} {pos['symbol']} trên Binance ({err_msg}) — giữ nguyên trạng thái OPEN trong DB để thử lại!",
+            )
+            notify_security_event(
+                account["user_id"],
+                f"🚨 LỖI ĐÓNG LỆNH BINANCE · {pos['symbol']}",
+                f"Lý do: {reason}\nLỗi sàn: {err_msg}\nBot vẫn giữ vị thế OPEN để thử đóng lại nhịp sau — bạn nên kiểm tra app Binance nếu khẩn cấp!",
+            )
+            return {
+                "position_id": pos["id"],
+                "symbol": pos["symbol"],
+                "side": pos["side"],
+                "exchange_close_failed": True,
+                "error": err_msg,
+                "realized_pnl_usd": 0.0,
+                "realized_pnl_pct": 0.0,
+                "reason": reason,
+            }
         if ex_res.get("ok") and float(ex_res.get("fill_price") or 0.0) > 0:
             exit_price = float(ex_res["fill_price"])
     elif (not skip_exchange_close) and _is_mt5_bridge_account(account):
@@ -1197,6 +1221,7 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
     accounts = [get_account(account_id, user_id)] if account_id else list_accounts(user_id)
     accounts = [a for a in accounts if a is not None]
     closed_list = []
+    panic_errors: List[str] = []
 
     for acct in accounts:
         with db_conn() as conn:
@@ -1210,8 +1235,11 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
             closed_list.append(_close_position_internal(acct, pos, exit_p, "PANIC_CLOSE_ALL"))
 
         # Also sweep ANY residual open positions directly on Binance exchange or Exness MT5 Bridge!
+        exchange_panic_err = ""
         if _is_live_binance_account(acct):
-            bot_binance.panic_close_all_on_exchange(acct["id"], acct["mode"])
+            pan_res = bot_binance.panic_close_all_on_exchange(acct["id"], acct["mode"])
+            if not pan_res.get("ok"):
+                exchange_panic_err = str(pan_res.get("error") or "Không đóng hết được trên Binance!")
         elif _is_mt5_bridge_account(acct):
             enqueue_mt5_command(account_id=acct["id"], action="PANIC_CLOSE_ALL", symbol="ALL")
 
@@ -1226,8 +1254,26 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
                 """,
                 (_utc_iso(), acct["id"], user_id),
             )
+        if exchange_panic_err:
+            panic_errors.append(f"{acct['name']}: {exchange_panic_err}")
+            append_audit_log(
+                user_id=user_id,
+                account_id=acct["id"],
+                event_type="PANIC_CLOSE_EXCHANGE_ERROR",
+                severity="CRITICAL",
+                ip_address=ip_address,
+                summary=f"PANIC CLOSE LỖI TRÊN SÀN BINANCE ({acct['name']}): {exchange_panic_err} — hãy mở app Binance đóng tay NGAY!",
+            )
+            notify_security_event(
+                user_id,
+                f"🚨 PANIC CLOSE CHƯA ĐÓNG HẾT TRÊN BINANCE · {acct['name']}",
+                f"Lỗi: {exchange_panic_err}\nHãy mở app Binance Futures kiểm tra & đóng thủ công NGAY!",
+                ip_address=ip_address,
+            )
 
     summary = f"🚨 PANIC CLOSE ALL: Đã đóng {len(closed_list)} vị thế và khóa {len(accounts)} tài khoản về ALERT_ONLY."
+    if panic_errors:
+        summary += f" ⚠️ CẢNH BÁO LỖI SÀN: {'; '.join(panic_errors)} — mở app Binance đóng tay NGAY!"
     append_audit_log(
         user_id=user_id,
         account_id=account_id or "",
@@ -1235,13 +1281,14 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
         severity="CRITICAL",
         ip_address=ip_address,
         summary=summary,
-        detail={"closed_count": len(closed_list), "locked_accounts": [a["id"] for a in accounts]},
+        detail={"closed_count": len(closed_list), "locked_accounts": [a["id"] for a in accounts], "exchange_errors": panic_errors},
     )
     notify_security_event(user_id, "🚨 PANIC CLOSE ALL ĐÃ KÍCH HOẠT", summary, ip_address=ip_address)
     return {
         "closed_positions": closed_list,
         "closed_count": len(closed_list),
         "locked_accounts_count": len(accounts),
+        "exchange_errors": panic_errors,
         "message": summary,
     }
 
@@ -1262,7 +1309,7 @@ def _check_and_apply_circuit_breakers(account: Dict[str, Any], live_equity: floa
                 "UPDATE bot_accounts SET daily_date = ?, daily_start_equity_usd = ?, peak_equity_usd = ? WHERE id = ?",
                 (today, round(daily_start, 2), round(peak_eq, 2), account["id"]),
             )
-    else:
+    elif raw_peak is None or peak_eq > float(raw_peak) + 0.005:
         with db_conn() as conn:
             conn.execute("UPDATE bot_accounts SET peak_equity_usd = ? WHERE id = ?", (round(peak_eq, 2), account["id"]))
 
@@ -1428,7 +1475,7 @@ def _apply_exchange_minimum_guard(
         req_notional = min_units * live_p
         req_margin = req_notional / max(1.0, max_lev)
         req_risk_pct = (min_units * sl_dist / max(eq_now, 1e-6)) * 100.0
-        margin_ok = True if usable_margin is None else (req_margin <= usable_margin or req_notional <= eq_now * max_lev * 1.25)
+        margin_ok = True if usable_margin is None else (req_margin <= usable_margin)
         if margin_ok and req_risk_pct <= max_safe_risk_pct:
             return True, min_units, req_notional, req_margin, ""
         need_eq = round((min_units * sl_dist) / max(float(risk_pct) / 100.0, 1e-4), 0)
@@ -1536,11 +1583,26 @@ def reconcile_binance_account(
     for pos in db_open_rows:
         sym = str(pos["symbol"]).upper()
         ex_p = ex_positions.get(sym)
-        if not ex_p or abs(float(ex_p.get("positionAmt") or 0.0)) <= 0:
-            # Ghost position: closed on Binance (by server STOP_MARKET, liquidation, or user manual close!)
-            bot_binance._cancel_symbol_orders(aid, mode, sym)
+        ex_side = str(ex_p.get("side") or "").upper() if ex_p else ""
+        if not ex_p or abs(float(ex_p.get("positionAmt") or 0.0)) <= 0 or (ex_side and ex_side != str(pos["side"]).upper()):
+            # Ghost position: closed (or manually reversed!) on Binance
+            if not ex_p or abs(float(ex_p.get("positionAmt") or 0.0)) <= 0:
+                bot_binance._cancel_symbol_orders(aid, mode, sym)
             opened_ms = int(_parse_iso(pos.get("opened_at") or now_iso).timestamp() * 1000)
-            fill_info = bot_binance.get_recent_close_fill(aid, mode, sym, since_ms=opened_ms)
+            # Exclude already-booked PARTIAL_TP fills so realized_pnl is NEVER double-counted!
+            exact_start = False
+            since_ms = opened_ms
+            with db_conn() as conn:
+                pt_row = conn.execute(
+                    "SELECT MAX(created_at) AS last_pt FROM bot_orders WHERE account_id = ? AND position_id = ? AND action LIKE 'PARTIAL_TP%'",
+                    (aid, pos["id"]),
+                ).fetchone()
+            if pt_row and pt_row["last_pt"]:
+                last_pt_ms = int(_parse_iso(str(pt_row["last_pt"])).timestamp() * 1000)
+                if last_pt_ms >= opened_ms:
+                    since_ms = last_pt_ms + 1000
+                    exact_start = True
+            fill_info = bot_binance.get_recent_close_fill(aid, mode, sym, since_ms=since_ms, exact_start=exact_start)
             exit_px = (
                 float(fill_info["exit_price"])
                 if (fill_info and float(fill_info.get("exit_price") or 0.0) > 0)
@@ -1665,8 +1727,19 @@ def reconcile_binance_account(
             else:
                 delta = round(wallet_bal - cur_equity, 2)
                 # Treat >= $2 and >= 0.5% unexplained difference (after trade sync) as Deposit or Withdrawal!
+                # Guard against mistaking residual SL/TP fill / funding / rebate for WITHDRAWAL (which would disable breakers!)
                 flow_threshold = max(2.0, cur_equity * 0.005)
-                if abs(delta) >= flow_threshold:
+                recent_cutoff = (_utc_now() - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                rec_row = conn.execute(
+                    "SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS rpnl, COUNT(*) AS cnt FROM bot_positions WHERE account_id = ? AND status = 'CLOSED' AND closed_at >= ?",
+                    (aid, recent_cutoff),
+                ).fetchone()
+                recent_cnt = int(rec_row["cnt"] or 0) if rec_row else 0
+                recent_rpnl = float(rec_row["rpnl"] or 0.0) if rec_row else 0.0
+                likely_trading_pnl = (closed_externally > 0) or (
+                    recent_cnt > 0 and abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                )
+                if abs(delta) >= flow_threshold and not likely_trading_pnl:
                     balance_delta = delta
                     new_cap = max(10.0, round(cur_capital + delta, 2)) if delta > 0 else max(0.0, round(cur_capital + delta, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
