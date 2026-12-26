@@ -196,7 +196,7 @@ class AccountUpdateRequest(BaseModel):
 
 class CredentialsRequest(BaseModel):
     api_key: str = Field(..., min_length=6, max_length=256)
-    api_secret: str = Field(..., min_length=6, max_length=256)
+    api_secret: str = Field(..., min_length=6, max_length=4096)
     passphrase: str = Field(default="", max_length=128)
     key_label: str = Field(default="", max_length=80)
     permissions_note: str = Field(default="Trade-Only (No Withdraw)", max_length=120)
@@ -309,6 +309,36 @@ def _require_auth(
     if not user:
         raise HTTPException(status_code=401, detail="Tài khoản Bot không tồn tại.")
     return {"user": user, "session": sess}
+
+
+def _get_account_or_404(account_id: str, user_id: str) -> Dict[str, Any]:
+    """Looks up account and forces a Cloud Vault pull on cache miss (fixes multi-lambda Vercel races)."""
+    acct = get_account(account_id, user_id)
+    if not acct:
+        pull_vault_if_needed(get_db_path(), force=True)
+        acct = get_account(account_id, user_id)
+    if not acct:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    return acct
+
+
+@bot_router.get("/crypto/ed25519-keypair")
+def bot_generate_ed25519_keypair(ctx: Dict[str, Any] = Depends(_require_auth)):
+    """Generates a fresh Ed25519 keypair for Binance Self-generated API keys (allows Futures without static IP)."""
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.hazmat.primitives import serialization
+
+    priv = ed25519.Ed25519PrivateKey.generate()
+    priv_pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("ascii")
+    pub_pem = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    return {"public_key_pem": pub_pem.strip(), "private_key_pem": priv_pem.strip()}
 
 
 def _verify_sensitive_action(
@@ -812,9 +842,7 @@ def bot_create_account(req: AccountCreateRequest, request: Request, ctx: Dict[st
 
 @bot_router.patch("/accounts/{account_id}")
 def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
 
     updates = req.model_dump(exclude_none=True)
     confirm_code = updates.pop("confirm_code", None)
@@ -902,9 +930,7 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
 
 @bot_router.delete("/accounts/{account_id}")
 def bot_delete_account(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     if existing["open_positions_count"] > 0:
         raise HTTPException(status_code=400, detail="Vui lòng đóng hết vị thế đang mở trước khi xóa tài khoản.")
     delete_account(account_id, ctx["user"]["id"])
@@ -921,9 +947,7 @@ def bot_delete_account(account_id: str, request: Request, ctx: Dict[str, Any] = 
 
 @bot_router.post("/accounts/{account_id}/credentials")
 def bot_save_credentials(account_id: str, req: CredentialsRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     if "BINANCE" not in str(existing.get("exchange") or "").upper() and str(existing.get("market") or "").upper() != "CRYPTO":
         raise HTTPException(
             status_code=400,
@@ -960,9 +984,7 @@ def bot_save_credentials(account_id: str, req: CredentialsRequest, request: Requ
 
 @bot_router.delete("/accounts/{account_id}/credentials")
 def bot_delete_credentials(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     delete_account_credentials(account_id)
     append_audit_log(
         user_id=ctx["user"]["id"],
@@ -977,9 +999,7 @@ def bot_delete_credentials(account_id: str, request: Request, ctx: Dict[str, Any
 
 @bot_router.post("/accounts/{account_id}/toggle-lock")
 def bot_toggle_lock(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     new_locked = not existing["is_locked"]
     updated = update_account(account_id, ctx["user"]["id"], {"is_locked": new_locked})
     append_audit_log(
@@ -1149,9 +1169,7 @@ def bot_test_exchange(
     env: Optional[str] = Query(default=None),
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    acct = get_account(account_id, ctx["user"]["id"])
-    if not acct:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    acct = _get_account_or_404(account_id, ctx["user"]["id"])
     if "BINANCE" not in str(acct.get("exchange") or "").upper() and str(acct.get("market") or "").upper() != "CRYPTO":
         raise HTTPException(
             status_code=400,
@@ -1190,9 +1208,7 @@ def bot_sync_exchange(
     Syncs real USDT wallet balance, detects deposits/withdrawals safely (no false Drawdown breaker),
     reconciles any positions closed externally on Binance, and restores missing server STOP_MARKET orders!
     """
-    acct = get_account(account_id, ctx["user"]["id"])
-    if not acct:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    acct = _get_account_or_404(account_id, ctx["user"]["id"])
     if "BINANCE" not in str(acct.get("exchange") or "").upper() and str(acct.get("market") or "").upper() != "CRYPTO":
         raise HTTPException(
             status_code=400,
@@ -1522,9 +1538,7 @@ def bot_generate_mt5_token(
     request: Request,
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
         _verify_sensitive_action(ctx["user"], req.confirm_code)
 
@@ -1553,9 +1567,7 @@ def bot_revoke_mt5_token(
     request: Request,
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     updated = revoke_mt5_bridge_token(account_id, ctx["user"]["id"])
     append_audit_log(
         user_id=ctx["user"]["id"],
@@ -1574,9 +1586,7 @@ def bot_download_mt5_ea(
     request: Request,
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    existing = get_account(account_id, ctx["user"]["id"])
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
     origin = str(request.base_url).rstrip("/")
     bridge_url = f"{origin}/api/bot/mt5"
     src = generate_mt5_ea_source(bridge_url, existing.get("name") or "Exness MT5")

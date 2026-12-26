@@ -12,9 +12,11 @@ Zero-Trust Binance USD-M Futures Execution Connector (TESTNET & LIVE).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -44,12 +46,39 @@ def _base_url_for_mode(mode: str, account_id: str = "") -> str:
     return DEMO_FAPI_BASE
 
 
+def _normalize_pem_key(raw_secret: str) -> bytes:
+    """Reconstructs clean PEM newlines even if pasted into a single-line input box."""
+    s = str(raw_secret or "").strip()
+    m = re.match(r"^(-----BEGIN [^-]+-----)\s*(.*?)\s*(-----END [^-]+-----)$", s, flags=re.DOTALL)
+    if not m:
+        return s.encode("utf-8")
+    header, body, footer = m.group(1), re.sub(r"\s+", "", m.group(2)), m.group(3)
+    wrapped = "\n".join(body[i:i + 64] for i in range(0, len(body), 64))
+    return f"{header}\n{wrapped}\n{footer}\n".encode("utf-8")
+
+
 def _sign_query(params: Dict[str, Any], api_secret: str) -> str:
     clean = {k: v for k, v in params.items() if v is not None}
     clean["timestamp"] = int(time.time() * 1000)
     clean.setdefault("recvWindow", 5000)
     qs = urllib.parse.urlencode(clean)
-    sig = hmac.new(api_secret.encode("utf-8"), qs.encode("utf-8"), hashlib.sha256).hexdigest()
+    sec_str = str(api_secret or "").strip()
+    if "-----BEGIN" in sec_str and "PRIVATE KEY" in sec_str:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+        priv = load_pem_private_key(_normalize_pem_key(sec_str), password=None)
+        if isinstance(priv, ed25519.Ed25519PrivateKey):
+            sig_bytes = priv.sign(qs.encode("ascii"))
+        elif isinstance(priv, rsa.RSAPrivateKey):
+            sig_bytes = priv.sign(qs.encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+        else:
+            raise ValueError("Unsupported asymmetric Binance private key type (use Ed25519 or RSA).")
+        sig_b64 = base64.b64encode(sig_bytes).decode("ascii")
+        sig = urllib.parse.quote(sig_b64, safe="")
+    else:
+        sig = hmac.new(sec_str.encode("utf-8"), qs.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{qs}&signature={sig}"
 
 

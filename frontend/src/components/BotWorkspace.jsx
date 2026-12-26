@@ -71,6 +71,7 @@ import {
   botDownloadMt5Ea,
   botGetScheduler,
   botToggleScheduler,
+  botGenerateEd25519Keypair,
 } from '../api/botApi'
 
 const STRATEGY_META = {
@@ -449,6 +450,8 @@ export default function BotWorkspace({
   const [allocBinanceUsd, setAllocBinanceUsd] = useState('')
   const [allocPreview, setAllocPreview] = useState(null)
   const [allocBusy, setAllocBusy] = useState(false)
+  const [ed25519PubKey, setEd25519PubKey] = useState('')
+  const [ed25519Busy, setEd25519Busy] = useState(false)
 
   const isBinanceAccount = (acct) =>
     String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
@@ -837,12 +840,33 @@ export default function BotWorkspace({
     })
   }
 
+  const handleGenerateEd25519 = async () => {
+    setEd25519Busy(true)
+    try {
+      const res = await botGenerateEd25519Keypair()
+      setEd25519PubKey(res.public_key_pem || '')
+      setVaultForm((p) => ({
+        ...p,
+        api_secret: res.private_key_pem || '',
+        permissions_note: p.permissions_note?.includes('Ed25519')
+          ? p.permissions_note
+          : 'LIVE Futures Ed25519 (No Withdraw)',
+      }))
+      notifyToast('success', 'Đã tạo cặp khóa Ed25519! Hãy copy Public Key dán lên Binance (Self-generated) rồi dán API Key về đây.')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setEd25519Busy(false)
+    }
+  }
+
   const handleSaveVault = async (e) => {
     e.preventDefault()
     if (!vaultAcct) return
     try {
       const res = await botSaveCredentials(vaultAcct.id, vaultForm)
       setVaultAcct(null)
+      setEd25519PubKey('')
       setVaultForm({
         api_key: '',
         api_secret: '',
@@ -3708,7 +3732,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: WRITE-ONLY ENCRYPTED API KEY VAULT ================= */}
       {vaultAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => setVaultAcct(null)}>
+        <div className="tv-bot-modal-backdrop" onClick={() => { setVaultAcct(null); setEd25519PubKey('') }}>
           <form className="tv-bot-modal" onSubmit={handleSaveVault} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>
@@ -3716,7 +3740,7 @@ export default function BotWorkspace({
                   ? `💰 Két sắt API Key LIVE (Tiền thật) · ${vaultAcct.name}`
                   : `🧪 Két sắt API Key DEMO / TESTNET · ${vaultAcct.name}`}
               </h3>
-              <button type="button" onClick={() => setVaultAcct(null)}><X size={16} /></button>
+              <button type="button" onClick={() => { setVaultAcct(null); setEd25519PubKey('') }}><X size={16} /></button>
             </div>
             <div
               className={
@@ -3724,15 +3748,15 @@ export default function BotWorkspace({
                   ? 'tv-bot-live-guide-box'
                   : 'tv-bot-info-banner'
               }
-              style={{ marginBottom: 12 }}
+              style={{ marginBottom: 10 }}
             >
               <ShieldAlert size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
-              <div>
+              <div style={{ fontSize: 12.5 }}>
                 {String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE') ? (
                   <>
-                    <strong>💰 Đang gắn KEY TIỀN THẬT (lấy từ binance.com):</strong> Chỉ bật quyền{' '}
-                    <strong>Enable Reading + Enable Futures</strong> và <strong>TẮT 100% quyền Withdraw (Rút tiền)</strong>!
-                    Khóa được mã hóa <strong>AES-256-GCM (Write-Only)</strong> và KHÔNG BAO GIỜ lộ ra trình duyệt.
+                    <strong>💰 Nếu nút <code>Enable Futures</code> trên Binance bị xám:</strong> Binance khóa Futures cho khóa HMAC nếu không điền IP tĩnh.
+                    Hãy làm đúng 2 việc: (1) Mở ví <strong>Binance Futures + làm Quiz</strong> trên binance.com trước;
+                    (2) Bấm nút <strong>⚡ Tạo khóa Ed25519</strong> bên dưới để tạo API dạng <strong>Self-generated</strong> (tích được <code>Enable Futures</code> không cần IP tĩnh, <strong>TẮT Withdrawals</strong>!).
                   </>
                 ) : (
                   <>
@@ -3742,6 +3766,41 @@ export default function BotWorkspace({
                 )}
               </div>
             </div>
+            {(String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')) && (
+              <div className="tv-bot-guide-box" style={{ marginBottom: 10, padding: '8px 10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12, fontWeight: 600 }}>🔐 Khóa Ed25519 (Mở khóa Enable Futures trên Vercel):</span>
+                  <button
+                    type="button"
+                    className="tv-bot-mini-btn primary"
+                    disabled={ed25519Busy}
+                    onClick={handleGenerateEd25519}
+                  >
+                    <span>{ed25519Busy ? 'Đang tạo...' : '⚡ Tạo cặp khóa Ed25519'}</span>
+                  </button>
+                </div>
+                {ed25519PubKey && (
+                  <div style={{ marginTop: 8 }}>
+                    <div style={{ fontSize: 11.5, color: '#34d399', marginBottom: 4 }}>
+                      1) Copy <strong>Public Key</strong> này → vào Binance chọn <strong>Create API → Self-generated → Ed25519</strong> → dán vào rồi tích <strong>Enable Futures</strong> (Private Key đã tự điền sẵn ở ô bên dưới):
+                    </div>
+                    <pre style={{ fontSize: 11, padding: '6px 8px', background: 'rgba(2,6,23,0.75)', borderRadius: 6, overflowX: 'auto', margin: 0 }}>{ed25519PubKey}</pre>
+                    <button
+                      type="button"
+                      className="tv-bot-mini-btn"
+                      style={{ marginTop: 6 }}
+                      onClick={() => {
+                        navigator.clipboard?.writeText(ed25519PubKey)
+                        notifyToast('success', 'Đã copy Ed25519 Public Key!')
+                      }}
+                    >
+                      <Copy size={12} />
+                      <span>Copy Public Key dán lên Binance</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <label className="tv-bot-field">
               <span>API Key</span>
               <input
@@ -3753,14 +3812,25 @@ export default function BotWorkspace({
               />
             </label>
             <label className="tv-bot-field">
-              <span>API Secret</span>
-              <input
-                type="password"
-                required
-                placeholder="Dán API Secret sàn..."
-                value={vaultForm.api_secret}
-                onChange={(e) => setVaultForm((p) => ({ ...p, api_secret: e.target.value }))}
-              />
+              <span>API Secret (hoặc Private Key Ed25519)</span>
+              {String(vaultForm.api_secret || '').includes('BEGIN') ? (
+                <textarea
+                  rows={3}
+                  required
+                  style={{ fontFamily: 'monospace', fontSize: 11.5 }}
+                  placeholder="-----BEGIN PRIVATE KEY----- ..."
+                  value={vaultForm.api_secret}
+                  onChange={(e) => setVaultForm((p) => ({ ...p, api_secret: e.target.value }))}
+                />
+              ) : (
+                <input
+                  type="password"
+                  required
+                  placeholder="Dán API Secret hoặc Private Key Ed25519..."
+                  value={vaultForm.api_secret}
+                  onChange={(e) => setVaultForm((p) => ({ ...p, api_secret: e.target.value }))}
+                />
+              )}
             </label>
             <label className="tv-bot-field">
               <span>Passphrase (nếu sàn yêu cầu, VD: OKX — bỏ trống với Binance/Bybit)</span>

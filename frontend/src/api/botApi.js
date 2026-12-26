@@ -111,3 +111,5 @@ export const botDownloadMt5Ea = async (accountId) =>
 export const botGetScheduler = async () => (await botHttp.get('/scheduler')).data
 export const botToggleScheduler = async (enabled) =>
   (await botHttp.post('/scheduler/toggle', null, { params: { enabled } })).data
+export const botGenerateEd25519Keypair = async () =>
+  (await botHttp.get('/crypto/ed25519-keypair')).data

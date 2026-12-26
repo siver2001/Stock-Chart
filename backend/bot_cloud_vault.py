@@ -28,7 +28,7 @@ from bot_security import decrypt_secret, encrypt_secret
 _SYNC_LOCK = threading.RLock()
 _LAST_PULL_TS = 0.0
 _LOCAL_REVISION = 0
-_PULL_TTL_SECONDS = 0.5
+_PULL_TTL_SECONDS = 0.0 if os.environ.get("VERCEL") == "1" else 0.35
 _VAULT_ROW_ID = "primary_bot_vault_v1"
 _CLOUD_DISABLED_FOR_TESTS = False
 
