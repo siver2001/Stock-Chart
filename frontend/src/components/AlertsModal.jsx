@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { X, Bell, Plus, Trash2, Volume2, CheckCircle2, RotateCcw } from 'lucide-react'
 import { formatMarketPrice } from '../utils/marketMeta'
 import { playAlertChime } from '../utils/alertsEngine'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 const CONDITIONS = [
   { id: 'price_above', label: 'Giá cắt lên / ≥ mốc' },
@@ -68,7 +69,7 @@ export default function AlertsModal({
   }
 
   return (
-    <div className="tv-modal-backdrop" onClick={onClose}>
+    <div className="tv-modal-backdrop" {...makeBackdropCloseProps(onClose)}>
       <div className="tv-modal-box tv-alerts-modal" onClick={(e) => e.stopPropagation()}>
         <div className="tv-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

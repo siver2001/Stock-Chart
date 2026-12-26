@@ -28,6 +28,7 @@ import { runSignalScreener, fetchMarketRegime } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
 import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
 import { TvSelect, TvTimeframePicker } from './TvSelect'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 import {
   loadSavedScreenerTemplates,
   saveScreenerTemplate,
@@ -1006,7 +1007,7 @@ export default function ScreenerModal({
   const innerClass = embeddedMobile ? 'tv-scr-mobile-inner' : 'tv-modal-box tv-screener-modal'
 
   return (
-    <WrapperTag className={outerClass} onClick={embeddedMobile ? undefined : onClose}>
+    <WrapperTag className={outerClass} {...(embeddedMobile ? {} : makeBackdropCloseProps(onClose))}>
       <div className={innerClass} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="tv-modal-header">

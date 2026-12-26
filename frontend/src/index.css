@@ -8684,11 +8684,22 @@ body.theme-light .tv-bot-modal {
   border-color: #cbd5e1;
 }
 .tv-bot-modal-head {
+  position: sticky;
+  top: -18px;
+  z-index: 3;
+  background-color: inherit;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 4px;
+  margin: -18px -18px 6px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+.tv-bot-workspace.is-mobile .tv-bot-modal-head {
+  top: -14px;
+  margin: -14px -14px 6px;
+  padding: 12px 14px 9px;
 }
 .tv-bot-modal-head h3 {
   margin: 0;

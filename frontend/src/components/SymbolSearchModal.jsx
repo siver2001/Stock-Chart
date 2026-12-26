@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Search, X, Plus, Check, Globe, Sparkles } from 'lucide-react'
 import { searchSymbols } from '../api/stockApi'
 import { StockLogo } from './TradingViewWatchlist'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 const PRIMARY_TABS = [
   { id: 'all', label: 'Tất cả' },
@@ -163,7 +164,7 @@ export default function SymbolSearchModal({
   }
 
   return (
-    <div className="tv-modal-backdrop" onClick={onClose}>
+    <div className="tv-modal-backdrop" {...makeBackdropCloseProps(onClose)}>
       <div
         className="tv-modal-box tv-symbol-search-modal tv-global-search-modal"
         onClick={(e) => e.stopPropagation()}

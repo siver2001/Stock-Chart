@@ -20,6 +20,7 @@ import {
   fetchChartSettingsCloud,
   reconnectRealtimeSync,
 } from '../services/cloudStorage'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 export default function CloudSyncModal({
   isOpen,
@@ -166,7 +167,7 @@ export default function CloudSyncModal({
   }
 
   return (
-    <div className="tv-modal-backdrop" onClick={onClose} style={{ zIndex: 9999 }}>
+    <div className="tv-modal-backdrop" {...makeBackdropCloseProps(onClose)} style={{ zIndex: 9999 }}>
       <div
         className="tv-settings-modal"
         onClick={(e) => e.stopPropagation()}

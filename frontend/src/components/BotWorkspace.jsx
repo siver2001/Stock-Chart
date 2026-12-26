@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import QRCode from 'qrcode'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 import {
   ArrowLeft,
   Bot,
@@ -3260,7 +3261,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: CREATE ACCOUNT ================= */}
       {showCreateAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => setShowCreateAcct(false)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setShowCreateAcct(false))}>
           <form className="tv-bot-modal" onSubmit={handleCreateAccount} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>
@@ -3291,7 +3292,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.use_partial_tp_runner ? (newAcct.strategy === 'bot_gold_4h1d_keltner' ? '3 Bậc G6 (35%→35%→30%)' : newAcct.strategy?.startsWith('bot_gold_') ? '50%@+1.5R + BE + Runner' : '50%@+2R + Climax/Asym') : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: BE+0.15R@1.2R + PYR+1.0×@2R + HTF | S: Bear RSI>88 MR' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'ST: BE+0.12R@1.5R + PYR+0.5×@1.8R + Tr4× | MR: RSI<12' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'NO_TP (EMA5 / RSI2>75 / 12d)' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>
@@ -3474,7 +3475,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: EDIT ACCOUNT ================= */}
       {editingAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => setEditingAcct(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setEditingAcct(null))}>
           <form className="tv-bot-modal" onSubmit={handleSaveEditAccount} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>Điều chỉnh tham số · {editingAcct.name}</h3>
@@ -3652,13 +3653,13 @@ export default function BotWorkspace({
                 </select>
               </label>
               <label className="tv-bot-field full">
-                <span>Cơ chế chốt lời TOP 1 &amp; TOP 2 (Khuyên bật)</span>
+                <span>Cơ chế quản trị lãi &amp; chốt lời (Khuyên bật)</span>
                 <select
                   value={editingAcct.use_partial_tp_runner === false ? '0' : '1'}
                   onChange={(e) => setEditingAcct((p) => ({ ...p, use_partial_tp_runner: e.target.value === '1' }))}
                 >
-                  <option value="1">🎯 BẬT · Chốt 50% @ +1.5R/+2R + Dời SL Hòa vốn + Gồng Runner</option>
-                  <option value="0">Tắt · Chốt 100% tại TP cố định</option>
+                  <option value="1">🎯 BẬT · Siêu Bộ (BE-Lock + Nhồi PYR miễn phí + HTF/Trail)</option>
+                  <option value="0">Tắt · Chỉ thoát theo tín hiệu / SL cố định</option>
                 </select>
               </label>
               <label className="tv-bot-field">
@@ -3716,7 +3717,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: WRITE-ONLY ENCRYPTED API KEY VAULT ================= */}
       {vaultAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => { setVaultAcct(null); setEd25519PubKey('') }}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => { setVaultAcct(null); setEd25519PubKey('') })}>
           <form className="tv-bot-modal" onSubmit={handleSaveVault} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>
@@ -3854,7 +3855,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: 2-STEP PANIC CLOSE ================= */}
       {panicTarget && (
-        <div className="tv-bot-modal-backdrop" onClick={() => setPanicTarget(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setPanicTarget(null))}>
           <form className="tv-bot-modal danger" onSubmit={handleConfirmPanic} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>🚨 Xác nhận PANIC CLOSE · {panicTarget.label}</h3>
@@ -3891,7 +3892,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: CUSTOM BEAUTIFUL CONFIRMATION POPUP ================= */}
       {confirmDialog && (
-        <div className="tv-bot-modal-backdrop" onClick={() => !confirmBusy && setConfirmDialog(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !confirmBusy && setConfirmDialog(null))}>
           <div
             className={`tv-bot-modal ${confirmDialog.danger ? 'danger' : ''}`}
             style={{ maxWidth: 440 }}
@@ -3943,7 +3944,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: BINANCE CONNECTION TEST RESULT & TROUBLESHOOTING ================= */}
       {testResultModal && (
-        <div className="tv-bot-modal-backdrop" onClick={() => setTestResultModal(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setTestResultModal(null))}>
           <div
             className={`tv-bot-modal ${testResultModal.ok && !testResultModal.withdrawWarning ? '' : 'danger'}`}
             style={{ maxWidth: 500 }}
@@ -4044,7 +4045,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: EXNESS CFD CONNECTION GUIDE ================= */}
       {exnessGuideAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => setExnessGuideAcct(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setExnessGuideAcct(null))}>
           <div className="tv-bot-modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>📊 Hướng dẫn giao dịch trên Exness · {exnessGuideAcct.name}</h3>
@@ -4095,7 +4096,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: UNIVERSAL DEPOSIT / WITHDRAW / BALANCE SYNC ================= */}
       {balanceModalAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => !balanceBusy && setBalanceModalAcct(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !balanceBusy && setBalanceModalAcct(null))}>
           <form className="tv-bot-modal" style={{ maxWidth: 480 }} onSubmit={handleAdjustBalanceSubmit} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>💵 Nạp / Rút vốn &amp; Khớp số dư · {balanceModalAcct.name}</h3>
@@ -4163,7 +4164,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: EXNESS / UNIVERSAL MT5 EA BRIDGE ================= */}
       {mt5ModalAcct && (
-        <div className="tv-bot-modal-backdrop" onClick={() => !mt5Busy && setMt5ModalAcct(null)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !mt5Busy && setMt5ModalAcct(null))}>
           <div className="tv-bot-modal" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>🔌 Cầu nối Tự động Exness MT5 EA (Vàng / Bạc / CP Mỹ)</h3>
@@ -4282,7 +4283,7 @@ export default function BotWorkspace({
       )}
 
       {allocModalOpen && (
-        <div className="tv-bot-modal-backdrop" onClick={() => !allocBusy && setAllocModalOpen(false)}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !allocBusy && setAllocModalOpen(false))}>
           <div className="tv-bot-modal" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>⚖️ Tự động Chia vốn Tối ưu · Đồng bộ Số dư thật</h3>

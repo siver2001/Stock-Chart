@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { X, Settings, RotateCcw, Check, Plus, Trash2, Info, Sliders } from 'lucide-react'
 import { volumeOverlayConfig } from '../indicators/volumeOverlay'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 // Màu sắc mặc định cho các đường MA/EMA
 const DEFAULT_LINE_COLORS = ['#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#10b981', '#06b6d4']
@@ -240,7 +241,7 @@ export default function IndicatorSettingsModal({
   }
 
   return (
-    <div className="tv-modal-backdrop" onClick={onClose}>
+    <div className="tv-modal-backdrop" {...makeBackdropCloseProps(onClose)}>
       <div className="tv-settings-modal" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="tv-settings-header">

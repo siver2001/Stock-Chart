@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Search, X, Check, Star, Sparkles, Activity, BarChart2 } from 'lucide-react'
 
 import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 export { AVAILABLE_INDICATORS }
 
 export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onToggleIndicator }) {
@@ -32,7 +33,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
   })
 
   return (
-    <div className="tv-modal-backdrop" onClick={onClose}>
+    <div className="tv-modal-backdrop" {...makeBackdropCloseProps(onClose)}>
       <div className="tv-modal-box tv-indicators-modal" onClick={(e) => e.stopPropagation()}>
         <div className="tv-modal-header">
           <div className="tv-modal-title">

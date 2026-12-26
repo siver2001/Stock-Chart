@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
 import { X } from 'lucide-react'
+import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 export default function MobileBottomSheet({
   isOpen,
@@ -21,7 +22,7 @@ export default function MobileBottomSheet({
   if (!isOpen) return null
 
   return (
-    <div className="tv-mob-sheet-backdrop" onClick={onClose}>
+    <div className="tv-mob-sheet-backdrop" {...makeBackdropCloseProps(onClose)}>
       <div
         className="tv-mob-sheet"
         style={{ maxHeight }}
