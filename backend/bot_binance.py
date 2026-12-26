@@ -16,6 +16,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import threading
 import time
@@ -82,6 +83,14 @@ def _sign_query(params: Dict[str, Any], api_secret: str) -> str:
     return f"{qs}&signature={sig}"
 
 
+def _get_binance_proxy_url() -> str:
+    return (
+        os.environ.get("BOT_BINANCE_PROXY_URL")
+        or os.environ.get("BINANCE_PROXY_URL")
+        or ""
+    ).strip()
+
+
 def _http_request(
     url: str,
     method: str = "GET",
@@ -93,8 +102,15 @@ def _http_request(
         headers={"User-Agent": "VNStockProBot/3.0", **(headers or {})},
         method=method,
     )
+    proxy_url = _get_binance_proxy_url()
+    opener = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+        if proxy_url
+        else None
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        ctx_resp = opener.open(req, timeout=timeout) if opener else urllib.request.urlopen(req, timeout=timeout)
+        with ctx_resp as resp:
             raw = resp.read().decode("utf-8", errors="ignore")
             return True, json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
@@ -359,10 +375,20 @@ def get_recent_close_fill(
 def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
     snap = get_exchange_snapshot(account_id, mode, include_open_orders=False)
     if not snap.get("ok"):
+        raw_err = str(snap.get("error", "Không kết nối được Binance Futures."))
+        low = raw_err.lower()
+        is_geo = ("restricted location" in low) or ("451" in low) or ("eligibility" in low)
+        friendly = (
+            "🌐 Binance LIVE chặn IP máy chủ Vercel (HTTP 451 Restricted Location — vùng Mỹ). "
+            "API Key của bạn hoàn toàn ĐÚNG! Để chạy Binance LIVE cần đổi Vercel Region sang Seoul/Tokyo (hoặc dùng BOT_BINANCE_PROXY_URL / VPS Việt Nam chung Cloud Vault)."
+            if is_geo
+            else raw_err
+        )
         return {
             "ok": False,
+            "geo_blocked": is_geo,
             "environment": snap.get("environment", "BINANCE FUTURES"),
-            "message": snap.get("error", "Không kết nối được Binance Futures."),
+            "message": friendly,
         }
 
     env_label = snap["environment"]

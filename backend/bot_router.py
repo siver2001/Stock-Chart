@@ -877,10 +877,12 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
             if is_binance:
                 live_check = test_binance_connection(account_id, "LIVE")
                 if not live_check.get("ok"):
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"TỪ CHỐI BẬT LIVE: API Key không kết nối được Binance LIVE thật ({live_check.get('message', '')}). Kiểm tra xem bạn có gắn nhầm Key Testnet không!",
+                    detail_msg = (
+                        live_check.get("message", "")
+                        if live_check.get("geo_blocked")
+                        else f"TỪ CHỐI BẬT LIVE: API Key không kết nối được Binance LIVE thật ({live_check.get('message', '')}). Kiểm tra xem bạn có gắn nhầm Key Testnet không!"
                     )
+                    raise HTTPException(status_code=400, detail=detail_msg)
                 if live_check.get("withdraw_warning"):
                     raise HTTPException(
                         status_code=403,
