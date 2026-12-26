@@ -62,7 +62,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 (Pareto · 5CB≥4/5 · BE+0.15R@1.2R + HTF) · Vàng & Bạc LONG (Risk 2% · x6)",
+        "name": "🏆 TOP 1 (DUAL88 + PYR 1.0× · 5CB≥4/5 + Bear RSI>88) · Vàng & Bạc (x6 · R2%)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -75,30 +75,35 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_same_dir": 2,
         "default_cooldown": 2,
         "default_spike_guard": 0.0,
-        "default_direction": "LONG",
+        "default_direction": "BOTH",
         "partial_tp_r": 0.0,
         "partial_frac": 0.0,
         "partial_tp2_r": 0.0,
         "partial_tp2_frac": 0.0,
         "be_lock_r": 1.2,
         "be_plus_r": 0.15,
+        "pyr_r": 2.0,
+        "pyr_frac": 1.0,
+        "pyr_sl_lock_r": 0.25,
+        "mr_short_rsi_th": 88.0,
+        "mr_short_max_days": 3.0,
         "trail_atr_mult": 0.0,
         "trail_after_partial_only": False,
-        "short_partial_tp_r": 1.2,
-        "short_partial_frac": 0.45,
-        "short_partial_tp2_r": 2.5,
-        "short_partial_tp2_frac": 0.30,
-        "short_trail_atr_mult": 2.0,
-        "short_trail_after_partial_only": True,
+        "short_partial_tp_r": 0.0,
+        "short_partial_frac": 0.0,
+        "short_partial_tp2_r": 0.0,
+        "short_partial_tp2_frac": 0.0,
+        "short_trail_atr_mult": 0.0,
+        "short_trail_after_partial_only": False,
         "universe": ["XAUUSD", "XAGUSD"],
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 45.2,
-        "backtest_pf": 2.80,
-        "backtest_ann_pct": 16.7,
-        "backtest_max_dd": -16.6,
-        "summary": "TOP 1 Vàng & Bạc Pareto (5CB≥4/5 + 1D+1W · LONG · Khóa lãi +0.15R khi chạm +1.2R + Thoát 1D gãy Bear): PAXG 5Y $21,625 (WR 45.2%, PF 2.80, DD -16.6%, MC50 0.0%), GC+SI 2Y $36,257, 10Y $25,522 (WR 50.0%, PF 3.32)!",
+        "backtest_win_rate": 65.2,
+        "backtest_pf": 2.42,
+        "backtest_ann_pct": 39.7,
+        "backtest_max_dd": -25.1,
+        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× · 5CB≥4/5 LONG + Bear RSI2>88 SHORT · Khóa +0.15R@1.2R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y $53,159 (+39.7%/năm, WR 65.2%, PF 2.42, DD -25.1%, MC50 0.0%) · GC+SI 2Y $58,996 · 10Y $40,584 (PF 3.47)!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -133,7 +138,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 (Pareto · ST_RAW LONG · BE+0.12R@1.5R + Trail 4×ATR) · Crypto Dynamic Top-50 (x2)",
+        "name": "🥈 TOP 2 (DUAL12 + PYR 0.5× · ST_RAW + RSI2<12) · Crypto Dynamic Top-50 (x2)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -153,6 +158,12 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "partial_tp2_frac": 0.0,
         "be_lock_r": 1.5,
         "be_plus_r": 0.12,
+        "pyr_r": 1.8,
+        "pyr_frac": 0.5,
+        "pyr_sl_lock_r": 0.25,
+        "mr_long_rsi_th": 12.0,
+        "mr_long_max_days": 10.0,
+        "max_mr_slots": 2,
         "trail_atr_mult": 4.0,
         "trail_after_partial_only": False,
         "short_partial_tp_r": 1.1,
@@ -165,16 +176,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 46.2,
-        "backtest_pf": 2.30,
-        "backtest_ann_pct": 28.1,
-        "backtest_max_dd": -22.7,
-        "summary": "TOP 2 Crypto Pareto (ST_RAW LONG + EMA50/140 + BTC>EMA50 · Khóa lãi +0.12R khi chạm +1.5R + Trail 4.0×ATR): 2.3Y $21,730 (WR 52.3%, PF 2.44) · 5Y Futures $34,442 (+28.1%/năm, WR 46.2%, PF 2.30, DD -22.7%, 0 Liqs, MC50 0.0%) · 10Y $464,358!",
+        "backtest_win_rate": 54.4,
+        "backtest_pf": 1.82,
+        "backtest_ann_pct": 33.6,
+        "backtest_max_dd": -29.8,
+        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 tối đa 2 slot): 2.3Y $24,757 (WR 53.3%) · 5Y Futures $42,565 (+33.6%/năm, WR 54.4%, PF 1.82, DD -29.8%, 0 Liqs, MC50 0.8%) · 10Y $671,368!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (120+ mã Mỹ & Leader nóng · ScoreRank Pro +CMF/+ADX) · Cổ phiếu Mỹ & ETF 1D RSI(2)<10 (Exness CFD · x2)",
+        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 NO_TP) · Cổ phiếu Mỹ & ETF 1D (Exness CFD · x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -197,11 +208,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 69.8,
-        "backtest_pf": 1.31,
-        "backtest_ann_pct": 28.7,
-        "backtest_max_dd": -28.4,
-        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (NO_TP: thoát EMA5 / RSI2>75 / 12d · x2/Risk 2.5%, đã trừ margin 6.5%/năm + gap SL): 5Y $35,235 (+28.7%/năm, WR 69.8%, PF 1.31, DD -28.4%, MC50 0.0%) · 9.2Y $35,347!",
+        "backtest_win_rate": 68.2,
+        "backtest_pf": 1.29,
+        "backtest_ann_pct": 41.6,
+        "backtest_max_dd": -38.6,
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 NO_TP · thoát EMA5 / RSI2>75 / 12d · x2/Risk 2.5%): Set A 5Y $49,001 (WR 67.7%) · UNSEEN_B 5Y $66,498 (WR 71.2%) · ALL 105 5Y $56,931 (+41.6%/năm, DD -38.6%) · 9.2Y $82,285 (WR 68.2%, PF 1.29, MC50 0.8%)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -804,7 +815,6 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     c5_b_now = int(c5_bull_arr[eval_idx])
     c5_b_prev = int(c5_bull_arr[eval_idx - 1]) if eval_idx > 0 else 0
     c5_s_now = int(c5_bear_arr[eval_idx])
-    c5_s_prev = int(c5_bear_arr[eval_idx - 1]) if eval_idx > 0 else 0
     c5_b20_max = int(np.max(c5_bull_arr[max(0, eval_idx - 19): eval_idx + 1]))
 
     sma20 = close_s.rolling(20, min_periods=10).mean()
@@ -812,7 +822,9 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     z_val = float(((close_s - sma20) / std20).iloc[eval_idx]) if not np.isnan(((close_s - sma20) / std20).iloc[eval_idx]) else 0.0
 
     signal_side: Optional[str] = None
+    entry_kind = "TR"
     exit_long_signal = False
+    mr_exit_long = False
     exit_short_signal = False
     panic_cover_short = False
     climax_lock_long = False
@@ -821,7 +833,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     take_profit = 0.0
     score_text = ""
 
-    # Precompute Multi-Factor Quality Metrics (ADX + Volume Surge + TSI + Weekly EMA140 + RS vs BTC) for ScoreRank!
+    # Precompute Multi-Factor Quality Metrics (ADX + Volume Surge + TSI + Weekly EMA140 + RS vs BTC + EMA5 + RSI(2))
     adx_val = float(df["adx"].iloc[eval_idx]) if "adx" in df.columns and not np.isnan(df["adx"].iloc[eval_idx]) else 20.0
     pc_all = close_s.diff().fillna(0.0)
     ds_pc_all = pc_all.ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean()
@@ -830,8 +842,15 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     tsi_sig_all = tsi_all.ewm(span=13, adjust=False).mean()
     tsi_v = float(tsi_all.iloc[eval_idx])
     tsi_sig_v = float(tsi_sig_all.iloc[eval_idx])
+    ema5_s = close_s.ewm(span=5, adjust=False).mean()
+    ema5_v = float(ema5_s.iloc[eval_idx]) if not np.isnan(ema5_s.iloc[eval_idx]) else eval_close
     ema140_s = close_s.ewm(span=140, adjust=False).mean()
     ema140_v = float(ema140_s.iloc[eval_idx]) if not np.isnan(ema140_s.iloc[eval_idx]) else eval_close
+    delta_r2 = close_s.diff()
+    gain2_r2 = delta_r2.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
+    loss2_r2 = (-delta_r2.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean().replace(0, 1e-12)
+    rsi2_s = (100.0 - 100.0 / (1.0 + gain2_r2 / loss2_r2)).fillna(50.0)
+    rsi2_v = float(rsi2_s.iloc[eval_idx])
     vol_s = df["volume"].astype(float) if "volume" in df.columns else pd.Series(np.ones(len(df)))
     vol_ma20_s = vol_s.rolling(20, min_periods=10).mean().replace(0, 1e-9)
     vol_ratio_v = float(vol_s.iloc[eval_idx] / vol_ma20_s.iloc[eval_idx]) if not np.isnan(vol_ma20_s.iloc[eval_idx]) else 1.0
@@ -853,30 +872,31 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
 
     if strategy_id == "bot_gold_4h1d_keltner":
-        # TOP 1 PARETO: 5 Core Indicators (BB + SAR + CM MACD + Weis Wave + TSI >= 4/5) + 1D + 1W
-        # LONG: Profit-Lock BE+0.15R @ +1.2R + Hold until 1D HTF flips Bear (htf_bear) or Hard SL 2.0xATR!
-        # SHORT branch remains available only if user explicitly selects BOTH/SHORT.
-        ema20_4h = close_s.ewm(span=20, adjust=False).mean()
-        ema50_4h = close_s.ewm(span=50, adjust=False).mean()
-        dc_4h_bear = bool(float(ema20_4h.iloc[eval_idx]) < float(ema50_4h.iloc[eval_idx]))
+        # TOP 1 DUAL88 + PYR 1.0x:
+        # LONG (TR): 1W+1D Bull + 5CB >= 4/5 crossover, SL 2.0xATR, BE+0.15R@1.2R, PYR+1.0x@2.0R (SL+0.25R), exit 1D Bear.
+        # SHORT (MR): ONLY in 1W+1D Bear when RSI(2) > 88, SL 2.5xATR, NO pyramid, exit Close<EMA5 / RSI2<25 / 3d!
+        mr_short_th = float(strat.get("mr_short_rsi_th") or 88.0)
         long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4)
-        short_ok = htf_bear and htf_wk_bear and dc_4h_bear and (c5_s_now >= 4) and (c5_s_prev < 4)
+        short_ok = htf_bear and htf_wk_bear and (rsi2_v > mr_short_th)
         exit_long_signal = bool(htf_bear)
+        exit_short_signal = bool(eval_close < ema5_v or rsi2_v < 25.0)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
+            entry_kind = "TR"
             signal_score = _calc_priority_score("LONG")
             stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R lock @ +1.2R
-            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.2R + Giữ HTF · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R@1.2R + PYR+1.0x@2.0R
+            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.2R + PYR+1.0×@2.0R · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
-            signal_score = _calc_priority_score("SHORT")
-            stop_loss = round(live_price + 2.0 * atr_val, 4)
+            entry_kind = "MR"
+            signal_score = round(max(0.0, min(99.9, rsi2_v)), 1)
+            stop_loss = round(live_price + 2.5 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = round(live_price - 2.4 * atr_val, 4)  # +1.2R TP1 anchor
-            score_text = f"1W+1D Bear + DC4h(EMA20<50) + 5CB ({c5_s_now}/5)↓ · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # MR SHORT: exit Close<EMA5 / RSI2<25 / 3d (no pyramid)
+            score_text = f"DUAL88 Bear MR SHORT: 1W+1D Bear + RSI2={rsi2_v:.1f}>{mr_short_th:g} · Thoát EMA5/RSI2<25/3d"
 
     elif strategy_id == "bot_gold_1h_supertrend_tsi":
         # TOP 1B UPGRADED: Keltner/SuperTrend + User's 5 Core Indicators Filter (>= 3/5) + 1D + 1W!
@@ -916,16 +936,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
         btc_bear_ok = not bool(btc_reg["is_bull"])
 
-        # Wilder RSI(2) for Asymmetric SHORT Panic Cover (RSI2 < 6) & LONG Climax Lock (RSI2 > 95 & red candle)
-        delta_c = close_s.diff()
-        gain2_c = delta_c.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
-        loss2_c = (-delta_c.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean().replace(0, 1e-12)
-        rsi2_c = (100.0 - 100.0 / (1.0 + gain2_c / loss2_c)).fillna(50.0)
-        rsi2_crypto_v = float(rsi2_c.iloc[eval_idx])
-        panic_cover_short = bool(rsi2_crypto_v < 6.0)
-        climax_lock_long = False  # Disabled: Pareto ST_RAW Full-Trend + Trail 4.0xATR beats early climax exit!
+        # Reuse Wilder RSI(2) & EMA5 for DUAL12 MR Dip-Buyer and Asymmetric SHORT Panic Cover
+        mr_long_th = float(strat.get("mr_long_rsi_th") or 12.0)
+        panic_cover_short = bool(rsi2_v < 6.0)
+        climax_lock_long = False  # Disabled: DUAL12 ST_RAW + PYR 0.5x + Trail 4.0xATR beats early climax exit!
 
         exit_long_signal = bool(st_now == -1)
+        mr_exit_long = bool(eval_close > ema5_v or rsi2_v > 75.0)
         exit_short_signal = bool(st_now == 1)
 
         if (
@@ -937,11 +954,27 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and direction in ("BOTH", "LONG")
         ):
             signal_side = "LONG"
-            signal_score = _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"]))
+            entry_kind = "TR"
+            # +100 boost ensures ST_RAW Trend candidates ALWAYS outrank MR Dip-Buyers!
+            signal_score = round(100.0 + _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"])), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
-            take_profit = 0.0  # Pareto: BE+0.12R @ +1.5R + Trail 4.0xATR + SuperTrend Flip Exit
-            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · Khóa +0.12R@1.5R + Trail 4×ATR · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # DUAL12: BE+0.12R@1.5R + PYR+0.5x@1.8R + Trail 4.0xATR + ST Flip
+            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · BE+0.12R@1.5R + PYR+0.5×@1.8R · Điểm {signal_score - 100.0:.0f}/100"
+        elif (
+            eval_close > e50_v
+            and weekly_bull_ok
+            and btc_regime_ok
+            and rsi2_v < mr_long_th
+            and direction in ("BOTH", "LONG")
+        ):
+            signal_side = "LONG"
+            entry_kind = "MR"
+            signal_score = round(max(0.0, min(99.9, 100.0 - rsi2_v)), 1)
+            stop_loss = round(live_price - 2.5 * atr_val, 6)
+            hard_stop = stop_loss
+            take_profit = 0.0  # MR Dip-Buyer: exit Close>EMA5 / RSI2>75 / 10d (no pyramid, max 2 slots)
+            score_text = f"DUAL12 MR Dip-Buyer: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
         elif (
             btc_bear_ok
             and eval_close < e50_v
@@ -955,6 +988,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         ):
             # Asymmetric SHORT ELITE_V1 across Top-30 (BTC<EMA50 + Coin<50<140 + ST↓ + EMA20 Reject + 5CB>=3)
             signal_side = "SHORT"
+            entry_kind = "TR"
             signal_score = _calc_priority_score("SHORT", btc_ret20=float(btc_reg["ret20"]))
             stop_loss = round(live_price + 2.2 * atr_val, 6)
             hard_stop = stop_loss
@@ -989,31 +1023,24 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             score_text = f"1D Bear + MA100↓ + OBV↓ + Z={z_val:.2f}"
 
     elif strategy_id == "us_mega15_1d_rsi2":
-        ema5 = close_s.ewm(span=5, adjust=False).mean()
         ema50 = close_s.ewm(span=50, adjust=False).mean()
         ma200 = close_s.rolling(200, min_periods=100).mean()
-        delta = close_s.diff()
-        gain2 = delta.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
-        loss2 = (-delta.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean().replace(0, 1e-12)
-        rsi2 = (100.0 - 100.0 / (1.0 + gain2 / loss2)).fillna(50.0)
-
-        rsi2_v = float(rsi2.iloc[eval_idx])
-        ema5_v = float(ema5.iloc[eval_idx])
         ema50_v = float(ema50.iloc[eval_idx])
         ma200_v = float(ma200.iloc[eval_idx]) if not np.isnan(ma200.iloc[eval_idx]) else eval_close
         ret60_v = float((close_s.iloc[eval_idx] / close_s.iloc[max(0, eval_idx - 60)]) - 1.0) if eval_idx >= 60 else ret20_v
 
         exit_long_signal = bool(eval_close > ema5_v or rsi2_v > 75.0)
         uptrend_ok = bool(eval_close > ma200_v and ema50_v > ma200_v and _is_spy_bullish())
-        if uptrend_ok and rsi2_v < 10.0 and direction in ("BOTH", "LONG"):
+        if uptrend_ok and rsi2_v < 20.0 and cmf_v > 0.0 and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
+            entry_kind = "TR"
             # ScoreRank Pro U_B1: prioritize oversold RSI(2), RS60 leaders, CMF>0 money flow & ADX trend!
-            raw_us_rank = (100.0 - rsi2_v) + ret60_v * 100.0 + (15.0 if cmf_v > 0.0 else 0.0) + min(max(adx_val, 0.0), 40.0) * 0.4
+            raw_us_rank = (100.0 - rsi2_v) + ret60_v * 100.0 + 15.0 + min(max(adx_val, 0.0), 40.0) * 0.4
             signal_score = round(max(0.0, min(100.0, raw_us_rank * 0.5)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 2)
             hard_stop = stop_loss
             take_profit = 0.0  # NO_TP: exit on EMA5 / RSI2>75 / time exit (beats TP=1R on both 5Y & 9.2Y!)
-            score_text = f"US120 Uptrend + RSI2={rsi2_v:.1f} + RS60={ret60_v*100:+.1f}% + CMF={cmf_v:+.2f} + NO_TP · Điểm {signal_score:.0f}/100"
+            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CMF={cmf_v:+.2f}>0 + RS60={ret60_v*100:+.1f}% + NO_TP · Điểm {signal_score:.0f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
@@ -1047,7 +1074,9 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "htf_bull": htf_bull,
         "htf_bear": htf_bear,
         "signal_side": signal_side,
+        "entry_kind": entry_kind,
         "exit_long_signal": exit_long_signal,
+        "mr_exit_long": mr_exit_long,
         "exit_short_signal": exit_short_signal,
         "panic_cover_short": panic_cover_short,
         "climax_lock_long": climax_lock_long,
@@ -2048,16 +2077,27 @@ def reconcile_mt5_heartbeat(
         if lots <= 0:
             continue
         prev = pos_by_sym.get(canon)
-        if not prev or bool(p.get("is_bot")):
+        is_bot = bool(p.get("is_bot", True))
+        tkt_sl = float(p.get("sl") or 0.0)
+        if not prev or (is_bot and not prev["is_bot"]):
             pos_by_sym[canon] = {
                 "symbol": canon,
                 "side": str(p.get("side") or "LONG").upper(),
                 "lots": lots,
                 "entry_price": float(p.get("entry_price") or 0.0),
-                "sl": float(p.get("sl") or 0.0),
+                "sl": tkt_sl,
                 "profit": float(p.get("profit") or 0.0),
-                "is_bot": bool(p.get("is_bot", True)),
+                "is_bot": is_bot,
             }
+        elif is_bot == prev["is_bot"]:
+            # Aggregate multiple bot tickets (e.g. base + PYRAMID_ADD) on the same symbol!
+            tot_lots = prev["lots"] + lots
+            w_entry = ((prev["entry_price"] * prev["lots"]) + (float(p.get("entry_price") or 0.0) * lots)) / max(tot_lots, 1e-9)
+            prev["lots"] = tot_lots
+            prev["entry_price"] = w_entry
+            prev["profit"] = prev["profit"] + float(p.get("profit") or 0.0)
+            if prev["sl"] <= 0 or tkt_sl <= 0:
+                prev["sl"] = 0.0
 
     # STEP A: Reconcile Bot DB OPEN positions against live MT5 positions FIRST
     with db_conn() as conn:
@@ -2075,6 +2115,18 @@ def reconcile_mt5_heartbeat(
                 """
                 SELECT DISTINCT symbol FROM bot_mt5_commands
                 WHERE account_id = ? AND action = 'OPEN' AND (
+                    status = 'PENDING' OR (status = 'DISPATCHED' AND dispatched_at >= ?)
+                )
+                """,
+                (aid, inflight_cutoff),
+            ).fetchall()
+        }
+        pending_pyr_syms = {
+            str(r["symbol"]).upper()
+            for r in conn.execute(
+                """
+                SELECT DISTINCT symbol FROM bot_mt5_commands
+                WHERE account_id = ? AND action = 'PYRAMID_ADD' AND (
                     status = 'PENDING' OR (status = 'DISPATCHED' AND dispatched_at >= ?)
                 )
                 """,
@@ -2118,7 +2170,7 @@ def reconcile_mt5_heartbeat(
         spec = bot_mt5_bridge.get_mt5_contract_spec(sym, market)
         db_lots = abs(float(pos["qty"] or 0.0)) / max(float(spec["contract_size"]), 1e-9)
         ex_lots = float(ex_p["lots"])
-        if db_lots > 0 and ex_lots > 0 and ex_lots < db_lots * 0.94:
+        if db_lots > 0 and ex_lots > 0 and ex_lots < db_lots * 0.94 and sym not in pending_pyr_syms:
             ratio = ex_lots / db_lots
             new_qty = ex_lots * float(spec["contract_size"])
             new_margin = round(float(pos["margin_usd"]) * ratio, 2)
@@ -2393,8 +2445,10 @@ def run_bot_cycle(
             open_rows = [dict(r) for r in conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND status = 'OPEN'", (aid,)).fetchall()]
 
         open_symbols: Dict[str, str] = {}  # sym -> side
+        open_kinds: Dict[str, str] = {}  # sym -> 'TR' / 'MR'
         existing_notional = 0.0
         total_upnl = 0.0
+        pyr_margin_used = 0.0
         # Include user's manual external positions on Binance so Bot NEVER collides or over-leverages!
         for ext_sym, ext_p in external_ex_positions.items():
             open_symbols[ext_sym] = str(ext_p.get("side") or "LONG").upper()
@@ -2402,9 +2456,11 @@ def run_bot_cycle(
         for pos in open_rows:
           try:
             sym = pos["symbol"]
+            pos_kind = str(pos.get("entry_kind") or "TR").upper()
             ev = eval_results.get((sym, strat_id))
             if not ev:
                 open_symbols[sym] = pos["side"].upper()
+                open_kinds[sym] = pos_kind
                 existing_notional += float(pos.get("notional_usd") or 0.0)
                 total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
                 continue
@@ -2424,6 +2480,7 @@ def run_bot_cycle(
                 )
                 _notify_security_throttled(uid, f"bad_tick:{aid}:{sym}", f"⚠️ LỌC GIÁ BẤT THƯỜNG · {sym}", msg_bt, 1800.0)
                 open_symbols[sym] = pos["side"].upper()
+                open_kinds[sym] = pos_kind
                 existing_notional += float(pos.get("notional_usd") or 0.0)
                 total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
                 continue
@@ -2435,6 +2492,10 @@ def run_bot_cycle(
             side = pos["side"].upper()
             qty = float(pos["qty"])
             entry_p = float(pos["entry_price"])
+            init_entry_p = float(pos.get("init_entry_price") or 0.0) or entry_p
+            init_qty_p = float(pos.get("init_qty") or 0.0) or qty
+            pyr_done = bool(pos.get("pyr_done"))
+            fee_paid = float(pos.get("fee_paid_usd") or 0.0)
             margin = max(float(pos["margin_usd"]), 1e-6)
 
             # Accrue 8h Funding
@@ -2472,6 +2533,12 @@ def run_bot_cycle(
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", max(tp, live_p) if live_p >= tp else tp
                 elif close_sl > 0 and bar_after_open and eval_c <= close_sl:
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
+                elif pos_kind == "MR":
+                    # DUAL12 Crypto MR Dip-Buyer exits independently from SuperTrend!
+                    if bar_after_open and ev.get("mr_exit_long"):
+                        exit_reason, exit_p = "MR_SIGNAL_EXIT", live_p
+                    elif days_held >= float(strat.get("mr_long_max_days") or 10.0):
+                        exit_reason, exit_p = "MR_TIME_EXIT_10D", live_p
                 elif bar_after_open and ev.get("exit_long_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
                 elif (
@@ -2495,6 +2562,8 @@ def run_bot_cycle(
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_short_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
+                elif pos_kind == "MR" and strat_id == "bot_gold_4h1d_keltner" and days_held >= float(strat.get("mr_short_max_days") or 3.0):
+                    exit_reason, exit_p = "MR_TIME_EXIT_3D", live_p
                 elif bar_after_open and ev.get("panic_cover_short") and days_held >= 1.5 and live_p < entry_p:
                     exit_reason, exit_p = "PANIC_COVER_RSI2", live_p
 
@@ -2681,12 +2750,12 @@ def run_bot_cycle(
                         ):
                             partial2_done = True
 
-                # Pareto Profit-Lock (NO partial sell — keeps 100% size for monster waves while lifting WR!)
-                be_lock_r_cfg = float(strat.get("be_lock_r") or 0.0) if side == "LONG" else 0.0
+                # Pareto Profit-Lock (NO partial sell — keeps 100% size for monster waves; Trend LONG only!)
+                be_lock_r_cfg = float(strat.get("be_lock_r") or 0.0) if (side == "LONG" and pos_kind == "TR") else 0.0
                 be_plus_r_cfg = float(strat.get("be_plus_r") or 0.0)
                 if be_lock_r_cfg > 0 and sl_dist_pos > 0 and not partial_done:
-                    be_trigger_p = entry_p + be_lock_r_cfg * sl_dist_pos
-                    be_lock_sl = round(min(entry_p + be_plus_r_cfg * sl_dist_pos, live_p * 0.998), 6)
+                    be_trigger_p = init_entry_p + be_lock_r_cfg * sl_dist_pos
+                    be_lock_sl = round(min(init_entry_p + be_plus_r_cfg * sl_dist_pos, live_p * 0.998), 6)
                     be_hit = live_p >= be_trigger_p or ((not is_live_managed) and bar_after_open and eval_h >= be_trigger_p)
                     if be_hit and be_lock_sl > new_hard_sl:
                         if _is_live_binance_account(acct, sym):
@@ -2712,6 +2781,118 @@ def run_bot_cycle(
                                 f"{sym} đạt +{be_lock_r_cfg:g}R — Bot đã dời SL lên {be_lock_sl:,.4f} (khóa lãi +{be_plus_r_cfg:g}R, giữ 100% vị thế gồng sóng lớn!).",
                                 86400.0,
                             )
+
+                # Risk-Free Pyramid Add-On (Trend LONG only, AFTER BE-Lock is confirmed, max 1 add-on!)
+                pyr_r_cfg = float(strat.get("pyr_r") or 0.0) if (side == "LONG" and pos_kind == "TR") else 0.0
+                pyr_frac_cfg = float(strat.get("pyr_frac") or 0.0) if (side == "LONG" and pos_kind == "TR") else 0.0
+                pyr_sl_lock_r = float(strat.get("pyr_sl_lock_r") or 0.25)
+                be_already_locked = new_hard_sl >= (init_entry_p + max(0.0, be_plus_r_cfg - 0.01) * sl_dist_pos)
+                if pyr_frac_cfg > 0 and pyr_r_cfg > 0 and not pyr_done and be_already_locked and sl_dist_pos > 0 and live_p > 0:
+                    pyr_trigger_p = init_entry_p + pyr_r_cfg * sl_dist_pos
+                    pyr_hit = live_p >= pyr_trigger_p or ((not is_live_managed) and bar_after_open and eval_h >= pyr_trigger_p)
+                    if pyr_hit:
+                        eq_pyr = _resolve_effective_trading_equity(acct, sym)
+                        slots_pyr = max(1, int(acct.get("max_slots") or strat.get("default_slots") or 2))
+                        lev_pyr = float(acct.get("leverage") or strat.get("default_leverage") or 2.0)
+                        if strat.get("market") == "CRYPTO" and sym.upper() not in ("BTCUSDT", "ETHUSDT"):
+                            lev_pyr = min(lev_pyr, 1.5)
+                        cap_mult = 0.9 if str(strat.get("market") or "").upper() == "GOLD" else 1.1
+                        max_add_not = max(0.0, (eq_pyr / slots_pyr) * lev_pyr * cap_mult)
+                        raw_add_not = min(init_qty_p * pyr_frac_cfg * live_p, max_add_not)
+                        if is_live_managed and acct.get("last_exchange_sync_at"):
+                            avail_pyr = max(0.0, float(acct.get("exchange_available_usd") or 0.0) - pyr_margin_used) * 0.90
+                            raw_add_not = min(raw_add_not, avail_pyr * max(1.0, lev_pyr))
+                        add_qty = raw_add_not / live_p
+                        pyr_sl_target = round(min(init_entry_p + pyr_sl_lock_r * sl_dist_pos, live_p * 0.998), 6)
+                        if raw_add_not > eq_pyr * 0.03 and add_qty > 0:
+                            pyr_exec_ok = True
+                            pyr_sl_synced = True
+                            pyr_fill_p = live_p
+                            if _is_live_binance_account(acct, sym):
+                                pyr_res = bot_binance.add_to_futures_position(
+                                    acct["id"], acct["mode"], sym, side, add_qty, pyr_sl_target, current_price=live_p
+                                )
+                                if not pyr_res.get("ok"):
+                                    pyr_exec_ok = False
+                                    msg_pf = f"Chưa nhồi được lệnh PYR {sym} trên Binance ({pyr_res.get('error', '')}) — giữ nguyên vị thế gốc & thử lại nhịp sau."
+                                    append_audit_log(user_id=uid, account_id=aid, event_type="PYRAMID_RETRY_LATER", severity="WARN", summary=msg_pf)
+                                    _notify_security_throttled(uid, f"pyr_retry:{aid}:{sym}", f"⚠️ CHƯA NHỒI ĐƯỢC PYR · {sym}", msg_pf, 1800.0)
+                                else:
+                                    if float(pyr_res.get("fill_price") or 0.0) > 0:
+                                        pyr_fill_p = float(pyr_res["fill_price"])
+                                    if float(pyr_res.get("added_qty") or 0.0) > 0:
+                                        add_qty = float(pyr_res["added_qty"])
+                                    if pyr_res.get("server_sl_updated") is False:
+                                        pyr_sl_synced = False
+                                        msg_psl = f"{sym}: Đã nhồi lệnh PYR trên Binance nhưng CHƯA dời được SL lên {pyr_sl_target:,.4f} — giữ SL cũ để Watchdog thử lại!"
+                                        append_audit_log(user_id=uid, account_id=aid, event_type="PYRAMID_SL_SYNC_FAILED", severity="CRITICAL", summary=msg_psl)
+                                        notify_security_event(uid, f"🚨 LỖI DỜI SL SAU PYRAMID · {sym}", msg_psl)
+                            elif _is_mt5_bridge_account(acct):
+                                mt5_add = bot_mt5_bridge.compute_mt5_lots(sym, add_qty, strat.get("market", ""))
+                                add_lots = float(mt5_add["rounded_lots"])
+                                if add_lots >= float(mt5_add["min_lot"]):
+                                    add_qty = add_lots * float(mt5_add["contract_size"])
+                                    enqueue_mt5_command(
+                                        account_id=aid,
+                                        action="PYRAMID_ADD",
+                                        symbol=sym,
+                                        side=side,
+                                        lots=add_lots,
+                                        stop_loss=pyr_sl_target,
+                                        take_profit=0.0,
+                                        position_id=pos["id"],
+                                        sl_dist=max(0.0, live_p - pyr_sl_target),
+                                    )
+                                else:
+                                    pyr_exec_ok = False
+                            if pyr_exec_ok and add_qty > 0:
+                                add_not_actual = add_qty * pyr_fill_p
+                                add_margin = add_not_actual / max(1.0, float(pos.get("leverage") or lev_pyr))
+                                pyr_fee = add_not_actual * float(strat["fee_taker"])
+                                new_qty_tot = qty + add_qty
+                                entry_p = (entry_p * qty + pyr_fill_p * add_qty) / max(new_qty_tot, 1e-12)
+                                qty = new_qty_tot
+                                margin += add_margin
+                                fee_paid += pyr_fee
+                                notional_now = abs(qty * live_p)
+                                pyr_margin_used += add_margin
+                                if pyr_sl_synced:
+                                    new_hard_sl = max(new_hard_sl, pyr_sl_target)
+                                    new_close_sl = max(new_close_sl, pyr_sl_target)
+                                pyr_done = True
+                                pyr_reason = f"Nhồi miễn phí +{pyr_frac_cfg:g}× @ +{pyr_r_cfg:g}R · SL khóa +{pyr_sl_lock_r:g}R ({new_hard_sl:,.4f})"
+                                with db_conn() as conn:
+                                    conn.execute(
+                                        """
+                                        INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
+                                        VALUES (?, ?, ?, ?, ?, 'PYRAMID_ADD', ?, ?, ?, ?, ?, ?, ?, ?)
+                                        """,
+                                        (
+                                            str(uuid.uuid4()), aid, pos["id"], sym, side,
+                                            "MT5_EA_BRIDGE" if _is_mt5_bridge_account(acct) else "MARKET",
+                                            acct["mode"], pyr_fill_p, add_qty, round(add_not_actual, 2), round(pyr_fee, 4),
+                                            pyr_reason, now_iso,
+                                        ),
+                                    )
+                                    eq_row = conn.execute("SELECT equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
+                                    if eq_row:
+                                        conn.execute(
+                                            "UPDATE bot_accounts SET equity_usd = ?, updated_at = ? WHERE id = ?",
+                                            (round(max(0.0, float(eq_row["equity_usd"]) - pyr_fee), 2), now_iso, aid),
+                                        )
+                                notify_trade_execution(
+                                    user_id=uid,
+                                    account_name=acct["name"],
+                                    mode=acct["mode"],
+                                    action="PYRAMID_ADD",
+                                    symbol=sym,
+                                    side=side,
+                                    price=pyr_fill_p,
+                                    qty=add_qty,
+                                    leverage=float(pos["leverage"]),
+                                    reason=pyr_reason,
+                                    lot_hint=_format_lot_hint_for_market(sym, add_qty, strat.get("market", "")),
+                                )
 
                 # Causal Chandelier Trailing Stop update (after exit check)
                 # Clamped >=0.2% from live price to prevent Binance -2021 ("Order would immediately trigger"),
@@ -2754,32 +2935,34 @@ def run_bot_cycle(
                                     enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
 
                 open_symbols[sym] = side
+                open_kinds[sym] = pos_kind
                 existing_notional += notional_now
                 gross = (live_p - entry_p) * qty if side == "LONG" else (entry_p - live_p) * qty
-                upnl = gross - float(pos.get("fee_paid_usd") or 0.0) - funding_paid
+                upnl = gross - fee_paid - funding_paid
                 upnl_pct = (upnl / max(margin, 1e-6)) * 100.0
                 total_upnl += upnl
                 with db_conn() as conn:
                     conn.execute(
                         """
                         UPDATE bot_positions
-                        SET current_price = ?, best_price = ?, qty = ?, notional_usd = ?, margin_usd = ?,
+                        SET entry_price = ?, current_price = ?, best_price = ?, qty = ?, notional_usd = ?, margin_usd = ?,
                             stop_loss_price = ?, hard_stop_price = ?,
                             partial_tp_done = ?, partial_tp2_done = ?, realized_partial_usd = ?,
-                            funding_paid_usd = ?, last_funding_at = ?,
+                            pyr_done = ?, fee_paid_usd = ?, funding_paid_usd = ?, last_funding_at = ?,
                             unrealized_pnl_usd = ?, unrealized_pnl_pct = ?
                         WHERE id = ?
                         """,
                         (
-                            live_p, best_p, qty, round(notional_now, 2), round(margin, 2),
+                            entry_p, live_p, best_p, qty, round(notional_now, 2), round(margin, 2),
                             new_close_sl, new_hard_sl,
                             1 if partial_done else 0, 1 if partial2_done else 0, round(realized_part, 2),
-                            round(funding_paid, 4), last_f_iso,
+                            1 if pyr_done else 0, round(fee_paid, 4), round(funding_paid, 4), last_f_iso,
                             round(upnl, 2), round(upnl_pct, 2), pos["id"],
                         ),
                     )
           except Exception as pos_exc:
             open_symbols[str(pos.get("symbol") or "").upper()] = str(pos.get("side") or "LONG").upper()
+            open_kinds[str(pos.get("symbol") or "").upper()] = str(pos.get("entry_kind") or "TR").upper()
             existing_notional += float(pos.get("notional_usd") or 0.0)
             msg_pe = f"Lỗi xử lý vị thế {pos.get('symbol', '?')} ({pos_exc}) — bỏ qua an toàn để tiếp tục giám sát các lệnh khác."
             append_audit_log(
@@ -2831,12 +3014,15 @@ def run_bot_cycle(
         # Phase B: Sort simultaneous signals strictly by Multi-Factor ScoreRank (HIGHEST -> LOWEST!)
         ranked_candidates.sort(key=lambda x: x[0], reverse=True)
         opened_this_account = 0
-        avail_margin_remaining = float(fresh_acct.get("exchange_available_usd") or 0.0)
+        avail_margin_remaining = max(0.0, float(fresh_acct.get("exchange_available_usd") or 0.0) - pyr_margin_used)
+        max_mr_slots = int(strat.get("max_mr_slots") or 0)
 
         for rank_idx, (sig_score, sym, ev, sig_side, eval_bar_ts, cd_until_ts) in enumerate(ranked_candidates, start=1):
             # Defer locking bar_ts until we know whether block is transient (market closed / network error)!
             total_signals += 1
 
+            sig_kind = str(ev.get("entry_kind") or "TR").upper()
+            mr_open_now = sum(1 for kd in open_kinds.values() if kd == "MR")
             funding_8h = float(ev.get("funding_rate_8h") or 0.0)
             funding_blocked = funding_8h > float(fresh_acct.get("max_funding_rate_8h") or 0.0005)
             bar_range_atr = float(ev.get("bar_range_atr") or 0.0)
@@ -2914,6 +3100,9 @@ def run_bot_cycle(
             elif len(open_symbols) >= max_slots:
                 sig_status = "SKIPPED_MAX_SLOTS"
                 note = f"{rank_tag}Đã đủ {max_slots} slot đồng thời."
+            elif sig_kind == "MR" and max_mr_slots > 0 and mr_open_now >= max_mr_slots:
+                sig_status = "SKIPPED_MAX_MR_SLOTS"
+                note = f"{rank_tag}Đã đủ {max_mr_slots} slot Mean-Rev bắt đáy (giữ chỗ ưu tiên cho Trend ST_RAW)."
             elif same_dir_open >= max_same_dir:
                 sig_status = "SKIPPED_CORRELATION_CAP"
                 note = f"{rank_tag}Đã đủ {max_same_dir} lệnh cùng chiều {sig_side} (chống rủi ro đồng pha)."
@@ -3098,15 +3287,17 @@ def run_bot_cycle(
                                     entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
                                     stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
                                     init_sl_dist, partial_tp_price, partial_tp_done, partial_tp2_price, partial_tp2_done, realized_partial_usd,
-                                    tp1_order_id, funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
+                                    tp1_order_id, entry_kind, init_entry_price, init_qty, pyr_done,
+                                    funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
                                     opened_at, last_funding_at
-                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0.0, ?, 0.0, ?, ?, ?, ?, ?)
+                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0.0, ?, ?, ?, ?, 0, 0.0, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     pos_id, aid, sym, sig_side, strat_id,
                                     live_p, live_p, live_p, qty, round(notional_usd, 2), round(margin_usd, 2), round(eff_lev, 2),
                                     db_close_sl, db_hard_sl, final_tp_p, float(ev["atr"]),
                                     round(sl_dist_open, 6), partial_tp_p, partial2_tp_p, tp1_order_id_open,
+                                    sig_kind, live_p, qty,
                                     round(open_fee, 4), round(-open_fee, 2), round((-open_fee / max(margin_usd, 1e-6)) * 100.0, 2),
                                     now_iso, now_iso,
                                 ),
@@ -3123,6 +3314,7 @@ def run_bot_cycle(
                                 ),
                             )
                         open_symbols[sym] = sig_side
+                        open_kinds[sym] = sig_kind
                         existing_notional += notional_usd
                         avail_margin_remaining = max(0.0, avail_margin_remaining - margin_usd)
                         total_opened += 1

@@ -368,6 +368,10 @@ def init_bot_db() -> None:
             ("partial_tp2_done", "INTEGER DEFAULT 0"),
             ("realized_partial_usd", "REAL DEFAULT 0.0"),
             ("tp1_order_id", "TEXT DEFAULT ''"),
+            ("entry_kind", "TEXT DEFAULT 'TR'"),
+            ("init_entry_price", "REAL DEFAULT 0.0"),
+            ("init_qty", "REAL DEFAULT 0.0"),
+            ("pyr_done", "INTEGER NOT NULL DEFAULT 0"),
         ]
         for col_name, col_def in migrations_pos:
             if col_name not in pos_cols:
@@ -690,14 +694,14 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc LONG (BE+0.15R@1.2R + HTF · Risk 2% · x6)",
+            "name": "🏆 TOP 1 · Vàng & Bạc DUAL88+PYR1.0 (WR 65% · Risk 2% · x6)",
             "exchange": "EXNESS_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
             "market": "GOLD",
             "timeframe": "4h",
             "htf_timeframe": "1D",
-            "direction": "LONG",
+            "direction": "BOTH",
             "capital_usd": 7500.0,
             "leverage": 6.0,
             "risk_per_trade_pct": 2.0,
@@ -710,10 +714,10 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
             "daily_max_loss_pct": 6.0,
-            "max_dd_pct": 25.0,
+            "max_dd_pct": 26.0,
         },
         {
-            "name": "🥈 TOP 2 · Crypto Top-50 LONG (ST_RAW · BE+0.12R@1.5R · Risk 2.5% · x2)",
+            "name": "🥈 TOP 2 · Crypto Top-50 DUAL12+PYR0.5 (Risk 2.5% · x2)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",

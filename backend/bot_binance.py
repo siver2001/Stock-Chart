@@ -874,6 +874,72 @@ def open_futures_position(
     }
 
 
+def add_to_futures_position(
+    account_id: str,
+    mode: str,
+    symbol: str,
+    position_side: str,
+    add_qty: float,
+    new_sl_price: float,
+    current_price: float = 0.0,
+) -> Dict[str, Any]:
+    """
+    Risk-Free Pyramid Add-On (One-Way Mode merges automatically into existing Binance position):
+    1. Confirms live position exists on the exact same side (never opens a fresh unguarded leg!)
+    2. Checks stepSize / minQty / minNotional
+    3. Fires MARKET add-on, then immediately updates protective STOP_MARKET to `new_sl_price`
+       (Cancel-Old-Before-New + MarkPrice clamp + rollback!).
+    """
+    sym = symbol.upper()
+    side_u = position_side.upper()
+    if not is_binance_futures_symbol(sym) or add_qty <= 0:
+        return {"ok": False, "error": "Invalid symbol or add_qty"}
+
+    pos_ok, live_amt = _get_exchange_position_amt(account_id, mode, sym)
+    if not pos_ok or abs(live_amt) <= 0:
+        return {"ok": False, "error": f"Không tìm thấy vị thế {sym} đang mở trên Binance để nhồi lệnh."}
+    if (side_u == "LONG" and live_amt < 0) or (side_u == "SHORT" and live_amt > 0):
+        return {"ok": False, "error": f"Chiều vị thế {sym} trên sàn lệch DB — hủy nhồi lệnh an toàn!"}
+
+    flt = _get_symbol_filters(mode, sym)
+    qty_str = round_to_step(add_qty, flt["stepSize"])
+    q_val = float(Decimal(qty_str))
+    if q_val < float(flt["minQty"]):
+        return {"ok": False, "error": f"Khối lượng nhồi {qty_str} < minQty {flt['minQty']}"}
+    min_not = float(flt.get("minNotional") or 5.0)
+    if current_price > 0 and (q_val * current_price) < (min_not * 1.02):
+        return {"ok": False, "error": f"Giá trị nhồi ${q_val * current_price:,.2f} < minNotional ${min_not:,.2f}"}
+
+    order_side = "BUY" if side_u == "LONG" else "SELL"
+    ok, res = _signed_fapi(
+        account_id,
+        mode,
+        "POST",
+        "/fapi/v1/order",
+        {
+            "symbol": sym,
+            "side": order_side,
+            "type": "MARKET",
+            "quantity": qty_str,
+            "newOrderRespType": "RESULT",
+        },
+    )
+    if not ok:
+        msg = res.get("msg") if isinstance(res, dict) else str(res)
+        return {"ok": False, "error": f"Binance từ chối nhồi lệnh {sym}: {msg}"}
+
+    fill_px = float(res.get("avgPrice") or current_price or 0.0)
+    exec_qty = float(res.get("executedQty") or q_val)
+    sl_ok = update_server_stop_loss(account_id, mode, sym, side_u, new_sl_price) if new_sl_price > 0 else True
+    return {
+        "ok": True,
+        "order_id": str(res.get("orderId", "")),
+        "fill_price": fill_px,
+        "added_qty": exec_qty,
+        "server_sl_updated": sl_ok,
+    }
+
+
 def execute_partial_tp_and_breakeven(
     account_id: str,
     mode: str,

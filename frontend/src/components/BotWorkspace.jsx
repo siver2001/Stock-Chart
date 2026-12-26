@@ -77,10 +77,10 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 (Pareto · 5CB≥4/5 · BE+0.15R@1.2R + HTF) · Vàng & Bạc LONG (x6)',
-    shortLabel: '🏆 TOP 1 · Vàng 4h LONG (BE+0.15R+HTF)',
-    defaultName: '🏆 TOP 1 · Vàng & Bạc LONG (BE+0.15R@1.2R · x6)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc LONG (Pareto)',
+    label: '🏆 TOP 1 (DUAL88 + PYR 1.0× · 5CB≥4/5 + Bear RSI>88) · Vàng & Bạc (x6 · R2%)',
+    shortLabel: '🏆 TOP 1 · Vàng DUAL88 + PYR 1.0×',
+    defaultName: '🏆 TOP 1 · Vàng & Bạc DUAL88+PYR1.0 (x6)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc DUAL88+PYR1.0',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 6,
@@ -91,17 +91,17 @@ const STRATEGY_META = {
     defaultSameDir: 2,
     defaultCooldown: 2,
     defaultSpikeGuard: 0,
-    defaultDirection: 'LONG',
+    defaultDirection: 'BOTH',
     defaultOrderType: 'LIMIT_MAKER',
     defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
-    defaultMaxDd: 25,
-    winRate: '45.2% (5Y) · 50.0% (10Y)',
-    pf: '2.80 (5Y) · 3.32 (10Y)',
-    annReturn: '+16.7%/năm (5Y Raw0 · MC50 0.0%)',
-    maxDd: '-16.6% (5Y) · -21.1% (10Y)',
+    defaultMaxDd: 26,
+    winRate: '65.2% (PAXG 5Y) · 63.4% (GC+SI 2Y)',
+    pf: '2.42 (5Y) · 3.47 (10Y)',
+    annReturn: '+39.7%/năm (5Y $53.2k · MC50 0.0%)',
+    maxDd: '-25.1% (5Y Raw0 · Swap $31.1k)',
     timeframe: '4h',
   },
   bot_gold_1h_supertrend_tsi: {
@@ -135,10 +135,10 @@ const STRATEGY_META = {
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 (Pareto · ST_RAW LONG · BE+0.12R@1.5R + Trail 4×ATR) · Crypto Top-50 (x2)',
-    shortLabel: '🥈 TOP 2 · Crypto Top-50 LONG (Pareto)',
-    defaultName: '🥈 TOP 2 · Crypto Top-50 LONG (ST_RAW · x2)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 LONG (Pareto)',
+    label: '🥈 TOP 2 (DUAL12 + PYR 0.5× · ST_RAW + RSI2<12) · Crypto Dynamic Top-50 (x2)',
+    shortLabel: '🥈 TOP 2 · Crypto Top-50 DUAL12+PYR',
+    defaultName: '🥈 TOP 2 · Crypto Top-50 DUAL12+PYR0.5 (x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 DUAL12+PYR0.5',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
@@ -156,17 +156,17 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 30,
-    winRate: '52.3% (2.3Y) · 46.2% (5Y) · 46.6% (10Y)',
-    pf: '2.44 (2.3Y) · 2.30 (5Y) · 2.21 (10Y)',
-    annReturn: '+28.1%/năm (5Y $34.4k · MC50 0.0%)',
-    maxDd: '-22.7% (5Y Futures) · -29.4% (10Y)',
+    winRate: '53.3% (2.3Y) · 54.4% (5Y) · 58.7% (10Y)',
+    pf: '1.82 (5Y Futures · 0 Liqs)',
+    annReturn: '+33.6%/năm (5Y $42.6k · MC50 0.8%)',
+    maxDd: '-29.8% (5Y Futures) · -34.9% (10Y)',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
     rank: 3,
-    label: '🥉 TOP 3 (120 mã Mỹ · ScoreRank Pro +CMF/+ADX) · Cổ phiếu Mỹ & ETF 1D (x2)',
-    shortLabel: '🥉 TOP 3 · US-120 (ScoreRank Pro)',
-    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 1D (ScoreRank Pro · x2)',
+    label: '🥉 TOP 3 (120 mã Mỹ · RSI2<20 + CMF>0 · NO_TP) · Cổ phiếu Mỹ & ETF 1D (x2)',
+    shortLabel: '🥉 TOP 3 · US-120 (RSI2<20+CMF>0)',
+    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 (RSI2<20+CMF>0 · x2)',
     defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 Pro',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
@@ -184,11 +184,11 @@ const STRATEGY_META = {
     defaultPartialRunner: false,
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 5,
-    defaultMaxDd: 18,
-    winRate: '69.9% (5Y) · 68.4% (9.2Y)',
-    pf: '1.31 (5Y) · 1.24 (9.2Y)',
-    annReturn: '+27.8%/năm (5Y · MC50 0.0%)',
-    maxDd: '-28.4% (5Y có margin 6.5%/năm)',
+    defaultMaxDd: 22,
+    winRate: '68.2% (105 mã 9.2Y) · 71.2% (OOS 55 mã)',
+    pf: '1.29 (105 mã 9.2Y · MC50 0.8%)',
+    annReturn: '+41.6%/năm (105 mã 5Y $56.9k)',
+    maxDd: '-38.6% (105 mã 5Y · margin 6.5%/năm)',
     timeframe: '1D',
   },
   vn_sniper_1d: {
@@ -2266,7 +2266,7 @@ export default function BotWorkspace({
                           <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                           <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔒 Khóa lãi +0.15R (@+1.2R) + Giữ sóng HTF 1D' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔒 Khóa lãi +0.12R (@+1.5R) + Trail 4×ATR' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 NO_TP (EMA5 / RSI2>75 / 12 ngày)' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R+PYR 1×+HTF | S: Bear RSI>88 MR' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 ST+BE+0.12R+PYR 0.5×+Tr4× | DIP RSI<12 MR' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 RSI2<20+CMF>0 NO_TP (EMA5/RSI75/12d)' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                           {(acct.last_exchange_sync_at || (isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE'))) && (
                             <>
@@ -2577,9 +2577,9 @@ export default function BotWorkspace({
                                 : pos.partial_tp_done
                                 ? `Bậc 1 xong (${pos.strategy === 'bot_crypto_1d_supertrend' ? (pos.side === 'SHORT' ? '60%' : '35%') : pos.strategy === 'bot_gold_4h1d_keltner' ? (pos.side === 'SHORT' ? '45%' : '35%') : '50%'})`
                                 : pos.strategy === 'bot_gold_4h1d_keltner'
-                                ? (pos.side === 'SHORT' ? 'Bậc 1: 45% (+1.2R)' : 'Khóa +0.15R (@+1.2R)')
+                                ? (pos.entry_kind === 'MR' || pos.side === 'SHORT' ? 'MR: EMA5 / RSI2<25' : (pos.pyr_done ? 'Đã nhồi PYR +1.0×' : 'BE+0.15R · PYR@+2R'))
                                 : pos.strategy === 'bot_crypto_1d_supertrend'
-                                ? (pos.side === 'SHORT' ? 'Chốt 60% (+1.1R)' : 'Khóa +0.12R (@+1.5R)')
+                                ? (pos.entry_kind === 'MR' ? 'MR: EMA5 / RSI2>75' : (pos.pyr_done ? 'Đã nhồi PYR +0.5×' : 'BE+0.12R · PYR@+1.8R'))
                                 : pos.strategy?.startsWith('bot_gold_')
                                 ? 'Chốt 50% (+1.5R)'
                                 : 'Chốt 50% (+2R)'}

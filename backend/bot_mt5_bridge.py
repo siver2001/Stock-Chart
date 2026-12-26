@@ -87,7 +87,7 @@ def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any
     cs = float(spec["contract_size"])
     step = float(spec["lot_step"])
     raw_lots = abs(float(qty or 0.0)) / max(cs, 1e-9)
-    rounded = math.floor(raw_lots / step) * step
+    rounded = math.floor(raw_lots / step + 1e-9) * step
     lots = round(max(spec["min_lot"], min(spec["max_lot"], rounded)), 2) if raw_lots > 0 else 0.0
     if cs > 1.0 and lots > 0:
         hint = f"{lots:.2f} Lot Exness ({abs(float(qty)):,.1f} {spec['unit_label']})"
@@ -228,7 +228,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.02"
+#property version   "2.03"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -551,9 +551,9 @@ void ExecuteCommandObject(string cmdObj) {{
    double slDist  = ExtractJsonDouble(cmdObj, "sl_dist");
    double tpDist  = ExtractJsonDouble(cmdObj, "tp_dist");
    if(StringLen(cmdId) == 0 || StringLen(action) == 0) return;
-   // Strict local dedup for OPEN & PARTIAL_CLOSE so HTTP retries NEVER double-execute!
-   if((action == "OPEN" || action == "PARTIAL_CLOSE") && HasExecutedCmd(cmdId)) return;
-   if(action == "OPEN" || action == "PARTIAL_CLOSE") MarkCmdExecuted(cmdId);
+   // Strict local dedup for OPEN, PYRAMID_ADD & PARTIAL_CLOSE so HTTP retries NEVER double-execute!
+   if((action == "OPEN" || action == "PYRAMID_ADD" || action == "PARTIAL_CLOSE") && HasExecutedCmd(cmdId)) return;
+   if(action == "OPEN" || action == "PYRAMID_ADD" || action == "PARTIAL_CLOSE") MarkCmdExecuted(cmdId);
 
    string sym = ResolveBrokerSymbol(canon);
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
@@ -570,7 +570,7 @@ void ExecuteCommandObject(string cmdObj) {{
    double outTp = 0.0;
    string err = "";
 
-   if(action == "OPEN") {{
+   if(action == "OPEN" || action == "PYRAMID_ADD") {{
       // Real-time Spread-Spike Guard (blocks abnormal CPI/NFP/FOMC or thin-liquidity spreads!)
       if(bid > 0 && ask >= bid) {{
          double spread = ask - bid;
@@ -580,7 +580,7 @@ void ExecuteCommandObject(string cmdObj) {{
          else if(StringFind(canon, "XAGUSD") == 0) maxRatio = 0.0020; // Silver: 20 bps
          maxRatio *= MathMax(0.25, InpMaxSpreadMult);
          if((mid > 0 && (spread / mid) > maxRatio) || (slDist > 0 && spread > slDist * 0.18 * MathMax(0.25, InpMaxSpreadMult))) {{
-            err = StringFormat("Spread-Spike Guard blocked OPEN: spread=%.5f (%.2f bps) too wide vs limit/SL!", spread, (mid > 0 ? spread / mid * 10000.0 : 0.0));
+            err = StringFormat("Spread-Spike Guard blocked %s: spread=%.5f (%.2f bps) too wide vs limit/SL!", action, spread, (mid > 0 ? spread / mid * 10000.0 : 0.0));
             SendAck(cmdId, false, 0.0, 0.0, 0.0, 0.0, err);
             return;
          }}
@@ -600,8 +600,9 @@ void ExecuteCommandObject(string cmdObj) {{
       if(slPrice > 0) slPrice = NormalizeDouble(slPrice, digits);
       if(tpPrice > 0) tpPrice = NormalizeDouble(tpPrice, digits);
       double vol = NormalizeLot(sym, lots);
-      if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, "VNStockProBot");
-      else               ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, "VNStockProBot");
+      string cmt = (action == "PYRAMID_ADD") ? "VNStockProBot_PYR" : "VNStockProBot";
+      if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, cmt);
+      else               ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, cmt);
       fillPx = g_trade.ResultPrice();
       if(ok && fillPx <= 0.0) fillPx = (side == "LONG") ? ask : bid;
       fillLots = g_trade.ResultVolume();
@@ -609,6 +610,17 @@ void ExecuteCommandObject(string cmdObj) {{
       outSl = slPrice;
       outTp = tpPrice;
       if(!ok) err = g_trade.ResultRetcodeDescription();
+      // For PYRAMID_ADD, unify protective SL across ALL bot tickets on this symbol!
+      if(ok && action == "PYRAMID_ADD" && slPrice > 0) {{
+         for(int j = PositionsTotal() - 1; j >= 0; j--) {{
+            ulong tk2 = PositionGetTicket(j);
+            if(tk2 == 0) continue;
+            if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+               double curTp2 = PositionGetDouble(POSITION_TP);
+               g_trade.PositionModify(tk2, slPrice, curTp2);
+            }}
+         }}
+      }}
    }}
    else if(action == "PARTIAL_CLOSE") {{
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
@@ -643,35 +655,42 @@ void ExecuteCommandObject(string cmdObj) {{
       }}
    }}
    else if(action == "UPDATE_SL") {{
+      // Update SL across ALL bot tickets on this symbol (supports risk-free Pyramiding!)
+      bool anyFound = false;
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+            anyFound = true;
             double curTp = PositionGetDouble(POSITION_TP);
             long ptype = PositionGetInteger(POSITION_TYPE);
-            if(slPrice > 0 && bid > 0 && ask > 0) {{
-               if(ptype == POSITION_TYPE_BUY && slPrice >= bid - minGap) slPrice = NormalizeDouble(bid - minGap, digits);
-               if(ptype == POSITION_TYPE_SELL && slPrice <= ask + minGap) slPrice = NormalizeDouble(ask + minGap, digits);
+            double tkSl = slPrice;
+            if(tkSl > 0 && bid > 0 && ask > 0) {{
+               if(ptype == POSITION_TYPE_BUY && tkSl >= bid - minGap) tkSl = NormalizeDouble(bid - minGap, digits);
+               if(ptype == POSITION_TYPE_SELL && tkSl <= ask + minGap) tkSl = NormalizeDouble(ask + minGap, digits);
             }}
-            ok = g_trade.PositionModify(tk, slPrice, curTp);
-            outSl = slPrice;
-            outTp = curTp;
-            if(!ok) err = g_trade.ResultRetcodeDescription();
-            break;
+            bool modOk = g_trade.PositionModify(tk, tkSl, curTp);
+            if(modOk) {{ ok = true; outSl = tkSl; outTp = curTp; }}
+            else if(StringLen(err) == 0) err = g_trade.ResultRetcodeDescription();
          }}
       }}
+      if(!anyFound) err = "No matching bot position for UPDATE_SL";
    }}
    else if(action == "CLOSE") {{
+      // Close ALL bot tickets on this symbol (base + pyramid tickets!)
+      bool anyFound = false;
+      bool allOk = true;
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
-            ok = g_trade.PositionClose(tk);
-            fillPx = g_trade.ResultPrice();
-            if(!ok) err = g_trade.ResultRetcodeDescription();
-            break;
+            anyFound = true;
+            if(!g_trade.PositionClose(tk)) {{ allOk = false; err = g_trade.ResultRetcodeDescription(); }}
+            else fillPx = g_trade.ResultPrice();
          }}
       }}
+      ok = anyFound && allOk;
+      if(!anyFound) err = "No matching bot position for CLOSE";
    }}
    else if(action == "PANIC_CLOSE_ALL") {{
       ok = true;
