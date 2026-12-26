@@ -690,7 +690,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc TSI 4h+1D (Risk 5% · x8)",
+            "name": "🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (G6 3 Bậc · Risk 2% · x6)",
             "exchange": "EXNESS_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
@@ -699,8 +699,8 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "htf_timeframe": "1D",
             "direction": "BOTH",
             "capital_usd": 7500.0,
-            "leverage": 8.0,
-            "risk_per_trade_pct": 5.0,
+            "leverage": 6.0,
+            "risk_per_trade_pct": 2.0,
             "max_slots": 2,
             "max_same_dir_slots": 2,
             "cooldown_bars": 2,
@@ -709,11 +709,11 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
-            "daily_max_loss_pct": 8.0,
-            "max_dd_pct": 32.0,
+            "daily_max_loss_pct": 6.0,
+            "max_dd_pct": 25.0,
         },
         {
-            "name": "🥈 TOP 2 · Crypto Top-15 1D (Kịch bản B · Risk 3% · x2)",
+            "name": "🥈 TOP 2 · Crypto Top-50 1D (T1b 3 Bậc · Risk 2.5% · x2)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",
@@ -723,7 +723,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "direction": "BOTH",
             "capital_usd": 2500.0,
             "leverage": 2.0,
-            "risk_per_trade_pct": 3.0,
+            "risk_per_trade_pct": 2.5,
             "max_slots": 5,
             "max_same_dir_slots": 3,
             "cooldown_bars": 2,
@@ -733,7 +733,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "order_type": "LIMIT_MAKER",
             "max_funding_rate_8h": 0.0005,
             "daily_max_loss_pct": 6.0,
-            "max_dd_pct": 22.0,
+            "max_dd_pct": 20.0,
         },
     ]
     for cfg in defaults:

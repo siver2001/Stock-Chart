@@ -171,7 +171,9 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
             os.replace(str(tmp_file), str(db_path))
             _LOCAL_REVISION = remote_rev
             return True
-        except Exception:
+        except Exception as exc:
+            import sys
+            print(f"[CloudVault] Push failed: {exc}", file=sys.stderr)
             return False
 
 
@@ -207,6 +209,8 @@ def push_vault_snapshot(db_path: Path) -> bool:
                 if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
                     remote_now = int(chk_rows[0].get("revision") or 0)
                     if remote_now > _LOCAL_REVISION:
+                        import sys
+                        print(f"[CloudVault] OCC conflict: skipped push (local={_LOCAL_REVISION} < remote={remote_now})", file=sys.stderr)
                         return False
             # Monotonic millisecond revision so concurrent Vercel Lambdas NEVER regress revision numbers!
             next_rev = max(_LOCAL_REVISION + 1, int(time.time() * 1000))
@@ -224,7 +228,9 @@ def push_vault_snapshot(db_path: Path) -> bool:
             _LOCAL_REVISION = next_rev
             _LAST_PULL_TS = time.time()
             return True
-        except Exception:
+        except Exception as exc:
+            import sys
+            print(f"[CloudVault] Push failed: {exc}", file=sys.stderr)
             return False
         finally:
             try:

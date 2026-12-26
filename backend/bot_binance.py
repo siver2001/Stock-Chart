@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from bot_storage import decrypt_account_credentials_internal
@@ -761,10 +761,21 @@ def open_futures_position(
                 fq_ok, fq_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
                 if fq_ok and isinstance(fq_res, dict):
                     l_ord_res = fq_res
-                exec_partial = float(l_ord_res.get("executedQty") or 0.0)
-                if exec_partial > 0:
-                    ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED"
-                    break
+                    exec_partial = float(l_ord_res.get("executedQty") or 0.0)
+                    if exec_partial > 0:
+                        ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED"
+                        break
+                else:
+                    # Cancel/final-query uncertain: NEVER fire a 2nd GTX or MARKET order blindly (prevents 2x double-entry!)
+                    chk_ok, amt_now = _get_exchange_position_amt(account_id, mode, sym)
+                    if not chk_ok:
+                        return {
+                            "ok": False,
+                            "error": f"Không xác minh được trạng thái hủy lệnh GTX {oid} của {sym} — tạm dừng để tránh mở trùng lệnh 2×!",
+                        }
+                    if abs(amt_now) > 0:
+                        ok, res, used_type = True, {**l_ord_res, "executedQty": str(abs(amt_now))}, "LIMIT_PARTIAL_FILLED"
+                        break
 
     if not ok:
         ok, res = _signed_fapi(
@@ -931,8 +942,22 @@ def update_server_stop_loss(
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym) or new_sl_price <= 0:
         return False
+    # Clamp >=0.2% from live Mark Price when available to prevent unnecessary -2021 rejections on BE moves
+    eff_sl = float(new_sl_price)
+    mk_ok, mk_data = _http_request(
+        f"{_base_url_for_mode(mode, account_id)}/fapi/v1/premiumIndex?symbol={sym}",
+        method="GET",
+        timeout=4,
+    )
+    if mk_ok and isinstance(mk_data, dict):
+        mk_px = float(mk_data.get("markPrice") or 0.0)
+        if mk_px > 0:
+            if position_side.upper() == "LONG" and eff_sl >= mk_px * 0.998:
+                eff_sl = mk_px * 0.998
+            elif position_side.upper() == "SHORT" and eff_sl <= mk_px * 1.002:
+                eff_sl = mk_px * 1.002
     prev_sl = _cancel_symbol_orders(account_id, mode, sym, keep_order_id="__CANCEL_ALL_STOPS__")
-    sl_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, new_sl_price)
+    sl_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, eff_sl)
     if sl_ok:
         return True
     if prev_sl > 0:

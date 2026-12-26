@@ -24,6 +24,7 @@ _SCHED_STATE: Dict[str, Any] = {
     "last_summary": None,
     "runs_count": 0,
     "last_4h_bucket": -1,
+    "last_1h_bucket": -1,
     "last_pos_check_ts": 0.0,
 }
 
@@ -104,16 +105,24 @@ def _scheduler_loop() -> None:
                 is_enabled = bool(persisted.get("enabled", True))
                 _SCHED_STATE["enabled"] = is_enabled
                 last_4h_bucket = int(_SCHED_STATE["last_4h_bucket"])
+                last_1h_bucket = int(_SCHED_STATE.get("last_1h_bucket", -1))
                 last_pos_ts = float(_SCHED_STATE["last_pos_check_ts"])
 
             if is_enabled and count_users() > 0:
                 now_ts = time.time()
-                # Current 4h candle bucket (wait 60s past the 4h boundary so exchange candles finalize!)
+                # Current 4h / 1h candle bucket (wait 60s past boundary so exchange candles finalize!)
                 bucket_4h = int((now_ts - 60) // (4 * 3600))
+                bucket_1h = int((now_ts - 60) // 3600)
                 reason = ""
                 if bucket_4h > last_4h_bucket:
                     reason = "4h/1D Candle Close Auto-Scan"
-                elif (now_ts - last_pos_ts) >= 300.0:
+                elif bucket_1h > last_1h_bucket:
+                    with db_conn() as conn:
+                        h1_row = conn.execute("SELECT COUNT(*) AS cnt FROM bot_accounts WHERE timeframe = '1h' AND is_paused = 0 AND is_locked = 0").fetchone()
+                        h1_cnt = int(h1_row["cnt"]) if h1_row else 0
+                    if h1_cnt > 0:
+                        reason = f"1h Candle Close Auto-Scan ({h1_cnt} acct)"
+                if not reason and (now_ts - last_pos_ts) >= 300.0:
                     with db_conn() as conn:
                         row = conn.execute("SELECT COUNT(*) AS cnt FROM bot_positions WHERE status = 'OPEN'").fetchone()
                         open_cnt = int(row["cnt"]) if row else 0
@@ -130,6 +139,8 @@ def _scheduler_loop() -> None:
                         _SCHED_STATE["runs_count"] = int(_SCHED_STATE["runs_count"]) + 1
                         if bucket_4h > last_4h_bucket:
                             _SCHED_STATE["last_4h_bucket"] = bucket_4h
+                        if bucket_1h > last_1h_bucket:
+                            _SCHED_STATE["last_1h_bucket"] = bucket_1h
                         _SCHED_STATE["last_pos_check_ts"] = now_ts
         except Exception:
             # Never crash daemon loop

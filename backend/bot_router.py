@@ -157,8 +157,8 @@ class AccountCreateRequest(BaseModel):
     direction: str = Field(default="BOTH")
     capital_usd: float = Field(default=7500.0, ge=10.0, le=10_000_000.0)
     sync_exchange_balance: bool = Field(default=True)
-    leverage: float = Field(default=8.0, ge=1.0, le=8.0)
-    risk_per_trade_pct: float = Field(default=5.0, ge=0.25, le=10.0)
+    leverage: float = Field(default=6.0, ge=1.0, le=8.0)
+    risk_per_trade_pct: float = Field(default=2.0, ge=0.25, le=10.0)
     max_slots: int = Field(default=2, ge=1, le=15)
     max_same_dir_slots: int = Field(default=2, ge=1, le=15)
     cooldown_bars: int = Field(default=2, ge=0, le=20)
@@ -167,8 +167,8 @@ class AccountCreateRequest(BaseModel):
     use_partial_tp_runner: bool = Field(default=True)
     order_type: str = Field(default="LIMIT_MAKER")
     max_funding_rate_8h: float = Field(default=0.0005, ge=0.0, le=0.01)
-    daily_max_loss_pct: float = Field(default=8.0, ge=1.0, le=50.0)
-    max_dd_pct: float = Field(default=32.0, ge=3.0, le=60.0)
+    daily_max_loss_pct: float = Field(default=6.0, ge=1.0, le=50.0)
+    max_dd_pct: float = Field(default=25.0, ge=3.0, le=60.0)
     symbol_blacklist: List[str] = Field(default_factory=list)
     custom_symbols: List[str] = Field(default_factory=list)
 
@@ -1312,23 +1312,23 @@ _ALLOC_PILLARS = [
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
         "weight_global": 0.55,
-        "default_name_test": "🏆 TOP 1 · Vàng & Bạc 4h+1D (Auto Split · x6)",
-        "default_name_live": "💰 LIVE · Exness Vàng & Bạc 4h+1D (x6)",
+        "default_name_test": "🏆 TOP 1 · Vàng & Bạc 4h+1D+1W (Auto Split · x6)",
+        "default_name_live": "💰 LIVE · Exness Vàng & Bạc 4h+1D+1W (x6)",
         "default_leverage": 6.0,
-        "default_risk_pct": 4.0,
+        "default_risk_pct": 2.0,
         "default_direction": "BOTH",
     },
     {
         "strategy": "bot_crypto_1d_supertrend",
         "rank": "🥈 TOP 2",
-        "title": "Crypto Top-30 (1D+1W · ScoreRank + Short Elite)",
+        "title": "Crypto Dynamic Top-50 (1D+1W · T1b 3 Bậc + ScoreRank)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
         "weight_global": 0.25,
-        "default_name_test": "🥈 TOP 2 · Crypto Top-30 1D (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Binance Crypto Top-30 1D (x2)",
+        "default_name_test": "🥈 TOP 2 · Crypto Top-50 1D (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Binance Crypto Top-50 1D (x2)",
         "default_leverage": 2.0,
-        "default_risk_pct": 3.0,
+        "default_risk_pct": 2.5,
         "default_direction": "BOTH",
     },
     {
@@ -1759,13 +1759,22 @@ def bot_mt5_ack(
     if not req.ok:
         if str(cmd.get("action")).upper() == "OPEN" and cmd.get("position_id"):
             cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
+        msg_mf = f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}"
         append_audit_log(
             user_id=acct["user_id"],
             account_id=acct["id"],
             event_type="MT5_ORDER_FAILED",
             severity="CRITICAL",
-            summary=f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}",
+            summary=msg_mf,
         )
+        m_key = f"{acct['id']}:{cmd['action']}:{cmd['symbol']}"
+        if (time.time() - _LAST_MT5_MISMATCH_ALERT_TS.get(m_key, 0.0)) >= 900.0:
+            _LAST_MT5_MISMATCH_ALERT_TS[m_key] = time.time()
+            notify_security_event(
+                acct["user_id"],
+                f"🚨 LỖI THỰC THI EXNESS MT5 · {cmd['symbol']}",
+                msg_mf,
+            )
     return {"ok": True, "command": cmd, "anchored": anchored}
 
 
@@ -1832,8 +1841,10 @@ def bot_cron_tick(
         }
     res = run_bot_cycle(user_id=None)
     record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
+    has_err = int(res.get("errors_count") or 0) > 0
     if (
-        int(res.get("signals_found") or 0) > 0
+        has_err
+        or int(res.get("signals_found") or 0) > 0
         or int(res.get("opened") or 0) > 0
         or int(res.get("closed") or 0) > 0
         or should_log_auto_cron_audit(3300)
@@ -1841,10 +1852,11 @@ def bot_cron_tick(
         append_audit_log(
             user_id="",
             event_type="BOT_AUTO_CRON_TICK",
-            severity="INFO",
+            severity="CRITICAL" if has_err else "INFO",
             summary=(
                 f"Auto Cron 24/7 quét {res['scanned_symbols']} mã: "
-                f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh."
+                f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh"
+                + (f" · ⚠️ {res['errors_count']} lỗi ví!" if has_err else ".")
             ),
             detail=res,
         )

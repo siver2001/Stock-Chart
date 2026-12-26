@@ -62,15 +62,15 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 (5 Chỉ Báo ≥4/5 · 4h+1D+1W) · Vàng & Bạc 2 Chiều (Risk 3% · x8)",
+        "name": "🏆 TOP 1 (5 Chỉ Báo ≥4/5 · 4h+1D+1W) · Vàng & Bạc 2 Chiều (Risk 2% · x6)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
         "bar_ms": 4 * 3600 * 1000,
-        "default_leverage": 8.0,
-        "recommended_max_leverage": 8.0,
-        "hard_max_leverage": 8.0,
-        "default_risk_pct": 3.0,
+        "default_leverage": 6.0,
+        "recommended_max_leverage": 6.0,
+        "hard_max_leverage": 6.0,
+        "default_risk_pct": 2.0,
         "default_slots": 2,
         "default_same_dir": 2,
         "default_cooldown": 2,
@@ -96,7 +96,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 1.82,
         "backtest_ann_pct": 48.4,
         "backtest_max_dd": -22.4,
-        "summary": "TOP 1 5 Chỉ Báo (≥4/5 · 4h+1D+1W) + Chốt Lời 3 Bậc G6 (L: 35%@1.4R·35%@3.2R·30% Trail; S: 45%@1.2R·30%@2.5R·25% Trail + DC4h): GC+SI +48.4%/năm (3Y 326.6tr), PAXG 3Y WR 58.6% PF 1.82!",
+        "summary": "TOP 1 5 Chỉ Báo (≥4/5 · 4h+1D+1W) + Chốt Lời 3 Bậc G6 (L: 35%@1.4R·35%@3.2R·30% Trail; S: 45%@1.2R·30%@2.5R·25% Trail + DC4h) · Điểm ngọt 5Y x6/Risk 2% (PAXG Raw+ZeroSwap): +11.8%/năm, DD -32.7%, MC50 0.0%!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -139,7 +139,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_leverage": 2.0,
         "recommended_max_leverage": 2.0,
         "hard_max_leverage": 3.0,
-        "default_risk_pct": 3.0,
+        "default_risk_pct": 2.5,
         "default_slots": 5,
         "default_same_dir": 3,
         "default_cooldown": 2,
@@ -178,7 +178,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_leverage": 2.0,
         "recommended_max_leverage": 3.0,
         "hard_max_leverage": 3.0,
-        "default_risk_pct": 2.0,
+        "default_risk_pct": 2.5,
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 1,
@@ -197,7 +197,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 1.40,
         "backtest_ann_pct": 45.2,
         "backtest_max_dd": -20.2,
-        "summary": "TOP 3 Quét 120 mã lõi Mỹ + tự động nạp Leader nóng Yahoo Screener (most_actives + day_gainers, giá ≥$10, vol ≥2M): 3Y WR 69.3%, PF 1.40, +45.2%/năm (4.2Y gồm Bear 2022: +40.1%/năm · MaxDD -20.2%)!",
+        "summary": "TOP 3 Quét 120 mã lõi Mỹ + tự động nạp Leader nóng Yahoo Screener · Điểm ngọt 5Y x2/Risk 2.5% (có lãi margin 6.5%/năm + gap SL): +27.8%/năm, WR 69.9%, PF 1.31, DD -28.4%, MC50 0.0%!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -1279,14 +1279,24 @@ def close_position_manual(user_id: str, position_id: str, reason: str = "Đóng 
     except Exception:
         pass
     closed = _close_position_internal(account, pos, live_price, reason)
-    append_audit_log(
-        user_id=user_id,
-        account_id=account["id"],
-        event_type="MANUAL_CLOSE_POSITION",
-        severity="WARN",
-        summary=f"Đóng lệnh tay {pos['side']} {pos['symbol']} @ {live_price:,.4f} ({closed['realized_pnl_usd']:+.2f}$)",
-        detail=closed,
-    )
+    if closed.get("exchange_close_failed"):
+        append_audit_log(
+            user_id=user_id,
+            account_id=account["id"],
+            event_type="MANUAL_CLOSE_FAILED",
+            severity="CRITICAL",
+            summary=f"Đóng lệnh tay THẤT BẠI trên sàn {pos['side']} {pos['symbol']}: {closed.get('error', 'unknown')}",
+            detail=closed,
+        )
+    else:
+        append_audit_log(
+            user_id=user_id,
+            account_id=account["id"],
+            event_type="MANUAL_CLOSE_POSITION",
+            severity="WARN",
+            summary=f"Đóng lệnh tay {pos['side']} {pos['symbol']} @ {live_price:,.4f} ({closed['realized_pnl_usd']:+.2f}$)",
+            detail=closed,
+        )
     return closed
 
 
@@ -1565,6 +1575,19 @@ def _apply_exchange_minimum_guard(
 _LAST_EXCHANGE_ERR_ALERT_TS: Dict[str, float] = {}
 
 
+def _notify_security_throttled(user_id: str, throttle_key: str, title: str, detail: str, cooldown_sec: float = 1800.0) -> None:
+    if not user_id:
+        return
+    now_t = time.time()
+    last_t = _LAST_EXCHANGE_ERR_ALERT_TS.get(throttle_key, 0.0)
+    if (now_t - last_t) >= cooldown_sec:
+        _LAST_EXCHANGE_ERR_ALERT_TS[throttle_key] = now_t
+        try:
+            notify_security_event(user_id, title, detail)
+        except Exception:
+            pass
+
+
 def reconcile_binance_account(
     account: Dict[str, Any],
     snapshot: Optional[Dict[str, Any]] = None,
@@ -1771,6 +1794,12 @@ def reconcile_binance_account(
                     pnl_usd=net_part,
                     reason=f"Khớp sẵn LIMIT reduceOnly Maker · {'SL đã dời Hòa vốn!' if be_ok else 'Cảnh báo: chưa dời được SL HV!'}",
                 )
+                if not be_ok:
+                    notify_security_event(
+                        uid,
+                        f"🚨 CHƯA DỜI ĐƯỢC SL HÒA VỐN SAU TP1 LIMIT · {sym}",
+                        f"TP1 Limit Maker của {side_r} {sym} đã khớp trên Binance nhưng chưa dời được SL về Hòa vốn @ {be_sl:,.4f}. Bot đang giữ SL cũ — hãy kiểm tra app Binance!",
+                    )
                 partial_synced += 1
             else:
                 # Resting TP1 order was manually canceled on Binance app while position stayed full -> clear flag so software TP1 takes over!
@@ -2095,6 +2124,15 @@ def reconcile_mt5_heartbeat(
                     "UPDATE bot_positions SET qty = ?, margin_usd = ?, notional_usd = ? WHERE id = ?",
                     (round(new_qty, 6), new_margin, round(new_qty * ref_px, 2), pos["id"]),
                 )
+            msg_pt = f"Đồng bộ chốt tay một phần trên Exness/MT5 {sym}: {db_lots:.2f} → {ex_lots:.2f} lot."
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="MT5_PARTIAL_SYNC",
+                severity="INFO",
+                summary=msg_pt,
+            )
+            _notify_security_throttled(uid, f"mt5_pt:{aid}:{sym}", f"📦 ĐỒNG BỘ CHỐT BỚT EXNESS/MT5 · {sym}", msg_pt, 600.0)
             partial_synced += 1
 
         # Missing server SL Watchdog on MT5!
@@ -2108,6 +2146,15 @@ def reconcile_mt5_heartbeat(
                 stop_loss=hard_sl,
                 position_id=pos["id"],
             )
+            msg_sl = f"Phát hiện vị thế {pos['side']} {sym} trên Exness/MT5 KHÔNG có Stop Loss — Bot đã tự xếp lệnh gắn lại SL @ {hard_sl:,.4f}!"
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="MT5_SL_RESTORE_QUEUED",
+                severity="WARN",
+                summary=msg_sl,
+            )
+            _notify_security_throttled(uid, f"mt5_sl:{aid}:{sym}", f"🛡️ TỰ KHÔI PHỤC STOP LOSS EXNESS/MT5 · {sym}", msg_sl, 900.0)
             sl_queued += 1
 
     # STEP B: Auto-Sync Real MT5 Balance & Detect Deposits / Withdrawals (ZERO false Circuit Breakers!)
@@ -2327,7 +2374,6 @@ def run_bot_cycle(
         uid = acct["user_id"]
         strat_id = acct["strategy"]
         strat = STRATEGY_CATALOG.get(strat_id, STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
-        trail_mult = float(strat.get("trail_atr_mult") or 0.0)
 
         # 0. Real-Money Exchange Reconciliation (Sync real balance, deposits/withdrawals, ghost SL closes, missing SL watchdog!)
         external_ex_positions: Dict[str, Dict[str, Any]] = {}
@@ -2364,13 +2410,15 @@ def run_bot_cycle(
             # Server-side STOP_MARKET / MT5 SL handles genuine crashes instantly; refuse false software SL/TP/Trail!
             last_ref_p = float(pos.get("current_price") or pos.get("entry_price") or 0.0)
             if last_ref_p > 0 and live_p > 0 and (abs(live_p - last_ref_p) / last_ref_p) > 0.35:
+                msg_bt = f"Bỏ qua giá bất thường {sym}: {last_ref_p:,.4f} → {live_p:,.4f} (>35% trong 1 chu kỳ) — chờ tick chuẩn tiếp theo."
                 append_audit_log(
                     user_id=uid,
                     account_id=aid,
                     event_type="BAD_TICK_SKIPPED",
                     severity="WARN",
-                    summary=f"Bỏ qua giá bất thường {sym}: {last_ref_p:,.4f} → {live_p:,.4f} (>35% trong 1 chu kỳ) — chờ tick chuẩn tiếp theo.",
+                    summary=msg_bt,
                 )
+                _notify_security_throttled(uid, f"bad_tick:{aid}:{sym}", f"⚠️ LỌC GIÁ BẤT THƯỜNG · {sym}", msg_bt, 1800.0)
                 open_symbols[sym] = pos["side"].upper()
                 existing_notional += float(pos.get("notional_usd") or 0.0)
                 total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
@@ -2478,25 +2526,29 @@ def run_bot_cycle(
                             acct["id"], acct["mode"], sym, side, part_qty, sl_target
                         )
                         if not pt_res.get("ok"):
+                            msg_ptr = f"Chưa chốt từng phần {sym} trên Binance ({pt_res.get('error', '')}) — giữ nguyên vị thế & thử lại nhịp sau."
                             append_audit_log(
                                 user_id=uid,
                                 account_id=aid,
                                 event_type="PARTIAL_TP_RETRY_LATER",
                                 severity="WARN",
-                                summary=f"Chưa chốt từng phần {sym} trên Binance ({pt_res.get('error', '')}) — giữ nguyên vị thế & thử lại nhịp sau.",
+                                summary=msg_ptr,
                             )
+                            _notify_security_throttled(uid, f"pt_retry:{aid}:{sym}", f"⚠️ CHƯA CHỐT ĐƯỢC TP TỪNG PHẦN · {sym}", msg_ptr, 1800.0)
                             return False
                         if float(pt_res.get("fill_price") or 0.0) > 0:
                             tp_price_target = float(pt_res["fill_price"])
                         if pt_res.get("server_be_sl_attached") is False:
                             be_sl_synced = False
+                            msg_sl_fail = f"{sym}: Đã chốt {init_pct_display}% trên Binance nhưng CHƯA cập nhật được SL mới @ {sl_target:,.4f} — giữ mốc SL cũ trong DB để đồng bộ lại!"
                             append_audit_log(
                                 user_id=uid,
                                 account_id=aid,
                                 event_type="PARTIAL_TP_SL_SYNC_FAILED",
                                 severity="CRITICAL",
-                                summary=f"{sym}: Đã chốt {init_pct_display}% trên Binance nhưng CHƯA cập nhật được SL mới @ {sl_target:,.4f} — giữ mốc SL cũ trong DB để đồng bộ lại!",
+                                summary=msg_sl_fail,
                             )
+                            notify_security_event(uid, f"🚨 LỖI DỜI SL SAU CHỐT TP · {sym}", msg_sl_fail)
                     elif _is_mt5_bridge_account(acct):
                         mt5_part = bot_mt5_bridge.compute_mt5_lots(sym, part_qty, strat.get("market", ""))
                         mt5_rem = bot_mt5_bridge.compute_mt5_lots(sym, max(0.0, qty - part_qty), strat.get("market", ""))
@@ -2693,13 +2745,15 @@ def run_bot_cycle(
           except Exception as pos_exc:
             open_symbols[str(pos.get("symbol") or "").upper()] = str(pos.get("side") or "LONG").upper()
             existing_notional += float(pos.get("notional_usd") or 0.0)
+            msg_pe = f"Lỗi xử lý vị thế {pos.get('symbol', '?')} ({pos_exc}) — bỏ qua an toàn để tiếp tục giám sát các lệnh khác."
             append_audit_log(
                 user_id=uid,
                 account_id=aid,
                 event_type="POSITION_CYCLE_ERROR",
                 severity="CRITICAL",
-                summary=f"Lỗi xử lý vị thế {pos.get('symbol', '?')} ({pos_exc}) — bỏ qua an toàn để tiếp tục giám sát các lệnh khác.",
+                summary=msg_pe,
             )
+            _notify_security_throttled(uid, f"pos_err:{aid}:{pos.get('symbol', '?')}", f"🚨 LỖI XỬ LÝ VỊ THẾ · {pos.get('symbol', '?')}", msg_pe, 1800.0)
 
         # Check Circuit Breakers
         fresh_acct = get_account(aid, uid) or acct
@@ -3105,12 +3159,20 @@ def run_bot_cycle(
         err_lbl = f"{acct.get('name', acct.get('id', '?'))}: {acct_exc}"
         account_errors.append(err_lbl)
         try:
+            msg_ae = f"Lỗi bất ngờ chu kỳ tài khoản {err_lbl} — Bot đã cách ly lỗi và tiếp tục quét các ví còn lại!"
             append_audit_log(
                 user_id=str(acct.get("user_id") or ""),
                 account_id=str(acct.get("id") or ""),
                 event_type="BOT_ACCOUNT_CYCLE_ERROR",
                 severity="CRITICAL",
-                summary=f"Lỗi bất ngờ chu kỳ tài khoản {err_lbl} — Bot đã cách ly lỗi và tiếp tục quét các ví còn lại!",
+                summary=msg_ae,
+            )
+            _notify_security_throttled(
+                str(acct.get("user_id") or ""),
+                f"acct_err:{acct.get('id', '?')}",
+                f"🚨 LỖI CHU KỲ VÍ BOT · {acct.get('name', '?')}",
+                msg_ae,
+                1800.0,
             )
         except Exception:
             pass
