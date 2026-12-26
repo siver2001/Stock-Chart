@@ -228,7 +228,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.01"
+#property version   "2.02"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -239,6 +239,7 @@ input string InpSymbolSuffix = "";            // Optional suffix (leave empty fo
 input int    InpPollSeconds  = 10;            // Heartbeat & Sync interval (seconds)
 input long   InpMagicNumber  = 20260888;      // Unique Bot Magic Number (protects manual trades!)
 input int    InpSlippagePts  = 35;            // Max Slippage (points)
+input double InpMaxSpreadMult = 1.0;          // Spread-spike guard multiplier (1.0=default, >1=looser)
 
 CTrade   g_trade;
 datetime g_lastQuoteUpload = 0;
@@ -570,6 +571,20 @@ void ExecuteCommandObject(string cmdObj) {{
    string err = "";
 
    if(action == "OPEN") {{
+      // Real-time Spread-Spike Guard (blocks abnormal CPI/NFP/FOMC or thin-liquidity spreads!)
+      if(bid > 0 && ask >= bid) {{
+         double spread = ask - bid;
+         double mid = (ask + bid) * 0.5;
+         double maxRatio = 0.0030; // US Stocks CFD default: 30 bps
+         if(StringFind(canon, "XAUUSD") == 0) maxRatio = 0.0012;      // Gold: 12 bps (~$4.3/oz)
+         else if(StringFind(canon, "XAGUSD") == 0) maxRatio = 0.0020; // Silver: 20 bps
+         maxRatio *= MathMax(0.25, InpMaxSpreadMult);
+         if((mid > 0 && (spread / mid) > maxRatio) || (slDist > 0 && spread > slDist * 0.18 * MathMax(0.25, InpMaxSpreadMult))) {{
+            err = StringFormat("Spread-Spike Guard blocked OPEN: spread=%.5f (%.2f bps) too wide vs limit/SL!", spread, (mid > 0 ? spread / mid * 10000.0 : 0.0));
+            SendAck(cmdId, false, 0.0, 0.0, 0.0, 0.0, err);
+            return;
+         }}
+      }}
       // Anchor SL/TP directly to real Exness Bid/Ask using relative sl_dist/tp_dist (eliminates GC=F vs Spot gap!)
       if(side == "LONG" && ask > 0) {{
          if(slDist > 0) slPrice = ask - MathMax(slDist, minGap);

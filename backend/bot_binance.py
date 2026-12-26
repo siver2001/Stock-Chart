@@ -713,23 +713,37 @@ def open_futures_position(
     ok, res = False, {}
     used_type = "MARKET"
     if str(entry_style).upper() == "LIMIT_RETEST_CLOSE" and limit_price > 0:
-        px_str = round_to_step(limit_price, flt["tickSize"])
-        l_ord_ok, l_ord_res = _signed_fapi(
-            account_id,
-            mode,
-            "POST",
-            "/fapi/v1/order",
-            {
-                "symbol": sym,
-                "side": order_side,
-                "type": "LIMIT",
-                "timeInForce": "GTX",
-                "quantity": qty_str,
-                "price": px_str,
-                "newOrderRespType": "RESULT",
-            },
-        )
-        if l_ord_ok and isinstance(l_ord_res, dict):
+        # Smart Maker Chasing: peg Post-Only GTX at live bestBid (LONG) / bestAsk (SHORT) up to 2 attempts
+        # to earn Maker fee (0.02% vs 0.06%) & save spread without missing valid signals!
+        base_url = _base_url_for_mode(mode, account_id)
+        for _attempt in range(2):
+            maker_px = limit_price
+            bt_ok, bt_data = _http_request(f"{base_url}/fapi/v1/ticker/bookTicker?symbol={sym}", method="GET", timeout=4)
+            if bt_ok and isinstance(bt_data, dict):
+                live_b = float(bt_data.get("bidPrice") or 0.0)
+                live_a = float(bt_data.get("askPrice") or 0.0)
+                if order_side == "BUY" and live_b > 0:
+                    maker_px = live_b
+                elif order_side == "SELL" and live_a > 0:
+                    maker_px = live_a
+            px_str = round_to_step(maker_px, flt["tickSize"])
+            l_ord_ok, l_ord_res = _signed_fapi(
+                account_id,
+                mode,
+                "POST",
+                "/fapi/v1/order",
+                {
+                    "symbol": sym,
+                    "side": order_side,
+                    "type": "LIMIT",
+                    "timeInForce": "GTX",
+                    "quantity": qty_str,
+                    "price": px_str,
+                    "newOrderRespType": "RESULT",
+                },
+            )
+            if not (l_ord_ok and isinstance(l_ord_res, dict)):
+                continue
             oid = str(l_ord_res.get("orderId", ""))
             status = str(l_ord_res.get("status", "")).upper()
             if status != "FILLED" and oid:
@@ -740,8 +754,9 @@ def open_futures_position(
                     status = str(q_res.get("status", "")).upper()
             if status == "FILLED":
                 ok, res, used_type = True, l_ord_res, "LIMIT_POST_ONLY"
-            elif oid:
-                # Cancel unfilled GTX order cleanly & re-query final executedQty before MARKET fallback!
+                break
+            if oid:
+                # Cancel unfilled GTX order cleanly & re-query final executedQty before retrying/MARKET fallback!
                 _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
                 fq_ok, fq_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
                 if fq_ok and isinstance(fq_res, dict):
@@ -749,6 +764,7 @@ def open_futures_position(
                 exec_partial = float(l_ord_res.get("executedQty") or 0.0)
                 if exec_partial > 0:
                     ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED"
+                    break
 
     if not ok:
         ok, res = _signed_fapi(
