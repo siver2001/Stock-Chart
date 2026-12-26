@@ -58,8 +58,10 @@ from bot_storage import (
     ack_mt5_command,
     adjust_account_balance,
     anchor_mt5_position_fill,
+    anchor_mt5_pyramid_fill,
     append_audit_log,
     cancel_rejected_mt5_open_position,
+    rollback_rejected_mt5_pyramid,
     count_users,
     create_account,
     create_password_reset_otp,
@@ -1744,21 +1746,34 @@ def bot_mt5_ack(
     if not cmd:
         raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
     anchored = None
-    if req.ok and str(cmd.get("action")).upper() == "OPEN" and req.fill_price > 0 and cmd.get("position_id"):
+    act_u = str(cmd.get("action") or "").upper()
+    if req.ok and act_u in ("OPEN", "PYRAMID_ADD") and req.fill_price > 0 and cmd.get("position_id"):
         strat_cfg = STRATEGY_CATALOG.get(acct.get("strategy", ""), {})
         spec = get_mt5_contract_spec(str(cmd.get("symbol") or ""), str(strat_cfg.get("market") or "GOLD"))
-        anchored = anchor_mt5_position_fill(
-            account_id=acct["id"],
-            position_id=str(cmd["position_id"]),
-            fill_price=req.fill_price,
-            fill_lots=req.fill_lots,
-            actual_sl=req.actual_sl,
-            actual_tp=req.actual_tp,
-            contract_size=float(spec["contract_size"]),
-        )
+        if act_u == "OPEN":
+            anchored = anchor_mt5_position_fill(
+                account_id=acct["id"],
+                position_id=str(cmd["position_id"]),
+                fill_price=req.fill_price,
+                fill_lots=req.fill_lots,
+                actual_sl=req.actual_sl,
+                actual_tp=req.actual_tp,
+                contract_size=float(spec["contract_size"]),
+            )
+        else:
+            anchored = anchor_mt5_pyramid_fill(
+                account_id=acct["id"],
+                position_id=str(cmd["position_id"]),
+                fill_price=req.fill_price,
+                fill_lots=req.fill_lots,
+                actual_sl=req.actual_sl,
+                contract_size=float(spec["contract_size"]),
+            )
     if not req.ok:
-        if str(cmd.get("action")).upper() == "OPEN" and cmd.get("position_id"):
+        if act_u == "OPEN" and cmd.get("position_id"):
             cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
+        elif act_u == "PYRAMID_ADD" and cmd.get("position_id"):
+            rollback_rejected_mt5_pyramid(acct["id"], str(cmd["position_id"]))
         msg_mf = f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}"
         append_audit_log(
             user_id=acct["user_id"],

@@ -264,7 +264,7 @@ function getMinCapitalGuidance(strategy, exchange) {
   if (s.includes('us_') || s.includes('stock')) {
     return 'Gợi ý vốn Cổ phiếu Mỹ (Exness MT5): tối thiểu 0.01 cổ phiếu (~$2–$5/lệnh), nên vốn từ $50–$100+ đã chạy chuẩn chiến lược và tự lãi kép.'
   }
-  return 'Lưu ý Vàng & Bạc (Exness MT5 tối thiểu 0.01 Lot = 1 oz Vàng): để SL chuẩn 4% rủi ro/lệnh trên LIVE, ví nên có từ ~$800–$1,200+ (nếu ví nhỏ hơn, Bot tự kiểm tra rủi ro trước khi vào lệnh để tránh cháy).'
+  return 'Lưu ý Vàng & Bạc (Exness MT5 tối thiểu 0.01 Lot = 1 oz Vàng): để SL chuẩn 2% rủi ro/lệnh trên LIVE, ví nên có từ ~$1,200+ (nếu ví nhỏ hơn, Bot tự kiểm tra rủi ro trước khi vào lệnh để tránh cháy).'
 }
 
 function fmtUsd(val, showSign = false) {
@@ -301,15 +301,15 @@ function fmtExnessLotHint(symbol, qty, strategy = '') {
   const q = Math.abs(Number(qty || 0))
   if (!q) return ''
   if (s === 'XAUUSD' || s === 'GC=F') {
-    const lots = Math.max(0.01, Math.floor((q / 100) * 100) / 100)
+    const lots = Math.max(0.01, Math.floor((q / 100) * 100 + 1e-9) / 100)
     return `${lots.toFixed(2)} Lot Exness (${q.toFixed(1)} oz)`
   }
   if (s === 'XAGUSD' || s === 'SI=F') {
-    const lots = Math.max(0.01, Math.floor((q / 5000) * 100) / 100)
+    const lots = Math.max(0.01, Math.floor((q / 5000) * 100 + 1e-9) / 100)
     return `${lots.toFixed(2)} Lot Exness (${q.toFixed(0)} oz)`
   }
   if (strategy === 'us_mega15_1d_rsi2' || (!s.endsWith('USDT') && s.length <= 5 && /^[A-Z]+$/.test(s))) {
-    const lots = Math.max(0.01, Math.floor((q / 100) * 100) / 100)
+    const lots = Math.max(0.01, Math.floor((q / 100) * 100 + 1e-9) / 100)
     return `${lots.toFixed(2)} Lot Exness (${q.toFixed(1)} CP)`
   }
   return ''

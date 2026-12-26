@@ -1571,17 +1571,147 @@ def anchor_mt5_position_fill(
         conn.execute(
             """
             UPDATE bot_positions
-            SET entry_price = ?, current_price = ?, best_price = ?, qty = ?, notional_usd = ?,
+            SET entry_price = ?, init_entry_price = ?, current_price = ?, best_price = ?,
+                qty = ?, init_qty = ?, notional_usd = ?,
                 stop_loss_price = ?, hard_stop_price = ?, take_profit_price = ?,
                 init_sl_dist = ?, partial_tp_price = ?, partial_tp2_price = ?
             WHERE id = ? AND account_id = ?
             """,
             (
-                round(fp, 5), round(fp, 5), round(fp, 5), round(new_qty, 6), round(new_notional, 2),
+                round(fp, 5), round(fp, 5), round(fp, 5), round(fp, 5),
+                round(new_qty, 6), round(new_qty, 6), round(new_notional, 2),
                 new_sl, new_sl, new_tp, round(sl_dist, 5), new_p1, new_p2, position_id, account_id,
             ),
         )
     return {"position_id": position_id, "entry_price": round(fp, 5), "hard_stop_price": new_sl, "take_profit_price": new_tp}
+
+
+def anchor_mt5_pyramid_fill(
+    account_id: str,
+    position_id: str,
+    fill_price: float,
+    fill_lots: float = 0.0,
+    actual_sl: float = 0.0,
+    contract_size: float = 0.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    Re-anchors an OPEN position's combined weighted-average entry, qty, margin & SL
+    to the real Exness MT5 execution fill of a PYRAMID_ADD ticket!
+    """
+    if not position_id or float(fill_price or 0.0) <= 0:
+        return None
+    init_bot_db()
+    fp = float(fill_price)
+    with db_conn() as conn:
+        pos = conn.execute(
+            "SELECT * FROM bot_positions WHERE id = ? AND account_id = ? AND status = 'OPEN'",
+            (position_id, account_id),
+        ).fetchone()
+        if not pos:
+            return None
+        init_entry = float(pos["init_entry_price"] or pos["entry_price"] or fp)
+        init_qty = float(pos["init_qty"] or pos["qty"] or 0.0)
+        cur_qty = float(pos["qty"] or init_qty)
+        add_qty = (float(fill_lots) * float(contract_size)) if (fill_lots > 0 and contract_size > 0) else max(0.0, cur_qty - init_qty)
+        if init_qty <= 0 or add_qty <= 0:
+            return None
+        tot_qty = init_qty + add_qty
+        avg_entry = ((init_entry * init_qty) + (fp * add_qty)) / max(tot_qty, 1e-12)
+        lev = max(1.0, float(pos["leverage"] or 1.0))
+        new_margin = ((init_qty * init_entry) + (add_qty * fp)) / lev
+        new_sl = float(pos["hard_stop_price"] or 0.0)
+        new_close_sl = float(pos["stop_loss_price"] or 0.0)
+        side = str(pos["side"]).upper()
+        # Validate actual_sl against actual pyramid fill price `fp` (current_price may lag behind a fast breakout!)
+        if actual_sl > 0 and ((side == "LONG" and actual_sl < fp) or (side == "SHORT" and actual_sl > fp)):
+            new_sl = round(float(actual_sl), 5)
+            new_close_sl = new_sl
+        conn.execute(
+            """
+            UPDATE bot_positions
+            SET entry_price = ?, current_price = ?, qty = ?, notional_usd = ?, margin_usd = ?,
+                stop_loss_price = ?, hard_stop_price = ?, pyr_done = 1
+            WHERE id = ? AND account_id = ?
+            """,
+            (
+                round(avg_entry, 5), round(fp, 5), round(tot_qty, 6), round(abs(tot_qty * fp), 2), round(new_margin, 2),
+                new_close_sl, new_sl, position_id, account_id,
+            ),
+        )
+    return {"position_id": position_id, "entry_price": round(avg_entry, 5), "qty": round(tot_qty, 6), "hard_stop_price": new_sl}
+
+
+def rollback_rejected_mt5_pyramid(account_id: str, position_id: str) -> bool:
+    """
+    Rolls back an optimistic MT5 PYRAMID_ADD if the EA rejects it (e.g. Spread-Spike Guard),
+    preventing polluted weighted-average entry_price, margin, fees, or stuck pyr_done=1!
+    """
+    if not position_id:
+        return False
+    init_bot_db()
+    now_iso = _utc_iso()
+    with db_conn() as conn:
+        pos = conn.execute(
+            "SELECT * FROM bot_positions WHERE id = ? AND account_id = ? AND status = 'OPEN'",
+            (position_id, account_id),
+        ).fetchone()
+        if not pos:
+            return False
+        init_entry = float(pos["init_entry_price"] or pos["entry_price"] or 0.0)
+        init_qty = float(pos["init_qty"] or 0.0)
+        if init_entry <= 0 or init_qty <= 0:
+            return False
+        ord_row = conn.execute(
+            """
+            SELECT id, fee_usd, reason FROM bot_orders
+            WHERE account_id = ? AND position_id = ? AND action = 'PYRAMID_ADD'
+              AND reason NOT LIKE '%[REJECTED_ROLLED_BACK]%'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (account_id, position_id),
+        ).fetchone()
+        refund_fee = float(ord_row["fee_usd"] or 0.0) if ord_row else 0.0
+        lev = max(1.0, float(pos["leverage"] or 1.0))
+        cur_px = float(pos["current_price"] or init_entry)
+        orig_notional = abs(init_qty * cur_px)
+        orig_margin = abs(init_qty * init_entry) / lev
+        new_fee_paid = max(0.0, float(pos["fee_paid_usd"] or 0.0) - refund_fee)
+        cur_sl = float(pos["hard_stop_price"] or 0.0)
+        cur_csl = float(pos["stop_loss_price"] or 0.0)
+        sl_dist = float(pos["init_sl_dist"] or 0.0)
+        if sl_dist > 0 and str(pos["side"]).upper() == "LONG":
+            pyr_sl_est = init_entry + 0.25 * sl_dist
+            be_sl_est = round(init_entry + 0.15 * sl_dist, 5)
+            if cur_sl > be_sl_est and abs(cur_sl - pyr_sl_est) <= max(0.5, pyr_sl_est * 0.001):
+                cur_sl = be_sl_est
+                cur_csl = be_sl_est
+        conn.execute(
+            """
+            UPDATE bot_positions
+            SET entry_price = ?, qty = ?, notional_usd = ?, margin_usd = ?,
+                stop_loss_price = ?, hard_stop_price = ?,
+                fee_paid_usd = ?, pyr_done = 0
+            WHERE id = ? AND account_id = ?
+            """,
+            (
+                round(init_entry, 5), round(init_qty, 6), round(orig_notional, 2), round(orig_margin, 2),
+                cur_csl, cur_sl,
+                round(new_fee_paid, 4), position_id, account_id,
+            ),
+        )
+        if ord_row:
+            conn.execute(
+                "UPDATE bot_orders SET reason = ? WHERE id = ?",
+                (f"{ord_row['reason']} [REJECTED_ROLLED_BACK]", ord_row["id"]),
+            )
+            if refund_fee > 0:
+                eq_row = conn.execute("SELECT equity_usd FROM bot_accounts WHERE id = ?", (account_id,)).fetchone()
+                if eq_row:
+                    conn.execute(
+                        "UPDATE bot_accounts SET equity_usd = ?, updated_at = ? WHERE id = ?",
+                        (round(float(eq_row["equity_usd"]) + refund_fee, 2), now_iso, account_id),
+                    )
+    return True
 
 
 def _parse_iso_epoch_sec(ts_str: str) -> float:

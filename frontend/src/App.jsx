@@ -47,9 +47,11 @@ import {
   deleteDrawingsCloud,
   syncChartSettingsCloud,
   fetchChartSettingsCloud,
+  syncWatchlistCloud,
   subscribeRealtimeSync,
   reconnectRealtimeSync,
   broadcastDrawingSync,
+  broadcastWatchlistSync,
   broadcastSettingsSync,
 } from './services/cloudStorage'
 import { isCloudEnabled } from './lib/supabase'
@@ -3495,7 +3497,7 @@ export default function App() {
                 watchlistToggleRef.current(sym, action)
               } else {
                 try {
-                  const raw = localStorage.getItem('vn_watchlist_symbols')
+                  const raw = localStorage.getItem('vn_stock_watchlist')
                   const list = raw ? JSON.parse(raw) : []
                   const ticker = String(sym || '').trim().toUpperCase()
                   const exists = list.some((s) => s.toUpperCase() === ticker)
@@ -3505,8 +3507,17 @@ export default function App() {
                       : action === 'remove'
                       ? list.filter((s) => s.toUpperCase() !== ticker)
                       : (exists ? list.filter((s) => s.toUpperCase() !== ticker) : [ticker, ...list])
-                  localStorage.setItem('vn_watchlist_symbols', JSON.stringify(next))
+                  localStorage.setItem('vn_stock_watchlist', JSON.stringify(next))
                   setWatchlistSymbols(next)
+                  if (isCloudEnabled()) {
+                    let flags = {}
+                    try {
+                      const rawF = localStorage.getItem('vn_watchlist_flags')
+                      if (rawF) flags = JSON.parse(rawF) || {}
+                    } catch {}
+                    broadcastWatchlistSync(next, flags)
+                    syncWatchlistCloud(next, flags)
+                  }
                 } catch {}
               }
             }}
