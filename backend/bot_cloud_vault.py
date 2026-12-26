@@ -195,6 +195,16 @@ def push_vault_snapshot(db_path: Path) -> bool:
 
             raw_bytes = snap_path.read_bytes()
             ct = encode_db_bytes(raw_bytes)
+            # Optimistic concurrency guard: abort push if another Lambda saved a newer revision mid-flight
+            if _LOCAL_REVISION > 0:
+                chk_rows = _supabase_rest(
+                    "GET",
+                    f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
+                )
+                if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
+                    remote_now = int(chk_rows[0].get("revision") or 0)
+                    if remote_now > _LOCAL_REVISION:
+                        return False
             # Monotonic millisecond revision so concurrent Vercel Lambdas NEVER regress revision numbers!
             next_rev = max(_LOCAL_REVISION + 1, int(time.time() * 1000))
             _supabase_rest(

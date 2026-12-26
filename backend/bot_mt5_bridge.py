@@ -115,11 +115,16 @@ def normalize_mt5_symbol(broker_symbol: str) -> str:
         return "XAUUSD"
     if s.startswith("XAGUSD"):
         return "XAGUSD"
-    # Strip trailing Exness mini/cent suffix 'M' or 'C' from ALL US Top-120 stock tickers (e.g. AAPLM -> AAPL, PLTRM -> PLTR)
+    # Strip trailing Exness mini/cent suffix 'M' or 'C' from ALL US Top-120 + Dynamic hot US tickers
     if len(s) >= 2 and s.endswith(("M", "C")) and s[:-1].isalpha():
         try:
             from screener import SCREENER_PRESET_UNIVERSES
             known_stocks = set(SCREENER_PRESET_UNIVERSES.get("US_ALL", ()))
+            try:
+                from bot_engine import _US_DYNAMIC_CACHE
+                known_stocks.update(_US_DYNAMIC_CACHE.get("symbols") or ())
+            except Exception:
+                pass
         except Exception:
             known_stocks = {
                 "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "GOOG", "TSLA",

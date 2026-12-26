@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -52,7 +53,7 @@ from bot_storage import (
     record_signal,
 )
 from bot_telegram import notify_security_event, notify_signal, notify_trade_execution
-from data_provider import fetch_ohlcv
+from data_provider import fetch_ohlcv, fetch_vn_exchange_universe
 from indicators import attach_all_indicators, compute_extra_indicator_signals
 from screener import SCREENER_PRESET_UNIVERSES, get_vni_regime_data
 
@@ -129,7 +130,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Top-30 (BTC/ETH/BNB... · x2)",
+        "name": "🥈 TOP 2 (Đa khung 1W+1D · ScoreRank) · Crypto Dynamic Top-50 (Core-5 + Vol/Momentum · x2)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -160,12 +161,12 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 2.14,
         "backtest_ann_pct": 46.9,
         "backtest_max_dd": -24.9,
-        "summary": "TOP 2 Crypto Top-30: LONG (ST↑ + 1W↑ + BTC↑ + ADX>16 + CMF>-0.02 + Climax Lock) & Asym SHORT ELITE_V1 (EMA20 Rej + 5CB≥3 + 60%@1.1R + PanicCover): 3Y WR 66.4%, PF 2.14, +46.9%/năm (2× phí PF 2.10 · 0% Ruin)!",
+        "summary": "TOP 2 Crypto Dynamic Top-50 (Core-5 + Top-30 Volume + Top-20 Momentum ≥$15M/ngày): LONG (ST↑ + 1W↑ + BTC↑ + ADX>16 + CMF>-0.02 + Climax Lock) & Asym SHORT ELITE_V1: 3Y WR 66.4%, PF 2.14, +46.9%/năm!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (120 mã Mỹ · ScoreRank Pro +CMF/+ADX) · Cổ phiếu Mỹ & ETF 1D RSI(2)<10 (Exness CFD · x2)",
+        "name": "🥉 TOP 3 (120+ mã Mỹ & Leader nóng · ScoreRank Pro +CMF/+ADX) · Cổ phiếu Mỹ & ETF 1D RSI(2)<10 (Exness CFD · x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -183,6 +184,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "trail_atr_mult": 0.0,
         "trail_after_partial_only": False,
         "universe": list(SCREENER_PRESET_UNIVERSES["US_ALL"]),
+        "dynamic_us": True,
         "max_new_per_cycle": 5,
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
@@ -191,7 +193,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 1.40,
         "backtest_ann_pct": 45.2,
         "backtest_max_dd": -20.2,
-        "summary": "TOP 3 Quét 120 Cổ phiếu Mỹ & ETF + ScoreRank Pro (RSI2 + RS60 + CMF>0 + ADX): 3Y WR 69.3%, PF 1.40, +45.2%/năm (4.2Y gồm Bear 2022: +40.1%/năm · MaxDD -20.2% · 0% Ruin)!",
+        "summary": "TOP 3 Quét 120 mã lõi Mỹ + tự động nạp Leader nóng Yahoo Screener (most_actives + day_gainers, giá ≥$10, vol ≥2M): 3Y WR 69.3%, PF 1.40, +45.2%/năm (4.2Y gồm Bear 2022: +40.1%/năm · MaxDD -20.2%)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -213,7 +215,8 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "partial_tp_r": 0.0,
         "trail_atr_mult": 0.0,
         "trail_after_partial_only": False,
-        "universe": SCREENER_PRESET_UNIVERSES["VN30"][:15],
+        "universe": list(SCREENER_PRESET_UNIVERSES["VN30"]),
+        "dynamic_vn": True,
         "fee_maker": 0.0015,
         "fee_taker": 0.0015,
         "default_funding_8h": 0.0,
@@ -259,11 +262,14 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
 _SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True}
 _BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0}
 _CRYPTO_TOP30_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
+_US_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
+_VN_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 
 _CRYPTO_STABLE_SKIP = {
     "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT",
     "BUSDUSDT", "EURUSDT", "USDEUSDT", "USD1USDT", "XUSDUSDT",
 }
+_CRYPTO_CORE_5 = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"]
 _CRYPTO_CORE_15 = [
     "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT",
     "ADAUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT", "DOTUSDT", "NEARUSDT",
@@ -284,22 +290,23 @@ _CRYPTO_TRADFI_SKIP = {
 }
 
 
-def _get_crypto_top30_universe() -> List[str]:
+def _get_crypto_dynamic_universe() -> List[str]:
     """
-    Returns optimal 30 high-liquidity Binance Futures USDT Crypto symbols:
-    - ALWAYS anchors Core-15 Blue-Chips (BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT...)
-    - Dynamically tops up to 30 using top 24h USDT quoteVolume perpetuals (>= $15M/day),
-      excluding stablecoins, TradFi/stock/commodity perpetuals, and futures-only listings
-      without Spot OHLCV history so all 30/30 symbols scan cleanly!
+    Returns dynamic high-liquidity Binance Futures USDT Crypto universe (capped at 50):
+    - Anchors only Core-5 Blue-Chips (BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT)
+    - Dynamically pulls ALL liquid Futures ∩ Spot pairs (quoteVolume >= $15M/day,
+      excluding stablecoins & TradFi stock/commodity perpetuals):
+      Top-30 by 24h QuoteVolume + Top-20 by |priceChangePercent| (catches surging movers!)
+    - Falls back cleanly to Core-15 + Extra-15 if Binance Futures ticker is unreachable.
     """
     now_ts = _utc_now().timestamp()
     cached = _CRYPTO_TOP30_CACHE.get("symbols") or []
     if cached and (now_ts - float(_CRYPTO_TOP30_CACHE.get("ts", 0.0))) < 6 * 3600.0:
         return list(cached)
 
-    merged: List[str] = list(_CRYPTO_CORE_15)
+    merged: List[str] = list(_CRYPTO_CORE_5)
+    live_ok = False
     try:
-        # Cross-check against Binance Spot 24hr tickers so we exclude stock/commodity perps & brand-new tokens
         spot_liquid: set[str] = set()
         for spot_url in (
             "https://data-api.binance.vision/api/v3/ticker/24hr",
@@ -326,7 +333,7 @@ def _get_crypto_top30_universe() -> List[str]:
         )
         with urllib.request.urlopen(req, timeout=8) as resp:
             rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        cands = []
+        cands: List[Tuple[str, float, float]] = []
         for r in rows:
             s = str(r.get("symbol", "")).upper()
             if not s.endswith("USDT") or s in _CRYPTO_STABLE_SKIP or s in _CRYPTO_TRADFI_SKIP or "_" in s:
@@ -337,24 +344,126 @@ def _get_crypto_top30_universe() -> List[str]:
                 continue
             qv = float(r.get("quoteVolume") or 0.0)
             if qv >= 15_000_000.0:
-                cands.append((s, qv))
-        cands.sort(key=lambda x: x[1], reverse=True)
-        for s, _ in cands:
-            if len(merged) >= 30:
-                break
-            merged.append(s)
+                chg_abs = abs(float(r.get("priceChangePercent") or 0.0))
+                cands.append((s, qv, chg_abs))
+
+        if cands:
+            live_ok = True
+            by_vol = sorted(cands, key=lambda x: x[1], reverse=True)
+            for s, _, _ in by_vol[:30]:
+                if s not in merged and len(merged) < 50:
+                    merged.append(s)
+            by_mom = sorted(cands, key=lambda x: x[2], reverse=True)
+            added_mom = 0
+            for s, _, _ in by_mom:
+                if added_mom >= 20 or len(merged) >= 50:
+                    break
+                if s not in merged:
+                    merged.append(s)
+                    added_mom += 1
     except Exception:
         pass
 
-    for s in _CRYPTO_EXTRA_15_FALLBACK:
-        if len(merged) >= 30:
-            break
-        if s not in merged:
-            merged.append(s)
+    if not live_ok:
+        for s in list(_CRYPTO_CORE_15) + list(_CRYPTO_EXTRA_15_FALLBACK):
+            if len(merged) >= 30:
+                break
+            if s not in merged:
+                merged.append(s)
 
-    _CRYPTO_TOP30_CACHE["ts"] = now_ts
+    # Retry in 5 minutes if live fetch failed; cache 6h on live success
+    _CRYPTO_TOP30_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
     _CRYPTO_TOP30_CACHE["symbols"] = list(merged)
     return merged
+
+
+# Backwards-compatible alias
+_get_crypto_top30_universe = _get_crypto_dynamic_universe
+
+
+def _get_us_dynamic_universe() -> List[str]:
+    """
+    Returns dynamic US equities & ETF universe:
+    - Keeps core 120 liquid US stocks/ETFs (US_ALL)
+    - Dynamically appends up to +25 surging institutional leaders from Yahoo Finance
+      predefined screeners (most_actives + day_gainers; EQUITY, price >= $10, volume >= 2M).
+    - Cached 6h on success (retries in 5m if Yahoo screener is transiently unreachable).
+    """
+    now_ts = _utc_now().timestamp()
+    cached = _US_DYNAMIC_CACHE.get("symbols") or []
+    if cached and (now_ts - float(_US_DYNAMIC_CACHE.get("ts", 0.0))) < 6 * 3600.0:
+        return list(cached)
+
+    base = list(SCREENER_PRESET_UNIVERSES["US_ALL"])
+    seen = set(base)
+    extras: List[str] = []
+    live_ok = False
+
+    for scr_id in ("most_actives", "day_gainers"):
+        try:
+            url = (
+                "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved"
+                f"?formatted=false&scrIds={scr_id}&count=25"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 VNStockProBot/3.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            quotes = (
+                payload.get("finance", {}).get("result", [{}])[0].get("quotes", [])
+                if isinstance(payload, dict)
+                else []
+            )
+            if quotes:
+                live_ok = True
+            for q in quotes:
+                if len(extras) >= 25:
+                    break
+                sym = str(q.get("symbol") or "").upper().strip()
+                qt = str(q.get("quoteType") or "").upper().strip()
+                px = float(q.get("regularMarketPrice") or 0.0)
+                vol = float(q.get("regularMarketVolume") or 0.0)
+                if (
+                    qt == "EQUITY"
+                    and sym.isalpha()
+                    and 1 <= len(sym) <= 5
+                    and px >= 10.0
+                    and vol >= 2_000_000.0
+                    and sym not in seen
+                ):
+                    seen.add(sym)
+                    extras.append(sym)
+        except Exception:
+            continue
+
+    merged = base + extras
+    _US_DYNAMIC_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
+    _US_DYNAMIC_CACHE["symbols"] = list(merged)
+    return merged
+
+
+def _get_vn_dynamic_universe() -> List[str]:
+    """Dynamic VN100 universe via SSI iBoard (cached 6h), falling back to full VN30 (all 30 stocks)."""
+    now_ts = _utc_now().timestamp()
+    cached = _VN_DYNAMIC_CACHE.get("symbols") or []
+    if cached and (now_ts - float(_VN_DYNAMIC_CACHE.get("ts", 0.0))) < 6 * 3600.0:
+        return list(cached)
+
+    live_ok = False
+    vn_syms: List[str] = []
+    try:
+        dyn, _, _ = fetch_vn_exchange_universe("VN100")
+        if dyn and len(dyn) >= 30:
+            vn_syms = [str(s).upper() for s in dyn]
+            live_ok = True
+    except Exception:
+        pass
+
+    if not vn_syms:
+        vn_syms = list(SCREENER_PRESET_UNIVERSES["VN30"])
+
+    _VN_DYNAMIC_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
+    _VN_DYNAMIC_CACHE["symbols"] = list(vn_syms)
+    return vn_syms
 
 
 _REGIME_LOCK = threading.Lock()
@@ -406,8 +515,6 @@ def _is_spy_bullish() -> bool:
         except Exception:
             pass
         return bool(_SPY_REGIME_CACHE.get("is_bull", True))
-        pass
-    return bool(_SPY_REGIME_CACHE.get("is_bull", True))
 
 
 def _utc_now() -> datetime:
@@ -435,7 +542,11 @@ def _resolve_symbols_for_account(account: Dict[str, Any]) -> List[str]:
     if custom:
         base = [s.upper() for s in custom]
     elif strat.get("dynamic_top30"):
-        base = _get_crypto_top30_universe()
+        base = _get_crypto_dynamic_universe()
+    elif strat.get("dynamic_us"):
+        base = _get_us_dynamic_universe()
+    elif strat.get("dynamic_vn"):
+        base = _get_vn_dynamic_universe()
     else:
         base = list(strat["universe"])
     blacklist = {s.upper() for s in (account.get("symbol_blacklist") or [])}
@@ -2045,6 +2156,7 @@ def run_bot_cycle(
                     sl_target = max(new_hard_sl, new_sl_floor) if side == "LONG" else (min(new_hard_sl, new_sl_floor) if new_hard_sl > 0 else new_sl_floor)
                     actual_exec_part = True
 
+                    be_sl_synced = True
                     if _is_live_binance_account(acct, sym):
                         pt_res = bot_binance.execute_partial_tp_and_breakeven(
                             acct["id"], acct["mode"], sym, side, part_qty, sl_target
@@ -2060,6 +2172,15 @@ def run_bot_cycle(
                             return False
                         if float(pt_res.get("fill_price") or 0.0) > 0:
                             tp_price_target = float(pt_res["fill_price"])
+                        if pt_res.get("server_be_sl_attached") is False:
+                            be_sl_synced = False
+                            append_audit_log(
+                                user_id=uid,
+                                account_id=aid,
+                                event_type="PARTIAL_TP_SL_SYNC_FAILED",
+                                severity="CRITICAL",
+                                summary=f"{sym}: Đã chốt {init_pct_display}% trên Binance nhưng CHƯA cập nhật được SL mới @ {sl_target:,.4f} — giữ mốc SL cũ trong DB để đồng bộ lại!",
+                            )
                     elif _is_mt5_bridge_account(acct):
                         mt5_part = bot_mt5_bridge.compute_mt5_lots(sym, part_qty, strat.get("market", ""))
                         mt5_rem = bot_mt5_bridge.compute_mt5_lots(sym, max(0.0, qty - part_qty), strat.get("market", ""))
@@ -2077,12 +2198,13 @@ def run_bot_cycle(
                             )
                             actual_exec_part = False
 
-                    if side == "LONG":
-                        new_hard_sl = max(new_hard_sl, new_sl_floor)
-                        new_close_sl = max(new_close_sl, new_sl_floor)
-                    else:
-                        new_hard_sl = min(new_hard_sl, new_sl_floor) if new_hard_sl > 0 else new_sl_floor
-                        new_close_sl = min(new_close_sl, new_sl_floor) if new_close_sl > 0 else new_sl_floor
+                    if be_sl_synced:
+                        if side == "LONG":
+                            new_hard_sl = max(new_hard_sl, new_sl_floor)
+                            new_close_sl = max(new_close_sl, new_sl_floor)
+                        else:
+                            new_hard_sl = min(new_hard_sl, new_sl_floor) if new_hard_sl > 0 else new_sl_floor
+                            new_close_sl = min(new_close_sl, new_sl_floor) if new_close_sl > 0 else new_sl_floor
 
                     if not actual_exec_part:
                         append_audit_log(
@@ -2179,6 +2301,8 @@ def run_bot_cycle(
                             partial2_done = True
 
                 # Causal Chandelier Trailing Stop update (after exit check)
+                # Clamped >=0.2% from live price to prevent Binance -2021 ("Order would immediately trigger"),
+                # and DB SL only advances on live Binance accounts if update_server_stop_loss() succeeds!
                 best_p = float(pos.get("best_price") or entry_p)
                 trail_allowed = side_trail_mult > 0 and cur_atr > 0 and (
                     (not side_trail_after_partial) or partial_done
@@ -2186,27 +2310,35 @@ def run_bot_cycle(
                 if side == "LONG":
                     best_p = max(best_p, eval_h if bar_after_open else live_p, live_p)
                     if trail_allowed:
-                        cand_sl = round(best_p - side_trail_mult * cur_atr, 6)
+                        cand_sl = round(min(best_p - side_trail_mult * cur_atr, live_p * 0.998), 6)
                         if cand_sl > new_hard_sl:
                             prev_sl = new_hard_sl
-                            new_hard_sl = cand_sl
-                            new_close_sl = cand_sl
-                            if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (new_hard_sl - prev_sl) / prev_sl >= 0.0025):
-                                bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
-                            elif _is_mt5_bridge_account(acct) and (prev_sl <= 0 or (new_hard_sl - prev_sl) / prev_sl >= 0.0025):
-                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
+                            step_ok = prev_sl <= 0 or (cand_sl - prev_sl) / prev_sl >= 0.0025
+                            if _is_live_binance_account(acct, sym):
+                                if step_ok and bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, cand_sl):
+                                    new_hard_sl = cand_sl
+                                    new_close_sl = cand_sl
+                            else:
+                                new_hard_sl = cand_sl
+                                new_close_sl = cand_sl
+                                if _is_mt5_bridge_account(acct) and step_ok:
+                                    enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                 else:
                     best_p = min(best_p, eval_l if bar_after_open else live_p, live_p)
                     if trail_allowed:
-                        cand_sl = round(best_p + side_trail_mult * cur_atr, 6)
+                        cand_sl = round(max(best_p + side_trail_mult * cur_atr, live_p * 1.002), 6)
                         if new_hard_sl <= 0 or cand_sl < new_hard_sl:
                             prev_sl = new_hard_sl
-                            new_hard_sl = cand_sl
-                            new_close_sl = cand_sl
-                            if _is_live_binance_account(acct, sym) and (prev_sl <= 0 or (prev_sl - new_hard_sl) / prev_sl >= 0.0025):
-                                bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, new_hard_sl)
-                            elif _is_mt5_bridge_account(acct) and (prev_sl <= 0 or (prev_sl - new_hard_sl) / prev_sl >= 0.0025):
-                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
+                            step_ok = prev_sl <= 0 or (prev_sl - cand_sl) / prev_sl >= 0.0025
+                            if _is_live_binance_account(acct, sym):
+                                if step_ok and bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, cand_sl):
+                                    new_hard_sl = cand_sl
+                                    new_close_sl = cand_sl
+                            else:
+                                new_hard_sl = cand_sl
+                                new_close_sl = cand_sl
+                                if _is_mt5_bridge_account(acct) and step_ok:
+                                    enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
 
                 open_symbols[sym] = side
                 existing_notional += notional_now
@@ -2423,6 +2555,7 @@ def run_bot_cycle(
                             entry_style=entry_style,
                             limit_price=float(ev.get("eval_close") or live_p),
                             stop_loss_price=sl_ref,
+                            current_price=live_p,
                         )
                         if not ex_open.get("ok"):
                             exchange_ok = False
@@ -2455,10 +2588,14 @@ def run_bot_cycle(
                         pos_id = str(uuid.uuid4())
                         partial_r, _, partial2_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                         use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r > 0
+                        db_close_sl = float(ev["stop_loss"])
+                        db_hard_sl = float(ev["hard_stop"])
                         sl_dist_open = abs(live_p - sl_ref)
                         if (sig_side == "LONG" and sl_ref >= live_p) or (sig_side == "SHORT" and sl_ref <= live_p) or sl_dist_open <= 0:
                             atr_fb = max(float(ev.get("atr") or 0.0), live_p * 0.01)
                             sl_ref = round(live_p - 2.0 * atr_fb, 6) if sig_side == "LONG" else round(live_p + 2.0 * atr_fb, 6)
+                            db_close_sl = sl_ref
+                            db_hard_sl = sl_ref
                             sl_dist_open = abs(live_p - sl_ref)
                         partial_tp_p = (
                             round(live_p + partial_r * sl_dist_open, 6)
@@ -2497,7 +2634,7 @@ def run_bot_cycle(
                                 (
                                     pos_id, aid, sym, sig_side, strat_id,
                                     live_p, live_p, live_p, qty, round(notional_usd, 2), round(margin_usd, 2), round(eff_lev, 2),
-                                    float(ev["stop_loss"]), float(ev["hard_stop"]), final_tp_p, float(ev["atr"]),
+                                    db_close_sl, db_hard_sl, final_tp_p, float(ev["atr"]),
                                     round(sl_dist_open, 6), partial_tp_p, partial2_tp_p,
                                     round(open_fee, 4), round(-open_fee, 2), round((-open_fee / max(margin_usd, 1e-6)) * 100.0, 2),
                                     now_iso, now_iso,

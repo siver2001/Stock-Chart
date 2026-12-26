@@ -37,6 +37,7 @@ _EXCHANGE_INFO_LOCK = threading.Lock()
 _EXCHANGE_INFO_CACHE: Dict[str, Dict[str, Any]] = {}
 _EXCHANGE_INFO_TTL_SEC = 3600.0
 _PREFERRED_TESTNET_BASE: Dict[str, str] = {}
+_TIME_OFFSET_MS: Dict[str, int] = {}
 
 
 def _base_url_for_mode(mode: str, account_id: str = "") -> str:
@@ -58,9 +59,9 @@ def _normalize_pem_key(raw_secret: str) -> bytes:
     return f"{header}\n{wrapped}\n{footer}\n".encode("utf-8")
 
 
-def _sign_query(params: Dict[str, Any], api_secret: str) -> str:
+def _sign_query(params: Dict[str, Any], api_secret: str, time_offset_ms: int = 0) -> str:
     clean = {k: v for k, v in params.items() if v is not None}
-    clean["timestamp"] = int(time.time() * 1000)
+    clean["timestamp"] = int(time.time() * 1000) + int(time_offset_ms)
     clean.setdefault("recvWindow", 10000)
     qs = urllib.parse.urlencode(clean)
     sec_str = str(api_secret or "").strip()
@@ -137,12 +138,23 @@ def _signed_fapi(
 
     is_live = str(mode or "").upper() == "LIVE"
     primary_base = _base_url_for_mode(mode, account_id)
-    signed_qs = _sign_query(dict(params or {}), creds["api_secret"])
-    ok, data = _http_request(
-        f"{primary_base}{path}?{signed_qs}",
-        method=method,
-        headers={"X-MBX-APIKEY": creds["api_key"]},
-    )
+
+    def _call_once(base_url: str, force_time_sync: bool = False) -> Tuple[bool, Any]:
+        if force_time_sync:
+            t_ok, t_data = _http_request(f"{base_url}/fapi/v1/time", method="GET", timeout=6)
+            if t_ok and isinstance(t_data, dict) and t_data.get("serverTime"):
+                _TIME_OFFSET_MS[base_url] = int(t_data["serverTime"]) - int(time.time() * 1000)
+        offset = _TIME_OFFSET_MS.get(base_url, 0)
+        signed_qs = _sign_query(dict(params or {}), creds["api_secret"], time_offset_ms=offset)
+        return _http_request(
+            f"{base_url}{path}?{signed_qs}",
+            method=method,
+            headers={"X-MBX-APIKEY": creds["api_key"]},
+        )
+
+    ok, data = _call_once(primary_base)
+    if (not ok) and isinstance(data, dict) and data.get("code") == -1021:
+        ok, data = _call_once(primary_base, force_time_sync=True)
     if ok:
         if not is_live:
             _PREFERRED_TESTNET_BASE[account_id] = primary_base
@@ -151,12 +163,9 @@ def _signed_fapi(
     # Auto-fallback between official Demo Trading (demo-fapi.binance.com) and legacy Testnet (testnet.binancefuture.com)
     if not is_live:
         alt_base = TESTNET_FAPI_BASE if primary_base == DEMO_FAPI_BASE else DEMO_FAPI_BASE
-        signed_qs_alt = _sign_query(dict(params or {}), creds["api_secret"])
-        ok2, data2 = _http_request(
-            f"{alt_base}{path}?{signed_qs_alt}",
-            method=method,
-            headers={"X-MBX-APIKEY": creds["api_key"]},
-        )
+        ok2, data2 = _call_once(alt_base)
+        if (not ok2) and isinstance(data2, dict) and data2.get("code") == -1021:
+            ok2, data2 = _call_once(alt_base, force_time_sync=True)
         if ok2:
             _PREFERRED_TESTNET_BASE[account_id] = alt_base
             return True, data2
@@ -173,7 +182,7 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
     with _EXCHANGE_INFO_LOCK:
         cached = _EXCHANGE_INFO_CACHE.get(base)
         if cached and (now - cached["ts"]) < _EXCHANGE_INFO_TTL_SEC:
-            return cached["symbols"].get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001"})
+            return cached["symbols"].get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0"})
 
     ok, data = _http_request(f"{base}/fapi/v1/exchangeInfo", method="GET", timeout=12)
     if (not ok) and str(mode or "").upper() != "LIVE":
@@ -317,6 +326,27 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
                         "price": float(o.get("price") or 0.0),
                         "reduceOnly": bool(o.get("reduceOnly", False)),
                         "closePosition": bool(o.get("closePosition", False)),
+                        "isAlgo": False,
+                    }
+                )
+        # Also include Binance USD-M Futures Algo Conditional Orders (/fapi/v1/openAlgoOrders)
+        algo_ok, algo_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders")
+        if algo_ok:
+            algo_rows = algo_data if isinstance(algo_data, list) else (algo_data.get("orders", []) if isinstance(algo_data, dict) else [])
+            for a in algo_rows:
+                sym = str(a.get("symbol", "")).upper()
+                if not sym:
+                    continue
+                open_orders_map.setdefault(sym, []).append(
+                    {
+                        "orderId": str(a.get("algoId") or a.get("orderId") or ""),
+                        "type": str(a.get("orderType") or a.get("type") or "").upper(),
+                        "side": str(a.get("side", "")).upper(),
+                        "stopPrice": float(a.get("triggerPrice") or a.get("stopPrice") or 0.0),
+                        "price": float(a.get("price") or 0.0),
+                        "reduceOnly": bool(a.get("reduceOnly", False)),
+                        "closePosition": bool(a.get("closePosition", False)),
+                        "isAlgo": True,
                     }
                 )
 
@@ -456,19 +486,42 @@ def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
 # 2. Order Execution Primitives (Isolated + Server-Side STOP_MARKET)
 # ---------------------------------------------------------------------------
 
-def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id: str = "") -> None:
+def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id: str = "") -> float:
+    """
+    Cancels open classic + Algo conditional orders on `symbol` (except keep_order_id).
+    Returns previous active STOP_MARKET price (if any) so callers can roll back on failure!
+    """
     sym = symbol.upper()
+    prev_stop_price = 0.0
+
+    # 1. Cancel Algo conditional orders (STOP_MARKET / TAKE_PROFIT_MARKET migrated to /fapi/v1/algoOrder)
     if not keep_order_id:
+        _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOpenOrders", {"symbol": sym})
         _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/allOpenOrders", {"symbol": sym})
-        return
-    # Safe Place-Before-Cancel: list open orders and cancel ONLY older ones, preserving keep_order_id!
+        return prev_stop_price
+
+    a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
+    if a_ok:
+        a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
+        for a in a_rows:
+            aid_str = str(a.get("algoId") or a.get("orderId") or "")
+            sp = float(a.get("triggerPrice") or a.get("stopPrice") or 0.0)
+            if sp > 0 and prev_stop_price <= 0:
+                prev_stop_price = sp
+            if aid_str and aid_str != str(keep_order_id):
+                _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
+
+    # 2. Cancel classic open orders (legacy stops / unfilled limits)
     ok, orders = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
-    if not ok or not isinstance(orders, list):
-        return
-    for o in orders:
-        oid = str(o.get("orderId", ""))
-        if oid and oid != str(keep_order_id):
-            _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+    if ok and isinstance(orders, list):
+        for o in orders:
+            oid = str(o.get("orderId", ""))
+            sp = float(o.get("stopPrice") or 0.0)
+            if sp > 0 and prev_stop_price <= 0:
+                prev_stop_price = sp
+            if oid and oid != str(keep_order_id):
+                _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+    return prev_stop_price
 
 
 def _get_exchange_position_amt(account_id: str, mode: str, symbol: str) -> Tuple[bool, float]:
@@ -490,26 +543,55 @@ def _place_server_stop_loss(
     position_side: str,
     stop_price: float,
 ) -> Tuple[bool, Any]:
+    """
+    Places a server-side STOP_MARKET (closePosition=true) using Binance's mandatory
+    Algo Order API (/fapi/v1/algoOrder, avoiding -4120). Falls back to legacy /fapi/v1/order
+    ONLY if the endpoint itself returns HTTP 404 / unknown endpoint.
+    """
     if stop_price <= 0:
         return False, {"msg": "Invalid stop price"}
     sym = symbol.upper()
     flt = _get_symbol_filters(mode, sym)
     sl_str = round_to_step(stop_price, flt["tickSize"])
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
-    return _signed_fapi(
+    ok, res = _signed_fapi(
         account_id,
         mode,
         "POST",
-        "/fapi/v1/order",
+        "/fapi/v1/algoOrder",
         {
+            "algoType": "CONDITIONAL",
             "symbol": sym,
             "side": close_side,
             "type": "STOP_MARKET",
-            "stopPrice": sl_str,
+            "triggerPrice": sl_str,
             "closePosition": "true",
             "workingType": "MARK_PRICE",
         },
     )
+    if ok:
+        if isinstance(res, dict) and "algoId" in res and "orderId" not in res:
+            res = {**res, "orderId": str(res["algoId"])}
+        return True, res
+    # Fallback to legacy /fapi/v1/order ONLY if /fapi/v1/algoOrder is unsupported (404 / unknown endpoint)
+    err_code = res.get("code") if isinstance(res, dict) else None
+    err_msg = str(res.get("msg") if isinstance(res, dict) else res).lower()
+    if err_code == 404 or "unknown" in err_msg or "not found" in err_msg:
+        return _signed_fapi(
+            account_id,
+            mode,
+            "POST",
+            "/fapi/v1/order",
+            {
+                "symbol": sym,
+                "side": close_side,
+                "type": "STOP_MARKET",
+                "stopPrice": sl_str,
+                "closePosition": "true",
+                "workingType": "MARK_PRICE",
+            },
+        )
+    return False, res
 
 
 def open_futures_position(
@@ -522,6 +604,7 @@ def open_futures_position(
     entry_style: str = "LIMIT_RETEST_CLOSE",
     limit_price: float = 0.0,
     stop_loss_price: float = 0.0,
+    current_price: float = 0.0,
 ) -> Dict[str, Any]:
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym):
@@ -540,7 +623,7 @@ def open_futures_position(
         return {"ok": False, "error": f"Khối lượng {qty_str} nhỏ hơn minQty {flt['minQty']} của {sym}."}
 
     # GUARD #1b — Enforce Binance MIN_NOTIONAL filter (avoids -4164 rejections on small accounts!)
-    ref_px = float(limit_price or 0.0)
+    ref_px = float(current_price or limit_price or 0.0)
     min_notional = float(flt.get("minNotional") or 5.0)
     if ref_px > 0 and (float(Decimal(qty_str)) * ref_px) < (min_notional * 1.02):
         return {
@@ -553,6 +636,8 @@ def open_futures_position(
     m_code = m_res.get("code") if isinstance(m_res, dict) else None
     if not m_ok and m_code != -4046:  # -4046 = No need to change margin type (already ISOLATED)
         msg = m_res.get("msg") if isinstance(m_res, dict) else str(m_res)
+        if m_code == -4168:
+            msg = "Tài khoản Binance Futures đang bật Multi-Assets Mode — hãy chuyển về Single-Asset Mode để dùng ISOLATED!"
         return {"ok": False, "error": f"Không khóa được chế độ ISOLATED cho {sym} ({msg}) — hủy vào lệnh để tránh Cross Margin!"}
 
     lev_int = max(1, min(int(round(leverage)), 10))
@@ -594,8 +679,11 @@ def open_futures_position(
             if status == "FILLED":
                 ok, res, used_type = True, l_ord_res, "LIMIT_POST_ONLY"
             elif oid:
-                # Cancel unfilled GTX order cleanly before MARKET fallback so ZERO orphan orders remain!
+                # Cancel unfilled GTX order cleanly & re-query final executedQty before MARKET fallback!
                 _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                fq_ok, fq_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                if fq_ok and isinstance(fq_res, dict):
+                    l_ord_res = fq_res
                 exec_partial = float(l_ord_res.get("executedQty") or 0.0)
                 if exec_partial > 0:
                     ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED"
@@ -695,10 +783,8 @@ def execute_partial_tp_and_breakeven(
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": f"Không chốt được 50% {sym}: {msg}"}
 
-    # GUARD #6 — Place-Before-Cancel: attach new Breakeven SL FIRST, only then cancel older stops!
-    sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
-    if sl_ok and isinstance(sl_res, dict):
-        _cancel_symbol_orders(account_id, mode, sym, keep_order_id=str(sl_res.get("orderId", "")))
+    # GUARD #6 — Cancel-Old-Before-New (avoids Binance -4130 duplicate closePosition=true rejection!) + rollback old SL on failure
+    sl_ok = update_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
@@ -714,14 +800,21 @@ def update_server_stop_loss(
     position_side: str,
     new_sl_price: float,
 ) -> bool:
+    """
+    Replaces server-side STOP_MARKET cleanly without triggering Binance error -4130:
+    1. Cancels existing closePosition stop orders (Algo + legacy), capturing prev_sl for rollback.
+    2. Places new STOP_MARKET via /fapi/v1/algoOrder (avoiding -4120).
+    3. If placement fails, retries restoring prev_sl immediately so position stays protected!
+    """
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym) or new_sl_price <= 0:
         return False
-    # GUARD #6 — Place-Before-Cancel so position has ZERO milliseconds without Stop Loss!
-    sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, position_side, new_sl_price)
-    if sl_ok and isinstance(sl_res, dict):
-        _cancel_symbol_orders(account_id, mode, sym, keep_order_id=str(sl_res.get("orderId", "")))
+    prev_sl = _cancel_symbol_orders(account_id, mode, sym, keep_order_id="__CANCEL_ALL_STOPS__")
+    sl_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, new_sl_price)
+    if sl_ok:
         return True
+    if prev_sl > 0:
+        _place_server_stop_loss(account_id, mode, sym, position_side, prev_sl)
     return False
 
 
