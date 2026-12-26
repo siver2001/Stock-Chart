@@ -703,7 +703,10 @@ export default function BotWorkspace({
 
   const handleTogglePause = async (acct) => {
     try {
-      await botUpdateAccount(acct.id, { is_paused: !acct.is_paused })
+      await botUpdateAccount(acct.id, {
+        is_paused: !acct.is_paused,
+        ...(acct.is_paused ? { circuit_breaker_reason: '' } : {}),
+      })
       await loadAllData()
       notifyToast('info', acct.is_paused ? `Đã tiếp tục chạy ${acct.name}.` : `Đã tạm dừng mở lệnh mới cho ${acct.name}.`)
     } catch (err) {
@@ -2240,6 +2243,12 @@ export default function BotWorkspace({
                           </div>
                         </div>
 
+                        {acct.circuit_breaker_reason && (
+                          <div className="tv-bot-breaker-note" style={{ marginBottom: 8 }}>
+                            🛑 {acct.circuit_breaker_reason}
+                          </div>
+                        )}
+
                         <div className="tv-bot-param-chips">
                           <span>Chiều: <b>{acct.direction}</b></span>
                           <span>
@@ -2288,7 +2297,7 @@ export default function BotWorkspace({
                               <KeyRound size={15} color={acct.credentials?.configured ? '#10b981' : '#94a3b8'} />
                               {acct.credentials?.configured ? (
                                 <span>
-                                  {acct.mode === 'LIVE' ? '💰 API Key Binance LIVE' : '🧪 API Key Binance Demo'}:{' '}
+                                  {acctIsLiveZone ? '💰 API Key Binance LIVE' : '🧪 API Key Binance Demo'}:{' '}
                                   <code>{acct.credentials.api_key_mask}</code> ·{' '}
                                   <em>{acct.credentials.permissions_note}</em> (Write-Only)
                                 </span>
@@ -2466,6 +2475,10 @@ export default function BotWorkspace({
                           <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
                             {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
                             <span>{acct.is_locked ? 'Mở khóa ví' : 'Khóa ví (chỉ báo)'}</span>
+                          </button>
+                          <button type="button" className="tv-bot-mini-btn" onClick={() => handleTogglePause(acct)}>
+                            {acct.is_paused ? <Play size={13} /> : <Pause size={13} />}
+                            <span>{acct.is_paused ? '▶ Chạy tiếp' : '⏸ Tạm dừng'}</span>
                           </button>
                           <button
                             type="button"

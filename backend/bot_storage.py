@@ -734,13 +734,15 @@ def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = No
     }
     d["open_positions_count"] = int(open_positions_count)
     d["unrealized_pnl_usd"] = round(float(unrealized_pnl), 2)
-    cap = float(d.get("capital_usd") or 0.0)
-    eq = float(d.get("equity_usd") or cap) + float(unrealized_pnl)
+    cap = float(d.get("capital_usd") if d.get("capital_usd") is not None else 0.0)
+    raw_eq = d.get("equity_usd") if d.get("equity_usd") is not None else cap
+    eq = float(raw_eq) + float(unrealized_pnl)
     d["live_equity_usd"] = round(eq, 2)
     d["total_pnl_usd"] = round(eq - cap, 2)
     d["total_pnl_pct"] = round(((eq - cap) / cap) * 100.0, 2) if cap > 0 else 0.0
-    peak = max(float(d.get("peak_equity_usd") or cap), eq, 1.0)
-    d["current_dd_pct"] = round(max(0.0, ((peak - eq) / peak) * 100.0), 2)
+    raw_peak = d.get("peak_equity_usd") if d.get("peak_equity_usd") is not None else cap
+    peak = max(float(raw_peak), eq, 0.0)
+    d["current_dd_pct"] = round(max(0.0, ((peak - eq) / peak) * 100.0), 2) if peak >= 10.0 else 0.0
     # Write-Only Vault metadata (NEVER exposes raw API key or secret!)
     if secret_row:
         d["credentials"] = {

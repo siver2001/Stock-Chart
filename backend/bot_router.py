@@ -861,6 +861,9 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
         new_mode = str(updates["mode"]).upper()
         if new_mode not in ("ALERT_ONLY", "PAPER", "TESTNET", "LIVE"):
             raise HTTPException(status_code=400, detail="Chế độ không hợp lệ.")
+        if new_mode in ("PAPER", "TESTNET", "LIVE") and existing["mode"] != new_mode:
+            updates.setdefault("is_paused", False)
+            updates.setdefault("circuit_breaker_reason", "")
         if new_mode == "LIVE" and existing["mode"] != "LIVE":
             target_exchange = str(updates.get("exchange", existing.get("exchange", ""))).upper()
             is_binance = "BINANCE" in target_exchange

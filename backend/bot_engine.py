@@ -1090,8 +1090,11 @@ def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_addr
 def _check_and_apply_circuit_breakers(account: Dict[str, Any], live_equity: float) -> Optional[str]:
     today = _today_utc()
     daily_date = account.get("daily_date") or today
-    daily_start = float(account.get("daily_start_equity_usd") or account.get("capital_usd") or 1.0)
-    peak_eq = max(float(account.get("peak_equity_usd") or account.get("capital_usd") or 1.0), live_equity)
+    raw_cap = float(account.get("capital_usd") if account.get("capital_usd") is not None else 0.0)
+    raw_daily = account.get("daily_start_equity_usd")
+    raw_peak = account.get("peak_equity_usd")
+    daily_start = float(raw_daily) if raw_daily is not None else raw_cap
+    peak_eq = max(float(raw_peak) if raw_peak is not None else raw_cap, live_equity)
 
     if daily_date != today:
         daily_start = live_equity
@@ -1104,8 +1107,11 @@ def _check_and_apply_circuit_breakers(account: Dict[str, Any], live_equity: floa
         with db_conn() as conn:
             conn.execute("UPDATE bot_accounts SET peak_equity_usd = ? WHERE id = ?", (round(peak_eq, 2), account["id"]))
 
-    daily_loss_pct = ((daily_start - live_equity) / max(daily_start, 1.0)) * 100.0
-    dd_pct = ((peak_eq - live_equity) / max(peak_eq, 1.0)) * 100.0
+    # Never trigger false -100% Daily Loss / Max DD on an unfunded ($0 / <$10) exchange wallet!
+    if live_equity < 10.0 and raw_cap < 10.0:
+        return None
+    daily_loss_pct = ((daily_start - live_equity) / daily_start) * 100.0 if daily_start >= 10.0 else 0.0
+    dd_pct = ((peak_eq - live_equity) / peak_eq) * 100.0 if peak_eq >= 10.0 else 0.0
 
     reason = None
     if daily_loss_pct >= float(account.get("daily_max_loss_pct") or 5.0):
@@ -1465,10 +1471,10 @@ def reconcile_binance_account(
     fresh = get_account(aid, uid) or account
     prev_sync_at = str(fresh.get("last_exchange_sync_at") or "").strip()
     sync_balance_enabled = bool(fresh.get("sync_exchange_balance", True))
-    cur_equity = float(fresh.get("equity_usd") or fresh.get("capital_usd") or 0.0)
-    cur_capital = float(fresh.get("capital_usd") or 0.0)
-    cur_peak = float(fresh.get("peak_equity_usd") or cur_equity)
-    cur_day_start = float(fresh.get("daily_start_equity_usd") or cur_equity)
+    cur_capital = float(fresh["capital_usd"] if fresh.get("capital_usd") is not None else 0.0)
+    cur_equity = float(fresh["equity_usd"] if fresh.get("equity_usd") is not None else cur_capital)
+    cur_peak = float(fresh["peak_equity_usd"] if fresh.get("peak_equity_usd") is not None else cur_equity)
+    cur_day_start = float(fresh["daily_start_equity_usd"] if fresh.get("daily_start_equity_usd") is not None else cur_equity)
 
     with db_conn() as conn:
         if sync_balance_enabled and wallet_bal >= 0:
@@ -1503,9 +1509,13 @@ def reconcile_binance_account(
                 flow_threshold = max(2.0, cur_equity * 0.005)
                 if abs(delta) >= flow_threshold:
                     balance_delta = delta
-                    new_cap = max(10.0, round(cur_capital + delta, 2))
+                    new_cap = max(10.0, round(cur_capital + delta, 2)) if delta > 0 else max(0.0, round(cur_capital + delta, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
-                    new_day_start = max(10.0, round(cur_day_start + delta, 2))
+                    new_day_start = max(10.0, round(cur_day_start + delta, 2)) if delta > 0 else max(0.0, round(cur_day_start + delta, 2))
+                    clear_false_zero_pause = (
+                        delta > 0 and wallet_bal >= 10.0 and cur_equity < 10.0
+                        and "100.00%" in str(fresh.get("circuit_breaker_reason") or "")
+                    )
                     conn.execute(
                         """
                         UPDATE bot_accounts
@@ -1526,6 +1536,11 @@ def reconcile_binance_account(
                             aid,
                         ),
                     )
+                    if clear_false_zero_pause:
+                        conn.execute(
+                            "UPDATE bot_accounts SET is_paused = 0, circuit_breaker_reason = '' WHERE id = ?",
+                            (aid,),
+                        )
                     flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
                 else:
                     # Minor funding/fee drift: gently sync exact exchange wallet without touching capital_usd
@@ -1719,10 +1734,10 @@ def reconcile_mt5_heartbeat(
     fresh = get_account(aid, uid) or account
     prev_sync_at = str(fresh.get("last_exchange_sync_at") or "").strip()
     sync_balance_enabled = bool(fresh.get("sync_exchange_balance", True))
-    cur_equity = float(fresh.get("equity_usd") or fresh.get("capital_usd") or 0.0)
-    cur_capital = float(fresh.get("capital_usd") or 0.0)
-    cur_peak = float(fresh.get("peak_equity_usd") or cur_equity)
-    cur_day_start = float(fresh.get("daily_start_equity_usd") or cur_equity)
+    cur_capital = float(fresh["capital_usd"] if fresh.get("capital_usd") is not None else 0.0)
+    cur_equity = float(fresh["equity_usd"] if fresh.get("equity_usd") is not None else cur_capital)
+    cur_peak = float(fresh["peak_equity_usd"] if fresh.get("peak_equity_usd") is not None else cur_equity)
+    cur_day_start = float(fresh["daily_start_equity_usd"] if fresh.get("daily_start_equity_usd") is not None else cur_equity)
 
     wallet_bal = round(float(balance or 0.0), 2)
     avail_bal = round(float(free_margin or 0.0), 2)
@@ -1753,9 +1768,13 @@ def reconcile_mt5_heartbeat(
                 flow_threshold = max(2.0, cur_equity * 0.005)
                 if abs(delta) >= flow_threshold:
                     balance_delta = delta
-                    new_cap = max(10.0, round(cur_capital + delta, 2))
+                    new_cap = max(10.0, round(cur_capital + delta, 2)) if delta > 0 else max(0.0, round(cur_capital + delta, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
-                    new_day_start = max(10.0, round(cur_day_start + delta, 2))
+                    new_day_start = max(10.0, round(cur_day_start + delta, 2)) if delta > 0 else max(0.0, round(cur_day_start + delta, 2))
+                    clear_false_zero_pause = (
+                        delta > 0 and wallet_bal >= 10.0 and cur_equity < 10.0
+                        and "100.00%" in str(fresh.get("circuit_breaker_reason") or "")
+                    )
                     conn.execute(
                         """
                         UPDATE bot_accounts
@@ -1770,6 +1789,11 @@ def reconcile_mt5_heartbeat(
                             wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid,
                         ),
                     )
+                    if clear_false_zero_pause:
+                        conn.execute(
+                            "UPDATE bot_accounts SET is_paused = 0, circuit_breaker_reason = '' WHERE id = ?",
+                            (aid,),
+                        )
                     flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
                 else:
                     conn.execute(
