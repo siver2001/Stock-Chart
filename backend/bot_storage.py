@@ -1446,15 +1446,15 @@ def fetch_pending_mt5_commands(
     open_cutoff = datetime.fromtimestamp(now_dt.timestamp() - max(60, int(open_ttl_sec)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     retry_cutoff = datetime.fromtimestamp(now_dt.timestamp() - max(30, int(safety_retry_sec)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with db_conn() as conn:
-        # 1. Expire stale OPEN commands (and clean any unexecuted phantom DB OPEN position tied to them!)
-        exp_rows = conn.execute(
+        # 1. Expire stale OPEN & PYRAMID_ADD commands (clean phantom OPEN rows & rollback stale optimistic PYRAMID_ADD!)
+        exp_open_rows = conn.execute(
             """
             SELECT id, position_id FROM bot_mt5_commands
             WHERE account_id = ? AND action = 'OPEN' AND status = 'PENDING' AND created_at < ?
             """,
             (account_id, open_cutoff),
         ).fetchall()
-        for er in exp_rows:
+        for er in exp_open_rows:
             conn.execute(
                 "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL (MT5 offline > 15p)', updated_at = ? WHERE id = ?",
                 (now_iso, er["id"]),
@@ -1464,6 +1464,21 @@ def fetch_pending_mt5_commands(
                     "UPDATE bot_positions SET status = 'CLOSED', closed_at = ?, exit_reason = 'MT5_OPEN_EXPIRED_TTL', realized_pnl_usd = 0.0, realized_pnl_pct = 0.0 WHERE id = ? AND account_id = ? AND status = 'OPEN'",
                     (now_iso, er["position_id"], account_id),
                 )
+        exp_pyr_rows = conn.execute(
+            """
+            SELECT id, position_id FROM bot_mt5_commands
+            WHERE account_id = ? AND action = 'PYRAMID_ADD' AND status = 'PENDING' AND created_at < ?
+            """,
+            (account_id, open_cutoff),
+        ).fetchall()
+        expired_pyr_pos_ids: List[str] = []
+        for er in exp_pyr_rows:
+            conn.execute(
+                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL nhồi lệnh PYR (MT5 offline > 15p)', updated_at = ? WHERE id = ?",
+                (now_iso, er["id"]),
+            )
+            if er["position_id"]:
+                expired_pyr_pos_ids.append(str(er["position_id"]))
 
         # 2. Fetch fresh PENDING commands + unacked safety commands past retry_cutoff
         rows = conn.execute(
@@ -1487,7 +1502,28 @@ def fetch_pending_mt5_commands(
                 f"UPDATE bot_mt5_commands SET status = 'DISPATCHED', dispatched_at = ?, updated_at = ? WHERE id IN ({placeholders})",
                 [now_iso, now_iso, *ids],
             )
+    for pid in expired_pyr_pos_ids:
+        rollback_rejected_mt5_pyramid(account_id, pid)
     return out
+
+
+def cancel_pending_mt5_commands_for_position(account_id: str, position_id: str) -> int:
+    """Cancels stale PENDING PYRAMID_ADD / UPDATE_SL / PARTIAL_CLOSE commands once a position is closed."""
+    if not position_id:
+        return 0
+    init_bot_db()
+    now_iso = _utc_iso()
+    with db_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE bot_mt5_commands
+            SET status = 'CANCELLED', error_msg = 'Position already closed', updated_at = ?
+            WHERE account_id = ? AND position_id = ? AND status = 'PENDING'
+              AND action IN ('PYRAMID_ADD', 'UPDATE_SL', 'PARTIAL_CLOSE')
+            """,
+            (now_iso, account_id, position_id),
+        )
+    return int(cur.rowcount or 0)
 
 
 def cancel_rejected_mt5_open_position(account_id: str, position_id: str, reason: str = "MT5_OPEN_REJECTED") -> bool:
@@ -1971,6 +2007,10 @@ def ack_mt5_command(
         ).fetchone()
         if not row:
             return None
+        if str(row["status"] or "").upper() in ("EXECUTED", "FAILED", "CANCELLED", "EXPIRED"):
+            dup = dict(row)
+            dup["already_acked"] = True
+            return dup
         conn.execute(
             """
             UPDATE bot_mt5_commands

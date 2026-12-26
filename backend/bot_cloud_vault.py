@@ -173,7 +173,7 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
             return True
         except Exception as exc:
             import sys
-            print(f"[CloudVault] Push failed: {exc}", file=sys.stderr)
+            print(f"[CloudVault] Pull failed: {exc}", file=sys.stderr)
             return False
 
 

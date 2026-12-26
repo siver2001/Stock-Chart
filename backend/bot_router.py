@@ -1745,6 +1745,8 @@ def bot_mt5_ack(
     )
     if not cmd:
         raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
+    if cmd.get("already_acked"):
+        return {"ok": True, "command": cmd, "anchored": None, "duplicate": True}
     anchored = None
     act_u = str(cmd.get("action") or "").upper()
     if req.ok and act_u in ("OPEN", "PYRAMID_ADD") and req.fill_price > 0 and cmd.get("position_id"):

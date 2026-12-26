@@ -45,6 +45,7 @@ import bot_binance
 import bot_mt5_bridge
 from bot_storage import (
     append_audit_log,
+    cancel_pending_mt5_commands_for_position,
     db_conn,
     enqueue_mt5_command,
     get_account,
@@ -1172,6 +1173,7 @@ def _close_position_internal(
         if ex_res.get("ok") and float(ex_res.get("fill_price") or 0.0) > 0:
             exit_price = float(ex_res["fill_price"])
     elif (not skip_exchange_close) and _is_mt5_bridge_account(account):
+        cancel_pending_mt5_commands_for_position(account["id"], pos["id"])
         enqueue_mt5_command(
             account_id=account["id"],
             action="CLOSE",
@@ -2149,6 +2151,7 @@ def reconcile_mt5_heartbeat(
         if not ex_p:
             if opened_age_sec < 30.0:
                 continue  # Grace period for in-flight MT5 fill
+            cancel_pending_mt5_commands_for_position(aid, pos["id"])
             exit_px = float(pos.get("hard_stop_price") or pos.get("current_price") or pos["entry_price"])
             _close_position_internal(
                 account,

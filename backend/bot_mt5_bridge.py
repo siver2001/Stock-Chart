@@ -228,7 +228,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.03"
+#property version   "2.04"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -585,6 +585,23 @@ void ExecuteCommandObject(string cmdObj) {{
             return;
          }}
       }}
+      // Orphan-Pyramid Guard: NEVER fire PYRAMID_ADD if base ticket was already stopped out / closed!
+      if(action == "PYRAMID_ADD") {{
+         bool hasBase = false;
+         long wantType = (side == "LONG") ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
+         for(int b = PositionsTotal() - 1; b >= 0; b--) {{
+            ulong btk = PositionGetTicket(b);
+            if(btk == 0) continue;
+            if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber && PositionGetInteger(POSITION_TYPE) == wantType) {{
+               hasBase = true;
+               break;
+            }}
+         }}
+         if(!hasBase) {{
+            SendAck(cmdId, false, 0.0, 0.0, 0.0, 0.0, "Base position already closed; refused orphan PYRAMID_ADD");
+            return;
+         }}
+      }}
       // Anchor SL/TP directly to real Exness Bid/Ask using relative sl_dist/tp_dist (eliminates GC=F vs Spot gap!)
       if(side == "LONG" && ask > 0) {{
          if(slDist > 0) slPrice = ask - MathMax(slDist, minGap);
@@ -610,14 +627,16 @@ void ExecuteCommandObject(string cmdObj) {{
       outSl = slPrice;
       outTp = tpPrice;
       if(!ok) err = g_trade.ResultRetcodeDescription();
-      // For PYRAMID_ADD, unify protective SL across ALL bot tickets on this symbol!
+      // For PYRAMID_ADD, unify protective SL across ALL bot tickets on this symbol (NEVER lower an existing SL!)
       if(ok && action == "PYRAMID_ADD" && slPrice > 0) {{
          for(int j = PositionsTotal() - 1; j >= 0; j--) {{
             ulong tk2 = PositionGetTicket(j);
             if(tk2 == 0) continue;
             if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+               double curSl2 = PositionGetDouble(POSITION_SL);
                double curTp2 = PositionGetDouble(POSITION_TP);
-               g_trade.PositionModify(tk2, slPrice, curTp2);
+               bool improve = (curSl2 <= 0.0) || (side == "LONG" && slPrice > curSl2) || (side == "SHORT" && slPrice < curSl2);
+               if(improve) g_trade.PositionModify(tk2, slPrice, curTp2);
             }}
          }}
       }}
