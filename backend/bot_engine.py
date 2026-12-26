@@ -265,6 +265,77 @@ _BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0}
 _CRYPTO_TOP30_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _US_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _VN_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
+_YAHOO_CRUMB_CACHE: Dict[str, Any] = {"ts": 0.0, "opener": None, "crumb": ""}
+_US_EARNINGS_CACHE: Dict[str, Tuple[float, List[str]]] = {}
+
+
+def _get_yahoo_crumb_opener() -> Tuple[Any, str]:
+    """Fetches & caches Yahoo Finance cookie+crumb session (6h) for earnings calendar lookups."""
+    import http.cookiejar
+    with _REGIME_LOCK:
+        now_ts = time.time()
+        if _YAHOO_CRUMB_CACHE["opener"] and _YAHOO_CRUMB_CACHE["crumb"] and (now_ts - float(_YAHOO_CRUMB_CACHE["ts"])) < 6 * 3600.0:
+            return _YAHOO_CRUMB_CACHE["opener"], str(_YAHOO_CRUMB_CACHE["crumb"])
+        try:
+            cj = http.cookiejar.CookieJar()
+            op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+            op.addheaders = [("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")]
+            try:
+                op.open("https://fc.yahoo.com", timeout=5).read()
+            except Exception:
+                pass
+            crumb = op.open("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=5).read().decode("utf-8", "ignore").strip()
+            if crumb and len(crumb) >= 4:
+                _YAHOO_CRUMB_CACHE["ts"] = now_ts
+                _YAHOO_CRUMB_CACHE["opener"] = op
+                _YAHOO_CRUMB_CACHE["crumb"] = crumb
+                return op, crumb
+        except Exception:
+            pass
+        return None, ""
+
+
+def _check_us_earnings_blackout(symbol: str, days_before: int = 3, days_after: int = 1) -> Tuple[bool, str]:
+    """
+    Protects US Stock RSI(2)<10 trades from overnight Earnings Gaps (±10% to ±25%).
+    Queries Yahoo quoteSummary calendarEvents lazily (ONLY when an entry signal fires) & caches 24h!
+    Fail-open on API hiccup so a Yahoo auth change never freezes all US trading.
+    """
+    sym = str(symbol or "").upper().strip()
+    if not sym:
+        return False, ""
+    now_ts = time.time()
+    cached = _US_EARNINGS_CACHE.get(sym)
+    earn_dates: List[str] = []
+    if cached and (now_ts - cached[0]) < 24 * 3600.0:
+        earn_dates = cached[1]
+    else:
+        try:
+            import urllib.parse as _up
+            op, crumb = _get_yahoo_crumb_opener()
+            if not op or not crumb:
+                return False, ""
+            url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{_up.quote(sym)}?modules=calendarEvents&crumb={_up.quote(crumb)}"
+            raw = op.open(url, timeout=6).read().decode("utf-8", "ignore")
+            payload = json.loads(raw)
+            res = (payload.get("quoteSummary") or {}).get("result") or []
+            if res:
+                cal = ((res[0].get("calendarEvents") or {}).get("earnings") or {}).get("earningsDate") or []
+                earn_dates = [str(x.get("fmt")) for x in cal if isinstance(x, dict) and x.get("fmt")]
+            _US_EARNINGS_CACHE[sym] = (now_ts, earn_dates)
+        except Exception:
+            return False, ""
+
+    today = _utc_now().date()
+    for ds in earn_dates:
+        try:
+            ed = datetime.strptime(ds[:10], "%Y-%m-%d").date()
+            delta_days = (ed - today).days
+            if -days_after <= delta_days <= days_before:
+                return True, f"Sát ngày công bố BCTC (Earnings {ds[:10]}) — né gap qua đêm ±10–25%!"
+        except Exception:
+            continue
+    return False, ""
 
 _CRYPTO_STABLE_SKIP = {
     "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT",
@@ -1633,8 +1704,76 @@ def reconcile_binance_account(
         ex_qty = float(ex_p.get("qty") or abs(float(ex_p.get("positionAmt") or 0.0)))
         db_qty = float(pos["qty"] or 0.0)
 
-        # Case B: User manually closed part of the position on Binance app
-        if db_qty > 0 and ex_qty > 0 and ex_qty < db_qty * 0.98:
+        # Case B: Resting LIMIT reduceOnly TP1 filled mid-bar OR user manually partial-closed on Binance app
+        tp1_oid = str(pos.get("tp1_order_id") or "")
+        sym_orders = ex_orders.get(sym, [])
+        if tp1_oid and not bool(pos.get("partial_tp_done")) and not any(str(o.get("orderId", "")) == tp1_oid for o in sym_orders):
+            if db_qty > 0 and ex_qty > 0 and ex_qty < db_qty * 0.96:
+                # Resting LIMIT reduceOnly TP1 filled on Binance! Book real Maker profit + move remaining SL to Breakeven!
+                strat_r = STRATEGY_CATALOG.get(pos.get("strategy") or account["strategy"], STRATEGY_CATALOG["bot_crypto_1d_supertrend"])
+                entry_pr = float(pos["entry_price"])
+                side_r = str(pos["side"]).upper()
+                opened_ms = int(_parse_iso(pos.get("opened_at") or now_iso).timestamp() * 1000)
+                fill_pt = bot_binance.get_recent_close_fill(aid, mode, sym, since_ms=opened_ms)
+                part_qty = max(0.0, db_qty - ex_qty)
+                part_px = float(fill_pt["exit_price"]) if (fill_pt and float(fill_pt.get("exit_price") or 0.0) > 0) else float(pos.get("partial_tp_price") or entry_pr)
+                part_fee = float(fill_pt["commission"]) if (fill_pt and "commission" in fill_pt) else abs(part_qty * part_px) * float(strat_r["fee_maker"])
+                raw_rpnl = float(fill_pt["realized_pnl"]) if (fill_pt and "realized_pnl" in fill_pt) else (
+                    ((part_px - entry_pr) if side_r == "LONG" else (entry_pr - part_px)) * part_qty
+                )
+                net_part = raw_rpnl - part_fee
+                ratio = ex_qty / db_qty
+                new_margin = round(float(pos["margin_usd"]) * ratio, 2)
+                new_notional = round(ex_qty * float(pos.get("current_price") or entry_pr), 2)
+                be_sl = round(
+                    entry_pr * (1.0 + float(strat_r["fee_maker"]) * 2.5)
+                    if side_r == "LONG"
+                    else entry_pr * (1.0 - float(strat_r["fee_maker"]) * 2.5),
+                    6,
+                )
+                be_ok = bot_binance.update_server_stop_loss(aid, mode, sym, side_r, be_sl)
+                new_sl_db = be_sl if be_ok else float(pos.get("hard_stop_price") or 0.0)
+                with db_conn() as conn:
+                    conn.execute(
+                        """
+                        UPDATE bot_positions
+                        SET qty = ?, margin_usd = ?, notional_usd = ?,
+                            partial_tp_done = 1, realized_partial_usd = ?,
+                            stop_loss_price = ?, hard_stop_price = ?, tp1_order_id = ''
+                        WHERE id = ?
+                        """,
+                        (ex_qty, new_margin, new_notional, round(float(pos.get("realized_partial_usd") or 0.0) + net_part, 2), new_sl_db, new_sl_db, pos["id"]),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
+                        VALUES (?, ?, ?, ?, ?, 'PARTIAL_TP_LIMIT', 'LIMIT_REDUCE_ONLY', ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (str(uuid.uuid4()), aid, pos["id"], sym, side_r, mode, part_px, part_qty, round(abs(part_qty * part_px), 2), round(part_fee, 4), f"Khớp TP1 Limit Maker trên Binance · {'Đã kéo SL Hòa vốn' if be_ok else 'Chưa dời được SL HV'}", now_iso),
+                    )
+                    eq_row = conn.execute("SELECT equity_usd, peak_equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
+                    eq_after = max(0.0, float(eq_row["equity_usd"]) + net_part)
+                    pk_after = max(float(eq_row["peak_equity_usd"]), eq_after)
+                    conn.execute("UPDATE bot_accounts SET equity_usd = ?, peak_equity_usd = ?, updated_at = ? WHERE id = ?", (round(eq_after, 2), round(pk_after, 2), now_iso, aid))
+                notify_trade_execution(
+                    user_id=uid,
+                    account_name=account["name"],
+                    mode=mode,
+                    action="PARTIAL_TP_LIMIT",
+                    symbol=sym,
+                    side=side_r,
+                    price=part_px,
+                    qty=part_qty,
+                    leverage=float(pos["leverage"]),
+                    pnl_usd=net_part,
+                    reason=f"Khớp sẵn LIMIT reduceOnly Maker · {'SL đã dời Hòa vốn!' if be_ok else 'Cảnh báo: chưa dời được SL HV!'}",
+                )
+                partial_synced += 1
+            else:
+                # Resting TP1 order was manually canceled on Binance app while position stayed full -> clear flag so software TP1 takes over!
+                with db_conn() as conn:
+                    conn.execute("UPDATE bot_positions SET tp1_order_id = '' WHERE id = ?", (pos["id"],))
+        elif db_qty > 0 and ex_qty > 0 and ex_qty < db_qty * 0.98:
             ratio = ex_qty / db_qty
             new_margin = round(float(pos["margin_usd"]) * ratio, 2)
             ref_px = float(pos["current_price"] or pos["entry_price"])
@@ -2435,7 +2574,8 @@ def run_bot_cycle(
                     )
                     return True
 
-                if use_partial and not partial_done and partial_tp_p > 0:
+                has_resting_tp1 = is_live_managed and bool(pos.get("tp1_order_id"))
+                if use_partial and not partial_done and partial_tp_p > 0 and not has_resting_tp1:
                     # On LIVE Binance/MT5, trigger MARKET partial TP ONLY when live_p is actually at target
                     # (never fire a MARKET sell at a loss from an old reversal wick eval_h/eval_l!).
                     hit_tp1 = (
@@ -2632,6 +2772,22 @@ def run_bot_cycle(
                 if est_qty > 0:
                     sig_lot_hint = _format_lot_hint_for_market(sym, est_qty, strat.get("market", ""))
 
+            earnings_blocked = False
+            earnings_reason = ""
+            if (
+                strat.get("market") == "US_STOCK"
+                and inject_evaluations is None
+                and session_ok
+                and sym not in open_symbols
+                and not cooldown_blocked
+                and not spike_blocked
+                and opened_this_account < max_new_per_cycle
+                and len(open_symbols) < max_slots
+                and same_dir_open < max_same_dir
+                and can_auto_trade
+            ):
+                earnings_blocked, earnings_reason = _check_us_earnings_blackout(sym)
+
             if fresh_acct["is_locked"]:
                 sig_status = "ALERT_ONLY_LOCKED"
                 note = f"{rank_tag}Tài khoản đang KHÓA an toàn — chỉ gửi thông báo, không đặt lệnh."
@@ -2647,6 +2803,9 @@ def run_bot_cycle(
             elif not session_ok:
                 sig_status = "SKIPPED_MARKET_CLOSED"
                 note = f"{rank_tag}{session_reason}"
+            elif earnings_blocked:
+                sig_status = "SKIPPED_EARNINGS_RISK"
+                note = f"{rank_tag}{earnings_reason}"
             elif sym in open_symbols:
                 sig_status = "SKIPPED_ALREADY_OPEN"
                 note = f"{rank_tag}Đang có vị thế mở trên {sym}."
@@ -2736,6 +2895,10 @@ def run_bot_cycle(
                     exchange_ok = True
                     exchange_err = ""
                     mt5_open_lots = 0.0
+                    tp1_order_id_open = ""
+                    tp1_placed_p = 0.0
+                    partial_r_pre, partial_frac_pre, _, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
+                    use_partial_pre = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r_pre > 0
                     if _is_live_binance_account(fresh_acct, sym):
                         pre_sl_dist = abs(live_p - sl_ref)
                         ex_open = bot_binance.open_futures_position(
@@ -2750,6 +2913,8 @@ def run_bot_cycle(
                             stop_loss_price=sl_ref,
                             current_price=live_p,
                             sl_distance=pre_sl_dist,
+                            tp1_r=partial_r_pre if use_partial_pre else 0.0,
+                            tp1_frac=partial_frac_pre if use_partial_pre else 0.0,
                         )
                         if not ex_open.get("ok"):
                             exchange_ok = False
@@ -2763,6 +2928,8 @@ def run_bot_cycle(
                                 qty = float(ex_open["qty"])
                                 notional_usd = qty * live_p
                                 margin_usd = notional_usd / max(1.0, max_lev)
+                            tp1_order_id_open = str(ex_open.get("tp1_order_id") or "")
+                            tp1_placed_p = float(ex_open.get("tp1_price") or 0.0)
                             exec_order_type = str(ex_open.get("order_type") or entry_style)
                     elif _is_mt5_bridge_account(fresh_acct):
                         mt5_open_lots = bot_mt5_bridge.compute_mt5_lots(sym, qty, strat.get("market", ""))["lots"]
@@ -2794,9 +2961,13 @@ def run_bot_cycle(
                             db_hard_sl = sl_ref
                             sl_dist_open = abs(live_p - sl_ref)
                         partial_tp_p = (
-                            round(live_p + partial_r * sl_dist_open, 6)
-                            if sig_side == "LONG"
-                            else round(live_p - partial_r * sl_dist_open, 6)
+                            tp1_placed_p
+                            if tp1_placed_p > 0
+                            else (
+                                round(live_p + partial_r * sl_dist_open, 6)
+                                if sig_side == "LONG"
+                                else round(live_p - partial_r * sl_dist_open, 6)
+                            )
                         ) if use_partial_open else 0.0
                         partial2_tp_p = (
                             round(live_p + partial2_r * sl_dist_open, 6)
@@ -2826,15 +2997,15 @@ def run_bot_cycle(
                                     entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
                                     stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
                                     init_sl_dist, partial_tp_price, partial_tp_done, partial_tp2_price, partial_tp2_done, realized_partial_usd,
-                                    funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
+                                    tp1_order_id, funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
                                     opened_at, last_funding_at
-                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0.0, 0.0, ?, ?, ?, ?, ?)
+                                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0.0, ?, 0.0, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     pos_id, aid, sym, sig_side, strat_id,
                                     live_p, live_p, live_p, qty, round(notional_usd, 2), round(margin_usd, 2), round(eff_lev, 2),
                                     db_close_sl, db_hard_sl, final_tp_p, float(ev["atr"]),
-                                    round(sl_dist_open, 6), partial_tp_p, partial2_tp_p,
+                                    round(sl_dist_open, 6), partial_tp_p, partial2_tp_p, tp1_order_id_open,
                                     round(open_fee, 4), round(-open_fee, 2), round((-open_fee / max(margin_usd, 1e-6)) * 100.0, 2),
                                     now_iso, now_iso,
                                 ),

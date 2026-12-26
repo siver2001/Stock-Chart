@@ -367,6 +367,7 @@ def init_bot_db() -> None:
             ("partial_tp2_price", "REAL DEFAULT 0.0"),
             ("partial_tp2_done", "INTEGER DEFAULT 0"),
             ("realized_partial_usd", "REAL DEFAULT 0.0"),
+            ("tp1_order_id", "TEXT DEFAULT ''"),
         ]
         for col_name, col_def in migrations_pos:
             if col_name not in pos_cols:

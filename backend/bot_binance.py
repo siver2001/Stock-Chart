@@ -513,13 +513,19 @@ def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id
                 _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
 
     # 2. Cancel classic open orders (legacy stops / unfilled limits)
+    # CRITICAL: When keep_order_id == "__CANCEL_ALL_STOPS__" (SL trail / BE replacement),
+    # ONLY cancel conditional STOP/TP orders so resting LIMIT reduceOnly TP1 stays alive!
+    stops_only = str(keep_order_id) == "__CANCEL_ALL_STOPS__"
     ok, orders = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
     if ok and isinstance(orders, list):
         for o in orders:
             oid = str(o.get("orderId", ""))
+            otype = str(o.get("type", "")).upper()
             sp = float(o.get("stopPrice") or 0.0)
             if sp > 0 and prev_stop_price <= 0:
                 prev_stop_price = sp
+            if stops_only and otype not in ("STOP_MARKET", "STOP", "TAKE_PROFIT_MARKET", "TAKE_PROFIT"):
+                continue
             if oid and oid != str(keep_order_id):
                 _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
     return prev_stop_price
@@ -596,6 +602,57 @@ def _place_server_stop_loss(
     return False, res
 
 
+def place_reduce_only_limit_tp(
+    account_id: str,
+    mode: str,
+    symbol: str,
+    position_side: str,
+    tp_qty: float,
+    tp_price: float,
+) -> Tuple[bool, str, float, float]:
+    """
+    Places a resting GTC LIMIT reduceOnly TP1 order directly on Binance USD-M Futures:
+    - Captures exact intra-bar spikes between 5-min Cron scans
+    - Pays Maker fee (0.02%) instead of Taker (0.06%) with ZERO slippage!
+    - Coexists cleanly alongside Algo STOP_MARKET (closePosition=true) without -4130!
+    Returns (ok, order_id, rounded_tp_price, rounded_tp_qty).
+    """
+    sym = symbol.upper()
+    if not is_binance_futures_symbol(sym) or tp_qty <= 0 or tp_price <= 0:
+        return False, "", 0.0, 0.0
+    flt = _get_symbol_filters(mode, sym)
+    qty_str = round_to_step(tp_qty, flt["stepSize"])
+    px_str = round_to_step(tp_price, flt["tickSize"])
+    try:
+        q_val = float(Decimal(qty_str))
+        p_val = float(Decimal(px_str))
+    except Exception:
+        return False, "", 0.0, 0.0
+    min_qty = float(flt.get("minQty") or 0.001)
+    min_notional = float(flt.get("minNotional") or 5.0)
+    if q_val < min_qty or (q_val * p_val) < (min_notional * 1.02):
+        return False, "", 0.0, 0.0
+    close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
+    ok, res = _signed_fapi(
+        account_id,
+        mode,
+        "POST",
+        "/fapi/v1/order",
+        {
+            "symbol": sym,
+            "side": close_side,
+            "type": "LIMIT",
+            "timeInForce": "GTC",
+            "quantity": qty_str,
+            "price": px_str,
+            "reduceOnly": "true",
+        },
+    )
+    if ok and isinstance(res, dict):
+        return True, str(res.get("orderId", "")), p_val, q_val
+    return False, "", 0.0, 0.0
+
+
 def open_futures_position(
     account_id: str,
     mode: str,
@@ -608,6 +665,8 @@ def open_futures_position(
     stop_loss_price: float = 0.0,
     current_price: float = 0.0,
     sl_distance: float = 0.0,
+    tp1_r: float = 0.0,
+    tp1_frac: float = 0.0,
 ) -> Dict[str, Any]:
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym):
@@ -756,6 +815,24 @@ def open_futures_position(
                 "error": f"Không gắn được lệnh STOP_MARKET bảo vệ cho {sym} ({sl_msg}) — ĐÃ TỰ ĐỘNG ĐÓNG KHẨN CẤP để bảo vệ vốn!",
             }
 
+    # Optional Profit Enhancement: place resting LIMIT reduceOnly TP1 directly on Binance (Maker 0.02%, catches spikes!)
+    # NEVER emergency-close if optional resting TP1 fails (software TP1 remains active as fallback).
+    tp1_order_id = ""
+    tp1_placed_price = 0.0
+    if tp1_r > 0 and tp1_frac > 0 and effective_sl > 0 and fill_price > 0:
+        actual_sl_dist = abs(fill_price - effective_sl)
+        if actual_sl_dist > 0:
+            raw_tp1_p = (fill_price + tp1_r * actual_sl_dist) if side.upper() == "LONG" else (fill_price - tp1_r * actual_sl_dist)
+            raw_tp1_q = exec_qty * min(0.9, max(0.1, tp1_frac))
+            # Leave non-dust remainder >= minQty for the Chandelier Runner
+            if raw_tp1_p > 0 and raw_tp1_q > 0 and (exec_qty - raw_tp1_q) >= float(flt.get("minQty") or 0.001):
+                tp1_ok, tp1_oid, tp1_rp, _ = place_reduce_only_limit_tp(
+                    account_id, mode, sym, side, raw_tp1_q, raw_tp1_p
+                )
+                if tp1_ok:
+                    tp1_order_id = tp1_oid
+                    tp1_placed_price = tp1_rp
+
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
@@ -765,6 +842,8 @@ def open_futures_position(
         "server_sl_attached": sl_ok,
         "server_sl_price": round(effective_sl, 6) if sl_ok and effective_sl > 0 else 0.0,
         "server_sl_order_id": str(sl_res.get("orderId", "")) if sl_ok and isinstance(sl_res, dict) else "",
+        "tp1_order_id": tp1_order_id,
+        "tp1_price": tp1_placed_price,
     }
 
 
