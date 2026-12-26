@@ -15,7 +15,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from bot_security import (
     decrypt_secret,
@@ -31,6 +31,10 @@ from bot_cloud_vault import (
 _DB_LOCK = threading.RLock()
 _CUSTOM_DB_PATH: Optional[Path] = None
 _TLS = threading.local()
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def set_db_path_override(path: Optional[str]) -> None:
@@ -286,6 +290,8 @@ def init_bot_db() -> None:
                 lots REAL DEFAULT 0.0,
                 stop_loss REAL DEFAULT 0.0,
                 take_profit REAL DEFAULT 0.0,
+                sl_dist REAL DEFAULT 0.0,
+                tp_dist REAL DEFAULT 0.0,
                 status TEXT NOT NULL DEFAULT 'PENDING',
                 fill_price REAL DEFAULT 0.0,
                 fill_lots REAL DEFAULT 0.0,
@@ -295,12 +301,37 @@ def init_bot_db() -> None:
                 FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS bot_mt5_bars (
+                symbol TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                timestamp INTEGER NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                volume REAL DEFAULT 0.0,
+                source_broker TEXT DEFAULT '',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (symbol, timeframe, timestamp)
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_mt5_quotes (
+                symbol TEXT PRIMARY KEY,
+                broker_symbol TEXT DEFAULT '',
+                bid REAL NOT NULL,
+                ask REAL NOT NULL,
+                mid REAL NOT NULL,
+                spread REAL DEFAULT 0.0,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
             CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_signals_user ON bot_signals(user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_audit_user ON bot_audit_logs(user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_mt5_cmd_acct ON bot_mt5_commands(account_id, status, created_at ASC);
+            CREATE INDEX IF NOT EXISTS idx_bot_mt5_bars_sym_tf ON bot_mt5_bars(symbol, timeframe, timestamp DESC);
             """
         )
         # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
@@ -339,6 +370,11 @@ def init_bot_db() -> None:
         for col_name, col_def in migrations_pos:
             if col_name not in pos_cols:
                 conn.execute(f"ALTER TABLE bot_positions ADD COLUMN {col_name} {col_def}")
+
+        mt5_cmd_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_mt5_commands)").fetchall()}
+        for col_name, col_def in (("sl_dist", "REAL DEFAULT 0.0"), ("tp_dist", "REAL DEFAULT 0.0")):
+            if col_name not in mt5_cmd_cols:
+                conn.execute(f"ALTER TABLE bot_mt5_commands ADD COLUMN {col_name} {col_def}")
 
 
 # ---------------------------------------------------------------------------
@@ -1324,6 +1360,8 @@ def enqueue_mt5_command(
     stop_loss: float = 0.0,
     take_profit: float = 0.0,
     position_id: str = "",
+    sl_dist: float = 0.0,
+    tp_dist: float = 0.0,
 ) -> Dict[str, Any]:
     init_bot_db()
     cmd_id = str(uuid.uuid4())
@@ -1333,8 +1371,8 @@ def enqueue_mt5_command(
             """
             INSERT INTO bot_mt5_commands (
                 id, account_id, position_id, action, symbol, side, lots, stop_loss, take_profit,
-                status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+                sl_dist, tp_dist, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
             """,
             (
                 cmd_id,
@@ -1346,11 +1384,20 @@ def enqueue_mt5_command(
                 round(float(lots or 0.0), 2),
                 round(float(stop_loss or 0.0), 5),
                 round(float(take_profit or 0.0), 5),
+                round(max(0.0, float(sl_dist or 0.0)), 5),
+                round(max(0.0, float(tp_dist or 0.0)), 5),
                 now,
                 now,
             ),
         )
-    return {"id": cmd_id, "action": str(action).upper(), "symbol": str(symbol).upper(), "lots": round(float(lots or 0.0), 2)}
+    return {
+        "id": cmd_id,
+        "action": str(action).upper(),
+        "symbol": str(symbol).upper(),
+        "lots": round(float(lots or 0.0), 2),
+        "sl_dist": round(max(0.0, float(sl_dist or 0.0)), 5),
+        "tp_dist": round(max(0.0, float(tp_dist or 0.0)), 5),
+    }
 
 
 def fetch_pending_mt5_commands(account_id: str, limit: int = 10) -> List[Dict[str, Any]]:
@@ -1358,7 +1405,7 @@ def fetch_pending_mt5_commands(account_id: str, limit: int = 10) -> List[Dict[st
     with db_conn() as conn:
         rows = conn.execute(
             """
-            SELECT id, position_id, action, symbol, side, lots, stop_loss, take_profit, created_at
+            SELECT id, position_id, action, symbol, side, lots, stop_loss, take_profit, sl_dist, tp_dist, created_at
             FROM bot_mt5_commands
             WHERE account_id = ? AND status = 'PENDING'
             ORDER BY created_at ASC, rowid ASC
@@ -1367,6 +1414,320 @@ def fetch_pending_mt5_commands(account_id: str, limit: int = 10) -> List[Dict[st
             (account_id, max(1, min(int(limit), 25))),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def anchor_mt5_position_fill(
+    account_id: str,
+    position_id: str,
+    fill_price: float,
+    fill_lots: float = 0.0,
+    actual_sl: float = 0.0,
+    actual_tp: float = 0.0,
+    contract_size: float = 0.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    Re-anchors an OPEN Bot DB position to the real Exness MT5 execution fill_price & server SL/TP.
+    Eliminates phantom PnL & SL/TP offset caused by any gap between public feed and Exness Spot.
+    """
+    if not position_id or float(fill_price or 0.0) <= 0:
+        return None
+    init_bot_db()
+    fp = float(fill_price)
+    with db_conn() as conn:
+        pos = conn.execute(
+            "SELECT * FROM bot_positions WHERE id = ? AND account_id = ? AND status = 'OPEN'",
+            (position_id, account_id),
+        ).fetchone()
+        if not pos:
+            return None
+        side = str(pos["side"]).upper()
+        sl_dist = float(pos["init_sl_dist"] or 0.0) or abs(float(pos["entry_price"]) - float(pos["hard_stop_price"] or 0.0))
+        old_entry = float(pos["entry_price"] or fp)
+        new_qty = float(pos["qty"])
+        if fill_lots > 0 and contract_size > 0:
+            new_qty = float(fill_lots) * float(contract_size)
+        new_notional = abs(new_qty * fp)
+
+        if actual_sl > 0 and ((side == "LONG" and actual_sl < fp) or (side == "SHORT" and actual_sl > fp)):
+            new_sl = round(float(actual_sl), 5)
+            sl_dist = abs(fp - new_sl)
+        elif sl_dist > 0:
+            new_sl = round((fp - sl_dist) if side == "LONG" else (fp + sl_dist), 5)
+        else:
+            new_sl = float(pos["hard_stop_price"] or 0.0)
+
+        new_tp = float(pos["take_profit_price"] or 0.0)
+        if actual_tp > 0 and ((side == "LONG" and actual_tp > fp) or (side == "SHORT" and actual_tp < fp)):
+            new_tp = round(float(actual_tp), 5)
+        elif new_tp > 0 and old_entry > 0:
+            tp_dist = abs(new_tp - old_entry)
+            new_tp = round((fp + tp_dist) if side == "LONG" else (fp - tp_dist), 5)
+
+        # Shift partial TP levels proportionally from real fill_price preserving exact R-multiples!
+        old_p1 = float(pos["partial_tp_price"] or 0.0)
+        new_p1 = old_p1
+        if old_p1 > 0 and old_entry > 0:
+            d1 = abs(old_p1 - old_entry)
+            new_p1 = round((fp + d1) if side == "LONG" else (fp - d1), 5)
+        old_p2 = float(pos["partial_tp2_price"] or 0.0)
+        new_p2 = old_p2
+        if old_p2 > 0 and old_entry > 0:
+            d2 = abs(old_p2 - old_entry)
+            new_p2 = round((fp + d2) if side == "LONG" else (fp - d2), 5)
+
+        conn.execute(
+            """
+            UPDATE bot_positions
+            SET entry_price = ?, current_price = ?, best_price = ?, qty = ?, notional_usd = ?,
+                stop_loss_price = ?, hard_stop_price = ?, take_profit_price = ?,
+                init_sl_dist = ?, partial_tp_price = ?, partial_tp2_price = ?
+            WHERE id = ? AND account_id = ?
+            """,
+            (
+                round(fp, 5), round(fp, 5), round(fp, 5), round(new_qty, 6), round(new_notional, 2),
+                new_sl, new_sl, new_tp, round(sl_dist, 5), new_p1, new_p2, position_id, account_id,
+            ),
+        )
+    return {"position_id": position_id, "entry_price": round(fp, 5), "hard_stop_price": new_sl, "take_profit_price": new_tp}
+
+
+def _parse_iso_epoch_sec(ts_str: str) -> float:
+    try:
+        dt = datetime.strptime(str(ts_str), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return 0.0
+
+
+def upsert_mt5_quotes(quotes: List[Dict[str, Any]]) -> int:
+    """Stores live MT5 Bid/Ask quotes, throttling unchanged writes to avoid Cloud Vault churn."""
+    if not quotes:
+        return 0
+    import math
+    init_bot_db()
+    now_iso = _utc_iso()
+    now_sec = _utc_now().timestamp()
+    written = 0
+    with db_conn() as conn:
+        for q in quotes:
+            sym = str(q.get("symbol") or "").upper().strip()
+            if not sym:
+                continue
+            try:
+                bid = float(q.get("bid") or 0.0)
+                ask = float(q.get("ask") or 0.0)
+            except Exception:
+                continue
+            if not (math.isfinite(bid) and math.isfinite(ask) and bid > 0 and ask >= bid):
+                continue
+            mid = round((bid + ask) * 0.5, 5)
+            spread = round(ask - bid, 5)
+            broker_sym = str(q.get("broker_symbol") or sym)[:32]
+            prev = conn.execute("SELECT bid, updated_at FROM bot_mt5_quotes WHERE symbol = ?", (sym,)).fetchone()
+            if prev:
+                prev_bid = float(prev["bid"] or 0.0)
+                prev_age = now_sec - _parse_iso_epoch_sec(prev["updated_at"])
+                if prev_bid > 0 and abs(bid - prev_bid) / prev_bid < 0.0005 and prev_age < 120.0:
+                    continue
+            conn.execute(
+                """
+                INSERT INTO bot_mt5_quotes (symbol, broker_symbol, bid, ask, mid, spread, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol) DO UPDATE SET
+                    broker_symbol = excluded.broker_symbol,
+                    bid = excluded.bid,
+                    ask = excluded.ask,
+                    mid = excluded.mid,
+                    spread = excluded.spread,
+                    updated_at = excluded.updated_at
+                """,
+                (sym, broker_sym, round(bid, 5), round(ask, 5), mid, spread, now_iso),
+            )
+            written += 1
+    return written
+
+
+def get_mt5_quote(symbol: str, max_age_sec: float = 300.0) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    sym = str(symbol or "").upper().strip()
+    if not sym:
+        return None
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM bot_mt5_quotes WHERE symbol = ?", (sym,)).fetchone()
+    if not row:
+        return None
+    age = _utc_now().timestamp() - _parse_iso_epoch_sec(row["updated_at"])
+    out = dict(row)
+    out["age_sec"] = round(max(0.0, age), 1)
+    out["is_fresh"] = age <= max_age_sec
+    return out
+
+
+def upsert_mt5_bars(
+    symbol: str,
+    timeframe: str,
+    bars_rows: List[Any],
+    server_time_offset_sec: int = 0,
+    broker_info: str = "",
+    keep_max: int = 700,
+) -> int:
+    """
+    Stores OHLCV bars streamed directly from Exness MT5 EA CopyRates().
+    Converts broker server time -> exact UTC milliseconds using server_time_offset_sec.
+    Skips unchanged rows so Cloud Vault is only updated when candle values actually change.
+    """
+    sym = str(symbol or "").upper().strip()
+    tf = str(timeframe or "").strip()
+    if tf.upper() == "1D":
+        tf = "1D"
+    elif tf.lower() == "4h":
+        tf = "4h"
+    elif tf.lower() == "1h":
+        tf = "1h"
+    if not sym or not tf or not bars_rows:
+        return 0
+    import math
+    init_bot_db()
+    now_iso = _utc_iso()
+    offset_sec = int(server_time_offset_sec or 0)
+    # Clamp offset to sane broker timezone range (-12h .. +14h)
+    if abs(offset_sec) > 14 * 3600:
+        offset_sec = 0
+
+    parsed: List[Tuple[int, float, float, float, float, float]] = []
+    for r in bars_rows:
+        try:
+            if isinstance(r, (list, tuple)) and len(r) >= 5:
+                raw_ts = int(r[0])
+                o, h, l, c = float(r[1]), float(r[2]), float(r[3]), float(r[4])
+                v = float(r[5]) if len(r) >= 6 else 0.0
+            elif isinstance(r, dict):
+                raw_ts = int(r.get("time") or r.get("timestamp") or 0)
+                o = float(r.get("open") or 0.0)
+                h = float(r.get("high") or 0.0)
+                l = float(r.get("low") or 0.0)
+                c = float(r.get("close") or 0.0)
+                v = float(r.get("volume") or 0.0)
+            else:
+                continue
+        except Exception:
+            continue
+        if raw_ts < 1_000_000_000:
+            continue
+        ts_ms = (raw_ts - offset_sec * 1000) if raw_ts > 10_000_000_000 else ((raw_ts - offset_sec) * 1000)
+        if not (
+            math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c)
+            and o > 0 and h > 0 and l > 0 and c > 0 and h >= l
+        ):
+            continue
+        if not math.isfinite(v) or v < 0:
+            v = 0.0
+        parsed.append((ts_ms, round(o, 5), round(h, 5), round(l, 5), round(c, 5), round(v, 2)))
+
+    if not parsed:
+        return 0
+
+    changed = 0
+    with db_conn() as conn:
+        existing_map = {
+            int(row["timestamp"]): (
+                float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"]), float(row["volume"])
+            )
+            for row in conn.execute(
+                "SELECT timestamp, open, high, low, close, volume FROM bot_mt5_bars WHERE symbol = ? AND timeframe = ? AND timestamp >= ?",
+                (sym, tf, min(p[0] for p in parsed)),
+            ).fetchall()
+        }
+        to_write = []
+        for ts_ms, o, h, l, c, v in parsed:
+            prev = existing_map.get(ts_ms)
+            if prev is None or abs(prev[3] - c) > 1e-6 or abs(prev[1] - h) > 1e-6 or abs(prev[2] - l) > 1e-6 or abs(prev[0] - o) > 1e-6:
+                to_write.append((sym, tf, ts_ms, o, h, l, c, v, broker_info[:80], now_iso))
+        if to_write:
+            conn.executemany(
+                """
+                INSERT INTO bot_mt5_bars (symbol, timeframe, timestamp, open, high, low, close, volume, source_broker, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, timeframe, timestamp) DO UPDATE SET
+                    open = excluded.open,
+                    high = excluded.high,
+                    low = excluded.low,
+                    close = excluded.close,
+                    volume = excluded.volume,
+                    source_broker = excluded.source_broker,
+                    updated_at = excluded.updated_at
+                """,
+                to_write,
+            )
+            changed = len(to_write)
+            # Prune older history beyond keep_max so Cloud Vault stays lean
+            conn.execute(
+                """
+                DELETE FROM bot_mt5_bars
+                WHERE symbol = ? AND timeframe = ? AND timestamp NOT IN (
+                    SELECT timestamp FROM bot_mt5_bars
+                    WHERE symbol = ? AND timeframe = ?
+                    ORDER BY timestamp DESC LIMIT ?
+                )
+                """,
+                (sym, tf, sym, tf, max(200, int(keep_max))),
+            )
+    return changed
+
+
+def load_mt5_bars(
+    symbol: str,
+    timeframe: str,
+    max_quote_age_sec: float = 900.0,
+) -> Tuple[List[Dict[str, Any]], float, bool]:
+    """
+    Returns (bars_asc, age_sec, is_fresh) from Exness MT5 local feed.
+    Freshness uses bot_mt5_quotes.updated_at when available (since bars only change per candle/2m),
+    falling back to max(bot_mt5_bars.updated_at).
+    """
+    init_bot_db()
+    sym = str(symbol or "").upper().strip()
+    tf = "1D" if str(timeframe or "").upper() == "1D" else str(timeframe or "").lower()
+    if not sym or not tf:
+        return [], 9e9, False
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT timestamp, open, high, low, close, volume, updated_at
+            FROM bot_mt5_bars
+            WHERE symbol = ? AND timeframe = ?
+            ORDER BY timestamp ASC
+            """,
+            (sym, tf),
+        ).fetchall()
+        qrow = conn.execute("SELECT updated_at FROM bot_mt5_quotes WHERE symbol = ?", (sym,)).fetchone()
+    if not rows:
+        return [], 9e9, False
+    now_sec = _utc_now().timestamp()
+    ref_iso = qrow["updated_at"] if qrow else rows[-1]["updated_at"]
+    age_sec = max(0.0, now_sec - _parse_iso_epoch_sec(ref_iso))
+    bars = [
+        {
+            "timestamp": int(r["timestamp"]),
+            "open": float(r["open"]),
+            "high": float(r["high"]),
+            "low": float(r["low"]),
+            "close": float(r["close"]),
+            "volume": float(r["volume"]),
+        }
+        for r in rows
+    ]
+    return bars, round(age_sec, 1), (age_sec <= max_quote_age_sec)
+
+
+def list_mt5_bar_counts() -> Dict[str, int]:
+    """Returns {'XAUUSD:4h': 220, 'XAUUSD:1D': 260, ...} for EA history bootstrapping."""
+    init_bot_db()
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT symbol, timeframe, COUNT(*) AS cnt FROM bot_mt5_bars GROUP BY symbol, timeframe"
+        ).fetchall()
+    return {f"{r['symbol']}:{r['timeframe']}": int(r["cnt"]) for r in rows}
 
 
 def ack_mt5_command(

@@ -50,6 +50,7 @@ from bot_storage import (
     get_account,
     init_bot_db,
     list_accounts,
+    load_mt5_bars,
     record_signal,
 )
 from bot_telegram import notify_security_event, notify_signal, notify_trade_execution
@@ -478,7 +479,7 @@ def _get_btc_regime_data() -> Dict[str, Any]:
         try:
             end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
             start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
-            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D")
+            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES")
             if bdf is not None and len(bdf) >= 55:
                 bc = bdf["close"].astype(float)
                 e50 = bc.ewm(span=50, adjust=False).mean()
@@ -596,10 +597,26 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     end_date = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
     start_date = (_utc_now() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
 
-    try:
-        df, origin = fetch_ohlcv(symbol, start_date=start_date, end_date=end_date, interval=tf)
-    except Exception:
-        return None
+    mkt = str(strat.get("market") or "").upper()
+    market_src = "BINANCE_FUTURES" if mkt == "CRYPTO" else None
+    df = None
+    origin = ""
+
+    # Prefer Exness MT5 native CopyRates() OHLCV when fresh (< 15 min) for Gold/Silver/US CFD!
+    if mkt in ("GOLD", "FOREX", "US_STOCK", "US_STOCKS"):
+        try:
+            mt5_rows, _, is_fresh = load_mt5_bars(symbol, tf, max_quote_age_sec=900.0)
+            if is_fresh and len(mt5_rows) >= 120:
+                df = pd.DataFrame(mt5_rows)
+                origin = "mt5:exness_live"
+        except Exception:
+            df = None
+
+    if df is None:
+        try:
+            df, origin = fetch_ohlcv(symbol, start_date=start_date, end_date=end_date, interval=tf, market_source=market_src)
+        except Exception:
+            return None
     if df is None or len(df) < 65:
         return None
 
@@ -646,8 +663,17 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     htf_wk_bear = True
     if htf and htf.upper() != "1W":
         try:
-            htf_start = (_utc_now() - timedelta(days=lookback_days + 260)).strftime("%Y-%m-%d")
-            htf_df, _ = fetch_ohlcv(symbol, start_date=htf_start, end_date=end_date, interval=htf)
+            htf_df = None
+            if mkt in ("GOLD", "FOREX", "US_STOCK", "US_STOCKS"):
+                try:
+                    htf_rows, _, htf_fresh = load_mt5_bars(symbol, htf, max_quote_age_sec=900.0)
+                    if htf_fresh and len(htf_rows) >= 180:
+                        htf_df = pd.DataFrame(htf_rows)
+                except Exception:
+                    htf_df = None
+            if htf_df is None:
+                htf_start = (_utc_now() - timedelta(days=lookback_days + 260)).strftime("%Y-%m-%d")
+                htf_df, _ = fetch_ohlcv(symbol, start_date=htf_start, end_date=end_date, interval=htf, market_source=market_src)
             hb_arr, hs_arr = _build_htf_trend_masks(df, ts_arr, htf, htf_df=htf_df)
             if hb_arr is None or hs_arr is None or len(hb_arr) != len(df):
                 return None  # FAIL-CLOSED: never trade without verified HTF trend!
@@ -939,6 +965,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "funding_rate_8h": strat["default_funding_8h"],
         "score_text": score_text,
         "signal_score": float(signal_score),
+        "data_origin": str(origin or ""),
     }
 
 
@@ -1859,11 +1886,27 @@ def reconcile_mt5_heartbeat(
 
     wallet_bal = round(float(balance or 0.0), 2)
     avail_bal = round(float(free_margin or 0.0), 2)
+    prev_ex_wallet = round(float(fresh.get("exchange_wallet_usd") or 0.0), 2)
+    prev_ex_avail = round(float(fresh.get("exchange_available_usd") or 0.0), 2)
+    prev_sync_age = (now_dt - _parse_iso(prev_sync_at)).total_seconds() if prev_sync_at else 9e9
     balance_delta = 0.0
     flow_event = ""
 
+    # Skip redundant DB write on unchanged 10s heartbeats to prevent hammering Cloud Vault!
+    unchanged_hb = (
+        bool(prev_sync_at)
+        and prev_sync_age < 55.0
+        and closed_externally == 0
+        and partial_synced == 0
+        and sl_queued == 0
+        and abs(wallet_bal - prev_ex_wallet) < 0.01
+        and abs(avail_bal - prev_ex_avail) < 0.01
+    )
+
     with db_conn() as conn:
-        if sync_balance_enabled and wallet_bal >= 0:
+        if unchanged_hb:
+            pass
+        elif sync_balance_enabled and wallet_bal >= 0:
             if not prev_sync_at:
                 conn.execute(
                     """
@@ -1884,7 +1927,19 @@ def reconcile_mt5_heartbeat(
             else:
                 delta = round(wallet_bal - cur_equity, 2)
                 flow_threshold = max(2.0, cur_equity * 0.005)
-                if abs(delta) >= flow_threshold:
+                # Guard against mistaking a real SL/TP trading loss/profit for a WITHDRAWAL/DEPOSIT
+                # (which would wrongly reset Peak/Daily circuit-breaker baselines!).
+                recent_cutoff = (now_dt - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                rec_row = conn.execute(
+                    "SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS rpnl, COUNT(*) AS cnt FROM bot_positions WHERE account_id = ? AND status = 'CLOSED' AND closed_at >= ?",
+                    (aid, recent_cutoff),
+                ).fetchone()
+                recent_cnt = int(rec_row["cnt"] or 0) if rec_row else 0
+                recent_rpnl = float(rec_row["rpnl"] or 0.0) if rec_row else 0.0
+                likely_trading_pnl = (closed_externally > 0) or (
+                    recent_cnt > 0 and abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                )
+                if abs(delta) >= flow_threshold and not likely_trading_pnl:
                     balance_delta = delta
                     new_cap = max(10.0, round(cur_capital + delta, 2)) if delta > 0 else max(0.0, round(cur_capital + delta, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
@@ -2545,6 +2600,7 @@ def run_bot_cycle(
                     exchange_err = ""
                     mt5_open_lots = 0.0
                     if _is_live_binance_account(fresh_acct, sym):
+                        pre_sl_dist = abs(live_p - sl_ref)
                         ex_open = bot_binance.open_futures_position(
                             account_id=aid,
                             mode=exec_mode,
@@ -2556,6 +2612,7 @@ def run_bot_cycle(
                             limit_price=float(ev.get("eval_close") or live_p),
                             stop_loss_price=sl_ref,
                             current_price=live_p,
+                            sl_distance=pre_sl_dist,
                         )
                         if not ex_open.get("ok"):
                             exchange_ok = False
@@ -2563,6 +2620,8 @@ def run_bot_cycle(
                         else:
                             if float(ex_open.get("fill_price") or 0.0) > 0:
                                 live_p = float(ex_open["fill_price"])
+                            if float(ex_open.get("server_sl_price") or 0.0) > 0:
+                                sl_ref = float(ex_open["server_sl_price"])
                             if float(ex_open.get("qty") or 0.0) > 0:
                                 qty = float(ex_open["qty"])
                                 notional_usd = qty * live_p
@@ -2588,8 +2647,8 @@ def run_bot_cycle(
                         pos_id = str(uuid.uuid4())
                         partial_r, _, partial2_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                         use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r > 0
-                        db_close_sl = float(ev["stop_loss"])
-                        db_hard_sl = float(ev["hard_stop"])
+                        db_close_sl = sl_ref if _is_live_binance_account(fresh_acct, sym) else float(ev["stop_loss"])
+                        db_hard_sl = sl_ref if _is_live_binance_account(fresh_acct, sym) else float(ev["hard_stop"])
                         sl_dist_open = abs(live_p - sl_ref)
                         if (sig_side == "LONG" and sl_ref >= live_p) or (sig_side == "SHORT" and sl_ref <= live_p) or sl_dist_open <= 0:
                             atr_fb = max(float(ev.get("atr") or 0.0), live_p * 0.01)
@@ -2608,6 +2667,7 @@ def run_bot_cycle(
                             else round(live_p - partial2_r * sl_dist_open, 6)
                         ) if (use_partial_open and partial2_r > 0) else 0.0
                         final_tp_p = 0.0 if use_partial_open else float(ev["take_profit"])
+                        tp_dist_open = abs(final_tp_p - live_p) if final_tp_p > 0 else 0.0
                         if _is_mt5_bridge_account(fresh_acct) and mt5_open_lots > 0:
                             enqueue_mt5_command(
                                 account_id=aid,
@@ -2618,6 +2678,8 @@ def run_bot_cycle(
                                 stop_loss=sl_ref,
                                 take_profit=final_tp_p,
                                 position_id=pos_id,
+                                sl_dist=sl_dist_open,
+                                tp_dist=tp_dist_open,
                             )
                         with db_conn() as conn:
                             conn.execute(

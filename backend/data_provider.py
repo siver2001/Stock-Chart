@@ -24,7 +24,7 @@ from global_market import (
     GLOBAL_BY_TICKER,
     GLOBAL_SYMBOLS_CATALOG,
     classify_symbol,
-    fetch_binance_ohlcv,
+    fetch_binance_ohlcv_with_origin,
     fetch_binance_quotes,
     fetch_yahoo_ohlcv,
     fetch_yahoo_quote,
@@ -1190,6 +1190,7 @@ def fetch_ohlcv(
     end_date: Optional[str] = None,
     interval: str = "1D",
     source: str = "VNDIRECT",
+    market_source: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, str]:
     """
     Fetch live OHLCV data for Vietnam stock symbols and indices.
@@ -1242,19 +1243,23 @@ def fetch_ohlcv(
         else:
             from_ts = to_ts - 1825 * 86400
 
-    cache_key = f"{symbol}:{from_ts}:{to_ts}:{norm_interval}"
+    ms_tag = str(market_source or "").strip().upper()
+    cache_key = f"{symbol}:{from_ts}:{to_ts}:{norm_interval}:{ms_tag or 'DEFAULT'}"
     now = time.time()
     if cache_key in _CACHE and _CACHE[cache_key][0] > now:
-        return _CACHE[cache_key][1].copy(), f"cache:{source}"
+        return _CACHE[cache_key][1].copy(), f"cache:{ms_tag or source}"
 
     # 0. Route Crypto (Binance) & Global Markets (Yahoo Finance) cleanly
     route, provider_sym = classify_symbol(symbol, _VN_KNOWN_TICKERS)
     if route == "crypto":
-        crypto_df = fetch_binance_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
+        prefer_fut = ms_tag == "BINANCE_FUTURES"
+        crypto_df, c_origin = fetch_binance_ohlcv_with_origin(
+            symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv, prefer_futures=prefer_fut
+        )
         if crypto_df is not None and not crypto_df.empty:
             ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
             _CACHE[cache_key] = (now + ttl, crypto_df)
-            return crypto_df.copy(), "binance:live"
+            return crypto_df.copy(), c_origin
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "binance:empty"
 
     if route == "yahoo":

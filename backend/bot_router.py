@@ -32,7 +32,9 @@ from bot_binance import ensure_one_way_mode, test_binance_connection
 from bot_mt5_bridge import (
     generate_mt5_bridge_token,
     generate_mt5_ea_source,
+    get_mt5_contract_spec,
     hash_mt5_token,
+    normalize_mt5_symbol,
 )
 from bot_cloud_vault import get_storage_status, pull_vault_if_needed, push_vault_snapshot
 from bot_mailer import is_gmail_recovery_configured, send_password_reset_otp_email
@@ -55,6 +57,7 @@ from bot_security import (
 from bot_storage import (
     ack_mt5_command,
     adjust_account_balance,
+    anchor_mt5_position_fill,
     append_audit_log,
     count_users,
     create_account,
@@ -75,6 +78,7 @@ from bot_storage import (
     init_bot_db,
     list_accounts,
     list_audit_logs,
+    list_mt5_bar_counts,
     list_orders,
     list_positions,
     list_sessions,
@@ -92,6 +96,8 @@ from bot_storage import (
     update_user_pin,
     update_user_telegram,
     update_user_totp,
+    upsert_mt5_bars,
+    upsert_mt5_quotes,
     validate_session,
 )
 from bot_telegram import notify_security_event, send_telegram_raw, send_test_telegram
@@ -231,7 +237,10 @@ class Mt5HeartbeatRequest(BaseModel):
     equity: float = Field(default=0.0)
     free_margin: float = Field(default=0.0)
     profit: float = Field(default=0.0)
+    server_time_offset_sec: int = Field(default=0)
     positions: List[Dict[str, Any]] = Field(default_factory=list)
+    quotes: List[Dict[str, Any]] = Field(default_factory=list)
+    bars: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class Mt5AckRequest(BaseModel):
@@ -239,6 +248,8 @@ class Mt5AckRequest(BaseModel):
     ok: bool = Field(default=True)
     fill_price: float = Field(default=0.0)
     fill_lots: float = Field(default=0.0)
+    actual_sl: float = Field(default=0.0)
+    actual_tp: float = Field(default=0.0)
     error: str = Field(default="")
 
 
@@ -1629,8 +1640,46 @@ def bot_mt5_heartbeat(
         mt5_positions=req.positions,
         broker_info=broker_label,
     )
+    # Ingest live Exness Bid/Ask quotes & CopyRates() OHLCV bars (canonicalized, throttled!)
+    norm_quotes: List[Dict[str, Any]] = []
+    for q in (req.quotes or [])[:12]:
+        canon = normalize_mt5_symbol(str(q.get("symbol") or q.get("broker_symbol") or ""))
+        if canon:
+            norm_quotes.append({**q, "symbol": canon})
+    quotes_saved = upsert_mt5_quotes(norm_quotes) if norm_quotes else 0
+
+    bars_saved = 0
+    for b in (req.bars or [])[:6]:
+        canon = normalize_mt5_symbol(str(b.get("symbol") or ""))
+        tf_str = str(b.get("timeframe") or "").strip()
+        rows = b.get("rows") or []
+        if canon and tf_str and isinstance(rows, list) and rows:
+            bars_saved += upsert_mt5_bars(
+                symbol=canon,
+                timeframe=tf_str,
+                bars_rows=rows[:400],
+                server_time_offset_sec=req.server_time_offset_sec,
+                broker_info=broker_label,
+                keep_max=650 if tf_str.lower() == "4h" else 450,
+            )
+
+    bar_counts = list_mt5_bar_counts()
+    need_history: List[str] = []
+    for sym_h in ("XAUUSD", "XAGUSD"):
+        if int(bar_counts.get(f"{sym_h}:4h") or 0) < 190:
+            need_history.append(f"{sym_h}:4h")
+        if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
+            need_history.append(f"{sym_h}:1D")
+
     commands = fetch_pending_mt5_commands(acct["id"], limit=10)
-    return {"ok": True, "sync": sync_res, "commands": commands}
+    return {
+        "ok": True,
+        "sync": sync_res,
+        "quotes_saved": quotes_saved,
+        "bars_saved": bars_saved,
+        "need_history": need_history,
+        "commands": commands,
+    }
 
 
 @bot_router.post("/mt5/ack")
@@ -1650,6 +1699,19 @@ def bot_mt5_ack(
     )
     if not cmd:
         raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
+    anchored = None
+    if req.ok and str(cmd.get("action")).upper() == "OPEN" and req.fill_price > 0 and cmd.get("position_id"):
+        strat_cfg = STRATEGY_CATALOG.get(acct.get("strategy", ""), {})
+        spec = get_mt5_contract_spec(str(cmd.get("symbol") or ""), str(strat_cfg.get("market") or "GOLD"))
+        anchored = anchor_mt5_position_fill(
+            account_id=acct["id"],
+            position_id=str(cmd["position_id"]),
+            fill_price=req.fill_price,
+            fill_lots=req.fill_lots,
+            actual_sl=req.actual_sl,
+            actual_tp=req.actual_tp,
+            contract_size=float(spec["contract_size"]),
+        )
     if not req.ok:
         append_audit_log(
             user_id=acct["user_id"],
@@ -1658,7 +1720,7 @@ def bot_mt5_ack(
             severity="CRITICAL",
             summary=f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}",
         )
-    return {"ok": True, "command": cmd}
+    return {"ok": True, "command": cmd, "anchored": anchored}
 
 
 @bot_router.get("/scheduler")

@@ -210,7 +210,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "1.00"
+#property version   "2.00"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -222,7 +222,16 @@ input int    InpPollSeconds  = 10;            // Heartbeat & Sync interval (seco
 input long   InpMagicNumber  = 20260888;      // Unique Bot Magic Number (protects manual trades!)
 input int    InpSlippagePts  = 35;            // Max Slippage (points)
 
-CTrade g_trade;
+CTrade   g_trade;
+datetime g_lastQuoteUpload = 0;
+datetime g_lastBarUpload   = 0;
+datetime g_lastHistPush    = 0;
+string   g_lastHistKey     = "";
+datetime g_lastH4Bar[12];
+datetime g_lastD1Bar[12];
+string   g_needHistKey     = "";
+string   g_feedSyms[12];
+int      g_feedSymCount    = 0;
 
 int OnInit() {{
    if(StringLen(InpBridgeToken) < 12) {{
@@ -231,8 +240,10 @@ int OnInit() {{
    }}
    g_trade.SetExpertMagicNumber(InpMagicNumber);
    g_trade.SetDeviationInPoints(InpSlippagePts);
+   ArrayInitialize(g_lastH4Bar, 0);
+   ArrayInitialize(g_lastD1Bar, 0);
    EventSetTimer(MathMax(5, InpPollSeconds));
-   Print("VNStockPro Exness MT5 Bridge STARTED -> ", InpBridgeUrl);
+   Print("VNStockPro Exness MT5 Bridge v2.00 STARTED (Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
    SyncWithBotServer();
    return(INIT_SUCCEEDED);
 }}
@@ -249,6 +260,8 @@ void OnTimer() {{
 string JsonEscape(string s) {{
    StringReplace(s, "\\\\", "\\\\\\\\");
    StringReplace(s, "\\"", "\\\\\\"");
+   StringReplace(s, "\\r", " ");
+   StringReplace(s, "\\n", " ");
    return s;
 }}
 
@@ -270,6 +283,18 @@ string ResolveBrokerSymbol(string canonical) {{
    return canonical;
 }}
 
+string StripBrokerSuffix(string brokerSym) {{
+   string s = brokerSym;
+   StringToUpper(s);
+   int posDot = StringFind(s, ".");
+   if(posDot > 0) s = StringSubstr(s, 0, posDot);
+   int posUnd = StringFind(s, "_");
+   if(posUnd > 0) s = StringSubstr(s, 0, posUnd);
+   if(StringFind(s, "XAUUSD") == 0) return "XAUUSD";
+   if(StringFind(s, "XAGUSD") == 0) return "XAGUSD";
+   return s;
+}}
+
 double NormalizeLot(string sym, double rawLot) {{
    double minLot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
    double maxLot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
@@ -278,10 +303,45 @@ double NormalizeLot(string sym, double rawLot) {{
    double lots = MathFloor(rawLot / stepLot) * stepLot;
    if(lots < minLot) lots = minLot;
    if(lots > maxLot) lots = maxLot;
-   return NormalizeDouble(lots, 2);
+   int lotDigits = (stepLot < 1.0) ? MathMax(1, (int)MathRound(-MathLog10(stepLot))) : 0;
+   return NormalizeDouble(lots, lotDigits);
+}}
+
+double GetMinStopDistance(string sym, double bid, double ask) {{
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   double stopsPts = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt;
+   double spread = MathMax(0.0, ask - bid);
+   double minGap = MathMax(stopsPts + pt * 5.0, spread * 1.5);
+   return minGap;
+}}
+
+int PostJsonUtf8(string url, string headers, string body, int timeoutMs, string &respOut) {{
+   char data[];
+   int len = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+   if(len > 0) ArrayResize(data, len - 1); // Strip trailing NUL for clean HTTP Content-Length
+   char result[];
+   string resHeaders;
+   int code = WebRequest("POST", url, headers, timeoutMs, data, result, resHeaders);
+   if(code == 200) respOut = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   else respOut = "";
+   return code;
+}}
+
+void RegisterFeedSymbol(string canon) {{
+   if(StringLen(canon) == 0) return;
+   for(int i = 0; i < g_feedSymCount; i++) {{
+      if(g_feedSyms[i] == canon) return;
+   }}
+   if(g_feedSymCount < 10) {{
+      g_feedSyms[g_feedSymCount] = canon;
+      g_feedSymCount++;
+   }}
 }}
 
 string BuildPositionsJson() {{
+   g_feedSymCount = 0;
+   RegisterFeedSymbol("XAUUSD");
+   RegisterFeedSymbol("XAGUSD");
    string arr = "[";
    int total = PositionsTotal();
    bool first = true;
@@ -297,6 +357,7 @@ string BuildPositionsJson() {{
       double tp = PositionGetDouble(POSITION_TP);
       double profit = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
       long magic = PositionGetInteger(POSITION_MAGIC);
+      if(magic == InpMagicNumber) RegisterFeedSymbol(StripBrokerSuffix(sym));
       if(!first) arr += ",";
       first = false;
       arr += StringFormat(
@@ -306,6 +367,98 @@ string BuildPositionsJson() {{
    }}
    arr += "]";
    return arr;
+}}
+
+string BuildQuotesJson() {{
+   datetime nowGmt = TimeGMT();
+   if(g_lastQuoteUpload > 0 && (nowGmt - g_lastQuoteUpload) < 60) return "[]";
+   string arr = "[";
+   bool first = true;
+   for(int i = 0; i < g_feedSymCount; i++) {{
+      string canon = g_feedSyms[i];
+      string bsym = ResolveBrokerSymbol(canon);
+      double bid = SymbolInfoDouble(bsym, SYMBOL_BID);
+      double ask = SymbolInfoDouble(bsym, SYMBOL_ASK);
+      if(bid <= 0 || ask <= 0 || ask < bid) continue;
+      if(!first) arr += ",";
+      first = false;
+      arr += StringFormat(
+         "{{\\"symbol\\":\\"%s\\",\\"broker_symbol\\":\\"%s\\",\\"bid\\":%.5f,\\"ask\\":%.5f}}",
+         JsonEscape(canon), JsonEscape(bsym), bid, ask
+      );
+   }}
+   arr += "]";
+   if(!first) g_lastQuoteUpload = nowGmt;
+   return arr;
+}}
+
+string PackRatesJson(string canon, string tfLabel, ENUM_TIMEFRAMES tf, int barCount) {{
+   string bsym = ResolveBrokerSymbol(canon);
+   MqlRates rates[];
+   ArraySetAsSeries(rates, false); // Oldest -> Newest
+   int copied = CopyRates(bsym, tf, 0, barCount, rates);
+   if(copied < 2) return "";
+   string rows = "[";
+   for(int i = 0; i < copied; i++) {{
+      if(i > 0) rows += ",";
+      rows += StringFormat(
+         "[%I64d,%.5f,%.5f,%.5f,%.5f,%.0f]",
+         (long)rates[i].time, rates[i].open, rates[i].high, rates[i].low, rates[i].close, (double)rates[i].tick_volume
+      );
+   }}
+   rows += "]";
+   return StringFormat("{{\\"symbol\\":\\"%s\\",\\"timeframe\\":\\"%s\\",\\"rows\\":%s}}", JsonEscape(canon), tfLabel, rows);
+}}
+
+// Streams at most ONE (symbol, timeframe) batch per heartbeat so HTTP payload stays tiny!
+string BuildBarsJson() {{
+   // Priority 1: server requested initial history bootstrap via need_history (throttle same key 60s; distinct keys bootstrap in 10s steps!)
+   datetime nowGmt = TimeGMT();
+   bool histCooldown = (g_needHistKey == g_lastHistKey && g_lastHistPush > 0 && (nowGmt - g_lastHistPush) < 60);
+   if(StringLen(g_needHistKey) > 0 && !histCooldown) {{
+      int sep = StringFind(g_needHistKey, ":");
+      if(sep > 0) {{
+         string canon = StringSubstr(g_needHistKey, 0, sep);
+         string tfStr = StringSubstr(g_needHistKey, sep + 1);
+         ENUM_TIMEFRAMES tf = (tfStr == "1D") ? PERIOD_D1 : PERIOD_H4;
+         int needCnt = (tfStr == "1D") ? 260 : 220;
+         string pack = PackRatesJson(canon, tfStr, tf, needCnt);
+         g_lastHistKey = g_needHistKey;
+         g_needHistKey = "";
+         g_lastHistPush = nowGmt;
+         if(StringLen(pack) > 0) return "[" + pack + "]";
+      }}
+      g_needHistKey = "";
+   }}
+
+   // Priority 2: lightweight incremental update (4 latest bars) on new candle or every 120s
+   bool timeDue = (g_lastBarUpload == 0 || (nowGmt - g_lastBarUpload) >= 120);
+   string out = "[";
+   bool first = true;
+   for(int i = 0; i < g_feedSymCount; i++) {{
+      string canon = g_feedSyms[i];
+      if(canon != "XAUUSD" && canon != "XAGUSD") continue; // Auto-stream Metals natively
+      string bsym = ResolveBrokerSymbol(canon);
+      datetime h4t = iTime(bsym, PERIOD_H4, 0);
+      datetime d1t = iTime(bsym, PERIOD_D1, 0);
+      if(h4t > 0 && (h4t != g_lastH4Bar[i] || timeDue)) {{
+         string p4 = PackRatesJson(canon, "4h", PERIOD_H4, 4);
+         if(StringLen(p4) > 0) {{
+            if(!first) out += ",";
+            out += p4; first = false; g_lastH4Bar[i] = h4t;
+         }}
+      }}
+      if(d1t > 0 && (d1t != g_lastD1Bar[i] || timeDue)) {{
+         string pd = PackRatesJson(canon, "1D", PERIOD_D1, 4);
+         if(StringLen(pd) > 0) {{
+            if(!first) out += ",";
+            out += pd; first = false; g_lastD1Bar[i] = d1t;
+         }}
+      }}
+   }}
+   out += "]";
+   if(!first) g_lastBarUpload = nowGmt;
+   return out;
 }}
 
 string ExtractJsonString(string obj, string key) {{
@@ -333,18 +486,25 @@ double ExtractJsonDouble(string obj, string key) {{
    return StringToDouble(StringSubstr(obj, start, end - start));
 }}
 
-void SendAck(string cmdId, bool ok, double fillPx, double fillLots, string errMsg) {{
+void ParseNeedHistory(string resp) {{
+   int idx = StringFind(resp, "\\"need_history\\":[");
+   if(idx < 0) return;
+   int startQ = StringFind(resp, "\\"", idx + 15);
+   int arrEnd = StringFind(resp, "]", idx + 15);
+   if(startQ < 0 || arrEnd < 0 || startQ > arrEnd) return;
+   int endQ = StringFind(resp, "\\"", startQ + 1);
+   if(endQ > startQ && endQ < arrEnd) g_needHistKey = StringSubstr(resp, startQ + 1, endQ - startQ - 1);
+}}
+
+void SendAck(string cmdId, bool ok, double fillPx, double fillLots, double actualSl, double actualTp, string errMsg) {{
    string url = InpBridgeUrl + "/ack";
    string headers = "Content-Type: application/json\\r\\nX-MT5-Bridge-Token: " + InpBridgeToken + "\\r\\n";
    string body = StringFormat(
-      "{{\\"command_id\\":\\"%s\\",\\"ok\\":%s,\\"fill_price\\":%.5f,\\"fill_lots\\":%.2f,\\"error\\":\\"%s\\"}}",
-      JsonEscape(cmdId), (ok ? "true" : "false"), fillPx, fillLots, JsonEscape(errMsg)
+      "{{\\"command_id\\":\\"%s\\",\\"ok\\":%s,\\"fill_price\\":%.5f,\\"fill_lots\\":%.2f,\\"actual_sl\\":%.5f,\\"actual_tp\\":%.5f,\\"error\\":\\"%s\\"}}",
+      JsonEscape(cmdId), (ok ? "true" : "false"), fillPx, fillLots, actualSl, actualTp, JsonEscape(errMsg)
    );
-   char data[];
-   char result[];
-   string resHeaders;
-   StringToCharArray(body, data, 0, StringLen(body));
-   WebRequest("POST", url, headers, 8000, data, result, resHeaders);
+   string dummyResp;
+   PostJsonUtf8(url, headers, body, 8000, dummyResp);
 }}
 
 void ExecuteCommandObject(string cmdObj) {{
@@ -355,24 +515,49 @@ void ExecuteCommandObject(string cmdObj) {{
    double lots    = ExtractJsonDouble(cmdObj, "lots");
    double slPrice = ExtractJsonDouble(cmdObj, "stop_loss");
    double tpPrice = ExtractJsonDouble(cmdObj, "take_profit");
+   double slDist  = ExtractJsonDouble(cmdObj, "sl_dist");
+   double tpDist  = ExtractJsonDouble(cmdObj, "tp_dist");
    if(StringLen(cmdId) == 0 || StringLen(action) == 0) return;
 
    string sym = ResolveBrokerSymbol(canon);
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double bid = SymbolInfoDouble(sym, SYMBOL_BID);
+   double ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+   double minGap = GetMinStopDistance(sym, bid, ask);
    if(slPrice > 0) slPrice = NormalizeDouble(slPrice, digits);
    if(tpPrice > 0) tpPrice = NormalizeDouble(tpPrice, digits);
 
    bool ok = false;
    double fillPx = 0.0;
    double fillLots = 0.0;
+   double outSl = 0.0;
+   double outTp = 0.0;
    string err = "";
 
    if(action == "OPEN") {{
+      // Anchor SL/TP directly to real Exness Bid/Ask using relative sl_dist/tp_dist (eliminates GC=F vs Spot gap!)
+      if(side == "LONG" && ask > 0) {{
+         if(slDist > 0) slPrice = ask - MathMax(slDist, minGap);
+         if(slPrice > 0 && slPrice >= bid - minGap) slPrice = bid - minGap;
+         if(tpDist > 0) tpPrice = ask + MathMax(tpDist, minGap);
+         if(tpPrice > 0 && tpPrice <= ask + minGap) tpPrice = ask + minGap;
+      }} else if(side == "SHORT" && bid > 0) {{
+         if(slDist > 0) slPrice = bid + MathMax(slDist, minGap);
+         if(slPrice > 0 && slPrice <= ask + minGap) slPrice = ask + minGap;
+         if(tpDist > 0) tpPrice = bid - MathMax(tpDist, minGap);
+         if(tpPrice > 0 && tpPrice >= bid - minGap) tpPrice = bid - minGap;
+      }}
+      if(slPrice > 0) slPrice = NormalizeDouble(slPrice, digits);
+      if(tpPrice > 0) tpPrice = NormalizeDouble(tpPrice, digits);
       double vol = NormalizeLot(sym, lots);
       if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, "VNStockProBot");
       else               ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, "VNStockProBot");
       fillPx = g_trade.ResultPrice();
+      if(ok && fillPx <= 0.0) fillPx = (side == "LONG") ? ask : bid;
       fillLots = g_trade.ResultVolume();
+      if(ok && fillLots <= 0.0) fillLots = vol;
+      outSl = slPrice;
+      outTp = tpPrice;
       if(!ok) err = g_trade.ResultRetcodeDescription();
    }}
    else if(action == "PARTIAL_CLOSE") {{
@@ -383,15 +568,24 @@ void ExecuteCommandObject(string cmdObj) {{
             double curVol = PositionGetDouble(POSITION_VOLUME);
             double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
             double closeVol = NormalizeLot(sym, lots);
+            long ptype = PositionGetInteger(POSITION_TYPE);
+            if(slPrice > 0 && bid > 0 && ask > 0) {{
+               if(ptype == POSITION_TYPE_BUY && slPrice >= bid - minGap) slPrice = NormalizeDouble(bid - minGap, digits);
+               if(ptype == POSITION_TYPE_SELL && slPrice <= ask + minGap) slPrice = NormalizeDouble(ask + minGap, digits);
+            }}
             if(closeVol >= curVol - 0.0001 || (curVol - closeVol) < minLot - 0.0001) {{
                if(slPrice > 0) ok = g_trade.PositionModify(tk, slPrice, 0.0);
                else ok = true;
+               outSl = slPrice;
                if(!ok) err = g_trade.ResultRetcodeDescription();
             }} else {{
                ok = g_trade.PositionClosePartial(tk, closeVol);
                fillPx = g_trade.ResultPrice();
                fillLots = closeVol;
-               if(ok && slPrice > 0) g_trade.PositionModify(tk, slPrice, 0.0);
+               if(ok && slPrice > 0) {{
+                  g_trade.PositionModify(tk, slPrice, 0.0);
+                  outSl = slPrice;
+               }}
                if(!ok) err = g_trade.ResultRetcodeDescription();
             }}
             break;
@@ -404,7 +598,14 @@ void ExecuteCommandObject(string cmdObj) {{
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
             double curTp = PositionGetDouble(POSITION_TP);
+            long ptype = PositionGetInteger(POSITION_TYPE);
+            if(slPrice > 0 && bid > 0 && ask > 0) {{
+               if(ptype == POSITION_TYPE_BUY && slPrice >= bid - minGap) slPrice = NormalizeDouble(bid - minGap, digits);
+               if(ptype == POSITION_TYPE_SELL && slPrice <= ask + minGap) slPrice = NormalizeDouble(ask + minGap, digits);
+            }}
             ok = g_trade.PositionModify(tk, slPrice, curTp);
+            outSl = slPrice;
+            outTp = curTp;
             if(!ok) err = g_trade.ResultRetcodeDescription();
             break;
          }}
@@ -433,18 +634,20 @@ void ExecuteCommandObject(string cmdObj) {{
       }}
    }}
 
-   SendAck(cmdId, ok, fillPx, fillLots, err);
+   SendAck(cmdId, ok, fillPx, fillLots, outSl, outTp, err);
 }}
 
 void ProcessCommands(string resp) {{
    int startArr = StringFind(resp, "\\"commands\\":[");
    if(startArr < 0) return;
+   int arrEnd = StringFind(resp, "]", startArr + 12);
+   if(arrEnd < 0) arrEnd = StringLen(resp);
    int cursor = startArr + 12;
-   while(true) {{
+   while(cursor < arrEnd) {{
       int objStart = StringFind(resp, "{{", cursor);
-      if(objStart < 0) break;
+      if(objStart < 0 || objStart >= arrEnd) break;
       int objEnd = StringFind(resp, "}}", objStart);
-      if(objEnd < 0) break;
+      if(objEnd < 0 || objEnd > arrEnd) break;
       string cmdObj = StringSubstr(resp, objStart, objEnd - objStart + 1);
       ExecuteCommandObject(cmdObj);
       cursor = objEnd + 1;
@@ -461,20 +664,20 @@ void SyncWithBotServer() {{
    double eq  = AccountInfoDouble(ACCOUNT_EQUITY);
    double freeM = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
    double prof = AccountInfoDouble(ACCOUNT_PROFIT);
+   long srvOffsetSec = (long)(MathRound((double)(TimeTradeServer() - TimeGMT()) / 900.0) * 900.0);
    string posJson = BuildPositionsJson();
+   string quotesJson = BuildQuotesJson();
+   string barsJson = BuildBarsJson();
 
    string body = StringFormat(
-      "{{\\"broker\\":\\"%s\\",\\"login\\":%I64d,\\"is_demo\\":%s,\\"balance\\":%.2f,\\"equity\\":%.2f,\\"free_margin\\":%.2f,\\"profit\\":%.2f,\\"positions\\":%s}}",
-      broker, login, (isDemo ? "true" : "false"), bal, eq, freeM, prof, posJson
+      "{{\\"broker\\":\\"%s\\",\\"login\\":%I64d,\\"is_demo\\":%s,\\"balance\\":%.2f,\\"equity\\":%.2f,\\"free_margin\\":%.2f,\\"profit\\":%.2f,\\"server_time_offset_sec\\":%I64d,\\"positions\\":%s,\\"quotes\\":%s,\\"bars\\":%s}}",
+      broker, login, (isDemo ? "true" : "false"), bal, eq, freeM, prof, srvOffsetSec, posJson, quotesJson, barsJson
    );
 
-   char data[];
-   char result[];
-   string resHeaders;
-   StringToCharArray(body, data, 0, StringLen(body));
-   int code = WebRequest("POST", url, headers, 10000, data, result, resHeaders);
+   string resp;
+   int code = PostJsonUtf8(url, headers, body, 12000, resp);
    if(code == 200) {{
-      string resp = CharArrayToString(result);
+      ParseNeedHistory(resp);
       ProcessCommands(resp);
    }} else if(code == -1) {{
       Print("VNStockPro Bridge WebRequest error=", GetLastError(), " -> Hay them URL vao Tools->Options->Expert Advisors!");

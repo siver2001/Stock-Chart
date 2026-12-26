@@ -5,6 +5,7 @@ Forex, Crypto (Binance Vision), and Global Indices (Yahoo Finance).
 
 import json
 import logging
+import os
 import re
 import time
 import urllib.parse
@@ -488,17 +489,20 @@ def _parse_interval_parts(interval: str) -> Tuple[str, int]:
     return "D", mult
 
 
-def fetch_binance_ohlcv(
+def fetch_binance_ohlcv_with_origin(
     symbol: str,
     binance_sym: str,
     interval: str,
     from_ts: int,
     to_ts: int,
     resample_fn: Callable[[pd.DataFrame, str], pd.DataFrame],
-) -> Optional[pd.DataFrame]:
+    prefer_futures: bool = False,
+) -> Tuple[Optional[pd.DataFrame], str]:
     """
-    Fetch real-time & historical OHLCV from Binance Vision public REST API
-    (falls back to api.binance.com). Supports all 24+ timeframes.
+    Fetch real-time & historical OHLCV from Binance public REST API and return (DataFrame, origin).
+    - Default (prefer_futures=False): Spot first (data-api.binance.vision -> api.binance.com -> fapi).
+    - Bot Futures mode (prefer_futures=True): USD-M Futures first (fapi.binance.com, honoring
+      BOT_BINANCE_PROXY_URL if configured), falling back to Spot if geo-blocked/unreachable.
     """
     unit, mult = _parse_interval_parts(interval)
     native_map = {
@@ -533,24 +537,35 @@ def fetch_binance_ohlcv(
     if end_ms > 0:
         params += f"&endTime={end_ms}"
 
-    hosts = (
-        "https://data-api.binance.vision/api/v3/klines",
-        "https://api.binance.com/api/v3/klines",
-        "https://fapi.binance.com/fapi/v1/klines",
+    spot_hosts = (
+        ("https://data-api.binance.vision/api/v3/klines", "binance:spot_fallback" if prefer_futures else "binance:live"),
+        ("https://api.binance.com/api/v3/klines", "binance:spot_fallback" if prefer_futures else "binance:live"),
     )
+    fut_hosts = (("https://fapi.binance.com/fapi/v1/klines", "binance:futures"),)
+    hosts = (fut_hosts + spot_hosts) if prefer_futures else (spot_hosts + fut_hosts)
+
+    proxy_url = (os.environ.get("BOT_BINANCE_PROXY_URL") or os.environ.get("BINANCE_PROXY_URL") or "").strip()
     raw_rows = None
-    for endpoint in hosts:
+    origin = "binance:empty"
+    for endpoint, tag in hosts:
         url = f"{endpoint}?{params}"
         try:
-            parsed = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
+            if proxy_url and "fapi.binance.com" in endpoint:
+                req = urllib.request.Request(url, headers=_HTTP_HEADERS)
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+                with opener.open(req, timeout=8) as resp:
+                    parsed = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            else:
+                parsed = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
             if isinstance(parsed, list) and len(parsed) > 0:
                 raw_rows = parsed
+                origin = tag
                 break
         except Exception as e:
             logger.debug(f"Binance klines failed on {endpoint} for {binance_sym}: {e}")
 
     if not raw_rows:
-        return None
+        return None, "binance:empty"
 
     records = []
     for row in raw_rows:
@@ -567,7 +582,7 @@ def fetch_binance_ohlcv(
             continue
 
     if not records:
-        return None
+        return None, "binance:empty"
 
     df = pd.DataFrame(records)
     med = float(df["close"].median())
@@ -579,7 +594,23 @@ def fetch_binance_ohlcv(
     if needs_resample and resample_rule:
         df = resample_fn(df, resample_rule)
 
-    return df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
+    return df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True), origin
+
+
+def fetch_binance_ohlcv(
+    symbol: str,
+    binance_sym: str,
+    interval: str,
+    from_ts: int,
+    to_ts: int,
+    resample_fn: Callable[[pd.DataFrame, str], pd.DataFrame],
+    prefer_futures: bool = False,
+) -> Optional[pd.DataFrame]:
+    """Backwards-compatible wrapper returning DataFrame only."""
+    df, _ = fetch_binance_ohlcv_with_origin(
+        symbol, binance_sym, interval, from_ts, to_ts, resample_fn, prefer_futures=prefer_futures
+    )
+    return df
 
 
 def fetch_binance_quotes(sym_pairs: List[Tuple[str, str]]) -> Dict[str, dict]:

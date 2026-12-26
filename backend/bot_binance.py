@@ -605,6 +605,7 @@ def open_futures_position(
     limit_price: float = 0.0,
     stop_loss_price: float = 0.0,
     current_price: float = 0.0,
+    sl_distance: float = 0.0,
 ) -> Dict[str, Any]:
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym):
@@ -714,13 +715,36 @@ def open_futures_position(
         return {"ok": False, "error": f"Lệnh {sym} không khớp được khối lượng thực tế (executedQty=0)."}
 
     # GUARD #4 — Mandatory Server-Side Hard STOP_MARKET Protection (Emergency auto-close if SL cannot be attached!)
+    # Re-anchor SL to actual Futures fill_price +/- sl_distance so 1R dollar risk is conserved after slippage!
+    effective_sl = float(stop_loss_price or 0.0)
+    if sl_distance > 0 and fill_price > 0:
+        is_long = side.upper() == "LONG"
+        effective_sl = (fill_price - sl_distance) if is_long else (fill_price + sl_distance)
+        if effective_sl <= 0:
+            effective_sl = float(stop_loss_price or 0.0)
+
+    # Sanity-clamp against Binance Mark Price to avoid instant -2021 trigger when last fill spikes
+    if effective_sl > 0:
+        mk_ok, mk_data = _http_request(
+            f"{_base_url_for_mode(mode, account_id)}/fapi/v1/premiumIndex?symbol={sym}",
+            method="GET",
+            timeout=5,
+        )
+        if mk_ok and isinstance(mk_data, dict):
+            mk_px = float(mk_data.get("markPrice") or 0.0)
+            if mk_px > 0:
+                if side.upper() == "LONG" and effective_sl >= mk_px * 0.998:
+                    effective_sl = mk_px * 0.998
+                elif side.upper() == "SHORT" and effective_sl <= mk_px * 1.002:
+                    effective_sl = mk_px * 1.002
+
     sl_ok, sl_res = False, {}
-    if stop_loss_price > 0:
-        sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, side, stop_loss_price)
+    if effective_sl > 0:
+        sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, side, effective_sl)
         if not sl_ok:
             # Retry once with 0.25% extra cushion in case price moved near stopPrice
-            adj_sl = stop_loss_price * (0.9975 if side.upper() == "LONG" else 1.0025)
-            sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, side, adj_sl)
+            effective_sl = effective_sl * (0.9975 if side.upper() == "LONG" else 1.0025)
+            sl_ok, sl_res = _place_server_stop_loss(account_id, mode, sym, side, effective_sl)
         if not sl_ok:
             # ZERO UNPROTECTED POSITIONS: immediately emergency-close the filled position!
             close_futures_position(account_id, mode, sym, side, exec_qty)
@@ -737,6 +761,7 @@ def open_futures_position(
         "fill_price": fill_price,
         "qty": exec_qty,
         "server_sl_attached": sl_ok,
+        "server_sl_price": round(effective_sl, 6) if sl_ok and effective_sl > 0 else 0.0,
         "server_sl_order_id": str(sl_res.get("orderId", "")) if sl_ok and isinstance(sl_res, dict) else "",
     }
 
