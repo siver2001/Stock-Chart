@@ -568,6 +568,7 @@ def _place_server_stop_loss(
             "triggerPrice": sl_str,
             "closePosition": "true",
             "workingType": "MARK_PRICE",
+            "priceProtect": "true",
         },
     )
     if ok:

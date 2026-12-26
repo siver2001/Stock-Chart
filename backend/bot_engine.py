@@ -2266,11 +2266,16 @@ def run_bot_cycle(
             bar_after_open = bar_close_ms > (opened_ms + 60_000)
             days_held = (now_dt - opened_dt).total_seconds() / 86400.0
 
+            is_live_managed = _is_live_binance_account(acct, sym) or _is_mt5_bridge_account(acct)
             if side == "LONG":
-                if hard_sl > 0 and (live_p <= hard_sl or (bar_after_open and eval_l <= hard_sl)):
-                    exit_reason, exit_p = "HARD_STOP_LOSS", hard_sl
-                elif tp > 0 and (live_p >= tp or (bar_after_open and eval_h >= tp)):
-                    exit_reason, exit_p = "HARD_TAKE_PROFIT", tp
+                # On LIVE Binance/MT5, server holds STOP_MARKET (MARK_PRICE) — do NOT defeat wick-hunt
+                # protection using an old Last-Price eval_l/eval_h wick! Use realistic gap-through price.
+                sl_hit = (hard_sl > 0) and (live_p <= hard_sl or ((not is_live_managed) and bar_after_open and eval_l <= hard_sl))
+                tp_hit = (tp > 0) and (live_p >= tp or ((not is_live_managed) and bar_after_open and eval_h >= tp))
+                if sl_hit:
+                    exit_reason, exit_p = "HARD_STOP_LOSS", min(hard_sl, live_p) if live_p <= hard_sl else hard_sl
+                elif tp_hit:
+                    exit_reason, exit_p = "HARD_TAKE_PROFIT", max(tp, live_p) if live_p >= tp else tp
                 elif close_sl > 0 and bar_after_open and eval_c <= close_sl:
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_long_signal"):
@@ -2286,10 +2291,12 @@ def run_bot_cycle(
                 elif strat_id == "us_mega15_1d_rsi2" and days_held >= 16.0:
                     exit_reason, exit_p = "TIME_EXIT_12D", live_p
             else:
-                if hard_sl > 0 and (live_p >= hard_sl or (bar_after_open and eval_h >= hard_sl)):
-                    exit_reason, exit_p = "HARD_STOP_LOSS", hard_sl
-                elif tp > 0 and (live_p <= tp or (bar_after_open and eval_l <= tp)):
-                    exit_reason, exit_p = "HARD_TAKE_PROFIT", tp
+                sl_hit = (hard_sl > 0) and (live_p >= hard_sl or ((not is_live_managed) and bar_after_open and eval_h >= hard_sl))
+                tp_hit = (tp > 0) and (live_p <= tp or ((not is_live_managed) and bar_after_open and eval_l <= tp))
+                if sl_hit:
+                    exit_reason, exit_p = "HARD_STOP_LOSS", max(hard_sl, live_p) if live_p >= hard_sl else hard_sl
+                elif tp_hit:
+                    exit_reason, exit_p = "HARD_TAKE_PROFIT", min(tp, live_p) if live_p <= tp else tp
                 elif close_sl > 0 and bar_after_open and eval_c >= close_sl:
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_short_signal"):
@@ -2299,8 +2306,9 @@ def run_bot_cycle(
 
             if exit_reason:
                 pos["funding_paid_usd"] = funding_paid
-                _close_position_internal(acct, pos, exit_p, exit_reason, bar_ts_for_cooldown=eval_bar_ts)
-                total_closed += 1
+                c_res = _close_position_internal(acct, pos, exit_p, exit_reason, bar_ts_for_cooldown=eval_bar_ts)
+                if not c_res.get("exchange_close_failed"):
+                    total_closed += 1
             else:
                 # 2-Tier / 3-Tier Asymmetric Scale-Out + SL Lock + Chandelier Runner
                 partial_r_cfg, partial_frac, partial2_r_cfg, partial2_frac, side_trail_mult, side_trail_after_partial = _strat_side_exit_cfg(strat, side)
@@ -2428,40 +2436,48 @@ def run_bot_cycle(
                     return True
 
                 if use_partial and not partial_done and partial_tp_p > 0:
+                    # On LIVE Binance/MT5, trigger MARKET partial TP ONLY when live_p is actually at target
+                    # (never fire a MARKET sell at a loss from an old reversal wick eval_h/eval_l!).
                     hit_tp1 = (
-                        (side == "LONG" and (live_p >= partial_tp_p or (bar_after_open and eval_h >= partial_tp_p)))
-                        or (side == "SHORT" and (live_p <= partial_tp_p or (bar_after_open and eval_l <= partial_tp_p)))
+                        (side == "LONG" and (live_p >= partial_tp_p or ((not is_live_managed) and bar_after_open and eval_h >= partial_tp_p and live_p > entry_p)))
+                        or (side == "SHORT" and (live_p <= partial_tp_p or ((not is_live_managed) and bar_after_open and eval_l <= partial_tp_p and live_p < entry_p)))
                     )
                     if hit_tp1:
-                        be_sl = (
-                            round(entry_p * (1.0 + strat["fee_maker"] * 2.5), 6)
+                        raw_be_sl = (
+                            entry_p * (1.0 + strat["fee_maker"] * 2.5)
                             if side == "LONG"
-                            else round(entry_p * (1.0 - strat["fee_maker"] * 2.5), 6)
+                            else entry_p * (1.0 - strat["fee_maker"] * 2.5)
+                        )
+                        be_sl = round(
+                            min(raw_be_sl, live_p * 0.998) if side == "LONG" else max(raw_be_sl, live_p * 1.002),
+                            6,
                         )
                         p1_pct = int(round(partial_frac * 100))
                         rem1_pct = 100 - p1_pct
+                        tp1_exec_p = live_p if (is_live_managed or live_p < partial_tp_p and side == "LONG" or live_p > partial_tp_p and side == "SHORT") else partial_tp_p
                         if _execute_partial_tier(
-                            partial_tp_p, partial_frac, p1_pct, partial_r_cfg, be_sl,
+                            tp1_exec_p, partial_frac, p1_pct, partial_r_cfg, be_sl,
                             f"Kéo SL Hòa vốn · Giữ {rem1_pct}% đi tiếp"
                         ):
                             partial_done = True
 
                 if use_partial and partial_done and not partial2_done and partial2_tp_p > 0 and partial2_frac > 0 and qty > 0:
                     hit_tp2 = (
-                        (side == "LONG" and (live_p >= partial2_tp_p or (bar_after_open and eval_h >= partial2_tp_p)))
-                        or (side == "SHORT" and (live_p <= partial2_tp_p or (bar_after_open and eval_l <= partial2_tp_p)))
+                        (side == "LONG" and (live_p >= partial2_tp_p or ((not is_live_managed) and bar_after_open and eval_h >= partial2_tp_p and live_p > entry_p)))
+                        or (side == "SHORT" and (live_p <= partial2_tp_p or ((not is_live_managed) and bar_after_open and eval_l <= partial2_tp_p and live_p < entry_p)))
                     )
                     if hit_tp2:
                         slice_2_of_cur = min(0.95, partial2_frac / max(1.0 - partial_frac, 1e-6))
-                        lock_1r_sl = (
-                            round(entry_p + sl_dist_pos, 6)
-                            if side == "LONG"
-                            else round(entry_p - sl_dist_pos, 6)
+                        raw_lock_1r = (entry_p + sl_dist_pos) if side == "LONG" else (entry_p - sl_dist_pos)
+                        lock_1r_sl = round(
+                            min(raw_lock_1r, live_p * 0.998) if side == "LONG" else max(raw_lock_1r, live_p * 1.002),
+                            6,
                         )
                         p2_pct = int(round(partial2_frac * 100))
                         rem2_pct = max(0, 100 - int(round(partial_frac * 100)) - p2_pct)
+                        tp2_exec_p = live_p if (is_live_managed or live_p < partial2_tp_p and side == "LONG" or live_p > partial2_tp_p and side == "SHORT") else partial2_tp_p
                         if _execute_partial_tier(
-                            partial2_tp_p, slice_2_of_cur, p2_pct, partial2_r_cfg, lock_1r_sl,
+                            tp2_exec_p, slice_2_of_cur, p2_pct, partial2_r_cfg, lock_1r_sl,
                             f"Khóa SL +1.0R · {rem2_pct}% gồng Runner!"
                         ):
                             partial2_done = True
