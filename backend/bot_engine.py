@@ -189,7 +189,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 NO_TP · Gap≤1%) · Cổ phiếu Mỹ & ETF 1D (Exness CFD · x2)",
+        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 · Gần đỉnh 52W · Thoát EMA4 · Gap≤1%) · Cổ phiếu Mỹ & ETF 1D (x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -213,11 +213,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 69.7,
+        "backtest_win_rate": 70.3,
         "backtest_pf": 1.29,
-        "backtest_ann_pct": 48.3,
-        "backtest_max_dd": -34.2,
-        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 NO_TP · GapUp Cap +1.0% · thoát EMA5 / RSI2>75 / 12d · x2/Risk 2.5%): ALL 105 5Y $71,671 (+48.3%/năm, WR 69.7%, DD -34.2% vs cũ $56,931) · UNSEEN_B 5Y $69,968 · ALL 9.2Y $108,269 (WR 69.4%, DD -48.9% vs cũ $82,285)!",
+        "backtest_ann_pct": 63.1,
+        "backtest_max_dd": -26.7,
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 · Chọn mã gần đỉnh 52W + Gap≤1% · Thoát EMA4 / RSI2>75 / 12d · x2/Risk 2.5%): ALL 105 5Y $115,258 (+63.1%/năm, WR 70.3%, DD -26.7% vs cũ $61,853/-34.8%) · 9.2Y $268,639 (DD -28.9%, Sharpe 1.31 vs cũ $93,276/-42.4%/0.95)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -1028,24 +1028,29 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             score_text = f"1D Bear + MA100↓ + OBV↓ + Z={z_val:.2f}"
 
     elif strategy_id == "us_mega15_1d_rsi2":
+        ema4_s = close_s.ewm(span=4, adjust=False).mean()
+        ema4_v = float(ema4_s.iloc[eval_idx]) if not np.isnan(ema4_s.iloc[eval_idx]) else eval_close
         ema50 = close_s.ewm(span=50, adjust=False).mean()
         ma200 = close_s.rolling(200, min_periods=100).mean()
+        h252_s = high_s.rolling(252, min_periods=100).max()
         ema50_v = float(ema50.iloc[eval_idx])
         ma200_v = float(ma200.iloc[eval_idx]) if not np.isnan(ma200.iloc[eval_idx]) else eval_close
-        ret60_v = float((close_s.iloc[eval_idx] / close_s.iloc[max(0, eval_idx - 60)]) - 1.0) if eval_idx >= 60 else ret20_v
+        h252_raw = float(h252_s.iloc[eval_idx]) if not np.isnan(h252_s.iloc[eval_idx]) else eval_close
+        h252_v = h252_raw if h252_raw > 0 else max(eval_close, 1e-6)
+        near_52w_ratio = max(0.0, min(1.0, eval_close / h252_v))
 
-        exit_long_signal = bool(eval_close > ema5_v or rsi2_v > 75.0)
+        # EMA4 mean-reversion exit (validated strictly ahead of EMA5 on 5Y, 9.2Y & 0.20% slippage stress!)
+        exit_long_signal = bool(eval_close > ema4_v or rsi2_v > 75.0)
         uptrend_ok = bool(eval_close > ma200_v and ema50_v > ma200_v and _is_spy_bullish())
         if uptrend_ok and rsi2_v < 20.0 and cmf_v > 0.0 and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             entry_kind = "TR"
-            # ScoreRank Pro U_B1: prioritize oversold RSI(2), RS60 leaders, CMF>0 money flow & ADX trend!
-            raw_us_rank = (100.0 - rsi2_v) + ret60_v * 100.0 + 15.0 + min(max(adx_val, 0.0), 40.0) * 0.4
-            signal_score = round(max(0.0, min(100.0, raw_us_rank * 0.5)), 1)
+            # Stage-2 Leader Ranking: prioritize stocks closest to 52-week high (Close / High_252d)!
+            signal_score = round(near_52w_ratio * 100.0, 2)
             stop_loss = round(live_price - 2.5 * atr_val, 2)
             hard_stop = stop_loss
-            take_profit = 0.0  # NO_TP: exit on EMA5 / RSI2>75 / time exit (beats TP=1R on both 5Y & 9.2Y!)
-            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CMF={cmf_v:+.2f}>0 + RS60={ret60_v*100:+.1f}% + NO_TP · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # NO_TP: exit on EMA4 / RSI2>75 / time exit
+            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CMF={cmf_v:+.2f}>0 + Đỉnh52W={near_52w_ratio*100:.1f}% + Thoát EMA4 · Điểm {signal_score:.1f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score

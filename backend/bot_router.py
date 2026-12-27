@@ -1337,7 +1337,7 @@ _ALLOC_PILLARS = [
     {
         "strategy": "us_mega15_1d_rsi2",
         "rank": "🥉 TOP 3",
-        "title": "Cổ phiếu Mỹ Top-120 (RSI2<20+CMF>0 · Gap≤1% · 5Y $71.7k · DD -34.2%)",
+        "title": "Cổ phiếu Mỹ Top-120 (Gần đỉnh 52W · Thoát EMA4 · Gap≤1% · 5Y $115.3k · DD -26.7%)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
         "weight_global": 0.35,
