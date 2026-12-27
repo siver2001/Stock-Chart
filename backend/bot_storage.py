@@ -731,7 +731,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "max_slots": 5,
             "max_same_dir_slots": 5,
             "cooldown_bars": 2,
-            "spike_guard_atr": 2.8,
+            "spike_guard_atr": 0.0,
             "entry_style": "LIMIT_RETEST_CLOSE",
             "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",

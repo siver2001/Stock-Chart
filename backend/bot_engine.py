@@ -49,10 +49,12 @@ from bot_storage import (
     db_conn,
     enqueue_mt5_command,
     get_account,
+    get_runtime_setting,
     init_bot_db,
     list_accounts,
     load_mt5_bars,
     record_signal,
+    set_runtime_setting,
 )
 from bot_telegram import notify_security_event, notify_signal, notify_trade_execution
 from data_provider import fetch_ohlcv, fetch_vn_exchange_universe
@@ -152,7 +154,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 2,
-        "default_spike_guard": 2.8,
+        "default_spike_guard": 0.0,
         "default_direction": "LONG",
         "partial_tp_r": 0.0,
         "partial_frac": 0.0,
@@ -182,12 +184,12 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 1.82,
         "backtest_ann_pct": 33.6,
         "backtest_max_dd": -29.8,
-        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 tối đa 2 slot): 2.3Y $24,757 (WR 53.3%) · 5Y Futures $42,565 (+33.6%/năm, WR 54.4%, PF 1.82, DD -29.8%, 0 Liqs, MC50 0.8%) · 10Y $671,368!",
+        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · NO_SG · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 tối đa 2 slot): 2.3Y $24,757 (WR 53.3%) · 5Y Futures $42,565 (DD -42.4%, 0 Liqs, MC50 0.8%) · 10Y NO_SG $672,785 (vs SpikeGuard>2.8 chỉ $296,218)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 NO_TP) · Cổ phiếu Mỹ & ETF 1D (Exness CFD · x2)",
+        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 NO_TP · Gap≤1%) · Cổ phiếu Mỹ & ETF 1D (Exness CFD · x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -200,6 +202,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_same_dir": 5,
         "default_cooldown": 1,
         "default_spike_guard": 0.0,
+        "gap_up_cap_pct": 0.01,
         "default_direction": "LONG",
         "partial_tp_r": 0.0,
         "trail_atr_mult": 0.0,
@@ -210,11 +213,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 68.2,
+        "backtest_win_rate": 69.7,
         "backtest_pf": 1.29,
-        "backtest_ann_pct": 41.6,
-        "backtest_max_dd": -38.6,
-        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 NO_TP · thoát EMA5 / RSI2>75 / 12d · x2/Risk 2.5%): Set A 5Y $49,001 (WR 67.7%) · UNSEEN_B 5Y $66,498 (WR 71.2%) · ALL 105 5Y $56,931 (+41.6%/năm, DD -38.6%) · 9.2Y $82,285 (WR 68.2%, PF 1.29, MC50 0.8%)!",
+        "backtest_ann_pct": 48.3,
+        "backtest_max_dd": -34.2,
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 NO_TP · GapUp Cap +1.0% · thoát EMA5 / RSI2>75 / 12d · x2/Risk 2.5%): ALL 105 5Y $71,671 (+48.3%/năm, WR 69.7%, DD -34.2% vs cũ $56,931) · UNSEEN_B 5Y $69,968 · ALL 9.2Y $108,269 (WR 69.4%, DD -48.9% vs cũ $82,285)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -3031,6 +3034,16 @@ def run_bot_cycle(
             funding_blocked = funding_8h > float(fresh_acct.get("max_funding_rate_8h") or 0.0005)
             bar_range_atr = float(ev.get("bar_range_atr") or 0.0)
             spike_blocked = spike_cap > 0 and bar_range_atr > spike_cap
+            gap_up_cap = float(strat.get("gap_up_cap_pct") or 0.0)
+            eval_c_ref = float(ev.get("eval_close") or 0.0)
+            live_p_ref = float(ev.get("live_price") or 0.0)
+            gap_up_blocked = (
+                gap_up_cap > 0.0
+                and sig_side == "LONG"
+                and eval_c_ref > 0.0
+                and live_p_ref > eval_c_ref * (1.0 + gap_up_cap)
+            )
+            gap_up_pct_val = ((live_p_ref / eval_c_ref) - 1.0) * 100.0 if (eval_c_ref > 0.0 and live_p_ref > 0.0) else 0.0
             cooldown_blocked = cd_until_ts > 0 and eval_bar_ts < cd_until_ts
             same_dir_open = sum(1 for sd in open_symbols.values() if sd == sig_side)
             rank_tag = f"[Top #{rank_idx}/{len(ranked_candidates)} · {sig_score:.0f}/100] " if len(ranked_candidates) > 1 else ""
@@ -3098,6 +3111,12 @@ def run_bot_cycle(
             elif spike_blocked:
                 sig_status = "SKIPPED_SPIKE_GUARD"
                 note = f"{rank_tag}Nến giật bất thường ({bar_range_atr:.1f}×ATR > ngưỡng {spike_cap:.1f}×ATR) — né bẫy tin ra."
+            elif gap_up_blocked:
+                sig_status = "SKIPPED_GAP_UP_CHASE"
+                note = (
+                    f"{rank_tag}Mở cửa gap tăng +{gap_up_pct_val:.2f}% vượt trần +{gap_up_cap*100:.1f}% "
+                    f"so với giá đóng nến tín hiệu ({eval_c_ref:,.2f} → {live_p_ref:,.2f}) — không mua đuổi."
+                )
             elif opened_this_account >= max_new_per_cycle:
                 sig_status = "SKIPPED_LOWER_SCORE"
                 note = f"{rank_tag}Ưu tiên {max_new_per_cycle} mã có điểm ScoreRank cao hơn trong phiên này."
@@ -3417,6 +3436,14 @@ def run_bot_cycle(
         except Exception:
             pass
 
+    if inject_evaluations is None:
+        seen_uids = {str(a.get("user_id") or "") for a in accounts if a.get("user_id")}
+        for uid_rem in seen_uids:
+            try:
+                maybe_send_monthly_rebalance_reminder(uid_rem, now_dt=now_dt)
+            except Exception:
+                pass
+
     return {
         "scanned_symbols": len(eval_results),
         "signals_found": total_signals,
@@ -3427,3 +3454,254 @@ def run_bot_cycle(
         "account_errors": account_errors,
         "scanned_at": now_iso,
     }
+
+
+# ---------------------------------------------------------------------------
+# Monthly Portfolio Rebalance Engine (25% Gold · 40% Crypto · 35% US Stocks)
+# ---------------------------------------------------------------------------
+
+REBALANCE_TARGET_WEIGHTS: Dict[str, float] = {
+    "bot_gold_4h1d_keltner": 0.25,
+    "bot_crypto_1d_supertrend": 0.40,
+    "us_mega15_1d_rsi2": 0.35,
+}
+
+_REBALANCE_PILLAR_META: List[Dict[str, Any]] = [
+    {
+        "strategy": "bot_gold_4h1d_keltner",
+        "rank": "🏆 TOP 1",
+        "label": "Vàng & Bạc (Exness)",
+        "exchange": "EXNESS_CFD",
+        "weight": 0.25,
+    },
+    {
+        "strategy": "bot_crypto_1d_supertrend",
+        "rank": "🥈 TOP 2",
+        "label": "Crypto Top-50 (Binance)",
+        "exchange": "BINANCE_FUTURES",
+        "weight": 0.40,
+    },
+    {
+        "strategy": "us_mega15_1d_rsi2",
+        "rank": "🥉 TOP 3",
+        "label": "Cổ phiếu Mỹ Top-120 (Exness)",
+        "exchange": "EXNESS_CFD",
+        "weight": 0.35,
+    },
+]
+
+
+def _is_live_zone_account(a: Dict[str, Any]) -> bool:
+    return (
+        str(a.get("mode") or "").upper() == "LIVE"
+        or "LIVE" in str(a.get("name") or "").upper()
+        or "LIVE" in str((a.get("credentials") or {}).get("permissions_note") or "").upper()
+    )
+
+
+def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
+    """
+    Compare current balances of the 3 core pillars against target weights (25% Gold / 40% Crypto / 35% US).
+    Triggers transfer suggestions when any pillar drifts >= max($25, 4% of total portfolio).
+    """
+    z = "LIVE" if str(zone or "").upper() == "LIVE" else "TEST"
+    all_accts = list_accounts(user_id)
+    zone_accts = [a for a in all_accts if (_is_live_zone_account(a) if z == "LIVE" else not _is_live_zone_account(a))]
+
+    primary_by_strat: Dict[str, Dict[str, Any]] = {}
+    for meta in _REBALANCE_PILLAR_META:
+        cands = [a for a in zone_accts if a.get("strategy") == meta["strategy"]]
+        if cands:
+            cands.sort(
+                key=lambda x: (
+                    1 if x.get("last_exchange_sync_at") else 0,
+                    float(x.get("exchange_wallet_usd") or x.get("equity_usd") or 0.0),
+                ),
+                reverse=True,
+            )
+            primary_by_strat[meta["strategy"]] = cands[0]
+
+    def _obs_balance(a: Optional[Dict[str, Any]]) -> Tuple[float, bool]:
+        if not a:
+            return 0.0, False
+        if a.get("last_exchange_sync_at") and float(a.get("exchange_wallet_usd") or 0.0) > 0:
+            return round(float(a["exchange_wallet_usd"]), 2), True
+        return round(float(a.get("equity_usd") or a.get("capital_usd") or 0.0), 2), False
+
+    raw_items: List[Dict[str, Any]] = []
+    total_usd = 0.0
+    for meta in _REBALANCE_PILLAR_META:
+        acct = primary_by_strat.get(meta["strategy"])
+        cur_usd, synced = _obs_balance(acct)
+        total_usd += max(0.0, cur_usd)
+        raw_items.append({**meta, "account": acct, "current_usd": max(0.0, cur_usd), "synced": synced})
+    total_usd = round(total_usd, 2)
+
+    drift_threshold_usd = round(max(25.0, total_usd * 0.04), 2)
+    pillars: List[Dict[str, Any]] = []
+    surpluses: List[Dict[str, Any]] = []
+    deficits: List[Dict[str, Any]] = []
+    max_abs_drift_usd = 0.0
+    exness_current = 0.0
+    binance_current = 0.0
+
+    for item in raw_items:
+        w = float(item["weight"])
+        cur = float(item["current_usd"])
+        target = round(total_usd * w, 2)
+        diff = round(cur - target, 2)  # >0: over-weight (source), <0: under-weight (dest)
+        cur_pct = round((cur / total_usd) * 100.0, 2) if total_usd > 0 else 0.0
+        target_pct = round(w * 100.0, 1)
+        drift_pct = round(cur_pct - target_pct, 2) if total_usd > 0 else 0.0
+        max_abs_drift_usd = max(max_abs_drift_usd, abs(diff))
+        if item["exchange"] == "EXNESS_CFD":
+            exness_current += cur
+        else:
+            binance_current += cur
+
+        acct = item["account"]
+        pillars.append({
+            "strategy": item["strategy"],
+            "rank": item["rank"],
+            "label": item["label"],
+            "exchange": item["exchange"],
+            "account_id": acct["id"] if acct else "",
+            "account_name": acct["name"] if acct else "",
+            "exists": bool(acct),
+            "synced_from_exchange": bool(item["synced"]),
+            "current_usd": round(cur, 2),
+            "target_usd": target,
+            "diff_usd": diff,
+            "current_pct": cur_pct,
+            "target_pct": target_pct,
+            "drift_pct": drift_pct,
+        })
+        if diff > 0:
+            surpluses.append({"meta": item, "rem": diff})
+        elif diff < 0:
+            deficits.append({"meta": item, "rem": abs(diff)})
+
+    needs_rebalance = bool(total_usd >= 100.0 and max_abs_drift_usd >= drift_threshold_usd)
+    transfers: List[Dict[str, Any]] = []
+    if needs_rebalance:
+        surpluses.sort(key=lambda x: x["rem"], reverse=True)
+        deficits.sort(key=lambda x: x["rem"], reverse=True)
+        i = 0
+        j = 0
+        while i < len(surpluses) and j < len(deficits):
+            amt = round(min(surpluses[i]["rem"], deficits[j]["rem"]), 2)
+            if amt >= 10.0:
+                src = surpluses[i]["meta"]
+                dst = deficits[j]["meta"]
+                internal = src["exchange"] == dst["exchange"]
+                transfers.append({
+                    "from_strategy": src["strategy"],
+                    "from_label": src["label"],
+                    "from_exchange": src["exchange"],
+                    "to_strategy": dst["strategy"],
+                    "to_label": dst["label"],
+                    "to_exchange": dst["exchange"],
+                    "amount_usd": amt,
+                    "internal": internal,
+                    "note": "Nội bộ Exness (không mất phí rút)" if internal else "Chuyển liên sàn Exness ↔ Binance",
+                })
+            surpluses[i]["rem"] = round(surpluses[i]["rem"] - amt, 2)
+            deficits[j]["rem"] = round(deficits[j]["rem"] - amt, 2)
+            if surpluses[i]["rem"] < 1.0:
+                i += 1
+            if deficits[j]["rem"] < 1.0:
+                j += 1
+
+    exness_current = round(exness_current, 2)
+    binance_current = round(binance_current, 2)
+    exness_target = round(total_usd * 0.60, 2)
+    binance_target = round(total_usd * 0.40, 2)
+    if total_usd < 100.0:
+        summary = "Chưa đủ số dư tối thiểu ($100) để lập kế hoạch tái cân bằng 25/40/35."
+    elif not needs_rebalance:
+        summary = (
+            f"Danh mục {z} (${total_usd:,.2f}) đang bám chuẩn 25/40/35 "
+            f"(độ lệch lớn nhất ${max_abs_drift_usd:,.2f} < ngưỡng ${drift_threshold_usd:,.2f}) — chưa cần điều chuyển."
+        )
+    else:
+        ex_diff = round(exness_current - exness_target, 2)
+        if abs(ex_diff) >= 25.0:
+            if ex_diff > 0:
+                summary = f"Cần tái cân bằng {z}: Exness dư ${ex_diff:,.2f} so với chuẩn 60% → đề xuất chuyển sang Binance (chuẩn 40%)."
+            else:
+                summary = f"Cần tái cân bằng {z}: Binance dư ${abs(ex_diff):,.2f} so với chuẩn 40% → đề xuất chuyển sang Exness (chuẩn 60%)."
+        else:
+            summary = "Tỷ trọng sàn Exness 60% / Binance 40% đã chuẩn — chỉ cần điều chỉnh nội bộ giữa Vàng & Cổ phiếu Mỹ trên Exness."
+
+    return {
+        "ok": True,
+        "zone": z,
+        "target_weights": dict(REBALANCE_TARGET_WEIGHTS),
+        "total_usd": total_usd,
+        "exness_current_usd": exness_current,
+        "exness_target_usd": exness_target,
+        "binance_current_usd": binance_current,
+        "binance_target_usd": binance_target,
+        "drift_threshold_usd": drift_threshold_usd,
+        "max_abs_drift_usd": round(max_abs_drift_usd, 2),
+        "needs_rebalance": needs_rebalance,
+        "pillars": pillars,
+        "transfers": transfers,
+        "summary": summary,
+    }
+
+
+def maybe_send_monthly_rebalance_reminder(
+    user_id: str,
+    now_dt: Optional[datetime] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Send at most ONE monthly Telegram rebalance reminder per (user_id, zone)
+    during UTC calendar days 1–3 when portfolio drift exceeds max($25, 4%).
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if dt.day not in (1, 2, 3):
+        return []
+    ym = dt.strftime("%Y-%m")
+    sent_results: List[Dict[str, Any]] = []
+    for zone in ("LIVE", "TEST"):
+        setting_key = f"rebal_reminded:{user_id}:{zone}"
+        if get_runtime_setting(setting_key, "") == ym:
+            continue
+        plan = compute_rebalance_plan(user_id, zone=zone)
+        if not plan["needs_rebalance"]:
+            continue
+        lines = [
+            f"Tổng vốn {zone}: ${plan['total_usd']:,.2f} · Ngưỡng lệch: ${plan['drift_threshold_usd']:,.2f}",
+            "Chuẩn tối ưu: Vàng 25% · Crypto 40% · CP Mỹ 35% (Exness 60% / Binance 40%)",
+            "",
+        ]
+        for p in plan["pillars"]:
+            lines.append(
+                f"• {p['rank']} {p['label']}: ${p['current_usd']:,.2f} ({p['current_pct']:.1f}%) "
+                f"→ Chuẩn ${p['target_usd']:,.2f} ({p['target_pct']:.0f}%)"
+            )
+        if plan["transfers"]:
+            lines.append("")
+            lines.append("Đề xuất chuyển:")
+            for t in plan["transfers"]:
+                lines.append(f"→ ${t['amount_usd']:,.2f}: {t['from_label']} ⟶ {t['to_label']} ({t['note']})")
+        detail = "\n".join(lines)
+        ok, msg = notify_security_event(
+            user_id,
+            f"⚖️ NHẮC TÁI CÂN BẰNG THÁNG {ym} ({zone})",
+            detail,
+        )
+        if ok:
+            set_runtime_setting(setting_key, ym)
+            append_audit_log(
+                user_id=user_id,
+                event_type="MONTHLY_REBALANCE_REMINDER_SENT",
+                severity="INFO",
+                summary=f"Đã gửi nhắc tái cân bằng tháng {ym} ({zone}) qua Telegram.",
+                detail={"zone": zone, "month": ym, "total_usd": plan["total_usd"], "transfers": plan["transfers"]},
+            )
+        sent_results.append({"zone": zone, "month": ym, "sent": bool(ok), "message": msg})
+    return sent_results

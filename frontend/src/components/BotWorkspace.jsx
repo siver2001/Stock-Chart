@@ -120,7 +120,7 @@ const STRATEGY_META = {
     defaultSlots: 5,
     defaultSameDir: 5,
     defaultCooldown: 2,
-    defaultSpikeGuard: 2.8,
+    defaultSpikeGuard: 0,
     defaultDirection: 'LONG',
     defaultOrderType: 'LIMIT_MAKER',
     defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
@@ -128,17 +128,17 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 30,
-    winRate: '53.3% (2.3Y) · 54.4% (5Y) · 58.7% (10Y)',
+    winRate: '53.3% (2.3Y) · 54.4% (5Y) · NO_SG',
     pf: '1.82 (5Y Futures · 0 Liqs)',
-    annReturn: '+33.6%/năm (5Y $42.6k · MC50 0.8%)',
-    maxDd: '-29.8% (5Y Futures) · -34.9% (10Y)',
+    annReturn: '+33.6%/năm (5Y $42.6k · 10Y $672.8k)',
+    maxDd: '-42.4% (5Y NO_SG) · -45.1% (10Y)',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
     rank: 3,
-    label: '🥉 TOP 3 (120 mã Mỹ · RSI2<20 + CMF>0 · NO_TP) · Cổ phiếu Mỹ & ETF 1D (x2)',
+    label: '🥉 TOP 3 (120 mã Mỹ · RSI2<20 + CMF>0 · Gap≤1%) · Cổ phiếu Mỹ & ETF 1D (x2)',
     shortLabel: '🥉 TOP 3 · US-120 (RSI2<20+CMF>0)',
-    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 (RSI2<20+CMF>0 · x2)',
+    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 (RSI2<20+CMF>0 · Gap≤1% · x2)',
     defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 Pro',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
@@ -157,10 +157,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 5,
     defaultMaxDd: 22,
-    winRate: '68.2% (105 mã 9.2Y) · 71.2% (OOS 55 mã)',
-    pf: '1.29 (105 mã 9.2Y · MC50 0.8%)',
-    annReturn: '+41.6%/năm (105 mã 5Y $56.9k)',
-    maxDd: '-38.6% (105 mã 5Y · margin 6.5%/năm)',
+    winRate: '69.7% (105 mã 5Y) · 69.4% (9.2Y)',
+    pf: '1.29 (105 mã 9.2Y · GapUp Cap +1%)',
+    annReturn: '+48.3%/năm (5Y $71.7k · 9.2Y $108.3k)',
+    maxDd: '-34.2% (105 mã 5Y · -48.9% 9.2Y)',
     timeframe: '1D',
   },
   vn_sniper_1d: {
@@ -2068,7 +2068,7 @@ export default function BotWorkspace({
                     type="button"
                     className="tv-bot-scan-btn"
                     onClick={handleOpenAutoAllocate}
-                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu lợi nhuận (55% Vàng/Bạc · 25% Crypto · 20% CP Mỹ)"
+                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu lợi nhuận (25% Vàng/Bạc · 40% Crypto · 35% CP Mỹ)"
                   >
                     <span>⚖️ Tự động Chia vốn Tối ưu</span>
                   </button>
@@ -3057,7 +3057,7 @@ export default function BotWorkspace({
             <div className="tv-bot-panel-card">
               <div className="tv-bot-panel-head">
                 <h3>🗓️ 1. Lộ trình 3 tuần đưa tiền thật vào an toàn (Khuyên tuân thủ)</h3>
-                <span className="tv-bot-pill green">Tỷ lệ vàng: 75% Vàng/Bạc · 25% Crypto</span>
+                <span className="tv-bot-pill green">Tỷ lệ vàng: 25% Vàng · 40% Crypto · 35% CP Mỹ (Exness 60% / Binance 40%)</span>
               </div>
               <div className="tv-bot-setup-steps">
                 <div className="tv-bot-setup-step">
@@ -3084,7 +3084,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>30% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0` · x6) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+PYR0.5` · x2) + <strong>30% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `RSI2&lt;20+CMF&gt;0` · x2) — 0 cháy, MC50 ≤ 1.4%.
+                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0` · x6) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+PYR0.5 · NO_SG` · x2) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `RSI2&lt;20+CMF&gt;0 · Gap≤1%` · x2) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
                   </p>
                 </div>
               </div>
@@ -4294,8 +4294,8 @@ export default function BotWorkspace({
 
             <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 12.5 }}>
-                Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng đạt lợi nhuận / rủi ro cao nhất:
-                {' '}<strong>55% 🏆 Vàng &amp; Bạc (Exness)</strong> · <strong>25% 🥈 Crypto Top-30 (Binance)</strong> · <strong>20% 🥉 Cổ phiếu Mỹ Top-120 (Exness)</strong>.
+                Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng tối ưu lợi nhuận / rủi ro:
+                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · NO_SG)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Gap≤1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
               </div>
             </div>
 
@@ -4325,7 +4325,7 @@ export default function BotWorkspace({
                   }}
                 >
                   <option value="SYNCED_PER_EXCHANGE">🔄 Chia theo số dư đang có trên từng sàn</option>
-                  <option value="CUSTOM_TOTAL">🎯 Nhập 1 tổng vốn tự chia chuẩn 55/25/20</option>
+                  <option value="CUSTOM_TOTAL">🎯 Nhập 1 tổng vốn tự chia chuẩn 25/40/35</option>
                 </select>
               </label>
             </div>
@@ -4368,7 +4368,7 @@ export default function BotWorkspace({
                   step="any"
                   value={allocTotalUsd}
                   onChange={(e) => setAllocTotalUsd(e.target.value)}
-                  placeholder="Nhập tổng USD muốn bot tự chia 55% / 25% / 20%"
+                  placeholder="Nhập tổng USD muốn bot tự chia 25% / 40% / 35%"
                 />
               </label>
             )}

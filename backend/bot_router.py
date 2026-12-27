@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from bot_engine import (
     STRATEGY_CATALOG,
     close_position_manual,
+    compute_rebalance_plan,
     panic_close_accounts,
     reconcile_binance_account,
     reconcile_mt5_heartbeat,
@@ -1310,10 +1311,10 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_gold_4h1d_keltner",
         "rank": "🏆 TOP 1",
-        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (WR 65.2% · 5Y $53k)",
+        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (WR 65.2% · 5Y $53k Raw / $31.1k Swap)",
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
-        "weight_global": 0.55,
+        "weight_global": 0.25,
         "default_name_test": "🏆 TOP 1 · Vàng & Bạc DUAL88+PYR (Auto Split · x6)",
         "default_name_live": "💰 LIVE · Exness Vàng & Bạc DUAL88+PYR (x6)",
         "default_leverage": 6.0,
@@ -1323,10 +1324,10 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_crypto_1d_supertrend",
         "rank": "🥈 TOP 2",
-        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (WR 54.4% · 5Y $42.6k)",
+        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (NO_SG · 5Y $42.6k · 10Y $672.8k)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
-        "weight_global": 0.25,
+        "weight_global": 0.40,
         "default_name_test": "🥈 TOP 2 · Crypto Top-50 DUAL12+PYR (Auto Split · x2)",
         "default_name_live": "💰 LIVE · Binance Crypto Top-50 DUAL12+PYR (x2)",
         "default_leverage": 2.0,
@@ -1336,10 +1337,10 @@ _ALLOC_PILLARS = [
     {
         "strategy": "us_mega15_1d_rsi2",
         "rank": "🥉 TOP 3",
-        "title": "Cổ phiếu Mỹ Top-120 (RSI2<20+CMF>0 NO_TP · 5Y $56.9k)",
+        "title": "Cổ phiếu Mỹ Top-120 (RSI2<20+CMF>0 · Gap≤1% · 5Y $71.7k · DD -34.2%)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
-        "weight_global": 0.20,
+        "weight_global": 0.35,
         "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 1D (Auto Split · x2)",
         "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 (x2)",
         "default_leverage": 2.0,
@@ -1366,11 +1367,11 @@ def bot_auto_allocate(
     """
     Reads real synced balances from Binance & Exness MT5 (or custom total capital)
     and calculates / applies the optimal 3-pillar profit split:
-      - 55% TOP 1 Gold & Silver (Exness)
-      - 25% TOP 2 Crypto Top-30 (Binance Futures)
-      - 20% TOP 3 US Stocks Top-120 (Exness)
+      - 25% TOP 1 Gold & Silver (Exness)
+      - 40% TOP 2 Crypto Top-50 (Binance Futures · NO_SG)
+      - 35% TOP 3 US Stocks Top-120 (Exness · GapUp Cap +1%)
     Within each exchange (SYNCED_PER_EXCHANGE), allocates 100% Binance -> Crypto
-    and splits Exness 73.3% Gold/Silver + 26.7% US Stocks cleanly.
+    and splits Exness 41.7% Gold/Silver + 58.3% US Stocks cleanly (Exness 60% / Binance 40%).
     """
     uid = ctx["user"]["id"]
     zone = "LIVE" if str(req.zone or "").upper() == "LIVE" else "TEST"
@@ -1432,33 +1433,33 @@ def bot_auto_allocate(
     )
 
     if mode == "CUSTOM_TOTAL":
-        t_gold = round(total_in * 0.55, 2)
-        t_crypto = round(total_in * 0.25, 2)
+        t_gold = round(total_in * 0.25, 2)
+        t_crypto = round(total_in * 0.40, 2)
         t_us = round(max(0.0, total_in - t_gold - t_crypto), 2)
         rebalance_advice = (
-            f"Để đạt cấu trúc lợi nhuận tối ưu 55/25/20 từ ${total_in:,.2f}: "
-            f"nạp/giữ ${t_gold + t_us:,.2f} (75%) ở Exness và ${t_crypto:,.2f} (25%) ở Binance."
+            f"Để đạt cấu trúc lợi nhuận tối ưu 25/40/35 từ ${total_in:,.2f}: "
+            f"nạp/giữ ${t_gold + t_us:,.2f} (60%) ở Exness và ${t_crypto:,.2f} (40%) ở Binance."
         )
     else:
         t_crypto = round(binance_in, 2)
-        t_gold = round(exness_in * (55.0 / 75.0), 2)
+        t_gold = round(exness_in * (25.0 / 60.0), 2)
         t_us = round(max(0.0, exness_in - t_gold), 2)
-        ideal_exness = round(total_in * 0.75, 2)
+        ideal_exness = round(total_in * 0.60, 2)
         diff_ex = round(ideal_exness - exness_in, 2)
         if total_in <= 0:
             rebalance_advice = "Chưa có số dư sàn để chia — hãy nhập vốn hoặc bấm Test/Đồng bộ Binance & Exness."
         elif diff_ex > 100.0:
             rebalance_advice = (
-                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn chuẩn 25%). "
-                f"Để tối đa hóa lãi kép, bạn có thể chuyển ~${diff_ex:,.0f} từ Binance sang Exness (hoặc nạp thêm vào Exness)."
+                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn chuẩn 40%). "
+                f"Để tối ưu Sharpe & giảm MaxDD, bạn có thể chuyển ~${diff_ex:,.0f} từ Binance sang Exness (hoặc nạp thêm vào Exness)."
             )
         elif diff_ex < -100.0:
             rebalance_advice = (
-                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn chuẩn 75%). "
-                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để bắt sóng Crypto 24/7."
+                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn chuẩn 60%). "
+                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để đạt tỷ trọng 25/40/35 tối ưu."
             )
         else:
-            rebalance_advice = "Tuyệt vời! Tỷ trọng giữa Exness (~75%) & Binance (~25%) đang đúng vùng tối ưu lợi nhuận."
+            rebalance_advice = "Tuyệt vời! Tỷ trọng giữa Exness (~60%) & Binance (~40%) đang đúng vùng tối ưu 25/40/35."
     if multi_warnings:
         rebalance_advice = f"{rebalance_advice} (Lưu ý: {'; '.join(multi_warnings)} — Bot sẽ ưu tiên chia vốn vào ví chính; bạn nên xóa ví trùng để không chia đôi rủi ro)."
 
@@ -1535,7 +1536,7 @@ def bot_auto_allocate(
             detail={"zone": zone, "mode": mode, "total_usd": total_in, "targets": targets},
         )
     else:
-        msg = "Xem trước phân bổ vốn tối ưu 55/25/20."
+        msg = "Xem trước phân bổ vốn tối ưu 25/40/35."
 
     return {
         "ok": True,
@@ -1558,6 +1559,15 @@ def bot_auto_allocate(
         "rebalance_advice": rebalance_advice,
         "message": msg,
     }
+
+
+@bot_router.get("/rebalance-plan")
+def bot_rebalance_plan(
+    zone: str = Query("TEST"),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """Return monthly rebalance transfer plan against target 25% Gold / 40% Crypto / 35% US Stocks."""
+    return compute_rebalance_plan(ctx["user"]["id"], zone=zone)
 
 
 @bot_router.post("/accounts/{account_id}/mt5-token")
