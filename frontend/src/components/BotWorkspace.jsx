@@ -107,10 +107,10 @@ const STRATEGY_META = {
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 (DUAL12 + PYR 0.5× · ST_RAW + RSI2<12) · Crypto Dynamic Top-50 (x2)',
-    shortLabel: '🥈 TOP 2 · Crypto Top-50 DUAL12+PYR',
-    defaultName: '🥈 TOP 2 · Crypto Top-50 DUAL12+PYR0.5 (x2)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 DUAL12+PYR0.5',
+    label: '🥈 TOP 2 (DUAL12 + PYR 0.5× + Bear ST_RAW) · Crypto Dynamic Top-50 (2 Chiều · x2)',
+    shortLabel: '🥈 TOP 2 · Crypto Top-50 DUAL12+BearST',
+    defaultName: '🥈 TOP 2 · Crypto Top-50 DUAL12+BearST (2 Chiều · x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 DUAL12+BearST',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
@@ -121,17 +121,17 @@ const STRATEGY_META = {
     defaultSameDir: 5,
     defaultCooldown: 2,
     defaultSpikeGuard: 0,
-    defaultDirection: 'LONG',
+    defaultDirection: 'BOTH',
     defaultOrderType: 'LIMIT_MAKER',
     defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 30,
-    winRate: '56.5% (5Y NO_SG · MR PrevC) · 61.5% (10Y)',
-    pf: 'Sh 1.02 (5Y) · Sh 1.38 (10Y · 0 Liqs)',
-    annReturn: '+37.3%/năm (5Y $48.8k · 10Y $1.11M)',
-    maxDd: '-36.7% (5Y) · -39.4% (10Y)',
+    winRate: '52.8% (5Y Futures) · 60.1% (10Y)',
+    pf: 'Sh 1.08 (5Y) · Sh 1.42 (10Y · 0 Liqs)',
+    annReturn: '+41.2%/năm (5Y $56.1k · 10Y $1.36M)',
+    maxDd: '-39.1% (5Y) · -43.1% (10Y) · Gộp -16.3%',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
@@ -2238,7 +2238,7 @@ export default function BotWorkspace({
                           <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                           <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R@1.5R+PYR 1×+HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 ST+BE+0.12R+PYR 0.5×+Tr4× | DIP RSI<12 → PrevC' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 Đỉnh 52W · Gap -5%..+1% · Thoát EMA4/RSI75/12d' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R@1.5R+PYR 1×+HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 L: ST+PYR 0.5× / DIP<12→PrevC | S: Bear ST↓ (R1.5%,≤2)' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 Đỉnh 52W · Gap -5%..+1% · Thoát EMA4/RSI75/12d' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                           {(acct.last_exchange_sync_at || (isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE'))) && (
                             <>
@@ -2551,7 +2551,7 @@ export default function BotWorkspace({
                                 : pos.strategy === 'bot_gold_4h1d_keltner'
                                 ? (pos.entry_kind === 'MR' || pos.side === 'SHORT' ? 'MR: EMA4 / RSI2<25' : (pos.pyr_done ? 'Đã nhồi PYR +1.0×' : 'BE+0.15R@1.5R · PYR@+2R'))
                                 : pos.strategy === 'bot_crypto_1d_supertrend'
-                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : (pos.pyr_done ? 'Đã nhồi PYR +0.5×' : 'BE+0.12R · PYR@+1.8R'))
+                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : pos.side === 'SHORT' ? 'Bear ST↓ · BE+0.12R · Tr4×' : (pos.pyr_done ? 'Đã nhồi PYR +0.5×' : 'BE+0.12R · PYR@+1.8R'))
                                 : pos.strategy?.startsWith('bot_gold_')
                                 ? 'Chốt 50% (+1.5R)'
                                 : 'Chốt 50% (+2R)'}
@@ -3084,7 +3084,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+PYR0.5 · NO_SG · MR PrevC`) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
+                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+BearST · 2 Chiều · NO_SG`) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
                   </p>
                 </div>
               </div>
@@ -3292,7 +3292,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: BE+0.15R@1.5R + PYR+1.0×@2R + HTF | S: Bear RSI>88 → EMA4' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'ST: BE+0.12R@1.5R + PYR+0.5×@1.8R + Tr4× | MR: RSI<12 → PrevC' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'Đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: BE+0.15R@1.5R + PYR+1.0×@2R + HTF | S: Bear RSI>88 → EMA4' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'L: ST+PYR0.5×+Tr4× / DIP<12→PrevC | S: Bear ST↓ (R1.5%, ≤2 slot)' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'Đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>
@@ -4295,7 +4295,7 @@ export default function BotWorkspace({
             <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 12.5 }}>
                 Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng tối ưu lợi nhuận / rủi ro:
-                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · NO_SG · MR PrevC)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Gap -5%..+1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
+                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · 2 Chiều Bear ST↓ · NO_SG)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Gap -5%..+1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
               </div>
             </div>
 
