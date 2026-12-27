@@ -1115,3 +1115,23 @@ def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
         "failed_symbols": failed_symbols,
         "error": "; ".join(failed_symbols) if failed_symbols else "",
     }
+
+
+def get_live_funding_rate(mode: str, symbol: str, fallback: float = 0.0) -> float:
+    """Fetches live 8h Binance Futures lastFundingRate for `symbol` (public endpoint, zero auth)."""
+    sym = str(symbol or "").upper()
+    if not is_binance_futures_symbol(sym):
+        return float(fallback)
+    try:
+        ok, data = _http_request(
+            f"{_base_url_for_mode(mode)}/fapi/v1/premiumIndex?symbol={sym}",
+            method="GET",
+            timeout=4,
+        )
+        if ok and isinstance(data, dict) and data.get("lastFundingRate") is not None:
+            rate = float(data["lastFundingRate"])
+            if -0.05 <= rate <= 0.05:
+                return rate
+    except Exception:
+        pass
+    return float(fallback)

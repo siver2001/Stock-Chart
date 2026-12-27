@@ -585,11 +585,16 @@ def _get_btc_regime_data() -> Dict[str, Any]:
             if bdf is not None and len(bdf) >= 55:
                 bc = bdf["close"].astype(float)
                 e50 = bc.ewm(span=50, adjust=False).mean()
-                idx = len(bc) - 2
+                now_ms = int(_utc_now().timestamp() * 1000)
+                if "timestamp" in bdf.columns and (int(bdf["timestamp"].iloc[-1]) + 86_400_000) <= now_ms:
+                    idx = len(bc) - 1
+                else:
+                    idx = len(bc) - 2
                 is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
                 r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
                 bdf_ind = attach_all_indicators(bdf.reset_index(drop=True))
-                st_dir = int(bdf_ind["st_trend"].iloc[idx]) if "st_trend" in bdf_ind.columns else (1 if is_bull else -1)
+                raw_st = bdf_ind["st_trend"].iloc[idx] if "st_trend" in bdf_ind.columns else np.nan
+                st_dir = int(raw_st) if np.isfinite(float(raw_st)) else 0
                 _BTC_REGIME_CACHE["ts"] = now_ts
                 _BTC_REGIME_CACHE["is_bull"] = is_bull
                 _BTC_REGIME_CACHE["ret20"] = r20
@@ -2803,6 +2808,14 @@ def run_bot_cycle(
                                     f"{sym} ({side}) đạt +{be_lock_r_cfg:g}R — Bot đã dời SL về {be_lock_sl:,.4f} (khóa lãi +{be_plus_r_cfg:g}R, giữ 100% vị thế gồng sóng lớn!).",
                                     86400.0,
                                 )
+                            else:
+                                _notify_security_throttled(
+                                    uid,
+                                    f"be_lock_fail:{aid}:{pos['id']}",
+                                    f"⚠️ CHƯA DỜI ĐƯỢC SL KHÓA LÃI · {sym}",
+                                    f"Binance từ chối cập nhật STOP_MARKET ({side}) về {be_lock_sl:,.4f} cho {sym}. SL cũ vẫn đang được giữ — hãy kiểm tra trực tiếp trên app Binance!",
+                                    3600.0,
+                                )
                         else:
                             new_hard_sl = be_lock_sl
                             new_close_sl = max(new_close_sl, be_lock_sl) if side == "LONG" else (min(new_close_sl, be_lock_sl) if new_close_sl > 0 else be_lock_sl)
@@ -2937,9 +2950,18 @@ def run_bot_cycle(
                             prev_sl = new_hard_sl
                             step_ok = prev_sl <= 0 or (cand_sl - prev_sl) / prev_sl >= 0.0025
                             if _is_live_binance_account(acct, sym):
-                                if step_ok and bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, cand_sl):
-                                    new_hard_sl = cand_sl
-                                    new_close_sl = cand_sl
+                                if step_ok:
+                                    if bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, cand_sl):
+                                        new_hard_sl = cand_sl
+                                        new_close_sl = cand_sl
+                                    else:
+                                        _notify_security_throttled(
+                                            uid,
+                                            f"trail_sl_fail:{aid}:{pos['id']}",
+                                            f"⚠️ CHƯA DỜI ĐƯỢC TRAILING SL · {sym}",
+                                            f"Binance từ chối dời STOP_MARKET ({side}) về {cand_sl:,.4f} cho {sym}. SL cũ vẫn được giữ — vui lòng kiểm tra sàn!",
+                                            3600.0,
+                                        )
                             else:
                                 new_hard_sl = cand_sl
                                 new_close_sl = cand_sl
@@ -2953,9 +2975,18 @@ def run_bot_cycle(
                             prev_sl = new_hard_sl
                             step_ok = prev_sl <= 0 or (prev_sl - cand_sl) / prev_sl >= 0.0025
                             if _is_live_binance_account(acct, sym):
-                                if step_ok and bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, cand_sl):
-                                    new_hard_sl = cand_sl
-                                    new_close_sl = cand_sl
+                                if step_ok:
+                                    if bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, cand_sl):
+                                        new_hard_sl = cand_sl
+                                        new_close_sl = cand_sl
+                                    else:
+                                        _notify_security_throttled(
+                                            uid,
+                                            f"trail_sl_fail:{aid}:{pos['id']}",
+                                            f"⚠️ CHƯA DỜI ĐƯỢC TRAILING SL · {sym}",
+                                            f"Binance từ chối dời STOP_MARKET ({side}) về {cand_sl:,.4f} cho {sym}. SL cũ vẫn được giữ — vui lòng kiểm tra sàn!",
+                                            3600.0,
+                                        )
                             else:
                                 new_hard_sl = cand_sl
                                 new_close_sl = cand_sl
@@ -3054,7 +3085,11 @@ def run_bot_cycle(
             mr_open_now = sum(1 for kd in open_kinds.values() if kd == "MR")
             short_open_now = sum(1 for sd_o in open_symbols.values() if sd_o == "SHORT")
             funding_8h = float(ev.get("funding_rate_8h") or 0.0)
-            funding_blocked = funding_8h > float(fresh_acct.get("max_funding_rate_8h") or 0.0005)
+            if inject_evaluations is None and str(strat.get("market") or "").upper() == "CRYPTO":
+                funding_8h = bot_binance.get_live_funding_rate(str(fresh_acct.get("mode") or "PAPER"), sym, fallback=funding_8h)
+            max_fund = abs(float(fresh_acct.get("max_funding_rate_8h") or 0.0005))
+            # Side-aware Funding Guard: LONG pays when funding > 0; SHORT pays when funding < 0 (squeeze trap!)
+            funding_blocked = (funding_8h > max_fund) if sig_side == "LONG" else (funding_8h < -max_fund)
             bar_range_atr = float(ev.get("bar_range_atr") or 0.0)
             spike_blocked = spike_cap > 0 and bar_range_atr > spike_cap
             gap_up_cap = float(strat.get("gap_up_cap_pct") or 0.0)
@@ -3170,7 +3205,10 @@ def run_bot_cycle(
                 note = f"{rank_tag}Đã đủ {max_same_dir} lệnh cùng chiều {sig_side} (chống rủi ro đồng pha)."
             elif funding_blocked:
                 sig_status = "SKIPPED_HIGH_FUNDING"
-                note = f"Funding {funding_8h*100:.3f}%/8h vượt trần {float(fresh_acct['max_funding_rate_8h'])*100:.3f}%."
+                note = (
+                    f"Funding {funding_8h*100:+.3f}%/8h bất lợi cho {sig_side} "
+                    f"(ngưỡng ±{max_fund*100:.3f}%/8h — né trả phí / bẫy squeeze)."
+                )
             elif can_auto_trade:
                 live_p = float(ev["live_price"])
                 sl_ref = float(ev["hard_stop"] or ev["stop_loss"])
@@ -3294,6 +3332,13 @@ def run_bot_cycle(
                             severity="CRITICAL",
                             summary=f"Lỗi đặt lệnh {exec_mode} {sig_side} {sym}: {exchange_err}",
                         )
+                        _notify_security_throttled(
+                            uid,
+                            f"ord_fail:{aid}:{sym}",
+                            f"🚨 LỖI ĐẶT LỆNH {exec_mode} · {sym}",
+                            f"Ví: {fresh_acct['name']}\nChiều: {sig_side}\nLý do: {exchange_err}\nVui lòng kiểm tra API Key / số dư / vùng IP / Position Mode!",
+                            900.0,
+                        )
                     else:
                         fee_rate = strat["fee_maker"] if (entry_style == "LIMIT_RETEST_CLOSE" or fresh_acct["order_type"] == "LIMIT_MAKER") else strat["fee_taker"]
                         open_fee = notional_usd * fee_rate
@@ -3387,7 +3432,7 @@ def run_bot_cycle(
                         total_opened += 1
                         opened_this_account += 1
                         sig_status = f"EXECUTED_{exec_mode}"
-                        note = f"{rank_tag}Khớp {exec_mode} {sig_side} · Risk {risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
+                        note = f"{rank_tag}Khớp {exec_mode} {sig_side} · Risk {eff_risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
                         sig_lot_hint = _format_lot_hint_for_market(sym, qty, strat.get("market", ""))
                         notify_trade_execution(
                             user_id=uid,
@@ -3399,7 +3444,7 @@ def run_bot_cycle(
                             price=live_p,
                             qty=qty,
                             leverage=eff_lev,
-                            reason=f"Risk {risk_pct:g}% · {ev.get('score_text', '')}",
+                            reason=f"Risk {eff_risk_pct:g}% · {ev.get('score_text', '')}",
                             lot_hint=sig_lot_hint,
                         )
             else:
