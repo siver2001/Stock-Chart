@@ -128,10 +128,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 30,
-    winRate: '52.8% (5Y Futures) · 60.1% (10Y)',
-    pf: 'Sh 1.08 (5Y) · Sh 1.42 (10Y · 0 Liqs)',
-    annReturn: '+41.2%/năm (5Y $56.1k · 10Y $1.36M)',
-    maxDd: '-39.1% (5Y) · -43.1% (10Y) · Gộp -16.3%',
+    winRate: '54.2% (5Y Vol40/ADX30) · 60.4% (10Y)',
+    pf: 'Sh 1.25 (5Y) · Sh 1.42 (10Y · 0 Liqs)',
+    annReturn: '+53.6%/năm (5Y $85.6k · 10Y $1.33M)',
+    maxDd: '-38.1% (5Y) · -41.7% (10Y) · Gộp -15.5%',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
@@ -3084,7 +3084,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+BearST · 2 Chiều · NO_SG`) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
+                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+BearST · Vol40/ADX30 · NO_SG`) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
                   </p>
                 </div>
               </div>
@@ -4295,7 +4295,7 @@ export default function BotWorkspace({
             <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 12.5 }}>
                 Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng tối ưu lợi nhuận / rủi ro:
-                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · 2 Chiều Bear ST↓ · NO_SG)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Gap -5%..+1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
+                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · 2 Chiều Bear ST↓ · Vol40/ADX30)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Gap -5%..+1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
               </div>
             </div>
 

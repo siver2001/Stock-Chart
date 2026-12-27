@@ -183,11 +183,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 52.8,
-        "backtest_pf": 2.08,
-        "backtest_ann_pct": 41.2,
-        "backtest_max_dd": -39.1,
-        "summary": "TOP 2 Crypto Siêu Bộ 2 Chiều (DUAL12 + PYR 0.5× + Bear ST_RAW · BTC<EMA50 & ST↓ · Short Risk 1.5%, ≤2 slot, bỏ RSI2<6 · NO_SG): 5Y Futures $56,112 (+41.2%/năm, WR 52.8%, DD -39.1%, Sh 1.08, 0 Liqs) · 10Y Spot $1,360,524 (WR 60.1%, Sh 1.42) · Gộp 25/40/35: Swap $85,353 (+53.5%/năm, DD -16.3%, Sh 1.87) / Raw $97,979 (+57.8%/năm, DD -16.3%, Sh 1.99)!",
+        "backtest_win_rate": 54.2,
+        "backtest_pf": 2.28,
+        "backtest_ann_pct": 53.6,
+        "backtest_max_dd": -38.1,
+        "summary": "TOP 2 Crypto Siêu Bộ 2 Chiều (DUAL12 + PYR 0.5× + Bear ST_RAW + ScoreRank Vol40/ADX30 · BTC<EMA50 & ST↓ · Short Risk 1.5%, ≤2 slot · NO_SG): 5Y Futures $85,601 (+53.6%/năm, WR 54.2%, DD -38.1%, Sh 1.25, 0 Liqs) · 10Y Spot $1,332,140 (WR 60.4%, DD -41.7%, Sh 1.42) · Gộp 25/40/35: Swap $110,187 (+61.6%/năm, DD -15.5%, Sh 1.99) / Raw $126,453 (+66.1%/năm, DD -15.0%, Sh 2.10)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -882,14 +882,18 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     ret20_v = float((close_s.iloc[eval_idx] / close_s.iloc[max(0, eval_idx - 20)]) - 1.0) if eval_idx >= 20 else 0.0
     signal_score = 50.0
 
-    def _calc_priority_score(side_str: str, btc_ret20: float = 0.0) -> float:
+    def _calc_priority_score(side_str: str, btc_ret20: float = 0.0, crypto_vol_rank: bool = False) -> float:
         is_l = side_str == "LONG"
         adx_pts = min(max(adx_val, 0.0), 50.0) * 0.6  # 0..30
+        tsi_pts = 15.0 if ((tsi_v > tsi_sig_v) if is_l else (tsi_v < tsi_sig_v)) else 0.0  # 0..15
+        wk_pts = 15.0 if ((eval_close > ema140_v) if is_l else (eval_close < ema140_v)) else 0.0  # 0..15
+        if crypto_vol_rank:
+            # V40_A30: drop RS20 chasing penalty (weakest leg on 5Y Futures) -> boost Volume Surge breakout weight 20->40!
+            vol_pts = min(max(vol_ratio_v, 0.0), 4.0) * 10.0  # 0..40
+            return round(max(0.0, min(100.0, adx_pts + vol_pts + tsi_pts + wk_pts)), 1)
         vol_pts = min(max(vol_ratio_v, 0.0), 4.0) * 5.0  # 0..20
         rs_pct = ((ret20_v - btc_ret20) * 100.0) if is_l else ((btc_ret20 - ret20_v) * 100.0)
         rs_pts = max(0.0, min(20.0, 10.0 + rs_pct * 0.4))  # 0..20
-        tsi_pts = 15.0 if ((tsi_v > tsi_sig_v) if is_l else (tsi_v < tsi_sig_v)) else 0.0  # 0..15
-        wk_pts = 15.0 if ((eval_close > ema140_v) if is_l else (eval_close < ema140_v)) else 0.0  # 0..15
         return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
 
     if strategy_id == "bot_gold_4h1d_keltner":
@@ -980,11 +984,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_side = "LONG"
             entry_kind = "TR"
             # +100 boost ensures ST_RAW Trend candidates ALWAYS outrank MR Dip-Buyers!
-            signal_score = round(100.0 + _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"])), 1)
+            signal_score = round(100.0 + _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"]), crypto_vol_rank=True), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0  # DUAL12: BE+0.12R@1.5R + PYR+0.5x@1.8R + Trail 4.0xATR + ST Flip
-            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · BE+0.12R@1.5R + PYR+0.5×@1.8R · Điểm {signal_score - 100.0:.0f}/100"
+            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · BE+0.12R@1.5R + PYR+0.5×@1.8R · Vol {vol_ratio_v:.1f}× · Điểm {signal_score - 100.0:.0f}/100"
         elif (
             eval_close > e50_v
             and weekly_bull_ok
@@ -1010,11 +1014,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             # Upgraded Symmetric Bear ST_RAW Flip (BTC<EMA50 & ST↓ + Coin<50<140 + ST↓ flip · Risk 1.5% · <=2 slots · Trail 4×ATR)
             signal_side = "SHORT"
             entry_kind = "TR"
-            signal_score = round(100.0 + _calc_priority_score("SHORT", btc_ret20=float(btc_reg["ret20"])), 1)
+            signal_score = round(100.0 + _calc_priority_score("SHORT", btc_ret20=float(btc_reg["ret20"]), crypto_vol_rank=True), 1)
             stop_loss = round(live_price + 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"Bear ST_RAW↓ + BTC<50/ST↓ · Risk 1.5% · BE+0.12R@1.5R + Trail 4×ATR · Điểm {signal_score - 100.0:.0f}/100"
+            score_text = f"Bear ST_RAW↓ + BTC<50/ST↓ · Risk 1.5% · BE+0.12R@1.5R + Trail 4×ATR · Vol {vol_ratio_v:.1f}× · Điểm {signal_score - 100.0:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
