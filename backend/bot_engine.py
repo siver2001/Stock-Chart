@@ -2888,12 +2888,6 @@ def run_bot_cycle(
                                             pyr_reason, now_iso,
                                         ),
                                     )
-                                    eq_row = conn.execute("SELECT equity_usd FROM bot_accounts WHERE id = ?", (aid,)).fetchone()
-                                    if eq_row:
-                                        conn.execute(
-                                            "UPDATE bot_accounts SET equity_usd = ?, updated_at = ? WHERE id = ?",
-                                            (round(max(0.0, float(eq_row["equity_usd"]) - pyr_fee), 2), now_iso, aid),
-                                        )
                                 notify_trade_execution(
                                     user_id=uid,
                                     account_name=acct["name"],
@@ -2914,7 +2908,7 @@ def run_bot_cycle(
                 best_p = float(pos.get("best_price") or entry_p)
                 trail_allowed = side_trail_mult > 0 and cur_atr > 0 and (
                     (not side_trail_after_partial) or partial_done
-                )
+                ) and not (strat_id == "bot_crypto_1d_supertrend" and side == "LONG" and pos_kind == "MR")
                 if side == "LONG":
                     best_p = max(best_p, eval_h if bar_after_open else live_p, live_p)
                     if trail_allowed:
@@ -3536,10 +3530,22 @@ def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
         return round(float(a.get("equity_usd") or a.get("capital_usd") or 0.0), 2), False
 
     raw_items: List[Dict[str, Any]] = []
+    # Deduplicate shared Exness MT5 logins (avoid double-counting when Gold & US share 1 MT5 account!)
+    gold_a = primary_by_strat.get("bot_gold_4h1d_keltner")
+    us_a = primary_by_strat.get("us_mega15_1d_rsi2")
+    shared_exness_login = False
+    if gold_a and us_a and gold_a.get("last_exchange_sync_at") and us_a.get("last_exchange_sync_at"):
+        gb = str(gold_a.get("mt5_broker_info") or "").strip()
+        ub = str(us_a.get("mt5_broker_info") or "").strip()
+        if gb and ub and gb == ub and float(gold_a.get("exchange_wallet_usd") or 0.0) > 0:
+            shared_exness_login = True
     total_usd = 0.0
     for meta in _REBALANCE_PILLAR_META:
         acct = primary_by_strat.get(meta["strategy"])
         cur_usd, synced = _obs_balance(acct)
+        if shared_exness_login and meta["strategy"] in ("bot_gold_4h1d_keltner", "us_mega15_1d_rsi2"):
+            share = (0.25 / 0.60) if meta["strategy"] == "bot_gold_4h1d_keltner" else (0.35 / 0.60)
+            cur_usd = round(cur_usd * share, 2)
         total_usd += max(0.0, cur_usd)
         raw_items.append({**meta, "account": acct, "current_usd": max(0.0, cur_usd), "synced": synced})
     total_usd = round(total_usd, 2)

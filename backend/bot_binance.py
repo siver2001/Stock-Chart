@@ -1015,6 +1015,7 @@ def update_server_stop_loss(
         method="GET",
         timeout=4,
     )
+    mk_px = 0.0
     if mk_ok and isinstance(mk_data, dict):
         mk_px = float(mk_data.get("markPrice") or 0.0)
         if mk_px > 0:
@@ -1023,6 +1024,14 @@ def update_server_stop_loss(
             elif position_side.upper() == "SHORT" and eff_sl <= mk_px * 1.002:
                 eff_sl = mk_px * 1.002
     prev_sl = _cancel_symbol_orders(account_id, mode, sym, keep_order_id="__CANCEL_ALL_STOPS__")
+    # Monotonic guard: if existing protective SL is already tighter (and on the valid side of markPrice), preserve it!
+    is_long = position_side.upper() == "LONG"
+    prev_valid = prev_sl > 0 and (
+        (mk_px <= 0) or (is_long and prev_sl < mk_px) or ((not is_long) and prev_sl > mk_px)
+    )
+    if prev_valid and ((is_long and eff_sl < prev_sl) or ((not is_long) and eff_sl > prev_sl)):
+        rest_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, prev_sl)
+        return rest_ok
     sl_ok, _ = _place_server_stop_loss(account_id, mode, sym, position_side, eff_sl)
     if sl_ok:
         return True

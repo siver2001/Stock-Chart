@@ -1685,7 +1685,6 @@ def rollback_rejected_mt5_pyramid(account_id: str, position_id: str) -> bool:
     if not position_id:
         return False
     init_bot_db()
-    now_iso = _utc_iso()
     with db_conn() as conn:
         pos = conn.execute(
             "SELECT * FROM bot_positions WHERE id = ? AND account_id = ? AND status = 'OPEN'",
@@ -1740,13 +1739,6 @@ def rollback_rejected_mt5_pyramid(account_id: str, position_id: str) -> bool:
                 "UPDATE bot_orders SET reason = ? WHERE id = ?",
                 (f"{ord_row['reason']} [REJECTED_ROLLED_BACK]", ord_row["id"]),
             )
-            if refund_fee > 0:
-                eq_row = conn.execute("SELECT equity_usd FROM bot_accounts WHERE id = ?", (account_id,)).fetchone()
-                if eq_row:
-                    conn.execute(
-                        "UPDATE bot_accounts SET equity_usd = ?, updated_at = ? WHERE id = ?",
-                        (round(float(eq_row["equity_usd"]) + refund_fee, 2), now_iso, account_id),
-                    )
     return True
 
 

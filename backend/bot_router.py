@@ -1418,10 +1418,18 @@ def bot_auto_allocate(
             return round(float(a["exchange_wallet_usd"]), 2), True
         return round(float(a.get("equity_usd") or a.get("capital_usd") or 0.0), 2), False
 
-    gold_bal, gold_synced = _obs_bal(primary_by_strat.get("bot_gold_4h1d_keltner"))
-    us_bal, us_synced = _obs_bal(primary_by_strat.get("us_mega15_1d_rsi2"))
+    gold_a = primary_by_strat.get("bot_gold_4h1d_keltner")
+    us_a = primary_by_strat.get("us_mega15_1d_rsi2")
+    gold_bal, gold_synced = _obs_bal(gold_a)
+    us_bal, us_synced = _obs_bal(us_a)
     bin_bal, bin_synced = _obs_bal(primary_by_strat.get("bot_crypto_1d_supertrend"))
-    exness_obs = round(gold_bal + us_bal, 2)
+    # Avoid double-counting when Gold & US wallets connect to the exact same Exness MT5 login!
+    shared_exness_info = (
+        bool(gold_a and us_a and gold_synced and us_synced)
+        and bool(str(gold_a.get("mt5_broker_info") or "").strip())
+        and str(gold_a.get("mt5_broker_info") or "").strip() == str(us_a.get("mt5_broker_info") or "").strip()
+    )
+    exness_obs = round(max(gold_bal, us_bal), 2) if shared_exness_info else round(gold_bal + us_bal, 2)
     binance_obs = round(bin_bal, 2)
 
     exness_in = round(float(req.exness_total_usd), 2) if req.exness_total_usd is not None else exness_obs

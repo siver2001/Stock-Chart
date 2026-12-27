@@ -228,7 +228,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.04"
+#property version   "2.05"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -616,6 +616,18 @@ void ExecuteCommandObject(string cmdObj) {{
       }}
       if(slPrice > 0) slPrice = NormalizeDouble(slPrice, digits);
       if(tpPrice > 0) tpPrice = NormalizeDouble(tpPrice, digits);
+      // Never open a PYRAMID_ADD ticket with a looser SL than an already-protected base ticket!
+      if(action == "PYRAMID_ADD" && slPrice > 0) {{
+         for(int p0 = PositionsTotal() - 1; p0 >= 0; p0--) {{
+            ulong tk0 = PositionGetTicket(p0);
+            if(tk0 == 0) continue;
+            if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+               double curSl0 = PositionGetDouble(POSITION_SL);
+               if(curSl0 > 0.0 && ((side == "LONG" && curSl0 > slPrice) || (side == "SHORT" && curSl0 < slPrice))) slPrice = curSl0;
+            }}
+         }}
+         slPrice = NormalizeDouble(slPrice, digits);
+      }}
       double vol = NormalizeLot(sym, lots);
       string cmt = (action == "PYRAMID_ADD") ? "VNStockProBot_PYR" : "VNStockProBot";
       if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, cmt);
@@ -675,18 +687,29 @@ void ExecuteCommandObject(string cmdObj) {{
    }}
    else if(action == "UPDATE_SL") {{
       // Update SL across ALL bot tickets on this symbol (supports risk-free Pyramiding!)
+      // Monotonic guard: NEVER loosen an existing protective SL & ignore no-op retcode 10025!
       bool anyFound = false;
+      double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
             anyFound = true;
+            double curSl = PositionGetDouble(POSITION_SL);
             double curTp = PositionGetDouble(POSITION_TP);
             long ptype = PositionGetInteger(POSITION_TYPE);
             double tkSl = slPrice;
             if(tkSl > 0 && bid > 0 && ask > 0) {{
                if(ptype == POSITION_TYPE_BUY && tkSl >= bid - minGap) tkSl = NormalizeDouble(bid - minGap, digits);
                if(ptype == POSITION_TYPE_SELL && tkSl <= ask + minGap) tkSl = NormalizeDouble(ask + minGap, digits);
+            }}
+            bool worse = (curSl > 0.0) && ((ptype == POSITION_TYPE_BUY && tkSl < curSl) || (ptype == POSITION_TYPE_SELL && tkSl > curSl));
+            bool sameSl = (curSl > 0.0) && (MathAbs(tkSl - curSl) < MathMax(pt * 2.0, 1e-6));
+            if(worse || sameSl) {{
+               ok = true;
+               outSl = curSl;
+               outTp = curTp;
+               continue;
             }}
             bool modOk = g_trade.PositionModify(tk, tkSl, curTp);
             if(modOk) {{ ok = true; outSl = tkSl; outTp = curTp; }}
