@@ -1639,9 +1639,22 @@ def _notify_security_throttled(user_id: str, throttle_key: str, title: str, deta
     if not user_id:
         return
     now_t = time.time()
-    last_t = _LAST_EXCHANGE_ERR_ALERT_TS.get(throttle_key, 0.0)
+    last_t = float(_LAST_EXCHANGE_ERR_ALERT_TS.get(throttle_key, 0.0))
+    db_key = f"alert_ts:{throttle_key}"[:160]
+    if last_t <= 0.0:
+        try:
+            raw_db_t = get_runtime_setting(db_key, "")
+            if raw_db_t:
+                last_t = float(raw_db_t)
+                _LAST_EXCHANGE_ERR_ALERT_TS[throttle_key] = last_t
+        except Exception:
+            pass
     if (now_t - last_t) >= cooldown_sec:
         _LAST_EXCHANGE_ERR_ALERT_TS[throttle_key] = now_t
+        try:
+            set_runtime_setting(db_key, f"{now_t:.0f}")
+        except Exception:
+            pass
         try:
             notify_security_event(user_id, title, detail)
         except Exception:
@@ -1692,9 +1705,18 @@ def reconcile_binance_account(
             or any(k in low for k in ("invalid api-key", "permissions", "signature", "451", "restricted", "ip"))
         )
         if is_critical_auth:
-            last_ts = _LAST_EXCHANGE_ERR_ALERT_TS.get(aid, 0.0)
-            if (time.time() - last_ts) >= 3600.0:
-                _LAST_EXCHANGE_ERR_ALERT_TS[aid] = time.time()
+            auth_key = f"ex_auth_err:{aid}"
+            now_t = time.time()
+            last_ts = float(_LAST_EXCHANGE_ERR_ALERT_TS.get(auth_key, 0.0))
+            if last_ts <= 0.0:
+                try:
+                    raw_t = get_runtime_setting(f"alert_ts:{auth_key}"[:160], "")
+                    if raw_t:
+                        last_ts = float(raw_t)
+                        _LAST_EXCHANGE_ERR_ALERT_TS[auth_key] = last_ts
+                except Exception:
+                    pass
+            if (now_t - last_ts) >= 3600.0:
                 append_audit_log(
                     user_id=uid,
                     account_id=aid,
@@ -1702,10 +1724,12 @@ def reconcile_binance_account(
                     severity="CRITICAL",
                     summary=f"Lỗi đồng bộ Binance ({account['name']}): {err_msg}",
                 )
-                notify_security_event(
+                _notify_security_throttled(
                     uid,
+                    auth_key,
                     f"⚠️ LỖI KẾT NỐI SÀN BINANCE · {account['name']}",
                     f"{err_msg}\nHãy kiểm tra API Key, hạn 90 ngày, quyền Enable Futures hoặc IP Whitelist trên Binance!",
+                    3600.0,
                 )
         return {
             "ok": False,

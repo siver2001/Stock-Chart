@@ -896,7 +896,7 @@ export default function BotWorkspace({
         tips.push('Máy chủ Vercel đang đặt ở Mỹ nên bị Binance chặn vùng (HTTP 451).')
         tips.push('Cách sửa 15 giây: Vào Vercel → stock-chart-c3m6 → Settings → Functions → Function Region → đổi sang Singapore (sin1) → bấm Save rồi Redeploy!')
       } else if (lower.includes('-2015') || lower.includes('invalid api-key') || lower.includes('permissions')) {
-        tips.push('Kiểm tra bạn đã tạo đúng loại System generated (HMAC) và đã tích bật quyền ✅ Enable Futures chưa.')
+        tips.push('Kiểm tra bạn đã tạo đúng loại Self-generated (Ed25519) — hoặc HMAC có IP tĩnh — và đã tích bật quyền ✅ Enable Futures chưa.')
         tips.push('Kiểm tra không gắn nhầm Key Demo (demo.binance.com) sang ví LIVE (binance.com) hoặc ngược lại.')
         tips.push('Nếu trên Binance có bật giới hạn IP (IP Whitelist) thì tạm bỏ giới hạn IP khi test trên Vercel.')
       } else if (lower.includes('-1022') || lower.includes('signature')) {
@@ -2140,7 +2140,7 @@ export default function BotWorkspace({
                       <strong>Tạo ví LIVE tách riêng:</strong> Bấm nút <strong>+ Kết nối Ví Trade Thật (LIVE)</strong> bên trên (không dùng chung ví với Testnet để tránh nhầm lẫn).
                     </li>
                     <li>
-                      <strong>Tạo API Key trên Binance thật (<code>binance.com</code> · đã duyệt KYC):</strong> Chọn <strong>System generated (HMAC)</strong> → chỉ tích{' '}
+                      <strong>Tạo API Key trên Binance thật (<code>binance.com</code> · đã duyệt KYC):</strong> Chọn <strong>Self-generated (Ed25519)</strong> <em>(dùng nút tạo cặp khóa trong hộp gắn Key; HMAC chỉ mở được Futures khi có IP tĩnh)</em> → chỉ tích{' '}
                       <code>✅ Enable Reading</code> và <code>✅ Enable Futures</code> → <strong>TUYỆT ĐỐI TẮT <code>Enable Withdrawals</code> (Rút tiền)</strong>!
                     </li>
                     <li>
