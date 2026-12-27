@@ -1311,7 +1311,7 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_gold_4h1d_keltner",
         "rank": "🏆 TOP 1",
-        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (MR EMA4 · WR 65.3% · 5Y $54.9k Raw / $31.8k Swap)",
+        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (BE@1.5R · MR EMA4 · WR 65.7% · 5Y $60.6k Raw / $35.1k Swap)",
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
         "weight_global": 0.25,
@@ -1324,7 +1324,7 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_crypto_1d_supertrend",
         "rank": "🥈 TOP 2",
-        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (NO_SG · MR EMA2 · 5Y $48.8k · 10Y $1.1M)",
+        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (NO_SG · MR PrevC · 5Y $48.8k · WR 56.5% · 10Y $1.11M)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
         "weight_global": 0.40,
@@ -1337,7 +1337,7 @@ _ALLOC_PILLARS = [
     {
         "strategy": "us_mega15_1d_rsi2",
         "rank": "🥉 TOP 3",
-        "title": "Cổ phiếu Mỹ Top-120 (Gần đỉnh 52W · Thoát EMA4 · Gap≤1% · 5Y $115.3k · DD -26.7%)",
+        "title": "Cổ phiếu Mỹ Top-120 (Đỉnh 52W · Thoát EMA4 · Gap -5%..+1% · 5Y $121.8k · DD -26.7%)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
         "weight_global": 0.35,

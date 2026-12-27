@@ -83,7 +83,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "partial_frac": 0.0,
         "partial_tp2_r": 0.0,
         "partial_tp2_frac": 0.0,
-        "be_lock_r": 1.2,
+        "be_lock_r": 1.5,
         "be_plus_r": 0.15,
         "pyr_r": 2.0,
         "pyr_frac": 1.0,
@@ -102,11 +102,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 65.3,
+        "backtest_win_rate": 65.7,
         "backtest_pf": 2.46,
-        "backtest_ann_pct": 40.6,
+        "backtest_ann_pct": 43.4,
         "backtest_max_dd": -25.1,
-        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× · 5CB≥4/5 LONG + Bear RSI2>88 SHORT thoát EMA4 · Khóa +0.15R@1.2R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y Raw $54,909 (+40.6%/năm, WR 65.3%, PF 2.46, Sh 1.08, MC50 0.0%) · Swap $31,814 (PF 1.96) · GC+SI 2Y $58,996 · 10Y $40,584 (PF 3.47)!",
+        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× · 5CB≥4/5 LONG + Bear RSI2>88 SHORT thoát EMA4 · Khóa +0.15R@1.5R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y Raw $60,575 (+43.4%/năm, WR 65.7%, Sh 1.13, MC50 0.0%) · Swap $35,107 (+28.6%/năm, WR 59.3%, Sh 0.84) · GC+SI 2Y $58,996!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -180,11 +180,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 54.2,
+        "backtest_win_rate": 56.5,
         "backtest_pf": 2.05,
         "backtest_ann_pct": 37.3,
-        "backtest_max_dd": -37.4,
-        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · NO_SG · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 thoát EMA2 tối đa 2 slot): 5Y Futures $48,799 (+37.3%/năm, WR 54.2%, PF 2.05, DD -37.4%, Sh 1.02, 0 Liqs) · 10Y Spot $1,101,825 (DD -40.3%, Sh 1.37)!",
+        "backtest_max_dd": -36.7,
+        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · NO_SG · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 thoát Close>PrevClose tối đa 2 slot): 5Y Futures $48,812 (+37.3%/năm, WR 56.5%, DD -36.7%, Sh 1.02, 0 Liqs) · 10Y Spot $1,107,706 (WR 61.5%, DD -39.4%, Sh 1.38)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -203,6 +203,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_cooldown": 1,
         "default_spike_guard": 0.0,
         "gap_up_cap_pct": 0.01,
+        "gap_down_cap_pct": 0.05,
         "default_direction": "LONG",
         "partial_tp_r": 0.0,
         "trail_atr_mult": 0.0,
@@ -213,11 +214,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 70.3,
-        "backtest_pf": 1.29,
-        "backtest_ann_pct": 63.1,
+        "backtest_win_rate": 70.4,
+        "backtest_pf": 1.54,
+        "backtest_ann_pct": 64.9,
         "backtest_max_dd": -26.7,
-        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 · Chọn mã gần đỉnh 52W + Gap≤1% · Thoát EMA4 / RSI2>75 / 12d · x2/Risk 2.5%): ALL 105 5Y $115,258 (+63.1%/năm, WR 70.3%, DD -26.7% vs cũ $61,853/-34.8%) · 9.2Y $268,639 (DD -28.9%, Sharpe 1.31 vs cũ $93,276/-42.4%/0.95)!",
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 · Chọn mã gần đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d · x2/Risk 2.5%): ALL 105 5Y $121,840 (+64.9%/năm, WR 70.4%, DD -26.7%, Sh 1.73) · 9.2Y $272,119 (WR 69.7%, DD -31.0%, Sh 1.27)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -876,7 +877,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
 
     if strategy_id == "bot_gold_4h1d_keltner":
         # TOP 1 DUAL88 + PYR 1.0x:
-        # LONG (TR): 1W+1D Bull + 5CB >= 4/5 crossover, SL 2.0xATR, BE+0.15R@1.2R, PYR+1.0x@2.0R (SL+0.25R), exit 1D Bear.
+        # LONG (TR): 1W+1D Bull + 5CB >= 4/5 crossover, SL 2.0xATR, BE+0.15R@1.5R, PYR+1.0x@2.0R (SL+0.25R), exit 1D Bear.
         # SHORT (MR): ONLY in 1W+1D Bear when RSI(2) > 88, SL 2.5xATR, NO pyramid, exit Close<EMA4 / RSI2<25 / 3d!
         ema4_g_s = close_s.ewm(span=4, adjust=False).mean()
         ema4_g_v = float(ema4_g_s.iloc[eval_idx]) if not np.isnan(ema4_g_s.iloc[eval_idx]) else eval_close
@@ -893,7 +894,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R@1.2R + PYR+1.0x@2.0R
-            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.2R + PYR+1.0×@2.0R · Điểm {signal_score:.0f}/100"
+            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.5R + PYR+1.0×@2.0R · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             entry_kind = "MR"
@@ -941,15 +942,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
         btc_bear_ok = not bool(btc_reg["is_bull"])
 
-        # Reuse Wilder RSI(2) & fast EMA2 for DUAL12 MR Dip-Buyer (strictly dominates E3/E4/E5/E6 on 5Y, 10Y & 0.15% heavy fee!)
-        ema2_c_s = close_s.ewm(span=2, adjust=False).mean()
-        ema2_c_v = float(ema2_c_s.iloc[eval_idx]) if not np.isnan(ema2_c_s.iloc[eval_idx]) else eval_close
+        # Reuse Wilder RSI(2) & zero-parameter first-green-day exit (Close > Close[t-1]) for DUAL12 MR Dip-Buyer!
+        prev_close_v = float(close_s.iloc[eval_idx - 1]) if eval_idx > 0 else eval_close
         mr_long_th = float(strat.get("mr_long_rsi_th") or 12.0)
         panic_cover_short = bool(rsi2_v < 6.0)
         climax_lock_long = False  # Disabled: DUAL12 ST_RAW + PYR 0.5x + Trail 4.0xATR beats early climax exit!
 
         exit_long_signal = bool(st_now == -1)
-        mr_exit_long = bool(eval_close > ema2_c_v or rsi2_v > 75.0)
+        mr_exit_long = bool((eval_idx > 0 and eval_close > prev_close_v) or rsi2_v > 75.0)
         exit_short_signal = bool(st_now == 1)
 
         if (
@@ -980,8 +980,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = round(max(0.0, min(99.9, 100.0 - rsi2_v)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
-            take_profit = 0.0  # MR Dip-Buyer: exit Close>EMA2 / RSI2>75 / 10d (no pyramid, max 2 slots)
-            score_text = f"DUAL12 MR Dip-Buyer: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Thoát EMA2 · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # MR Dip-Buyer: exit Close>PrevClose / RSI2>75 / 10d (no pyramid, max 2 slots)
+            score_text = f"DUAL12 MR Dip-Buyer: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Thoát Close>PrevC · Điểm {signal_score:.0f}/100"
         elif (
             btc_bear_ok
             and eval_close < e50_v
@@ -3036,6 +3036,7 @@ def run_bot_cycle(
             bar_range_atr = float(ev.get("bar_range_atr") or 0.0)
             spike_blocked = spike_cap > 0 and bar_range_atr > spike_cap
             gap_up_cap = float(strat.get("gap_up_cap_pct") or 0.0)
+            gap_down_cap = float(strat.get("gap_down_cap_pct") or 0.0)
             eval_c_ref = float(ev.get("eval_close") or 0.0)
             live_p_ref = float(ev.get("live_price") or 0.0)
             gap_up_blocked = (
@@ -3043,6 +3044,12 @@ def run_bot_cycle(
                 and sig_side == "LONG"
                 and eval_c_ref > 0.0
                 and live_p_ref > eval_c_ref * (1.0 + gap_up_cap)
+            )
+            gap_down_blocked = (
+                gap_down_cap > 0.0
+                and sig_side == "LONG"
+                and eval_c_ref > 0.0
+                and live_p_ref < eval_c_ref * (1.0 - gap_down_cap)
             )
             gap_up_pct_val = ((live_p_ref / eval_c_ref) - 1.0) * 100.0 if (eval_c_ref > 0.0 and live_p_ref > 0.0) else 0.0
             cooldown_blocked = cd_until_ts > 0 and eval_bar_ts < cd_until_ts
@@ -3117,6 +3124,12 @@ def run_bot_cycle(
                 note = (
                     f"{rank_tag}Mở cửa gap tăng +{gap_up_pct_val:.2f}% vượt trần +{gap_up_cap*100:.1f}% "
                     f"so với giá đóng nến tín hiệu ({eval_c_ref:,.2f} → {live_p_ref:,.2f}) — không mua đuổi."
+                )
+            elif gap_down_blocked:
+                sig_status = "SKIPPED_GAP_DOWN_KNIFE"
+                note = (
+                    f"{rank_tag}Mở cửa gap giảm {gap_up_pct_val:.2f}% vượt ngưỡng -{gap_down_cap*100:.1f}% "
+                    f"so với giá đóng nến tín hiệu ({eval_c_ref:,.2f} → {live_p_ref:,.2f}) — né bắt dao rơi tin xấu."
                 )
             elif opened_this_account >= max_new_per_cycle:
                 sig_status = "SKIPPED_LOWER_SCORE"
