@@ -1311,7 +1311,7 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_gold_4h1d_keltner",
         "rank": "🏆 TOP 1",
-        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (WR 65.2% · 5Y $53k Raw / $31.1k Swap)",
+        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (MR EMA4 · WR 65.3% · 5Y $54.9k Raw / $31.8k Swap)",
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
         "weight_global": 0.25,
@@ -1324,7 +1324,7 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_crypto_1d_supertrend",
         "rank": "🥈 TOP 2",
-        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (NO_SG · 5Y $42.6k · 10Y $672.8k)",
+        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (NO_SG · MR EMA2 · 5Y $48.8k · 10Y $1.1M)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
         "weight_global": 0.40,

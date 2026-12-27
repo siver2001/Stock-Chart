@@ -102,11 +102,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0003,
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
-        "backtest_win_rate": 65.2,
-        "backtest_pf": 2.42,
-        "backtest_ann_pct": 39.7,
+        "backtest_win_rate": 65.3,
+        "backtest_pf": 2.46,
+        "backtest_ann_pct": 40.6,
         "backtest_max_dd": -25.1,
-        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× · 5CB≥4/5 LONG + Bear RSI2>88 SHORT · Khóa +0.15R@1.2R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y $53,159 (+39.7%/năm, WR 65.2%, PF 2.42, DD -25.1%, MC50 0.0%) · GC+SI 2Y $58,996 · 10Y $40,584 (PF 3.47)!",
+        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× · 5CB≥4/5 LONG + Bear RSI2>88 SHORT thoát EMA4 · Khóa +0.15R@1.2R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y Raw $54,909 (+40.6%/năm, WR 65.3%, PF 2.46, Sh 1.08, MC50 0.0%) · Swap $31,814 (PF 1.96) · GC+SI 2Y $58,996 · 10Y $40,584 (PF 3.47)!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -180,11 +180,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 54.4,
-        "backtest_pf": 1.82,
-        "backtest_ann_pct": 33.6,
-        "backtest_max_dd": -29.8,
-        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · NO_SG · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 tối đa 2 slot): 2.3Y $24,757 (WR 53.3%) · 5Y Futures $42,565 (DD -42.4%, 0 Liqs, MC50 0.8%) · 10Y NO_SG $672,785 (vs SpikeGuard>2.8 chỉ $296,218)!",
+        "backtest_win_rate": 54.2,
+        "backtest_pf": 2.05,
+        "backtest_ann_pct": 37.3,
+        "backtest_max_dd": -37.4,
+        "summary": "TOP 2 Crypto Siêu Bộ (DUAL12 + PYR 0.5× · NO_SG · ST_RAW Trend ưu tiên + Nhồi +0.5×@1.8R khóa SL +0.25R + Bắt đáy RSI2<12 thoát EMA2 tối đa 2 slot): 5Y Futures $48,799 (+37.3%/năm, WR 54.2%, PF 2.05, DD -37.4%, Sh 1.02, 0 Liqs) · 10Y Spot $1,101,825 (DD -40.3%, Sh 1.37)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -847,8 +847,6 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     tsi_sig_all = tsi_all.ewm(span=13, adjust=False).mean()
     tsi_v = float(tsi_all.iloc[eval_idx])
     tsi_sig_v = float(tsi_sig_all.iloc[eval_idx])
-    ema5_s = close_s.ewm(span=5, adjust=False).mean()
-    ema5_v = float(ema5_s.iloc[eval_idx]) if not np.isnan(ema5_s.iloc[eval_idx]) else eval_close
     ema140_s = close_s.ewm(span=140, adjust=False).mean()
     ema140_v = float(ema140_s.iloc[eval_idx]) if not np.isnan(ema140_s.iloc[eval_idx]) else eval_close
     delta_r2 = close_s.diff()
@@ -879,12 +877,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     if strategy_id == "bot_gold_4h1d_keltner":
         # TOP 1 DUAL88 + PYR 1.0x:
         # LONG (TR): 1W+1D Bull + 5CB >= 4/5 crossover, SL 2.0xATR, BE+0.15R@1.2R, PYR+1.0x@2.0R (SL+0.25R), exit 1D Bear.
-        # SHORT (MR): ONLY in 1W+1D Bear when RSI(2) > 88, SL 2.5xATR, NO pyramid, exit Close<EMA5 / RSI2<25 / 3d!
+        # SHORT (MR): ONLY in 1W+1D Bear when RSI(2) > 88, SL 2.5xATR, NO pyramid, exit Close<EMA4 / RSI2<25 / 3d!
+        ema4_g_s = close_s.ewm(span=4, adjust=False).mean()
+        ema4_g_v = float(ema4_g_s.iloc[eval_idx]) if not np.isnan(ema4_g_s.iloc[eval_idx]) else eval_close
         mr_short_th = float(strat.get("mr_short_rsi_th") or 88.0)
         long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4)
         short_ok = htf_bear and htf_wk_bear and (rsi2_v > mr_short_th)
         exit_long_signal = bool(htf_bear)
-        exit_short_signal = bool(eval_close < ema5_v or rsi2_v < 25.0)
+        exit_short_signal = bool(eval_close < ema4_g_v or rsi2_v < 25.0)
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
@@ -900,8 +900,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = round(max(0.0, min(99.9, rsi2_v)), 1)
             stop_loss = round(live_price + 2.5 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = 0.0  # MR SHORT: exit Close<EMA5 / RSI2<25 / 3d (no pyramid)
-            score_text = f"DUAL88 Bear MR SHORT: 1W+1D Bear + RSI2={rsi2_v:.1f}>{mr_short_th:g} · Thoát EMA5/RSI2<25/3d"
+            take_profit = 0.0  # MR SHORT: exit Close<EMA4 / RSI2<25 / 3d (no pyramid)
+            score_text = f"DUAL88 Bear MR SHORT: 1W+1D Bear + RSI2={rsi2_v:.1f}>{mr_short_th:g} · Thoát EMA4/RSI2<25/3d"
 
     elif strategy_id == "bot_gold_1h_supertrend_tsi":
         # TOP 1B UPGRADED: Keltner/SuperTrend + User's 5 Core Indicators Filter (>= 3/5) + 1D + 1W!
@@ -941,13 +941,15 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
         btc_bear_ok = not bool(btc_reg["is_bull"])
 
-        # Reuse Wilder RSI(2) & EMA5 for DUAL12 MR Dip-Buyer and Asymmetric SHORT Panic Cover
+        # Reuse Wilder RSI(2) & fast EMA2 for DUAL12 MR Dip-Buyer (strictly dominates E3/E4/E5/E6 on 5Y, 10Y & 0.15% heavy fee!)
+        ema2_c_s = close_s.ewm(span=2, adjust=False).mean()
+        ema2_c_v = float(ema2_c_s.iloc[eval_idx]) if not np.isnan(ema2_c_s.iloc[eval_idx]) else eval_close
         mr_long_th = float(strat.get("mr_long_rsi_th") or 12.0)
         panic_cover_short = bool(rsi2_v < 6.0)
         climax_lock_long = False  # Disabled: DUAL12 ST_RAW + PYR 0.5x + Trail 4.0xATR beats early climax exit!
 
         exit_long_signal = bool(st_now == -1)
-        mr_exit_long = bool(eval_close > ema5_v or rsi2_v > 75.0)
+        mr_exit_long = bool(eval_close > ema2_c_v or rsi2_v > 75.0)
         exit_short_signal = bool(st_now == 1)
 
         if (
@@ -978,8 +980,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = round(max(0.0, min(99.9, 100.0 - rsi2_v)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
-            take_profit = 0.0  # MR Dip-Buyer: exit Close>EMA5 / RSI2>75 / 10d (no pyramid, max 2 slots)
-            score_text = f"DUAL12 MR Dip-Buyer: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # MR Dip-Buyer: exit Close>EMA2 / RSI2>75 / 10d (no pyramid, max 2 slots)
+            score_text = f"DUAL12 MR Dip-Buyer: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Thoát EMA2 · Điểm {signal_score:.0f}/100"
         elif (
             btc_bear_ok
             and eval_close < e50_v
