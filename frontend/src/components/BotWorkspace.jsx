@@ -2238,7 +2238,7 @@ export default function BotWorkspace({
                           <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                           <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                           <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R+PYR 1×+HTF | S: Bear RSI>88 MR' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 ST+BE+0.12R+PYR 0.5×+Tr4× | DIP RSI<12 MR' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 RSI2<20+CMF>0 NO_TP (EMA5/RSI75/12d)' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R@1.5R+PYR 1×+HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 ST+BE+0.12R+PYR 0.5×+Tr4× | DIP RSI<12 → PrevC' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 Đỉnh 52W · Gap -5%..+1% · Thoát EMA4/RSI75/12d' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                           <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                           {(acct.last_exchange_sync_at || (isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE'))) && (
                             <>
@@ -2549,9 +2549,9 @@ export default function BotWorkspace({
                                 : pos.partial_tp_done
                                 ? `Bậc 1 xong (${pos.strategy === 'bot_crypto_1d_supertrend' ? (pos.side === 'SHORT' ? '60%' : '35%') : pos.strategy === 'bot_gold_4h1d_keltner' ? (pos.side === 'SHORT' ? '45%' : '35%') : '50%'})`
                                 : pos.strategy === 'bot_gold_4h1d_keltner'
-                                ? (pos.entry_kind === 'MR' || pos.side === 'SHORT' ? 'MR: EMA5 / RSI2<25' : (pos.pyr_done ? 'Đã nhồi PYR +1.0×' : 'BE+0.15R · PYR@+2R'))
+                                ? (pos.entry_kind === 'MR' || pos.side === 'SHORT' ? 'MR: EMA4 / RSI2<25' : (pos.pyr_done ? 'Đã nhồi PYR +1.0×' : 'BE+0.15R@1.5R · PYR@+2R'))
                                 : pos.strategy === 'bot_crypto_1d_supertrend'
-                                ? (pos.entry_kind === 'MR' ? 'MR: EMA5 / RSI2>75' : (pos.pyr_done ? 'Đã nhồi PYR +0.5×' : 'BE+0.12R · PYR@+1.8R'))
+                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : (pos.pyr_done ? 'Đã nhồi PYR +0.5×' : 'BE+0.12R · PYR@+1.8R'))
                                 : pos.strategy?.startsWith('bot_gold_')
                                 ? 'Chốt 50% (+1.5R)'
                                 : 'Chốt 50% (+2R)'}
@@ -3084,7 +3084,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0` · x6) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+PYR0.5 · NO_SG` · x2) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `RSI2&lt;20+CMF&gt;0 · Gap≤1%` · x2) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
+                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+PYR0.5 · NO_SG · MR PrevC`) + <strong>35% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
                   </p>
                 </div>
               </div>
@@ -3292,7 +3292,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: BE+0.15R@1.2R + PYR+1.0×@2R + HTF | S: Bear RSI>88 MR' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'ST: BE+0.12R@1.5R + PYR+0.5×@1.8R + Tr4× | MR: RSI<12' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'NO_TP (EMA5 / RSI2>75 / 12d)' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: BE+0.15R@1.5R + PYR+1.0×@2R + HTF | S: Bear RSI>88 → EMA4' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'ST: BE+0.12R@1.5R + PYR+0.5×@1.8R + Tr4× | MR: RSI<12 → PrevC' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'Đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>
@@ -4295,7 +4295,7 @@ export default function BotWorkspace({
             <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 12.5 }}>
                 Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng tối ưu lợi nhuận / rủi ro:
-                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · NO_SG)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Gap≤1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
+                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · NO_SG · MR PrevC)</strong> · <strong>35% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Gap -5%..+1%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
               </div>
             </div>
 

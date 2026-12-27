@@ -189,7 +189,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 · Gần đỉnh 52W · Thoát EMA4 · Gap≤1%) · Cổ phiếu Mỹ & ETF 1D (x2)",
+        "name": "🥉 TOP 3 (120+ mã Mỹ · RSI2<20 + CMF>0 · Đỉnh 52W · Thoát EMA4 · Gap -5%..+1%) · Cổ phiếu Mỹ & ETF 1D (x2)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -591,20 +591,20 @@ def _get_btc_regime_data() -> Dict[str, Any]:
 
 
 def _is_spy_bullish() -> bool:
+    """Cached 10-minute SPY 1D regime (SPY > EMA50) — exact 1-to-1 parity with validated 5Y/9.2Y backtests!"""
     with _REGIME_LOCK:
         now_ts = _utc_now().timestamp()
         if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
             return bool(_SPY_REGIME_CACHE.get("is_bull", True))
         try:
-            end_dt = _utc_now().strftime("%Y-%m-%d")
-            start_dt = (_utc_now() - timedelta(days=360)).strftime("%Y-%m-%d")
+            end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+            start_dt = (_utc_now() - timedelta(days=200)).strftime("%Y-%m-%d")
             sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D")
-            if sdf is not None and len(sdf) >= 200:
+            if sdf is not None and len(sdf) >= 55:
                 sc = sdf["close"].astype(float)
-                ma50 = sc.rolling(50, min_periods=30).mean()
-                ma200 = sc.rolling(200, min_periods=100).mean()
-                idx = len(sc) - 2 if len(sc) >= 202 else len(sc) - 1
-                is_bull = bool(float(sc.iloc[idx]) > float(ma50.iloc[idx]) and float(ma50.iloc[idx]) > float(ma200.iloc[idx]))
+                e50 = sc.ewm(span=50, adjust=False).mean()
+                idx = len(sc) - 2 if len(sc) >= 57 else len(sc) - 1
+                is_bull = bool(float(sc.iloc[idx]) > float(e50.iloc[idx]))
                 _SPY_REGIME_CACHE["ts"] = now_ts
                 _SPY_REGIME_CACHE["is_bull"] = is_bull
                 return is_bull
@@ -893,7 +893,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = _calc_priority_score("LONG")
             stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
-            take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R@1.2R + PYR+1.0x@2.0R
+            take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R@1.5R + PYR+1.0x@2.0R
             score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.5R + PYR+1.0×@2.0R · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"

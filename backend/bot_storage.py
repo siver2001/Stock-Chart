@@ -1576,6 +1576,7 @@ def anchor_mt5_position_fill(
         if fill_lots > 0 and contract_size > 0:
             new_qty = float(fill_lots) * float(contract_size)
         new_notional = abs(new_qty * fp)
+        new_margin = round(new_notional / max(1.0, float(pos["leverage"] or 1.0)), 2)
 
         if actual_sl > 0 and ((side == "LONG" and actual_sl < fp) or (side == "SHORT" and actual_sl > fp)):
             new_sl = round(float(actual_sl), 5)
@@ -1608,14 +1609,14 @@ def anchor_mt5_position_fill(
             """
             UPDATE bot_positions
             SET entry_price = ?, init_entry_price = ?, current_price = ?, best_price = ?,
-                qty = ?, init_qty = ?, notional_usd = ?,
+                qty = ?, init_qty = ?, notional_usd = ?, margin_usd = ?,
                 stop_loss_price = ?, hard_stop_price = ?, take_profit_price = ?,
                 init_sl_dist = ?, partial_tp_price = ?, partial_tp2_price = ?
             WHERE id = ? AND account_id = ?
             """,
             (
                 round(fp, 5), round(fp, 5), round(fp, 5), round(fp, 5),
-                round(new_qty, 6), round(new_qty, 6), round(new_notional, 2),
+                round(new_qty, 6), round(new_qty, 6), round(new_notional, 2), new_margin,
                 new_sl, new_sl, new_tp, round(sl_dist, 5), new_p1, new_p2, position_id, account_id,
             ),
         )
