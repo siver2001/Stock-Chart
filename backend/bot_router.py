@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from bot_engine import (
     STRATEGY_CATALOG,
+    check_and_alert_cron_gap,
     close_position_manual,
     compute_rebalance_plan,
     panic_close_accounts,
@@ -76,6 +77,7 @@ from bot_storage import (
     get_active_password_reset,
     get_auto_scan_config,
     get_db_path,
+    get_slippage_summary,
     get_user_by_email,
     get_user_by_id,
     get_user_totp_secret,
@@ -1084,6 +1086,7 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
         "accounts": accounts,
         "open_positions": open_positions,
         "recent_signals": recent_signals,
+        "slippage_stats": get_slippage_summary(uid, days=30),
         "telegram_configured": bool(ctx["user"].get("telegram_bot_token_enc") and ctx["user"].get("telegram_chat_id")),
         "storage": get_storage_status(),
     }
@@ -1866,7 +1869,8 @@ def bot_cron_tick(
     init_bot_db()
     if count_users() == 0:
         return {"ok": True, "skipped": True, "reason": "no_users_initialized", "storage": get_storage_status()}
-    if not get_auto_scan_config().get("enabled", True):
+    auto_cfg = get_auto_scan_config()
+    if not auto_cfg.get("enabled", True):
         return {
             "ok": True,
             "skipped": True,
@@ -1874,8 +1878,13 @@ def bot_cron_tick(
             "scheduler": get_scheduler_status(),
             "storage": get_storage_status(),
         }
+    prev_last_run_at = str(auto_cfg.get("last_run_at") or "")
     res = run_bot_cycle(user_id=None)
     record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
+    try:
+        check_and_alert_cron_gap(prev_last_run_at)
+    except Exception:
+        pass
     has_err = int(res.get("errors_count") or 0) > 0
     if (
         has_err

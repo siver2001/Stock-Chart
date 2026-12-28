@@ -1686,6 +1686,16 @@ export default function BotWorkspace({
               </span>
             </button>
           )}
+          {scheduler?.enabled && Number(scheduler?.seconds_since_last_run || 0) > 900 && (
+            <span
+              className={`tv-bot-pill ${Number(scheduler.seconds_since_last_run) > 1800 ? 'red' : 'amber'}`}
+              title={`Lần quét gần nhất: ${fmtTime(scheduler.last_run_at)} (kiểm tra GitHub Actions / Vercel nếu trễ >30 phút)`}
+              style={{ fontSize: 11, padding: '3px 8px' }}
+            >
+              {Number(scheduler.seconds_since_last_run) > 1800 ? '⚠️' : '⏳'} Trễ{' '}
+              {Math.max(1, Math.floor(Number(scheduler.seconds_since_last_run) / 60))}p
+            </span>
+          )}
           <button
             type="button"
             className="tv-bot-scan-btn"
@@ -1823,6 +1833,36 @@ export default function BotWorkspace({
                 </div>
               </div>
             </div>
+
+            {overview?.slippage_stats?.samples_count > 0 && (
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: '#94a3b8',
+                  marginTop: -4,
+                  marginBottom: 10,
+                  display: 'flex',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>
+                  📏 Trượt giá TB (30n):{' '}
+                  <b style={{ color: Number(overview.slippage_stats.avg_slippage_bps) <= 5 ? '#34d399' : '#fbbf24' }}>
+                    {Number(overview.slippage_stats.avg_slippage_bps) >= 0 ? '+' : ''}
+                    {Number(overview.slippage_stats.avg_slippage_bps).toFixed(1)} bps
+                  </b>
+                  {' '}(max {Number(overview.slippage_stats.max_slippage_bps) >= 0 ? '+' : ''}
+                  {Number(overview.slippage_stats.max_slippage_bps).toFixed(1)} bps · {overview.slippage_stats.samples_count} lệnh)
+                </span>
+                <span>
+                  Maker: <b>{overview.slippage_stats.maker_count}</b> / Market: <b>{overview.slippage_stats.market_count}</b>
+                </span>
+                <span>
+                  Phí 30n: <b>{fmtUsd(overview.slippage_stats.total_fee_usd)}</b>
+                </span>
+              </div>
+            )}
 
             {/* Quick 3-Step Interactive Setup & Status Checklist */}
             {(() => {

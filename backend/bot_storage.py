@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -385,6 +385,14 @@ def init_bot_db() -> None:
         ):
             if col_name not in mt5_cmd_cols:
                 conn.execute(f"ALTER TABLE bot_mt5_commands ADD COLUMN {col_name} {col_def}")
+
+        order_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_orders)").fetchall()}
+        for col_name, col_def in (
+            ("expected_price", "REAL DEFAULT 0.0"),
+            ("slippage_bps", "REAL DEFAULT 0.0"),
+        ):
+            if col_name not in order_cols:
+                conn.execute(f"ALTER TABLE bot_orders ADD COLUMN {col_name} {col_def}")
 
 
 # ---------------------------------------------------------------------------
@@ -2018,3 +2026,41 @@ def ack_mt5_command(
     out["fill_lots"] = float(fill_lots or 0.0)
     out["error_msg"] = str(error_msg or "")
     return out
+
+
+def get_slippage_summary(user_id: str, days: int = 30) -> Dict[str, Any]:
+    """Aggregates real execution slippage (bps) & Maker/Market fill mix over the last `days`."""
+    init_bot_db()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT o.order_type, o.expected_price, o.slippage_bps, o.fee_usd
+            FROM bot_orders o
+            JOIN bot_accounts a ON a.id = o.account_id
+            WHERE a.user_id = ? AND o.created_at >= ?
+            """,
+            (user_id, cutoff),
+        ).fetchall()
+    bps_vals: List[float] = []
+    maker_cnt = 0
+    market_cnt = 0
+    total_fee = 0.0
+    for r in rows:
+        ot = str(r["order_type"] or "").upper()
+        if "LIMIT" in ot:
+            maker_cnt += 1
+        elif ot == "MARKET":
+            market_cnt += 1
+        total_fee += float(r["fee_usd"] or 0.0)
+        if float(r["expected_price"] or 0.0) > 0:
+            bps_vals.append(float(r["slippage_bps"] or 0.0))
+    return {
+        "days": int(days),
+        "samples_count": len(bps_vals),
+        "avg_slippage_bps": round(sum(bps_vals) / len(bps_vals), 2) if bps_vals else 0.0,
+        "max_slippage_bps": round(max(bps_vals), 2) if bps_vals else 0.0,
+        "maker_count": maker_cnt,
+        "market_count": market_cnt,
+        "total_fee_usd": round(total_fee, 4),
+    }

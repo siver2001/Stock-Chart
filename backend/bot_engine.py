@@ -50,6 +50,7 @@ from bot_storage import (
     enqueue_mt5_command,
     get_account,
     get_runtime_setting,
+    get_slippage_summary,
     init_bot_db,
     list_accounts,
     load_mt5_bars,
@@ -1160,6 +1161,19 @@ def _format_lot_hint_for_market(symbol: str, qty: float, market: str) -> str:
     return ""
 
 
+def _calc_slippage_bps(side: str, action: str, expected_price: float, fill_price: float) -> float:
+    """Signed adverse slippage in basis points (+ = worse fill, - = price improvement)."""
+    exp_p = float(expected_price or 0.0)
+    fil_p = float(fill_price or 0.0)
+    if exp_p <= 0 or fil_p <= 0:
+        return 0.0
+    is_long = str(side or "").upper() == "LONG"
+    act = str(action or "").upper()
+    is_buy = (act in ("OPEN", "PYRAMID_ADD") and is_long) or (act in ("CLOSE", "PARTIAL_TP", "PARTIAL_TP1", "PARTIAL_TP2") and not is_long)
+    raw = ((fil_p - exp_p) / exp_p) * 10000.0 if is_buy else ((exp_p - fil_p) / exp_p) * 10000.0
+    return round(max(-500.0, min(500.0, raw)), 2)
+
+
 def _close_position_internal(
     account: Dict[str, Any],
     pos: Dict[str, Any],
@@ -1170,6 +1184,7 @@ def _close_position_internal(
     override_realized_pnl: Optional[float] = None,
     override_exit_fee: Optional[float] = None,
 ) -> Dict[str, Any]:
+    expected_close_price = float(exit_price or 0.0)
     if (not skip_exchange_close) and _is_live_binance_account(account, pos["symbol"]):
         ex_res = bot_binance.close_futures_position(
             account["id"], account["mode"], pos["symbol"], pos["side"], float(pos["qty"])
@@ -1255,10 +1270,11 @@ def _close_position_internal(
             """,
             (exit_price, exit_price, reason, round(total_fee, 4), round(total_trade_pnl, 2), round(net_pnl_pct, 2), now, pos["id"]),
         )
+        close_slip_bps = _calc_slippage_bps(pos["side"], "CLOSE", expected_close_price, exit_price)
         conn.execute(
             """
-            INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
-            VALUES (?, ?, ?, ?, ?, 'CLOSE', ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, expected_price, slippage_bps, qty, notional_usd, fee_usd, reason, created_at)
+            VALUES (?, ?, ?, ?, ?, 'CLOSE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(uuid.uuid4()),
@@ -1269,6 +1285,8 @@ def _close_position_internal(
                 "MARKET" if any(k in reason.upper() for k in ("PANIC", "HARD", "SL")) else account["order_type"],
                 account["mode"],
                 exit_price,
+                round(expected_close_price, 6),
+                close_slip_bps,
                 qty,
                 round(notional_exit, 2),
                 round(exit_fee, 4),
@@ -2936,16 +2954,17 @@ def run_bot_cycle(
                                     new_close_sl = max(new_close_sl, pyr_sl_target)
                                 pyr_done = True
                                 pyr_reason = f"Nhồi miễn phí +{pyr_frac_cfg:g}× @ +{pyr_r_cfg:g}R · SL khóa +{pyr_sl_lock_r:g}R ({new_hard_sl:,.4f})"
+                                pyr_slip_bps = _calc_slippage_bps(side, "PYRAMID_ADD", live_p, pyr_fill_p)
                                 with db_conn() as conn:
                                     conn.execute(
                                         """
-                                        INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
-                                        VALUES (?, ?, ?, ?, ?, 'PYRAMID_ADD', ?, ?, ?, ?, ?, ?, ?, ?)
+                                        INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, expected_price, slippage_bps, qty, notional_usd, fee_usd, reason, created_at)
+                                        VALUES (?, ?, ?, ?, ?, 'PYRAMID_ADD', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                         """,
                                         (
                                             str(uuid.uuid4()), aid, pos["id"], sym, side,
                                             "MT5_EA_BRIDGE" if _is_mt5_bridge_account(acct) else "MARKET",
-                                            acct["mode"], pyr_fill_p, add_qty, round(add_not_actual, 2), round(pyr_fee, 4),
+                                            acct["mode"], pyr_fill_p, round(live_p, 6), pyr_slip_bps, add_qty, round(add_not_actual, 2), round(pyr_fee, 4),
                                             pyr_reason, now_iso,
                                         ),
                                     )
@@ -3307,6 +3326,7 @@ def run_bot_cycle(
                 else:
                     exec_mode = fresh_acct["mode"]
                     exec_order_type = entry_style
+                    expected_open_price = live_p
                     exchange_ok = True
                     exchange_err = ""
                     mt5_open_lots = 0.0
@@ -3442,15 +3462,16 @@ def run_bot_cycle(
                                     now_iso, now_iso,
                                 ),
                             )
+                            open_slip_bps = _calc_slippage_bps(sig_side, "OPEN", expected_open_price, live_p)
                             conn.execute(
                                 """
-                                INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, qty, notional_usd, fee_usd, reason, created_at)
-                                VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)
+                                INSERT INTO bot_orders (id, account_id, position_id, symbol, side, action, order_type, mode, price, expected_price, slippage_bps, qty, notional_usd, fee_usd, reason, created_at)
+                                VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     str(uuid.uuid4()), aid, pos_id, sym, sig_side, exec_order_type, exec_mode,
-                                    live_p, qty, round(notional_usd, 2), round(open_fee, 4),
-                                    f"Risk {risk_pct:g}% | {ev.get('score_text', '')}", now_iso,
+                                    live_p, round(expected_open_price, 6), open_slip_bps, qty, round(notional_usd, 2), round(open_fee, 4),
+                                    f"Risk {eff_risk_pct:g}% | {ev.get('score_text', '')}", now_iso,
                                 ),
                             )
                         open_symbols[sym] = sig_side
@@ -3558,6 +3579,10 @@ def run_bot_cycle(
         for uid_rem in seen_uids:
             try:
                 maybe_send_monthly_rebalance_reminder(uid_rem, now_dt=now_dt)
+            except Exception:
+                pass
+            try:
+                maybe_send_weekly_report(uid_rem, now_dt=now_dt)
             except Exception:
                 pass
 
@@ -3834,3 +3859,133 @@ def maybe_send_monthly_rebalance_reminder(
             )
         sent_results.append({"zone": zone, "month": ym, "sent": bool(ok), "message": msg})
     return sent_results
+
+
+def maybe_send_weekly_report(
+    user_id: str,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Send at most ONE weekly performance & slippage Telegram report per user
+    every Monday (UTC weekday == 0), idempotently tracked in bot_runtime_settings.
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if dt.weekday() != 0:
+        return {"sent": False, "reason": "not_monday"}
+    iso_y, iso_w, _ = dt.isocalendar()
+    week_key = f"{iso_y}-W{iso_w:02d}"
+    setting_key = f"weekly_report_iso:{user_id}"
+    if get_runtime_setting(setting_key, "") == week_key:
+        return {"sent": False, "reason": "already_sent"}
+
+    accts = list_accounts(user_id)
+    if not accts:
+        return {"sent": False, "reason": "no_accounts"}
+
+    cutoff_7d = (dt - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db_conn() as conn:
+        closed_7d = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT p.realized_pnl_usd, p.fee_paid_usd, p.funding_paid_usd
+                FROM bot_positions p
+                JOIN bot_accounts a ON a.id = p.account_id
+                WHERE a.user_id = ? AND p.status = 'CLOSED' AND p.closed_at >= ?
+                """,
+                (user_id, cutoff_7d),
+            ).fetchall()
+        ]
+        open_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT p.unrealized_pnl_usd
+                FROM bot_positions p
+                JOIN bot_accounts a ON a.id = p.account_id
+                WHERE a.user_id = ? AND p.status = 'OPEN'
+                """,
+                (user_id,),
+            ).fetchall()
+        ]
+
+    n_closed = len(closed_7d)
+    wins = sum(1 for r in closed_7d if float(r.get("realized_pnl_usd") or 0.0) > 0)
+    wr = (wins / n_closed * 100.0) if n_closed else 0.0
+    rpnl_7d = sum(float(r.get("realized_pnl_usd") or 0.0) for r in closed_7d)
+    fee_7d = sum(float(r.get("fee_paid_usd") or 0.0) for r in closed_7d)
+    fund_7d = sum(float(r.get("funding_paid_usd") or 0.0) for r in closed_7d)
+    upnl_open = sum(float(r.get("unrealized_pnl_usd") or 0.0) for r in open_rows)
+    slip = get_slippage_summary(user_id, days=7)
+
+    lines = [
+        f"Tuần: {week_key} (7 ngày gần nhất)",
+        f"• Lệnh chốt: {n_closed} lệnh · Win Rate: {wr:.1f}%",
+        f"• Lãi/lỗ đã chốt: {rpnl_7d:+,.2f} USD",
+        f"• Phí / Funding: -${fee_7d:,.2f} / -${fund_7d:,.2f}",
+        f"• Vị thế đang mở: {len(open_rows)} (uPnL {upnl_open:+,.2f} USD)",
+    ]
+    if slip["samples_count"] > 0:
+        lines.append(
+            f"• Trượt giá TB: {slip['avg_slippage_bps']:+.1f} bps (max {slip['max_slippage_bps']:+.1f} bps · "
+            f"Maker {slip['maker_count']} / Market {slip['market_count']})"
+        )
+    lines.append("")
+    lines.append("Tài sản từng ví:")
+    for a in accts:
+        eq_v = float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0)
+        pk_v = max(eq_v, float(a.get("peak_equity_usd") or eq_v))
+        dd_v = ((eq_v - pk_v) / pk_v * 100.0) if pk_v > 0 else 0.0
+        lines.append(f"• {a['name']} [{a['mode']}]: ${eq_v:,.2f} (DD {dd_v:.1f}%)")
+
+    ok, msg = notify_security_event(user_id, f"📊 BÁO CÁO TUẦN BOT ({week_key})", "\n".join(lines))
+    if ok:
+        set_runtime_setting(setting_key, week_key)
+        append_audit_log(
+            user_id=user_id,
+            event_type="WEEKLY_REPORT_SENT",
+            severity="INFO",
+            summary=f"Đã gửi báo cáo tuần {week_key} qua Telegram ({n_closed} lệnh chốt, PnL {rpnl_7d:+,.2f} USD).",
+        )
+    return {"sent": bool(ok), "week": week_key, "closed_7d": n_closed, "realized_pnl_7d": round(rpnl_7d, 2), "message": msg}
+
+
+def check_and_alert_cron_gap(
+    prev_last_run_at: str,
+    now_dt: Optional[datetime] = None,
+    threshold_sec: int = 1800,
+) -> Dict[str, Any]:
+    """Alerts users via Telegram if the 5-min auto-scan cron experienced a gap > `threshold_sec` (default 30m)."""
+    raw_prev = str(prev_last_run_at or "").strip()
+    if not raw_prev:
+        return {"alerted": False, "gap_sec": 0}
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        prev_dt = datetime.strptime(raw_prev, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except Exception:
+        return {"alerted": False, "gap_sec": 0}
+    gap_sec = int((dt - prev_dt).total_seconds())
+    if gap_sec <= int(threshold_sec):
+        return {"alerted": False, "gap_sec": gap_sec}
+    gap_min = max(1, gap_sec // 60)
+    with db_conn() as conn:
+        uids = [str(r["id"]) for r in conn.execute("SELECT id FROM bot_users").fetchall()]
+    for uid in uids:
+        _notify_security_throttled(
+            uid,
+            "cron_gap_recovered",
+            f"⏱️ NHỊP QUÉT VỪA GIÁN ĐOẠN {gap_min} PHÚT",
+            f"Lần quét trước đó: {raw_prev}\nBot đã tự động chạy lại và đồng bộ với sàn. Nếu lặp lại thường xuyên, hãy kiểm tra GitHub Actions / Vercel!",
+            7200.0,
+        )
+    append_audit_log(
+        user_id="",
+        event_type="CRON_GAP_RECOVERED",
+        severity="WARN",
+        summary=f"Nhịp quét tự động bị gián đoạn {gap_min} phút (từ {raw_prev}) — đã tự chạy lại.",
+    )
+    return {"alerted": True, "gap_sec": gap_sec, "gap_min": gap_min}
