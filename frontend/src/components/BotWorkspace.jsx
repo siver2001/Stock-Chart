@@ -401,7 +401,8 @@ export default function BotWorkspace({
   const [totpQrUrl, setTotpQrUrl] = useState('')
   const [totpVerifyCode, setTotpVerifyCode] = useState('')
   const [pinForm, setPinForm] = useState({ current_password: '', new_pin: '' })
-  const [showSetupGuide, setShowSetupGuide] = useState(true)
+  const [showSetupGuide, setShowSetupGuide] = useState(null)
+  const [showLiveGuide, setShowLiveGuide] = useState(false)
   const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
   const [creatingForLive, setCreatingForLive] = useState(false)
   const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, onConfirm }
@@ -1753,8 +1754,11 @@ export default function BotWorkspace({
           <div className="tv-bot-tabs-spacer" />
           <div className="tv-bot-sec-pills">
             {storageStatus && (
-              <span className={`tv-bot-pill ${storageStatus.persistent ? 'green' : 'red'}`}>
-                {storageStatus.label}
+              <span
+                className={`tv-bot-pill ${storageStatus.persistent ? 'green' : 'red'}`}
+                title={storageStatus.label}
+              >
+                {storageStatus.persistent ? 'Vault ✓' : storageStatus.label}
               </span>
             )}
             <button
@@ -1763,7 +1767,7 @@ export default function BotWorkspace({
               onClick={handleOpen2faGuide}
               title="Bấm để mở hướng dẫn & bật bảo mật 2 lớp (Google Authenticator)"
             >
-              {user.totp_enabled ? '2FA Đã bật ✓' : '⚠️ Chưa bật 2FA → Bật ngay'}
+              {user.totp_enabled ? '2FA ✓' : '⚠️ Bật 2FA'}
             </button>
             <button
               type="button"
@@ -1771,7 +1775,7 @@ export default function BotWorkspace({
               onClick={handleOpenTelegramGuide}
               title="Bấm để mở hướng dẫn & kết nối Telegram nhận tín hiệu 24/7"
             >
-              {user.telegram?.configured ? 'Telegram 24/7 ✓' : '✈️ Chưa gắn Telegram → Cài ngay'}
+              {user.telegram?.configured ? 'TG 24/7 ✓' : '✈️ Cài TG'}
             </button>
           </div>
         </nav>
@@ -1839,17 +1843,7 @@ export default function BotWorkspace({
             </div>
 
             {overview?.slippage_stats?.samples_count > 0 && (
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: '#94a3b8',
-                  marginTop: -4,
-                  marginBottom: 10,
-                  display: 'flex',
-                  gap: 10,
-                  flexWrap: 'wrap',
-                }}
-              >
+              <div className="tv-bot-slippage-bar">
                 <span>
                   📏 Trượt giá TB (30n):{' '}
                   <b style={{ color: Number(overview.slippage_stats.avg_slippage_bps) <= 5 ? '#34d399' : '#fbbf24' }}>
@@ -1875,6 +1869,7 @@ export default function BotWorkspace({
               const stepAutoDone = Boolean(scheduler?.enabled)
               const doneCount = [stepTgDone, step2faDone, stepAutoDone].filter(Boolean).length
               const allDone = doneCount === 3
+              const isSetupExpanded = showSetupGuide === null ? !allDone : showSetupGuide
 
               return (
                 <div className={`tv-bot-setup-card ${allDone ? 'all-done' : ''}`}>
@@ -1896,13 +1891,13 @@ export default function BotWorkspace({
                     <button
                       type="button"
                       className="tv-bot-mini-btn"
-                      onClick={() => setShowSetupGuide((v) => !v)}
+                      onClick={() => setShowSetupGuide(!isSetupExpanded)}
                     >
-                      {showSetupGuide ? 'Thu gọn' : 'Mở hướng dẫn'}
+                      {isSetupExpanded ? 'Thu gọn' : 'Xem chi tiết'}
                     </button>
                   </div>
 
-                  {showSetupGuide && (
+                  {isSetupExpanded && (
                     <div className="tv-bot-setup-steps">
                       <div className={`tv-bot-setup-step ${stepTgDone ? 'done' : ''}`}>
                         <div className="tv-bot-setup-step-top">
@@ -2177,24 +2172,40 @@ export default function BotWorkspace({
               )}
 
               {accountsZone === 'LIVE' && (
-                <div className="tv-bot-live-guide-box">
-                  <div className="tv-bot-live-guide-title">💰 KHU VỰC TRADE THẬT (LIVE · TIỀN THẬT) — Quy trình kết nối an toàn 4 bước:</div>
-                  <ol className="tv-bot-guide-list">
-                    <li>
-                      <strong>Tạo ví LIVE tách riêng:</strong> Bấm nút <strong>+ Kết nối Ví Trade Thật (LIVE)</strong> bên trên (không dùng chung ví với Testnet để tránh nhầm lẫn).
-                    </li>
-                    <li>
-                      <strong>Tạo API Key trên Binance thật (<code>binance.com</code> · đã duyệt KYC):</strong> Chọn <strong>Self-generated (Ed25519)</strong> <em>(dùng nút tạo cặp khóa trong hộp gắn Key; HMAC chỉ mở được Futures khi có IP tĩnh)</em> → chỉ tích{' '}
-                      <code>✅ Enable Reading</code> và <code>✅ Enable Futures</code> → <strong>TUYỆT ĐỐI TẮT <code>Enable Withdrawals</code> (Rút tiền)</strong>!
-                    </li>
-                    <li>
-                      <strong>Gắn Key &amp; Kiểm tra bảo mật:</strong> Bấm <strong>Gắn API Key LIVE</strong> → bấm <strong>Test Binance</strong> (hệ thống tự kiểm tra số dư ví Futures thật và <strong>báo động đỏ nếu phát hiện Key lỡ bật quyền Rút tiền</strong>!).
-                    </li>
-                    <li>
-                      <strong>Bật công tắc LIVE (2 lớp 2FA/PIN):</strong> Bấm nút <strong>🚀 Kích hoạt LIVE</strong> trên thẻ ví → nhập mã <strong>PIN / 2FA 6 số</strong> để bắt đầu chạy tiền thật. *(Với Vàng/Bạc trên Exness, dùng kênh Telegram hoặc cầu nối EA MT5).*
-                    </li>
-                  </ol>
-                </div>
+                showLiveGuide ? (
+                  <div className="tv-bot-live-guide-box">
+                    <div className="tv-bot-panel-head" style={{ marginBottom: 6 }}>
+                      <div className="tv-bot-live-guide-title" style={{ margin: 0 }}>
+                        💰 KHU VỰC TRADE THẬT (LIVE · TIỀN THẬT) — Quy trình kết nối an toàn 4 bước
+                      </div>
+                      <button type="button" className="tv-bot-mini-btn" onClick={() => setShowLiveGuide(false)}>
+                        Thu gọn
+                      </button>
+                    </div>
+                    <ol className="tv-bot-guide-list">
+                      <li>
+                        <strong>Tạo ví LIVE tách riêng:</strong> Bấm nút <strong>+ Kết nối Ví Trade Thật (LIVE)</strong> bên trên (không dùng chung ví với Testnet để tránh nhầm lẫn).
+                      </li>
+                      <li>
+                        <strong>Tạo API Key trên Binance thật (<code>binance.com</code> · đã duyệt KYC):</strong> Chọn <strong>Self-generated (Ed25519)</strong> <em>(dùng nút tạo cặp khóa trong hộp gắn Key; HMAC chỉ mở được Futures khi có IP tĩnh)</em> → chỉ tích{' '}
+                        <code>✅ Enable Reading</code> và <code>✅ Enable Futures</code> → <strong>TUYỆT ĐỐI TẮT <code>Enable Withdrawals</code> (Rút tiền)</strong>!
+                      </li>
+                      <li>
+                        <strong>Gắn Key &amp; Kiểm tra bảo mật:</strong> Bấm <strong>Gắn API Key LIVE</strong> → bấm <strong>Test Binance</strong> (hệ thống tự kiểm tra số dư ví Futures thật và <strong>báo động đỏ nếu phát hiện Key lỡ bật quyền Rút tiền</strong>!).
+                      </li>
+                      <li>
+                        <strong>Bật công tắc LIVE (2 lớp 2FA/PIN):</strong> Bấm nút <strong>🚀 Kích hoạt LIVE</strong> trên thẻ ví → nhập mã <strong>PIN / 2FA 6 số</strong> để bắt đầu chạy tiền thật. *(Với Vàng/Bạc trên Exness, dùng kênh Telegram hoặc cầu nối EA MT5).*
+                      </li>
+                    </ol>
+                  </div>
+                ) : (
+                  <div className="tv-bot-compact-guide-bar">
+                    <span>💰 <strong>Khu vực LIVE (Tiền thật)</strong> — API Ed25519 (tắt Rút tiền) · Khóa 2FA/PIN 2 lớp · Tự đối soát sàn</span>
+                    <button type="button" className="tv-bot-mini-btn" onClick={() => setShowLiveGuide(true)}>
+                      Xem hướng dẫn 4 bước
+                    </button>
+                  </div>
+                )
               )}
 
               {visibleAccounts.length === 0 ? (
@@ -2448,65 +2459,70 @@ export default function BotWorkspace({
                           </div>
                         )}
 
-                        <div className="tv-bot-acct-actions">
-                          {isBinanceAccount(acct) && !acctIsLiveZone && acct.credentials?.configured && acct.mode !== 'TESTNET' && (
+                        <div className="tv-bot-acct-actions-bar">
+                          <div className="tv-bot-acct-actions-group">
+                            {isBinanceAccount(acct) && !acctIsLiveZone && acct.credentials?.configured && acct.mode !== 'TESTNET' && (
+                              <button
+                                type="button"
+                                className="tv-bot-scan-btn"
+                                style={{ padding: '6px 11px', fontSize: 12 }}
+                                onClick={() => handleQuickSwitchToTestnet(acct)}
+                              >
+                                <span>🚀 Bật chạy TESTNET (DEMO) ngay</span>
+                              </button>
+                            )}
+                            {acctIsLiveZone && acct.mode !== 'LIVE' && (acct.credentials?.configured || acct.mt5_bridge?.configured) && (
+                              <button
+                                type="button"
+                                className="tv-bot-live-add-btn"
+                                onClick={() => setEditingAcct({ ...acct, mode: 'LIVE', confirm_code: '' })}
+                              >
+                                <span>🚀 Kích hoạt LIVE (Tiền thật)</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              className="tv-bot-scan-btn"
-                              style={{ padding: '6px 11px', fontSize: 12 }}
-                              onClick={() => handleQuickSwitchToTestnet(acct)}
+                              className="tv-bot-mini-btn"
+                              onClick={() => {
+                                setBalanceModalAcct(acct)
+                                setBalanceForm({ action: 'DEPOSIT', amount_usd: '', note: '' })
+                              }}
+                              title="Cập nhật nhanh khi nạp thêm / rút bớt vốn trên Exness, chứng khoán hoặc khớp lại số dư thực tế (không báo lỗi Drawdown giả)"
                             >
-                              <span>🚀 Bật chạy TESTNET (DEMO) ngay</span>
+                              <Wallet size={13} />
+                              <span>Nạp / Rút vốn</span>
                             </button>
-                          )}
-                          {acctIsLiveZone && acct.mode !== 'LIVE' && (acct.credentials?.configured || acct.mt5_bridge?.configured) && (
                             <button
                               type="button"
-                              className="tv-bot-live-add-btn"
-                              onClick={() => setEditingAcct({ ...acct, mode: 'LIVE', confirm_code: '' })}
+                              className="tv-bot-mini-btn primary"
+                              onClick={() => setEditingAcct({ ...acct, confirm_code: '' })}
                             >
-                              <span>🚀 Kích hoạt LIVE (Tiền thật)</span>
+                              <Sliders size={13} />
+                              <span>Điều chỉnh tham số</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="tv-bot-mini-btn"
-                            onClick={() => {
-                              setBalanceModalAcct(acct)
-                              setBalanceForm({ action: 'DEPOSIT', amount_usd: '', note: '' })
-                            }}
-                            title="Cập nhật nhanh khi nạp thêm / rút bớt vốn trên Exness, chứng khoán hoặc khớp lại số dư thực tế (không báo lỗi Drawdown giả)"
-                          >
-                            <Wallet size={13} />
-                            <span>💵 Nạp / Rút vốn</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="tv-bot-mini-btn primary"
-                            onClick={() => setEditingAcct({ ...acct, confirm_code: '' })}
-                          >
-                            <Sliders size={13} />
-                            <span>Điều chỉnh tham số</span>
-                          </button>
-                          <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
-                            {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
-                            <span>{acct.is_locked ? 'Mở khóa ví' : 'Khóa ví (chỉ báo)'}</span>
-                          </button>
-                          <button type="button" className="tv-bot-mini-btn" onClick={() => handleTogglePause(acct)}>
-                            {acct.is_paused ? <Play size={13} /> : <Pause size={13} />}
-                            <span>{acct.is_paused ? '▶ Chạy tiếp' : '⏸ Tạm dừng'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="tv-bot-mini-btn danger"
-                            onClick={() => setPanicTarget({ accountId: acct.id, label: acct.name })}
-                          >
-                            🚨 Panic Close ví này
-                          </button>
-                          <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteAcct(acct)}>
-                            <Trash2 size={13} />
-                            <span>Xóa</span>
-                          </button>
+                          </div>
+
+                          <div className="tv-bot-acct-actions-group danger-zone">
+                            <button type="button" className="tv-bot-mini-btn" onClick={() => handleToggleLock(acct)}>
+                              {acct.is_locked ? <Unlock size={13} /> : <Lock size={13} />}
+                              <span>{acct.is_locked ? 'Mở khóa ví' : 'Khóa ví'}</span>
+                            </button>
+                            <button type="button" className="tv-bot-mini-btn" onClick={() => handleTogglePause(acct)}>
+                              {acct.is_paused ? <Play size={13} /> : <Pause size={13} />}
+                              <span>{acct.is_paused ? 'Chạy tiếp' : 'Tạm dừng'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn danger"
+                              onClick={() => setPanicTarget({ accountId: acct.id, label: acct.name })}
+                            >
+                              🚨 Panic Close
+                            </button>
+                            <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteAcct(acct)}>
+                              <Trash2 size={13} />
+                              <span>Xóa</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )
@@ -2822,7 +2838,7 @@ export default function BotWorkspace({
                 <p>Chưa ghi nhận tín hiệu nào. Bấm "Quét &amp; Khớp ngay" để quét toàn bộ 120 Cổ phiếu Mỹ, Top-30 Crypto &amp; Vàng/Bạc.</p>
               </div>
             ) : (
-              <div className="tv-bot-pos-list">
+              <div className="tv-bot-pos-list tv-bot-scroll-panel">
                 {signals.map((s) => (
                   <div key={s.id} className="tv-bot-pos-card">
                     <div className="tv-bot-pos-head">
