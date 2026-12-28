@@ -865,16 +865,51 @@ export default function TradingViewWatchlist({
     }
 
     loadQuotes(true)
-    // Poll every 3s during market hours, or 20s when market is closed (skip when tab is hidden)
-    const pollInterval = isVietnamMarketOpen() ? 3000 : 20000
+    const globalOnlySyms = symbols.filter((s) => isGlobalSymbol(s))
+    const vnOpen = isVietnamMarketOpen()
+
+    // Poll ALL symbols every 3s during VN market hours (or every 25s outside VN hours)
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       loadQuotes(false)
-    }, pollInterval)
+    }, vnOpen ? 3000 : 25000)
+
+    // Keep 24/7 global markets (Crypto, Gold/Silver, Forex, US) crisp every 4s even when VN is closed
+    let globalInterval = null
+    let globalFetching = false
+    if (!vnOpen && globalOnlySyms.length > 0) {
+      globalInterval = setInterval(async () => {
+        if (globalFetching || (typeof document !== 'undefined' && document.hidden)) return
+        globalFetching = true
+        const seqAtStart = quoteFetchSeqRef.current
+        try {
+          const data = await fetchQuotes(globalOnlySyms)
+          if (isMounted && seqAtStart === quoteFetchSeqRef.current && data) {
+            applyQuoteChunk(data)
+          }
+        } catch {
+          // silent ignore
+        } finally {
+          globalFetching = false
+        }
+      }, 4000)
+    }
+
+    const onVis = () => {
+      if (!document.hidden && isMounted) loadQuotes(false)
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVis)
+    }
+
     return () => {
       isMounted = false
       isFetchingQuotesRef.current = false
       clearInterval(interval)
+      if (globalInterval) clearInterval(globalInterval)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVis)
+      }
     }
   }, [symbols])
 

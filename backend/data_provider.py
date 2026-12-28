@@ -1191,6 +1191,7 @@ def fetch_ohlcv(
     interval: str = "1D",
     source: str = "VNDIRECT",
     market_source: Optional[str] = None,
+    bypass_cache: bool = False,
 ) -> Tuple[pd.DataFrame, str]:
     """
     Fetch live OHLCV data for Vietnam stock symbols and indices.
@@ -1206,6 +1207,8 @@ def fetch_ohlcv(
             to_ts = int(datetime.strptime(end_date, "%Y-%m-%d").timestamp()) + 86400
         except Exception:
             to_ts = now_ts
+    elif bypass_cache:
+        to_ts = now_ts
     else:
         # Bucket to_ts (300s for daily/weekly/monthly, 30s for intraday) so repeated calls share cache key!
         bucket = 30 if norm_interval.endswith(("m", "h")) else 300
@@ -1246,7 +1249,7 @@ def fetch_ohlcv(
     ms_tag = str(market_source or "").strip().upper()
     cache_key = f"{symbol}:{from_ts}:{to_ts}:{norm_interval}:{ms_tag or 'DEFAULT'}"
     now = time.time()
-    if cache_key in _CACHE and _CACHE[cache_key][0] > now:
+    if (not bypass_cache) and cache_key in _CACHE and _CACHE[cache_key][0] > now:
         return _CACHE[cache_key][1].copy(), f"cache:{ms_tag or source}"
 
     # 0. Route Crypto (Binance) & Global Markets (Yahoo Finance) cleanly
@@ -1257,24 +1260,27 @@ def fetch_ohlcv(
             symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv, prefer_futures=prefer_fut
         )
         if crypto_df is not None and not crypto_df.empty:
-            ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
-            _CACHE[cache_key] = (now + ttl, crypto_df)
+            if not bypass_cache:
+                ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
+                _CACHE[cache_key] = (now + ttl, crypto_df)
             return crypto_df.copy(), c_origin
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "binance:empty"
 
     if route == "yahoo":
         yahoo_df = fetch_yahoo_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
         if yahoo_df is not None and not yahoo_df.empty:
-            ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
-            _CACHE[cache_key] = (now + ttl, yahoo_df)
+            if not bypass_cache:
+                ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
+                _CACHE[cache_key] = (now + ttl, yahoo_df)
             return yahoo_df.copy(), "yahoo:live"
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "yahoo:empty"
 
     # 1. Fetch live from VNDIRECT DChart (Vietnam stocks & indices)
     live_df = _fetch_vndirect_live(provider_sym, norm_interval, from_ts, to_ts)
     if live_df is not None and not live_df.empty:
-        ttl = CACHE_TTL_INTRADAY if norm_interval in ("1m", "3m", "5m", "15m", "30m", "45m", "1H", "2H", "3H", "4H") else CACHE_TTL_DAILY
-        _CACHE[cache_key] = (now + ttl, live_df)
+        if not bypass_cache:
+            ttl = CACHE_TTL_INTRADAY if norm_interval in ("1m", "3m", "5m", "15m", "30m", "45m", "1H", "2H", "3H", "4H") else CACHE_TTL_DAILY
+            _CACHE[cache_key] = (now + ttl, live_df)
         if norm_interval == "1D" and len(live_df) >= 1:
             try:
                 last_bar = live_df.iloc[-1]

@@ -267,15 +267,41 @@ export class VNStockDatafeed {
     // Always clear ALL previous subscriptions so timers/sockets don't collide across symbols
     this.unsubscribeAll()
 
-    const handle = { timer: null, ws: null, visHandler: null, closed: false }
+    const handle = {
+      timer: null,
+      ws: null,
+      reconnectTimer: null,
+      watchdogTimer: null,
+      visHandler: null,
+      closed: false,
+      polling: false,
+      lastTickAt: 0,
+      reconnectAttempt: 0,
+    }
     this._subscribers.set(subKey, handle)
 
+    const isActive = () => !handle.closed && this._subscribers.get(subKey) === handle
+
+    const emit = (bar) => {
+      if (!isActive() || !callback || !bar) return
+      handle.lastTickAt = Date.now()
+      callback(bar)
+    }
+
+    const stopPolling = () => {
+      if (handle.timer) {
+        clearInterval(handle.timer)
+        handle.timer = null
+      }
+    }
+
     const pollOnce = async () => {
-      if (handle.closed || (typeof document !== 'undefined' && document.hidden)) return
+      if (!isActive() || handle.polling || (typeof document !== 'undefined' && document.hidden)) return
+      handle.polling = true
       try {
         const latest = await fetchLatest({ symbol: ticker, interval })
-        if (latest && callback && this._subscribers.get(subKey) === handle && !handle.closed) {
-          callback({
+        if (latest && isActive()) {
+          emit({
             symbol: ticker,
             timestamp: Number(latest.timestamp),
             open: Number(latest.open),
@@ -290,32 +316,60 @@ export class VNStockDatafeed {
         }
       } catch {
         // silent polling ignore
+      } finally {
+        handle.polling = false
       }
     }
 
-    const startPolling = (ms = 2500) => {
-      if (handle.timer || handle.closed) return
+    const startPolling = (ms = 2500, immediate = true) => {
+      if (!isActive()) return
+      if (immediate) pollOnce()
+      if (handle.timer) return
       handle.timer = setInterval(pollOnce, ms)
     }
 
-    // Direct 0ms Binance WebSocket streaming for Crypto symbols
     const wsTf = isCryptoSymbol(ticker) ? toBinanceWsInterval(interval) : null
-    if (wsTf && typeof WebSocket !== 'undefined') {
+    const cleanWsSym = ticker.includes(':') ? ticker.split(':', 2)[1] : ticker
+
+    const scheduleReconnect = () => {
+      if (!wsTf || !isActive() || handle.reconnectTimer) return
+      const delay = Math.min(30000, 2000 * Math.pow(1.8, Math.min(handle.reconnectAttempt, 5)))
+      handle.reconnectAttempt += 1
+      handle.reconnectTimer = setTimeout(() => {
+        handle.reconnectTimer = null
+        if (isActive()) openCryptoWs()
+      }, delay)
+    }
+
+    const openCryptoWs = () => {
+      if (!wsTf || !isActive() || typeof WebSocket === 'undefined') return
+      if (handle.ws) {
+        try { handle.ws.close() } catch {}
+        handle.ws = null
+      }
       try {
-        const streamName = `${ticker.toLowerCase()}@kline_${wsTf}`
+        const streamName = `${cleanWsSym.toLowerCase()}@kline_${wsTf}`
         const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${streamName}`)
         handle.ws = ws
+        ws.onopen = () => {
+          if (handle.ws !== ws || !isActive()) {
+            try { ws.close() } catch {}
+            return
+          }
+          handle.reconnectAttempt = 0
+        }
         ws.onmessage = (ev) => {
-          if (handle.closed || this._subscribers.get(subKey) !== handle) return
+          if (handle.ws !== ws || !isActive()) return
           try {
             const msg = JSON.parse(ev.data)
             const k = msg?.k
             if (!k) return
+            stopPolling()
             const closeVal = Number(k.c)
             const openVal = Number(k.o)
             const diff = closeVal - openVal
             const pct = openVal > 0 ? (diff / openVal) * 100 : 0
-            callback?.({
+            emit({
               symbol: ticker,
               timestamp: Number(k.t),
               open: openVal,
@@ -330,25 +384,50 @@ export class VNStockDatafeed {
           } catch {}
         }
         ws.onerror = () => {
-          if (!handle.closed) startPolling(3000)
+          if (handle.ws !== ws || !isActive()) return
+          startPolling(2500, true)
         }
         ws.onclose = () => {
-          if (!handle.closed && this._subscribers.get(subKey) === handle) {
-            startPolling(3000)
+          if (handle.ws === ws) handle.ws = null
+          if (isActive()) {
+            startPolling(2500, true)
+            scheduleReconnect()
           }
         }
       } catch {
-        startPolling(2500)
+        startPolling(2500, true)
+        scheduleReconnect()
       }
-    } else {
-      startPolling(2500)
     }
 
-    // Instant refresh when returning to a hidden browser tab
+    if (wsTf && typeof WebSocket !== 'undefined') {
+      // Show an immediate REST tick while WebSocket connects, then WS takes over seamlessly
+      pollOnce()
+      openCryptoWs()
+      // Watchdog: detect half-open / silently dead WS sockets (mobile sleep, Wi-Fi switch)
+      handle.watchdogTimer = setInterval(() => {
+        if (!isActive() || (typeof document !== 'undefined' && document.hidden)) return
+        const staleMs = Date.now() - (handle.lastTickAt || 0)
+        if (staleMs > 10000) {
+          startPolling(2500, true)
+          if (!handle.ws || handle.ws.readyState !== 1 || staleMs > 15000) {
+            scheduleReconnect()
+          }
+        }
+      }, 5000)
+    } else {
+      startPolling(2500, true)
+    }
+
+    // Instant refresh (and WS recovery) when returning to a hidden browser tab
     if (typeof document !== 'undefined') {
       handle.visHandler = () => {
-        if (!document.hidden && !handle.closed && !handle.ws) {
-          pollOnce()
+        if (!document.hidden && isActive()) {
+          const staleMs = Date.now() - (handle.lastTickAt || 0)
+          if (staleMs > 4000) pollOnce()
+          if (wsTf && (!handle.ws || handle.ws.readyState !== 1 || staleMs > 8000)) {
+            openCryptoWs()
+          }
         }
       }
       document.addEventListener('visibilitychange', handle.visHandler)
@@ -359,8 +438,12 @@ export class VNStockDatafeed {
     if (!handle) return
     handle.closed = true
     if (handle.timer) clearInterval(handle.timer)
+    if (handle.reconnectTimer) clearTimeout(handle.reconnectTimer)
+    if (handle.watchdogTimer) clearInterval(handle.watchdogTimer)
     if (handle.ws) {
-      try { handle.ws.close() } catch {}
+      const oldWs = handle.ws
+      handle.ws = null
+      try { oldWs.close() } catch {}
     }
     if (handle.visHandler && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handle.visHandler)

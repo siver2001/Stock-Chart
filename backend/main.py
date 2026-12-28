@@ -182,9 +182,9 @@ def get_history(
         int_str = interval if isinstance(interval, str) else getattr(interval, "default", "1D")
         is_dwm = int_str.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
         response.headers["Cache-Control"] = (
-            "public, max-age=15, s-maxage=30, stale-while-revalidate=120"
+            "public, max-age=5, s-maxage=5, stale-while-revalidate=15"
             if is_dwm
-            else "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
+            else "public, max-age=2, s-maxage=2, stale-while-revalidate=5"
         )
         f_val = from_time if isinstance(from_time, (int, float)) else getattr(from_time, "default", None)
         t_val = to_time if isinstance(to_time, (int, float)) else getattr(to_time, "default", None)
@@ -214,7 +214,8 @@ def get_latest(
     Returns the latest OHLCV bar for polling in intraday / real-time updates.
     Includes reference price (yesterday's close) and accurate day change / pct_change.
     """
-    response.headers["Cache-Control"] = "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     try:
         from datetime import datetime, timedelta
         import re
@@ -242,12 +243,12 @@ def get_latest(
                     "pct_change": q["pct_change"],
                 }
 
-        # For intraday (1m..45m, 1h..12h), fetch a short recent window to stay lightning fast
+        # For intraday (1m..45m, 1h..12h), bypass 30s RAM cache so live ticks never freeze
         lookback_days = 5 if int_str.lower().endswith("h") else 2
         start_date = (datetime.now() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
-        df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, start_date=start_date)
+        df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, start_date=start_date, bypass_cache=True)
         if df.empty:
-            df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str)
+            df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, bypass_cache=True)
         if df.empty:
             raise HTTPException(status_code=404, detail="No bar available")
 
@@ -281,7 +282,8 @@ def get_quotes(
     relative to reference price (yesterday's close) for multiple symbols in parallel.
     Ultra-fast (<0.8s) and synchronized across all watchlist tickers.
     """
-    response.headers["Cache-Control"] = "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     if not sym_list:
         return {}
@@ -302,9 +304,9 @@ def get_klines(
 
         is_dwm = interval.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
         response.headers["Cache-Control"] = (
-            "public, max-age=15, s-maxage=30, stale-while-revalidate=120"
+            "public, max-age=5, s-maxage=5, stale-while-revalidate=15"
             if is_dwm
-            else "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
+            else "public, max-age=2, s-maxage=2, stale-while-revalidate=5"
         )
         route, _ = classify_symbol(symbol, _VN_KNOWN_TICKERS)
         is_global = route != "vn"

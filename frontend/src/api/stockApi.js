@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { isGlobalSymbol } from '../utils/marketMeta'
+import { isGlobalSymbol, isCryptoSymbol } from '../utils/marketMeta'
 
 // Tự động nhận diện URL:
 // 1. Nếu có biến môi trường VITE_API_URL (ví dụ chạy backend riêng domain) -> dùng URL đó
@@ -251,14 +251,56 @@ export async function fetchHistory({ symbol, interval = '1D', from, to }) {
   return Array.isArray(data) ? data : []
 }
 
+const BINANCE_REST_INTERVALS = new Set([
+  '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M',
+])
+
 export async function fetchLatest({ symbol, interval = '1D' }) {
   const ticker = String(symbol || 'VNINDEX').trim().toUpperCase()
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
 
-  // Global markets route directly to unified backend (Binance / Yahoo)
+  // Fast browser-direct path for Crypto (CORS-open, bypasses Vercel CDN/cold starts)
+  if (isCryptoSymbol(ticker)) {
+    const cleanSym = ticker.includes(':') ? ticker.split(':', 2)[1] : ticker
+    const bInt = intKey === '1M' ? '1M' : intKey.toLowerCase()
+    if (BINANCE_REST_INTERVALS.has(bInt)) {
+      try {
+        const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${encodeURIComponent(bInt)}&limit=2`
+        const resp = await fetch(url, { cache: 'no-store', signal: createTimeoutSignal(3000) })
+        if (resp.ok) {
+          const rows = await resp.json()
+          if (Array.isArray(rows) && rows.length > 0) {
+            const cur = rows[rows.length - 1]
+            const prev = rows.length >= 2 ? rows[rows.length - 2] : null
+            const openVal = Number(cur[1])
+            const closeVal = Number(cur[4])
+            const refPrice = prev ? Number(prev[4]) : openVal
+            const diff = closeVal - refPrice
+            const pct = refPrice !== 0 ? (diff / refPrice) * 100 : 0
+            return {
+              symbol: ticker,
+              timestamp: Number(cur[0]),
+              open: openVal,
+              high: Number(cur[2]),
+              low: Number(cur[3]),
+              close: closeVal,
+              volume: Number(cur[5]),
+              ref_price: refPrice,
+              change: Number(diff.toFixed(6)),
+              pct_change: Number(pct.toFixed(2)),
+            }
+          }
+        }
+      } catch {}
+    }
+    const { data } = await api.get('/latest', { params: { symbol: ticker, interval: intKey, _t: Date.now() } })
+    return data
+  }
+
+  // Global non-crypto markets route to unified backend (bypass CDN via _t)
   if (isGlobalSymbol(ticker)) {
-    const { data } = await api.get('/latest', { params: { symbol: ticker, interval: intKey } })
+    const { data } = await api.get('/latest', { params: { symbol: ticker, interval: intKey, _t: Date.now() } })
     return data
   }
 
