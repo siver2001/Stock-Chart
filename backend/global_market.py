@@ -394,80 +394,124 @@ def _precision_for_price(symbol: str, sample_price: float, route: str) -> int:
     return 2
 
 
-def classify_symbol(symbol: str, vn_known_tickers: Optional[set] = None) -> Tuple[str, str]:
+def _normalize_crypto_base_quote(raw_sym: str, default_quote: str = "USDT") -> Tuple[str, str]:
+    s = str(raw_sym or "").upper().replace("/", "").replace("-", "").strip()
+    for q in ("USDT", "USDC", "BUSD", "USD", "BTC", "ETH"):
+        if len(s) > len(q) and s.endswith(q):
+            return s[: -len(q)], q
+    return s, default_quote
+
+
+def resolve_exchange_route(symbol: str, vn_known_tickers: Optional[set] = None) -> Tuple[str, str, str]:
     """
-    Classify any ticker into ('vn' | 'crypto' | 'yahoo', provider_symbol).
-    Preserves all 3-char VN tickers (VIX, CSV, FPT, SSI, CEO...) on VNDIRECT/VPS.
-    Supports EXCHANGE:SYMBOL (e.g. NYSE:CSV, BINANCE:BTCUSDT, FX:EURUSD).
+    Resolves any ticker to (route, exchange, provider_symbol):
+      - route: 'vn' | 'crypto' | 'exness' | 'yahoo'
+      - exchange: 'VN' | 'BINANCE' | 'BINANCEF' | 'COINBASE' | 'BYBIT' | 'OKX' | 'EXNESS' | 'YAHOO'
+      - provider_symbol: normalized ticker for that exchange (e.g. 'BTC-USD', 'BTCUSDT', 'XAUUSD', 'GC=F')
     """
     raw = str(symbol or "VNINDEX").strip().upper()
     if not raw:
-        return "vn", "VNINDEX"
+        return "vn", "VN", "VNINDEX"
 
-    # Explicit exchange prefix override, e.g. NYSE:CSV, NASDAQ:AAPL, BINANCE:SOLUSDT, FX:EURUSD
     if ":" in raw:
         prefix, base = raw.split(":", 1)
+        prefix = prefix.strip()
         base = base.strip()
         if prefix in ("HOSE", "HNX", "UPCOM", "VN"):
-            return "vn", base
-        if prefix in ("BINANCE", "CRYPTO", "BYBIT", "OKX"):
-            sym_c = base.replace("/", "").replace("-", "")
-            if not sym_c.endswith(("USDT", "USDC", "BUSD", "BTC", "ETH")):
-                sym_c = f"{sym_c}USDT"
-            return "crypto", sym_c
+            return "vn", "VN", base
+        if prefix in ("BINANCE", "CRYPTO"):
+            b, q = _normalize_crypto_base_quote(base, "USDT")
+            return "crypto", "BINANCE", f"{b}{q}"
+        if prefix in ("BINANCEF", "BINANCE_FUTURES", "BINANCEPERP"):
+            b, q = _normalize_crypto_base_quote(base, "USDT")
+            return "crypto", "BINANCEF", f"{b}{q}"
+        if prefix in ("COINBASE", "CB"):
+            b, q = _normalize_crypto_base_quote(base, "USD")
+            if q == "USDT":
+                q = "USD"
+            return "crypto", "COINBASE", f"{b}-{q}"
+        if prefix == "BYBIT":
+            b, q = _normalize_crypto_base_quote(base, "USDT")
+            return "crypto", "BYBIT", f"{b}{q}"
+        if prefix == "OKX":
+            b, q = _normalize_crypto_base_quote(base, "USDT")
+            return "crypto", "OKX", f"{b}-{q}"
+        if prefix == "EXNESS":
+            clean_ex = base.replace("/", "").replace(".", "")
+            if clean_ex.startswith("XAUUSD"):
+                return "exness", "EXNESS", "XAUUSD"
+            if clean_ex.startswith("XAGUSD"):
+                return "exness", "EXNESS", "XAGUSD"
+            return "exness", "EXNESS", clean_ex
         if prefix in ("FX", "FOREX", "OANDA"):
             clean_fx = base.replace("/", "")
             if clean_fx == "XAUUSD":
-                return "yahoo", "GC=F"
+                return "yahoo", "YAHOO", "GC=F"
             if clean_fx == "XAGUSD":
-                return "yahoo", "SI=F"
-            return "yahoo", clean_fx if clean_fx.endswith("=X") else f"{clean_fx}=X"
-        return "yahoo", base
+                return "yahoo", "YAHOO", "SI=F"
+            return "yahoo", "YAHOO", clean_fx if clean_fx.endswith("=X") else f"{clean_fx}=X"
+        return "yahoo", "YAHOO", base
 
     if raw in _VN_EXPLICIT_TICKERS:
-        return "vn", raw
+        return "vn", "VN", raw
 
     if vn_known_tickers and raw in vn_known_tickers:
-        return "vn", raw
+        return "vn", "VN", raw
 
-    # Catalog match
     item = GLOBAL_BY_TICKER.get(raw)
     if item:
         if item.get("exchange") in ("HOSE", "HNX", "UPCOM"):
-            return "vn", raw
+            return "vn", "VN", raw
         if item.get("category") == "crypto":
-            return "crypto", item.get("providerSymbol", raw)
-        return "yahoo", item.get("providerSymbol", raw)
+            return "crypto", "BINANCE", item.get("providerSymbol", raw)
+        return "yahoo", "YAHOO", item.get("providerSymbol", raw)
 
-    # Slash Forex pair e.g. EUR/USD, USD/TRY, XAU/USD
     if "/" in raw:
         compact = raw.replace("/", "")
         if compact == "XAUUSD":
-            return "yahoo", "GC=F"
+            return "yahoo", "YAHOO", "GC=F"
         if compact == "XAGUSD":
-            return "yahoo", "SI=F"
+            return "yahoo", "YAHOO", "SI=F"
         if compact.endswith(("USDT", "USDC")):
-            return "crypto", compact
-        return "yahoo", f"{compact}=X"
+            return "crypto", "BINANCE", compact
+        return "yahoo", "YAHOO", f"{compact}=X"
 
-    # Crypto pairs e.g. BTCUSDT, WIFUSDT, DOGEUSDC
     if len(raw) >= 5 and raw.endswith(("USDT", "USDC", "BUSD")) and raw.isalnum():
-        return "crypto", raw
+        return "crypto", "BINANCE", raw
 
-    # 6-char ISO forex pair e.g. EURUSD, USDJPY, USDTRY
     if len(raw) == 6 and raw.isalpha() and raw[:3] in _FX_CCY_CODES and raw[3:] in _FX_CCY_CODES:
-        return "yahoo", f"{raw}=X"
+        return "yahoo", "YAHOO", f"{raw}=X"
 
-    # Yahoo-style symbols with special chars: ^GSPC, GC=F, EURUSD=X, 0700.HK, 7203.T, BRK-B
     if any(ch in raw for ch in ("=", "^", ".", "-")):
-        return "yahoo", raw
+        return "yahoo", "YAHOO", raw
 
-    # 4+ letter alphanumeric non-VN ticker (e.g. AAPL, NVDA, TSLA, PYPL, UBER, GOOG, COIN)
     if len(raw) >= 4 and raw.isalpha():
-        return "yahoo", raw
+        return "yahoo", "YAHOO", raw
 
-    # Default: Vietnam stock ticker (typically 3 chars like FPT, SSI, VCB, HPG, CEO, VIX, CSV)
-    return "vn", raw
+    return "vn", "VN", raw
+
+
+def exness_to_yahoo_symbol(canonical_sym: str) -> str:
+    s = str(canonical_sym or "").upper().strip()
+    if s == "XAUUSD":
+        return "GC=F"
+    if s == "XAGUSD":
+        return "SI=F"
+    if len(s) == 6 and s.isalpha() and s[:3] in _FX_CCY_CODES and s[3:] in _FX_CCY_CODES:
+        return f"{s}=X"
+    return s
+
+
+def classify_symbol(symbol: str, vn_known_tickers: Optional[set] = None) -> Tuple[str, str]:
+    """
+    Backwards-compatible classifier returning ('vn' | 'crypto' | 'yahoo', provider_symbol).
+    Preserves all 3-char VN tickers (VIX, CSV, FPT, SSI, CEO...) on VNDIRECT/VPS.
+    Supports EXCHANGE:SYMBOL (e.g. NYSE:CSV, BINANCE:BTCUSDT, COINBASE:BTCUSD, EXNESS:XAUUSD).
+    """
+    route, _exch, provider_sym = resolve_exchange_route(symbol, vn_known_tickers)
+    if route == "exness":
+        return "yahoo", exness_to_yahoo_symbol(provider_sym)
+    return route, provider_sym
 
 
 def _parse_interval_parts(interval: str) -> Tuple[str, int]:
@@ -682,6 +726,393 @@ def fetch_binance_quotes(sym_pairs: List[Tuple[str, str]]) -> Dict[str, dict]:
             except Exception:
                 continue
     return out
+
+
+# ---------------------------------------------------------------------------
+# Multi-Exchange Public Crypto Feeds (Coinbase, Bybit, OKX, Binance Futures)
+# ---------------------------------------------------------------------------
+
+def _finalize_exchange_df(symbol: str, records: List[Dict[str, float]], resample_fn: Callable, needs_resample: bool, resample_rule: Optional[str]) -> Optional[pd.DataFrame]:
+    if not records:
+        return None
+    df = pd.DataFrame(records)
+    med = float(df["close"].median())
+    prec = _precision_for_price(symbol, med, "crypto")
+    for col in ("open", "high", "low", "close"):
+        df[col] = df[col].round(prec)
+    df["volume"] = df["volume"].round(4 if med >= 100 else 2)
+    df = df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
+    if needs_resample and resample_rule:
+        df = resample_fn(df, resample_rule)
+    return df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
+
+
+def fetch_exchange_crypto_ohlcv(
+    exchange: str,
+    symbol: str,
+    pair_sym: str,
+    interval: str,
+    from_ts: int,
+    to_ts: int,
+    resample_fn: Callable[[pd.DataFrame, str], pd.DataFrame],
+) -> Tuple[Optional[pd.DataFrame], str]:
+    ex = str(exchange or "BINANCE").upper()
+    if ex == "BINANCE":
+        return fetch_binance_ohlcv_with_origin(symbol, pair_sym, interval, from_ts, to_ts, resample_fn, prefer_futures=False)
+    if ex == "BINANCEF":
+        return fetch_binance_ohlcv_with_origin(symbol, pair_sym, interval, from_ts, to_ts, resample_fn, prefer_futures=True)
+
+    unit, mult = _parse_interval_parts(interval)
+    needs_resample = False
+    resample_rule = None
+
+    if ex == "COINBASE":
+        cb_map = {("m", 1): 60, ("m", 5): 300, ("m", 15): 900, ("h", 1): 3600, ("h", 6): 21600, ("D", 1): 86400}
+        gran = cb_map.get((unit, mult))
+        if not gran:
+            needs_resample = True
+            if unit == "m":
+                gran = 900 if mult >= 15 and mult % 15 == 0 else (300 if mult % 5 == 0 else 60)
+                resample_rule = f"{mult}min"
+            elif unit == "h":
+                gran = 3600
+                resample_rule = f"{mult}h"
+            elif unit == "D":
+                gran = 86400
+                resample_rule = f"{mult}D"
+            elif unit == "W":
+                gran = 86400
+                resample_rule = f"{mult}W" if mult > 1 else "W"
+            else:
+                gran = 86400
+                resample_rule = f"{mult}ME" if mult > 1 else "ME"
+        url = f"https://api.exchange.coinbase.com/products/{urllib.parse.quote(pair_sym)}/candles?granularity={gran}"
+        try:
+            rows = http_get_json(url, headers=_HTTP_HEADERS, timeout=7)
+            if isinstance(rows, list) and rows:
+                # Coinbase format: [time_sec, low, high, open, close, volume] newest-first
+                recs = [
+                    {
+                        "timestamp": int(r[0]) * 1000,
+                        "open": float(r[3]),
+                        "high": float(r[2]),
+                        "low": float(r[1]),
+                        "close": float(r[4]),
+                        "volume": float(r[5]),
+                    }
+                    for r in rows
+                    if isinstance(r, (list, tuple)) and len(r) >= 6
+                ]
+                df = _finalize_exchange_df(symbol, recs, resample_fn, needs_resample, resample_rule)
+                if df is not None and not df.empty:
+                    return df, "coinbase:live"
+        except Exception as e:
+            logger.debug(f"Coinbase candles failed for {pair_sym}: {e}")
+        return None, "coinbase:empty"
+
+    if ex == "BYBIT":
+        bb_map = {
+            ("m", 1): "1", ("m", 3): "3", ("m", 5): "5", ("m", 15): "15", ("m", 30): "30",
+            ("h", 1): "60", ("h", 2): "120", ("h", 4): "240", ("h", 6): "360", ("h", 12): "720",
+            ("D", 1): "D", ("W", 1): "W", ("M", 1): "M",
+        }
+        b_int = bb_map.get((unit, mult))
+        if not b_int:
+            needs_resample = True
+            if unit == "m":
+                b_int = "15" if mult >= 15 and mult % 15 == 0 else ("5" if mult % 5 == 0 else "1")
+                resample_rule = f"{mult}min"
+            elif unit == "h":
+                b_int = "60"
+                resample_rule = f"{mult}h"
+            elif unit == "D":
+                b_int = "D"
+                resample_rule = f"{mult}D"
+            elif unit == "W":
+                b_int = "D"
+                resample_rule = f"{mult}W"
+            else:
+                b_int = "D"
+                resample_rule = f"{mult}ME"
+        end_ms = int(to_ts) * 1000
+        url = f"https://api.bybit.com/v5/market/kline?category=spot&symbol={urllib.parse.quote(pair_sym)}&interval={b_int}&limit=1000&end={end_ms}"
+        try:
+            data = http_get_json(url, headers=_HTTP_HEADERS, timeout=7)
+            rows = ((data or {}).get("result") or {}).get("list") or []
+            if rows:
+                recs = [
+                    {
+                        "timestamp": int(r[0]),
+                        "open": float(r[1]),
+                        "high": float(r[2]),
+                        "low": float(r[3]),
+                        "close": float(r[4]),
+                        "volume": float(r[5]),
+                    }
+                    for r in rows
+                    if isinstance(r, (list, tuple)) and len(r) >= 6
+                ]
+                df = _finalize_exchange_df(symbol, recs, resample_fn, needs_resample, resample_rule)
+                if df is not None and not df.empty:
+                    return df, "bybit:live"
+        except Exception as e:
+            logger.debug(f"Bybit kline failed for {pair_sym}: {e}")
+        return None, "bybit:empty"
+
+    if ex == "OKX":
+        okx_map = {
+            ("m", 1): "1m", ("m", 3): "3m", ("m", 5): "5m", ("m", 15): "15m", ("m", 30): "30m",
+            ("h", 1): "1H", ("h", 2): "2H", ("h", 4): "4H", ("h", 6): "6H", ("h", 12): "12H",
+            ("D", 1): "1D", ("W", 1): "1W", ("M", 1): "1M",
+        }
+        bar = okx_map.get((unit, mult))
+        if not bar:
+            needs_resample = True
+            if unit == "m":
+                bar = "15m" if mult >= 15 and mult % 15 == 0 else ("5m" if mult % 5 == 0 else "1m")
+                resample_rule = f"{mult}min"
+            elif unit == "h":
+                bar = "1H"
+                resample_rule = f"{mult}h"
+            elif unit == "D":
+                bar = "1D"
+                resample_rule = f"{mult}D"
+            elif unit == "W":
+                bar = "1D"
+                resample_rule = f"{mult}W"
+            else:
+                bar = "1D"
+                resample_rule = f"{mult}ME"
+        url = f"https://www.okx.com/api/v5/market/candles?instId={urllib.parse.quote(pair_sym)}&bar={bar}&limit=300"
+        try:
+            data = http_get_json(url, headers=_HTTP_HEADERS, timeout=7)
+            rows = (data or {}).get("data") or []
+            if rows:
+                recs = [
+                    {
+                        "timestamp": int(r[0]),
+                        "open": float(r[1]),
+                        "high": float(r[2]),
+                        "low": float(r[3]),
+                        "close": float(r[4]),
+                        "volume": float(r[5]),
+                    }
+                    for r in rows
+                    if isinstance(r, (list, tuple)) and len(r) >= 6
+                ]
+                df = _finalize_exchange_df(symbol, recs, resample_fn, needs_resample, resample_rule)
+                if df is not None and not df.empty:
+                    return df, "okx:live"
+        except Exception as e:
+            logger.debug(f"OKX candles failed for {pair_sym}: {e}")
+        return None, "okx:empty"
+
+    return None, f"{ex.lower()}:unsupported"
+
+
+def fetch_exchange_crypto_quote(exchange: str, orig_sym: str, pair_sym: str) -> Optional[dict]:
+    ex = str(exchange or "BINANCE").upper()
+    now_ms = int(time.time() * 1000)
+    try:
+        if ex == "BINANCEF":
+            it = http_get_json(
+                f"https://fapi.binance.com/fapi/v1/ticker/24hr?symbol={urllib.parse.quote(pair_sym)}",
+                headers=_HTTP_HEADERS,
+                timeout=4,
+            )
+            if isinstance(it, dict) and float(it.get("lastPrice") or 0) > 0:
+                last_c = float(it["lastPrice"])
+                open_p = float(it.get("openPrice") or last_c)
+                diff = float(it.get("priceChange") or (last_c - open_p))
+                pct = float(it.get("priceChangePercent") or 0)
+                prec = _precision_for_price(orig_sym, last_c, "crypto")
+                return {
+                    "symbol": orig_sym,
+                    "close": round(last_c, prec),
+                    "open": round(open_p, prec),
+                    "high": round(float(it.get("highPrice") or last_c), prec),
+                    "low": round(float(it.get("lowPrice") or last_c), prec),
+                    "volume": round(float(it.get("volume") or 0), 2),
+                    "timestamp": int(it.get("closeTime") or now_ms),
+                    "ref_price": round(last_c - diff, prec),
+                    "change": round(diff, prec),
+                    "pct_change": round(pct, 2),
+                }
+        elif ex == "COINBASE":
+            st = http_get_json(
+                f"https://api.exchange.coinbase.com/products/{urllib.parse.quote(pair_sym)}/stats",
+                headers=_HTTP_HEADERS,
+                timeout=4,
+            )
+            if isinstance(st, dict) and float(st.get("last") or 0) > 0:
+                last_c = float(st["last"])
+                open_p = float(st.get("open") or last_c)
+                diff = last_c - open_p
+                pct = (diff / open_p * 100.0) if open_p > 0 else 0.0
+                prec = _precision_for_price(orig_sym, last_c, "crypto")
+                return {
+                    "symbol": orig_sym,
+                    "close": round(last_c, prec),
+                    "open": round(open_p, prec),
+                    "high": round(float(st.get("high") or last_c), prec),
+                    "low": round(float(st.get("low") or last_c), prec),
+                    "volume": round(float(st.get("volume") or 0), 2),
+                    "timestamp": now_ms,
+                    "ref_price": round(open_p, prec),
+                    "change": round(diff, prec),
+                    "pct_change": round(pct, 2),
+                }
+        elif ex == "BYBIT":
+            data = http_get_json(
+                f"https://api.bybit.com/v5/market/tickers?category=spot&symbol={urllib.parse.quote(pair_sym)}",
+                headers=_HTTP_HEADERS,
+                timeout=4,
+            )
+            items = ((data or {}).get("result") or {}).get("list") or []
+            if items:
+                it = items[0]
+                last_c = float(it.get("lastPrice") or 0)
+                if last_c > 0:
+                    ref_p = float(it.get("prevPrice24h") or last_c)
+                    diff = last_c - ref_p
+                    pct = float(it.get("price24hPcnt") or 0) * 100.0
+                    prec = _precision_for_price(orig_sym, last_c, "crypto")
+                    return {
+                        "symbol": orig_sym,
+                        "close": round(last_c, prec),
+                        "open": round(ref_p, prec),
+                        "high": round(float(it.get("highPrice24h") or last_c), prec),
+                        "low": round(float(it.get("lowPrice24h") or last_c), prec),
+                        "volume": round(float(it.get("volume24h") or 0), 2),
+                        "timestamp": now_ms,
+                        "ref_price": round(ref_p, prec),
+                        "change": round(diff, prec),
+                        "pct_change": round(pct, 2),
+                    }
+        elif ex == "OKX":
+            data = http_get_json(
+                f"https://www.okx.com/api/v5/market/ticker?instId={urllib.parse.quote(pair_sym)}",
+                headers=_HTTP_HEADERS,
+                timeout=4,
+            )
+            items = (data or {}).get("data") or []
+            if items:
+                it = items[0]
+                last_c = float(it.get("last") or 0)
+                if last_c > 0:
+                    open_p = float(it.get("open24h") or last_c)
+                    diff = last_c - open_p
+                    pct = (diff / open_p * 100.0) if open_p > 0 else 0.0
+                    prec = _precision_for_price(orig_sym, last_c, "crypto")
+                    return {
+                        "symbol": orig_sym,
+                        "close": round(last_c, prec),
+                        "open": round(open_p, prec),
+                        "high": round(float(it.get("high24h") or last_c), prec),
+                        "low": round(float(it.get("low24h") or last_c), prec),
+                        "volume": round(float(it.get("vol24h") or 0), 2),
+                        "timestamp": int(it.get("ts") or now_ms),
+                        "ref_price": round(open_p, prec),
+                        "change": round(diff, prec),
+                        "pct_change": round(pct, 2),
+                    }
+    except Exception as e:
+        logger.debug(f"{ex} quote failed for {pair_sym}: {e}")
+    return None
+
+
+def build_multi_exchange_search_entries(query: str, existing_results: List[Dict[str, str]], category: str = "") -> List[Dict[str, str]]:
+    """
+    Adds cross-exchange choices when searching Crypto (Binance Futures, Coinbase, Bybit, OKX)
+    or Gold/Silver/FX/US majors (Exness MT5 CFD), plus handles explicit EXCHANGE:SYMBOL queries.
+    """
+    q = str(query or "").strip().upper()
+    cat = str(category or "").strip().lower()
+    if len(q) < 2:
+        return []
+
+    extra: List[Dict[str, str]] = []
+    seen = {str(r.get("ticker") or "").upper() for r in existing_results}
+
+    def _add(ticker: str, name: str, exch: str, mkt: str, cate: str, cur: str, typ: str, country: str) -> None:
+        if ticker in seen:
+            return
+        seen.add(ticker)
+        extra.append({
+            "ticker": ticker,
+            "name": name,
+            "shortName": ticker.split(":", 1)[-1],
+            "exchange": exch,
+            "market": mkt,
+            "category": cate,
+            "priceCurrency": cur,
+            "type": typ,
+            "country": country,
+        })
+
+    # 1. Explicit prefix query like "COINBASE:BTC", "BYBIT:ETH", "OKX:SOL", "BINANCEF:BTC", "EXNESS:XAU"
+    if ":" in q:
+        pref, base = q.split(":", 1)
+        pref, base = pref.strip(), base.strip().replace("/", "")
+        if pref in ("BINANCEF", "COINBASE", "BYBIT", "OKX") and base and (not cat or cat in ("all", "crypto")):
+            b, quote = _normalize_crypto_base_quote(base, "USD" if pref == "COINBASE" else "USDT")
+            if pref == "COINBASE":
+                _add(f"COINBASE:{b}USD", f"{b} / USD (Coinbase Exchange Spot)", "COINBASE", "crypto", "crypto", "USD", "SPOT CRYPTO", "CRYPTO")
+            elif pref == "BINANCEF":
+                _add(f"BINANCEF:{b}USDT", f"{b} / USDT Perpetual (Binance Futures)", "BINANCEF", "crypto", "crypto", "USDT", "PERP FUTURES", "CRYPTO")
+            else:
+                _add(f"{pref}:{b}{quote}", f"{b} / {quote} ({pref.title()} Spot)", pref, "crypto", "crypto", quote, "SPOT CRYPTO", "CRYPTO")
+        elif pref == "EXNESS" and base:
+            sym_ex = "XAUUSD" if base.startswith("XAU") else ("XAGUSD" if base.startswith("XAG") else base)
+            is_fx = sym_ex in ("XAUUSD", "XAGUSD") or (len(sym_ex) == 6 and sym_ex.isalpha() and sym_ex[:3] in _FX_CCY_CODES and sym_ex[3:] in _FX_CCY_CODES)
+            _add(
+                f"EXNESS:{sym_ex}",
+                f"{sym_ex} (Exness MT5 CFD — giá sàn thật nếu đã gắn EA)",
+                "EXNESS",
+                "forex" if is_fx else "stocks",
+                "forex" if is_fx else "global_stock",
+                "USD",
+                "EXNESS CFD",
+                "FX" if is_fx else "US",
+            )
+        return extra
+
+    # 2. Expand top matched crypto base coin across Binance Futures, Coinbase, Bybit, OKX
+    if not cat or cat in ("all", "crypto"):
+        crypto_bases: List[str] = []
+        for r in existing_results[:6]:
+            if r.get("category") == "crypto":
+                b, _ = _normalize_crypto_base_quote(str(r.get("ticker") or ""), "USDT")
+                if b and b not in crypto_bases:
+                    crypto_bases.append(b)
+        if not crypto_bases and q.endswith(("USDT", "USDC")) and len(q) >= 5:
+            crypto_bases.append(q[:-4])
+        for b in crypto_bases[:1]:
+            _add(f"BINANCEF:{b}USDT", f"{b} / USDT Perpetual (Binance USD-M Futures)", "BINANCEF", "crypto", "crypto", "USDT", "PERP FUTURES", "CRYPTO")
+            _add(f"COINBASE:{b}USD", f"{b} / USD (Coinbase Exchange Spot)", "COINBASE", "crypto", "crypto", "USD", "SPOT CRYPTO", "CRYPTO")
+            _add(f"BYBIT:{b}USDT", f"{b} / USDT (Bybit Spot)", "BYBIT", "crypto", "crypto", "USDT", "SPOT CRYPTO", "CRYPTO")
+            _add(f"OKX:{b}USDT", f"{b} / USDT (OKX Spot)", "OKX", "crypto", "crypto", "USDT", "SPOT CRYPTO", "CRYPTO")
+
+    # 3. Offer EXNESS CFD option for Gold/Silver, Forex pairs, and US stocks matching query
+    if not cat or cat in ("all", "forex", "futures", "stocks", "global_stocks"):
+        for r in existing_results[:6]:
+            tk = str(r.get("ticker") or "").upper()
+            cate = str(r.get("category") or "")
+            exch = str(r.get("exchange") or "").upper()
+            if tk in ("XAUUSD", "GC=F") and (not cat or cat in ("all", "forex", "futures")):
+                _add("EXNESS:XAUUSD", "Vàng Giao Ngay XAUUSD (Exness MT5 CFD)", "EXNESS", "forex", "forex", "USD", "EXNESS CFD", "FX")
+                break
+            if tk in ("XAGUSD", "SI=F") and (not cat or cat in ("all", "forex", "futures")):
+                _add("EXNESS:XAGUSD", "Bạc Giao Ngay XAGUSD (Exness MT5 CFD)", "EXNESS", "forex", "forex", "USD", "EXNESS CFD", "FX")
+                break
+            if cate == "forex" and len(tk) == 6 and tk.isalpha() and (not cat or cat in ("all", "forex")):
+                _add(f"EXNESS:{tk}", f"{tk} (Exness MT5 Forex CFD)", "EXNESS", "forex", "forex", "USD", "EXNESS CFD", "FX")
+                break
+            if cate == "global_stock" and exch in ("NASDAQ", "NYSE") and ":" not in tk and len(tk) <= 5 and tk.isalpha() and (not cat or cat in ("all", "stocks", "global_stocks")):
+                _add(f"EXNESS:{tk}", f"{tk} CFD (Exness MT5 — Cổ phiếu Mỹ)", "EXNESS", "stocks", "global_stock", "USD", "EXNESS CFD", "US")
+                break
+
+    return extra
 
 
 def fetch_yahoo_ohlcv(

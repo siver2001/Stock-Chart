@@ -81,7 +81,7 @@ export class VNStockDatafeed {
   getCachedData(symbol, period) {
     const key = this.getCacheKey(symbol, period)
     const isDaily = key.endsWith('1D') || key.endsWith('1W') || key.endsWith('1M')
-    const ttl = isDaily ? 180000 : 30000 // 3 min for daily, 30s for intraday
+    const ttl = isDaily ? 30000 : 15000 // 30s for daily, 15s for intraday (live ticks update immediately)
     const item = this._cache.get(key)
     if (item && Date.now() - item.timestamp < ttl) {
       return item.bars
@@ -328,8 +328,13 @@ export class VNStockDatafeed {
       handle.timer = setInterval(pollOnce, ms)
     }
 
-    const wsTf = isCryptoSymbol(ticker) ? toBinanceWsInterval(interval) : null
-    const cleanWsSym = ticker.includes(':') ? ticker.split(':', 2)[1] : ticker
+    const [tickerPrefix, rawTickerBase] = ticker.includes(':') ? ticker.split(':', 2) : ['BINANCE', ticker]
+    const isBinanceSpot = isCryptoSymbol(ticker) && (tickerPrefix === 'BINANCE' || tickerPrefix === 'CRYPTO')
+    const isBinanceFutures = isCryptoSymbol(ticker) && (tickerPrefix === 'BINANCEF' || tickerPrefix === 'BINANCE_FUTURES' || tickerPrefix === 'BINANCEPERP')
+    const wsTf = (isBinanceSpot || isBinanceFutures) ? toBinanceWsInterval(interval) : null
+    const wsBaseUrl = isBinanceFutures ? 'wss://fstream.binance.com/ws' : 'wss://stream.binance.com:9443/ws'
+    const cleanWsSym = rawTickerBase.replace(/[-/]/g, '')
+    const isDailyBar = wsTf === '1d' || wsTf === '3d' || wsTf === '1w' || wsTf === '1M'
 
     const scheduleReconnect = () => {
       if (!wsTf || !isActive() || handle.reconnectTimer) return
@@ -349,7 +354,7 @@ export class VNStockDatafeed {
       }
       try {
         const streamName = `${cleanWsSym.toLowerCase()}@kline_${wsTf}`
-        const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${streamName}`)
+        const ws = new WebSocket(`${wsBaseUrl}/${streamName}`)
         handle.ws = ws
         ws.onopen = () => {
           if (handle.ws !== ws || !isActive()) {
@@ -377,9 +382,9 @@ export class VNStockDatafeed {
               low: Number(k.l),
               close: closeVal,
               volume: Number(k.v),
-              ref_price: openVal,
-              change: Number(diff.toFixed(4)),
-              pct_change: Number(pct.toFixed(2)),
+              ref_price: isDailyBar ? openVal : undefined,
+              change: isDailyBar ? Number(diff.toFixed(4)) : undefined,
+              pct_change: isDailyBar ? Number(pct.toFixed(2)) : undefined,
             })
           } catch {}
         }

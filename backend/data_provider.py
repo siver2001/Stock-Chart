@@ -12,7 +12,7 @@ import time
 import json
 import logging
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 
@@ -23,11 +23,16 @@ from http_pool import http_get_json
 from global_market import (
     GLOBAL_BY_TICKER,
     GLOBAL_SYMBOLS_CATALOG,
+    build_multi_exchange_search_entries,
     classify_symbol,
+    exness_to_yahoo_symbol,
     fetch_binance_ohlcv_with_origin,
     fetch_binance_quotes,
+    fetch_exchange_crypto_ohlcv,
+    fetch_exchange_crypto_quote,
     fetch_yahoo_ohlcv,
     fetch_yahoo_quote,
+    resolve_exchange_route,
     search_yahoo_live,
 )
 
@@ -168,8 +173,23 @@ DEFAULT_VN_SYMBOLS: List[Dict[str, str]] = [
 
 # Simple in-memory TTL Cache: key -> (expire_ts, DataFrame)
 _CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
-CACHE_TTL_DAILY = 300        # 5 minutes for lightning-fast chart switching
-CACHE_TTL_INTRADAY = 30      # 30 seconds for live intraday ticks
+CACHE_TTL_DAILY = 60         # 1 minute (fresh daily/weekly charts with fast switching)
+CACHE_TTL_INTRADAY = 30      # 30 seconds for historical intraday chart switching
+_MAX_OHLCV_CACHE_ENTRIES = 120
+_MAX_QUOTES_CACHE_ENTRIES = 500
+
+
+def _prune_cache(cache_dict: Dict[str, Tuple[float, Any]], max_entries: int) -> None:
+    if len(cache_dict) <= max_entries:
+        return
+    now = time.time()
+    expired = [k for k, v in cache_dict.items() if v[0] <= now]
+    for k in expired:
+        cache_dict.pop(k, None)
+    if len(cache_dict) > max_entries:
+        oldest = sorted(cache_dict.items(), key=lambda kv: kv[1][0])[: len(cache_dict) - max_entries]
+        for k, _ in oldest:
+            cache_dict.pop(k, None)
 
 
 def _normalize_interval(interval: str) -> str:
@@ -515,8 +535,21 @@ def search_symbols(query: Any = "", category: Any = "") -> List[Dict[str, str]]:
                 seen_tickers.add(tk)
                 results.append(item)
 
+    # 2.5 Cross-exchange variants (Binance Futures, Coinbase, Bybit, OKX, Exness MT5 CFD)
+    multi_ex_entries = build_multi_exchange_search_entries(q, results, cat)
+    if multi_ex_entries:
+        if ":" in q:
+            results = multi_ex_entries + [r for r in results if r["ticker"].upper() not in {e["ticker"].upper() for e in multi_ex_entries}]
+        else:
+            seen_after = {r["ticker"].upper() for r in results}
+            insert_pos = 1 if exact_matches else 0
+            for idx_e, entry in enumerate(multi_ex_entries):
+                if entry["ticker"].upper() not in seen_after:
+                    seen_after.add(entry["ticker"].upper())
+                    results.insert(min(insert_pos + idx_e, len(results)), entry)
+
     # 3. Direct custom ticker entry if not already matched
-    if not exact_matches and len(q) >= 2:
+    if not exact_matches and len(q) >= 2 and ":" not in q:
         route, _ = classify_symbol(q, _VN_KNOWN_TICKERS)
         if q not in seen_tickers:
             custom_entry = None
@@ -771,7 +804,7 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
         return df
 
     import re
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta, timezone, timezone
 
     s = str(rule or "1D").strip()
     m = re.match(r"^(\d*)([a-zA-Z]+)$", s)
@@ -1084,9 +1117,10 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                     "ref_price": bench_price,
                     "change": 0.0,
                     "pct_change": 0.0,
+                    "is_demo": True,
                 }
-            s_date = datetime.fromtimestamp(from_ts).strftime("%Y-%m-%d")
-            e_date = datetime.fromtimestamp(now_ts).strftime("%Y-%m-%d")
+            s_date = datetime.fromtimestamp(from_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            e_date = datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
             demo_df = generate_demo_ohlcv(sym, s_date, e_date, "1D")
             if not demo_df.empty:
                 last_bar = demo_df.iloc[-1].to_dict()
@@ -1106,27 +1140,35 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                     "ref_price": ref_price,
                     "change": diff,
                     "pct_change": pct,
+                    "is_demo": True,
                 }
         except Exception:
             pass
 
         return sym, None
 
-    # Partition symbols across VN (VPS/VNDIRECT), Crypto (Binance), and Global (Yahoo)
+    # Partition symbols across VN, Binance Spot, Alt Crypto Exchanges, Exness MT5, and Yahoo
     vn_missing: List[str] = []
     crypto_missing: List[Tuple[str, str]] = []
+    alt_crypto_missing: List[Tuple[str, str, str]] = []
+    exness_missing: List[Tuple[str, str]] = []
     yahoo_missing: List[Tuple[str, str]] = []
 
     for sym in missing_syms:
-        route, provider_sym = classify_symbol(sym, _VN_KNOWN_TICKERS)
+        route, exch, provider_sym = resolve_exchange_route(sym, _VN_KNOWN_TICKERS)
         if route == "crypto":
-            crypto_missing.append((sym, provider_sym))
+            if exch == "BINANCE":
+                crypto_missing.append((sym, provider_sym))
+            else:
+                alt_crypto_missing.append((sym, exch, provider_sym))
+        elif route == "exness":
+            exness_missing.append((sym, provider_sym))
         elif route == "yahoo":
             yahoo_missing.append((sym, provider_sym))
         else:
             vn_missing.append(sym)
 
-    # 0. Parallel Global Quotes (Binance bulk + Yahoo chart quotes)
+    # 0. Parallel Global Quotes (Binance bulk + Alt Crypto exchanges + Exness MT5 + Yahoo)
     if crypto_missing:
         try:
             crypto_res = fetch_binance_quotes(crypto_missing)
@@ -1136,6 +1178,50 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                     results[sym] = q_data
         except Exception as e:
             logger.debug(f"Crypto bulk quote error: {e}")
+
+    if alt_crypto_missing:
+        def _fetch_alt_crypto(item: Tuple[str, str, str]):
+            orig, exch, p_sym = item
+            return orig, fetch_exchange_crypto_quote(exch, orig, p_sym)
+
+        with ThreadPoolExecutor(max_workers=min(len(alt_crypto_missing), 8)) as executor:
+            for sym, q_data in executor.map(_fetch_alt_crypto, alt_crypto_missing):
+                if q_data:
+                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                    results[sym] = q_data
+
+    if exness_missing:
+        def _fetch_exness_quote(pair: Tuple[str, str]):
+            orig, canon = pair
+            try:
+                from bot_storage import get_mt5_quote
+                mq = get_mt5_quote(canon, max_age_sec=3600.0)
+                if mq and float(mq.get("bid") or 0) > 0:
+                    bid = float(mq["bid"])
+                    ask = float(mq.get("ask") or bid)
+                    mid = (bid + ask) / 2.0
+                    prec = 2 if canon in ("XAUUSD", "XAGUSD") or mid >= 10 else 5
+                    return orig, {
+                        "symbol": orig,
+                        "close": round(mid, prec),
+                        "open": round(mid, prec),
+                        "high": round(ask, prec),
+                        "low": round(bid, prec),
+                        "volume": 0.0,
+                        "timestamp": int(time.time() * 1000),
+                        "ref_price": round(mid, prec),
+                        "change": 0.0,
+                        "pct_change": 0.0,
+                    }
+            except Exception:
+                pass
+            return orig, fetch_yahoo_quote(orig, exness_to_yahoo_symbol(canon))
+
+        with ThreadPoolExecutor(max_workers=min(len(exness_missing), 6)) as executor:
+            for sym, q_data in executor.map(_fetch_exness_quote, exness_missing):
+                if q_data:
+                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                    results[sym] = q_data
 
     if yahoo_missing:
         def _fetch_one_yahoo(pair: Tuple[str, str]):
@@ -1178,9 +1264,11 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             for sym, q_data in executor.map(_fetch_one_quote, remaining_syms):
                 if q_data:
-                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                    if not q_data.get("is_demo"):
+                        _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
                     results[sym] = q_data
 
+    _prune_cache(_QUOTES_CACHE, _MAX_QUOTES_CACHE_ENTRIES)
     return results
 
 
@@ -1204,19 +1292,19 @@ def fetch_ohlcv(
     # Calculate epoch seconds from_ts and to_ts
     if end_date:
         try:
-            to_ts = int(datetime.strptime(end_date, "%Y-%m-%d").timestamp()) + 86400
+            to_ts = int(datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400
         except Exception:
             to_ts = now_ts
     elif bypass_cache:
         to_ts = now_ts
     else:
-        # Bucket to_ts (300s for daily/weekly/monthly, 30s for intraday) so repeated calls share cache key!
-        bucket = 30 if norm_interval.endswith(("m", "h")) else 300
+        # Bucket to_ts (60s for daily/weekly/monthly, 30s for intraday) so charts stay fresh & cache hits remain fast
+        bucket = 30 if norm_interval.endswith(("m", "h")) else 60
         to_ts = (now_ts // bucket) * bucket
 
     if start_date:
         try:
-            from_ts = int(datetime.strptime(start_date, "%Y-%m-%d").timestamp())
+            from_ts = int(datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
         except Exception:
             from_ts = to_ts - 730 * 86400
     else:
@@ -1252,19 +1340,51 @@ def fetch_ohlcv(
     if (not bypass_cache) and cache_key in _CACHE and _CACHE[cache_key][0] > now:
         return _CACHE[cache_key][1].copy(), f"cache:{ms_tag or source}"
 
-    # 0. Route Crypto (Binance) & Global Markets (Yahoo Finance) cleanly
-    route, provider_sym = classify_symbol(symbol, _VN_KNOWN_TICKERS)
+    # 0. Route Multi-Exchange Crypto, Exness MT5, and Global Markets (Yahoo Finance) cleanly
+    route, exch, provider_sym = resolve_exchange_route(symbol, _VN_KNOWN_TICKERS)
     if route == "crypto":
-        prefer_fut = ms_tag == "BINANCE_FUTURES"
-        crypto_df, c_origin = fetch_binance_ohlcv_with_origin(
-            symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv, prefer_futures=prefer_fut
-        )
+        if exch == "BINANCE":
+            prefer_fut = ms_tag == "BINANCE_FUTURES"
+            crypto_df, c_origin = fetch_binance_ohlcv_with_origin(
+                symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv, prefer_futures=prefer_fut
+            )
+        else:
+            crypto_df, c_origin = fetch_exchange_crypto_ohlcv(
+                exch, symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv
+            )
         if crypto_df is not None and not crypto_df.empty:
             if not bypass_cache:
                 ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
                 _CACHE[cache_key] = (now + ttl, crypto_df)
+                _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
             return crypto_df.copy(), c_origin
-        return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "binance:empty"
+        return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), c_origin
+
+    if route == "exness":
+        try:
+            from bot_storage import load_mt5_bars
+            mt5_tf = "1D" if norm_interval.upper() == "1D" else norm_interval.lower()
+            if mt5_tf in ("1D", "4h", "1h"):
+                bars_mt5, _age, is_fresh = load_mt5_bars(provider_sym, mt5_tf, max_quote_age_sec=86400.0)
+                if bars_mt5 and len(bars_mt5) >= 5:
+                    mt5_df = pd.DataFrame(bars_mt5)
+                    tag = "exness:mt5" if is_fresh else "exness:mt5_stale"
+                    if not bypass_cache:
+                        ttl = 15 if mt5_tf != "1D" else 30
+                        _CACHE[cache_key] = (now + ttl, mt5_df)
+                        _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
+                    return mt5_df.copy(), tag
+        except Exception as e:
+            logger.debug(f"Exness MT5 bar load fallback for {provider_sym}: {e}")
+        y_sym = exness_to_yahoo_symbol(provider_sym)
+        yahoo_df = fetch_yahoo_ohlcv(symbol, y_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
+        if yahoo_df is not None and not yahoo_df.empty:
+            if not bypass_cache:
+                ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
+                _CACHE[cache_key] = (now + ttl, yahoo_df)
+                _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
+            return yahoo_df.copy(), "exness_fallback:yahoo"
+        return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "exness:empty"
 
     if route == "yahoo":
         yahoo_df = fetch_yahoo_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
@@ -1272,6 +1392,7 @@ def fetch_ohlcv(
             if not bypass_cache:
                 ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
                 _CACHE[cache_key] = (now + ttl, yahoo_df)
+                _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
             return yahoo_df.copy(), "yahoo:live"
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "yahoo:empty"
 

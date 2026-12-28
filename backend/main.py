@@ -177,7 +177,7 @@ def get_history(
     [{ "timestamp": 1728432000000, "open": ..., "high": ..., "low": ..., "close": ..., "volume": ... }]
     """
     try:
-        from datetime import datetime
+        from datetime import datetime, timezone
         sym_str = symbol if isinstance(symbol, str) else getattr(symbol, "default", "VNINDEX")
         int_str = interval if isinstance(interval, str) else getattr(interval, "default", "1D")
         is_dwm = int_str.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
@@ -193,10 +193,10 @@ def get_history(
         end_date = None
         if f_val:
             sec = f_val / 1000.0 if f_val > 10_000_000_000 else float(f_val)
-            start_date = datetime.fromtimestamp(sec).strftime("%Y-%m-%d")
+            start_date = datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%d")
         if t_val:
             sec = t_val / 1000.0 if t_val > 10_000_000_000 else float(t_val)
-            end_date = datetime.fromtimestamp(sec).strftime("%Y-%m-%d")
+            end_date = datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%d")
 
         df, _ = fetch_ohlcv(symbol=sym_str, start_date=start_date, end_date=end_date, interval=int_str)
         return df.to_dict(orient="records")
@@ -217,7 +217,7 @@ def get_latest(
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     try:
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
         import re
         sym_str = (symbol if isinstance(symbol, str) else getattr(symbol, "default", "VNINDEX")).strip().upper()
         int_str = (interval if isinstance(interval, str) else getattr(interval, "default", "1D")).strip()
@@ -245,7 +245,7 @@ def get_latest(
 
         # For intraday (1m..45m, 1h..12h), bypass 30s RAM cache so live ticks never freeze
         lookback_days = 5 if int_str.lower().endswith("h") else 2
-        start_date = (datetime.now() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+        start_date = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
         df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, start_date=start_date, bypass_cache=True)
         if df.empty:
             df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, bypass_cache=True)
@@ -394,7 +394,7 @@ def post_backtest(req: BacktestRequest):
         htf_df = None
         if req.htf_trend_filter:
             try:
-                from datetime import datetime, timedelta
+                from datetime import datetime, timedelta, timezone
                 sd_dt = datetime.strptime(req.start_date[:10], "%Y-%m-%d") - timedelta(days=120)
                 htf_df, _ = fetch_ohlcv(
                     symbol=req.symbol,

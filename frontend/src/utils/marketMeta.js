@@ -195,7 +195,17 @@ export const GLOBAL_META_MAP = {
 export function isCryptoSymbol(symbol = '') {
   const s = String(symbol || '').trim().toUpperCase()
   if (!s) return false
-  if (s.startsWith('BINANCE:') || s.startsWith('CRYPTO:')) return true
+  if (
+    s.startsWith('BINANCE:') ||
+    s.startsWith('BINANCEF:') ||
+    s.startsWith('BINANCE_FUTURES:') ||
+    s.startsWith('BINANCEPERP:') ||
+    s.startsWith('CRYPTO:') ||
+    s.startsWith('COINBASE:') ||
+    s.startsWith('CB:') ||
+    s.startsWith('BYBIT:') ||
+    s.startsWith('OKX:')
+  ) return true
   if (GLOBAL_META_MAP[s]?.category === 'crypto') return true
   return s.length >= 5 && (s.endsWith('USDT') || s.endsWith('USDC') || s.endsWith('BUSD')) && /^[A-Z0-9]+$/.test(s)
 }
@@ -204,6 +214,12 @@ export function isForexSymbol(symbol = '') {
   const s = String(symbol || '').trim().toUpperCase()
   if (!s) return false
   if (s.startsWith('FX:') || s.startsWith('FOREX:') || s.endsWith('=X')) return true
+  if (s.startsWith('EXNESS:')) {
+    const base = s.slice(7).replace('/', '')
+    if (base.startsWith('XAU') || base.startsWith('XAG')) return true
+    if (base.length === 6 && FX_CCY_CODES.has(base.slice(0, 3)) && FX_CCY_CODES.has(base.slice(3))) return true
+    return false
+  }
   if (GLOBAL_META_MAP[s]?.category === 'forex') return true
   const clean = s.replace('/', '')
   if (clean.length === 6 && FX_CCY_CODES.has(clean.slice(0, 3)) && FX_CCY_CODES.has(clean.slice(3))) return true
@@ -350,7 +366,21 @@ export function getSymbolCountryTag(symbol = '') {
   const s = String(symbol || '').trim().toUpperCase()
   if (!s) return { code: 'VN', title: 'Chứng khoán Việt Nam' }
   if (VN_INDEX_SYMBOLS.has(s)) return { code: 'VN', title: 'Chỉ số Việt Nam' }
-  if (isCryptoSymbol(s)) return { code: 'COIN', title: 'Tiền điện tử (Binance)' }
+  if (isCryptoSymbol(s)) {
+    const [pref, rawBase] = s.includes(':') ? s.split(':', 2) : ['BINANCE', s]
+    const exMap = {
+      BINANCE: { code: 'BN', title: 'Crypto (Binance Spot)' },
+      CRYPTO: { code: 'BN', title: 'Crypto (Binance Spot)' },
+      BINANCEF: { code: 'BF', title: 'Crypto Perpetual (Binance Futures)' },
+      BINANCE_FUTURES: { code: 'BF', title: 'Crypto Perpetual (Binance Futures)' },
+      COINBASE: { code: 'CB', title: 'Crypto (Coinbase Exchange)' },
+      CB: { code: 'CB', title: 'Crypto (Coinbase Exchange)' },
+      BYBIT: { code: 'BB', title: 'Crypto (Bybit Spot)' },
+      OKX: { code: 'OK', title: 'Crypto (OKX Spot)' },
+    }
+    return exMap[pref] || { code: 'COIN', title: `Crypto (${rawBase ? pref : 'Binance'})` }
+  }
+  if (s.startsWith('EXNESS:')) return { code: 'EX', title: 'Exness MT5 CFD' }
   if (isForexSymbol(s)) return { code: 'FX', title: 'Ngoại hối (Forex)' }
   if (s.endsWith('=F')) return { code: 'FUT', title: 'Hợp đồng tương lai / Hàng hóa' }
   if (s.endsWith('.T')) return { code: 'JP', title: 'Chứng khoán Nhật Bản (TSE)' }

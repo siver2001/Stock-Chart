@@ -260,13 +260,15 @@ export async function fetchLatest({ symbol, interval = '1D' }) {
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
 
-  // Fast browser-direct path for Crypto (CORS-open, bypasses Vercel CDN/cold starts)
+  // Fast browser-direct path for Binance Spot ONLY (other exchanges route via /api/latest)
   if (isCryptoSymbol(ticker)) {
-    const cleanSym = ticker.includes(':') ? ticker.split(':', 2)[1] : ticker
+    const hasPrefix = ticker.includes(':')
+    const [pref, rawSym] = hasPrefix ? ticker.split(':', 2) : ['BINANCE', ticker]
+    const isBinanceSpot = pref === 'BINANCE' || pref === 'CRYPTO'
     const bInt = intKey === '1M' ? '1M' : intKey.toLowerCase()
-    if (BINANCE_REST_INTERVALS.has(bInt)) {
+    if (isBinanceSpot && BINANCE_REST_INTERVALS.has(bInt)) {
       try {
-        const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(cleanSym)}&interval=${encodeURIComponent(bInt)}&limit=2`
+        const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${encodeURIComponent(bInt)}&limit=2`
         const resp = await fetch(url, { cache: 'no-store', signal: createTimeoutSignal(3000) })
         if (resp.ok) {
           const rows = await resp.json()

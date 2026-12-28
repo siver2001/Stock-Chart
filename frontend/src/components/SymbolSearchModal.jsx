@@ -28,6 +28,11 @@ const EXCHANGE_BADGE_COLORS = {
   NYSE: { bg: '#1d4ed8', text: '#ffffff', short: 'NY' },
   'NYSE ARCA': { bg: '#0f766e', text: '#ffffff', short: 'AR' },
   BINANCE: { bg: '#f3ba2f', text: '#111827', short: 'BN' },
+  BINANCEF: { bg: '#eab308', text: '#111827', short: 'BF' },
+  COINBASE: { bg: '#0052ff', text: '#ffffff', short: 'CB' },
+  BYBIT: { bg: '#18181b', text: '#facc15', short: 'BB' },
+  OKX: { bg: '#111827', text: '#ffffff', short: 'OK' },
+  EXNESS: { bg: '#facc15', text: '#111827', short: 'EX' },
   FX: { bg: '#2563eb', text: '#ffffff', short: 'FX' },
   COMEX: { bg: '#d97706', text: '#ffffff', short: 'CM' },
   NYMEX: { bg: '#334155', text: '#ffffff', short: 'NM' },
@@ -190,7 +195,7 @@ export default function SymbolSearchModal({
           <input
             ref={inputRef}
             type="text"
-            placeholder="Mã giao dịch, tên, cổ phiếu quốc tế, Forex, Crypto (VD: FPT, AAPL, BTCUSDT, EURUSD, SPX, GC=F)..."
+            placeholder="Tìm mã hoặc chọn sàn: FPT, AAPL, BTC, COINBASE:BTCUSD, BINANCEF:SOLUSDT, BYBIT:ETHUSDT, OKX:BTCUSDT, EXNESS:XAUUSD..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
