@@ -3,7 +3,7 @@ import { init, dispose } from 'klinecharts'
 import { registerAllCustomIndicators } from './indicators'
 import { VNStockDatafeed } from './datafeed/vnDatafeed'
 import { getBucketTimestamp } from './api/stockApi'
-import { getPricePrecision, formatMarketPrice } from './utils/marketMeta'
+import { getPricePrecision, formatMarketPrice, isGlobalSymbol, isCryptoSymbol } from './utils/marketMeta'
 import {
   loadAlerts,
   saveAlerts,
@@ -102,9 +102,11 @@ export const resetChartScale = (chart, resetHorizontal = true) => {
 
 /**
  * Cập nhật cây nến live vào KlineCharts an toàn:
- * - Không bao giờ tạo nến trùng lặp cùng ngày (VN GMT+7) hay nến cuối tuần khi thị trường đóng cửa.
+ * - Mã VN: căn nến theo 09:00 GMT+7 và chặn nến cuối tuần.
+ * - Mã Quốc tế / Crypto: giữ nguyên timestamp UTC từ sàn (không làm lệch nến 4h/1h),
+ *   và Crypto cho phép tạo nến mới bình thường vào Thứ 7 / Chủ Nhật (24/7).
  */
-const applyLiveBarToChart = (chart, bar, period) => {
+const applyLiveBarToChart = (chart, bar, period, symbol = '') => {
   if (!chart || !bar || !bar.timestamp) return
   try {
     const dataList = chart._chartStore?.getDataList?.() || []
@@ -120,15 +122,26 @@ const applyLiveBarToChart = (chart, bar, period) => {
     const bucketUnit = unitMap[timespan] || 'D'
     const ts = Number(bar.timestamp)
     const lastTs = Number(lastBar.timestamp)
-    const bucketTs = getBucketTimestamp(ts, bucketUnit, multiplier)
+    const isGlobal = isGlobalSymbol(symbol)
+    const isCrypto = isCryptoSymbol(symbol)
+
+    let bucketTs = ts
+    if (!isGlobal) {
+      bucketTs = getBucketTimestamp(ts, bucketUnit, multiplier)
+    } else if (timespan === 'day') {
+      const d = new Date(ts)
+      bucketTs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
+    }
 
     let nextBar = { ...bar, timestamp: bucketTs }
 
     if (timespan === 'day' || timespan === 'week' || timespan === 'month') {
-      const toVnDate = (val) => new Date(Number(val) + 7 * 3600 * 1000)
-      const bDate = toVnDate(ts)
-      const isWeekend = bDate.getUTCDay() === 0 || bDate.getUTCDay() === 6
-      if (bucketTs <= lastTs || isWeekend) {
+      let isClosedWeekend = false
+      if (!isCrypto) {
+        const refDate = isGlobal ? new Date(ts) : new Date(ts + 7 * 3600 * 1000)
+        isClosedWeekend = refDate.getUTCDay() === 0 || refDate.getUTCDay() === 6
+      }
+      if (bucketTs <= lastTs || isClosedWeekend) {
         nextBar = {
           ...bar,
           timestamp: lastBar.timestamp,
@@ -1391,7 +1404,9 @@ export default function App() {
 
     // Load initial data
     const loadData = async () => {
+      const initReqId = switchRequestIdRef.current
       const bars = await datafeed.getHistoryKLineData(activeSymbol, activePeriod)
+      if (initReqId !== switchRequestIdRef.current) return
       if (bars && bars.length > 0) {
         const last = bars[bars.length - 1]
         chart.setPriceVolumePrecision(getPricePrecision(activeSymbol, last?.close), 0)
@@ -1510,8 +1525,10 @@ export default function App() {
       }
 
       // Subscribe for live polling
+      if (initReqId !== switchRequestIdRef.current) return
       datafeed.subscribe(activeSymbol, activePeriod, (bar) => {
-        applyLiveBarToChart(chart, bar, activePeriodRef.current)
+        if (initReqId !== switchRequestIdRef.current) return
+        applyLiveBarToChart(chart, bar, activePeriodRef.current, activeSymbol)
         setLatestBar((prev) => {
           const ref = bar.ref_price || prev?.ref_price || (bars.length >= 2 ? bars[bars.length - 2].close : bar.open)
           const diff = bar.close - ref
@@ -1534,9 +1551,10 @@ export default function App() {
     window.addEventListener('resize', handleResize)
 
     return () => {
+      switchRequestIdRef.current += 1
       window.removeEventListener('resize', handleResize)
       if (datafeedRef.current) {
-        datafeedRef.current.unsubscribe(activeSymbol, activePeriod)
+        datafeedRef.current.unsubscribeAll()
       }
       dispose(chartElRef.current)
     }
@@ -1587,13 +1605,14 @@ export default function App() {
     // 5. Nạp tức thì từ RAM Cache nếu đã có (0ms instant transition, không bao giờ nháy trắng)
     const cachedBars = datafeedRef.current.getCachedData(ticker, activePeriodRef.current)
     if (cachedBars && cachedBars.length > 0) {
+      const last = cachedBars[cachedBars.length - 1]
+      chartInstanceRef.current.setPriceVolumePrecision(getPricePrecision(ticker, last?.close), 0)
       chartInstanceRef.current.applyNewData(cachedBars, true, () => {
         if (requestId !== switchRequestIdRef.current) return
         resetChartScale(chartInstanceRef.current, true)
         restoreDrawingsForSymbol(ticker)
       })
 
-      const last = cachedBars[cachedBars.length - 1]
       const prev = cachedBars.length >= 2 ? cachedBars[cachedBars.length - 2] : null
       const ref = prev ? prev.close : last.open
       const diff = last.close - ref
@@ -1657,7 +1676,7 @@ export default function App() {
     // 7. Kết nối polling thời gian thực cho mã mới
     datafeedRef.current.subscribe(ticker, activePeriodRef.current, (bar) => {
       if (requestId !== switchRequestIdRef.current) return
-      applyLiveBarToChart(chartInstanceRef.current, bar, activePeriodRef.current)
+      applyLiveBarToChart(chartInstanceRef.current, bar, activePeriodRef.current, ticker)
       setLatestBar((prev) => {
         const ref = bar.ref_price || prev?.ref_price || bar.open
         const diff = bar.close - ref
@@ -1762,7 +1781,7 @@ export default function App() {
 
     datafeedRef.current.subscribe(activeSymbolRef.current, period, (bar) => {
       if (requestId !== switchRequestIdRef.current) return
-      applyLiveBarToChart(chartInstanceRef.current, bar, period)
+      applyLiveBarToChart(chartInstanceRef.current, bar, period, activeSymbolRef.current)
       setLatestBar((prev) => {
         const ref = bar.ref_price || prev?.ref_price || bar.open
         const diff = bar.close - ref

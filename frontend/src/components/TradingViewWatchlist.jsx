@@ -799,18 +799,17 @@ export default function TradingViewWatchlist({
       setQuotes((prev) => {
         const nextFlashes = {}
         let hasFlash = false
-        // Only trigger flash animations if the market is actually OPEN
-        if (marketOpen) {
-          for (const [sym, q] of Object.entries(data)) {
-            const oldQ = prev[sym]
-            if (oldQ && oldQ.close != null && q.close != null && oldQ.close !== q.close) {
-              if (q.close > oldQ.close) {
-                nextFlashes[sym] = 'up'
-                hasFlash = true
-              } else if (q.close < oldQ.close) {
-                nextFlashes[sym] = 'down'
-                hasFlash = true
-              }
+        // Trigger flash animations during VN market hours for VN stocks, and 24/7 for global markets
+        for (const [sym, q] of Object.entries(data)) {
+          if (!marketOpen && !isGlobalSymbol(sym)) continue
+          const oldQ = prev[sym]
+          if (oldQ && oldQ.close != null && q.close != null && oldQ.close !== q.close) {
+            if (q.close > oldQ.close) {
+              nextFlashes[sym] = 'up'
+              hasFlash = true
+            } else if (q.close < oldQ.close) {
+              nextFlashes[sym] = 'down'
+              hasFlash = true
             }
           }
         }

@@ -248,11 +248,12 @@ export function getSymbolMeta(symbol = '') {
   if (GLOBAL_META_MAP[s]) return GLOBAL_META_MAP[s]
   if (s.includes(':')) {
     const [ex, base] = s.split(':', 2)
+    const isCbUsd = ex === 'COINBASE' && !base.includes('USDT')
     return {
       exchange: ex,
       category: isCryptoSymbol(s) ? 'crypto' : isForexSymbol(s) ? 'forex' : 'global_stock',
       type: isCryptoSymbol(s) ? 'SPOT CRYPTO' : isForexSymbol(s) ? 'FOREX' : 'STOCK',
-      currency: isCryptoSymbol(s) ? 'USDT' : 'USD',
+      currency: isCbUsd ? 'USD' : (isCryptoSymbol(s) ? 'USDT' : 'USD'),
       label: base.slice(0, 4),
     }
   }
