@@ -399,6 +399,11 @@ def init_bot_db() -> None:
 # Audit Logging (Append-Only Trail)
 # ---------------------------------------------------------------------------
 
+_MAX_AUDIT_LOGS = 300
+_MAX_CRON_AUDIT_LOGS = 60
+_MAX_SIGNALS = 300
+
+
 def append_audit_log(
     user_id: str,
     event_type: str,
@@ -419,6 +424,31 @@ def append_audit_log(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (log_id, user_id or "", account_id or "", event_type, severity, ip_address or "", summary, detail_str, now),
+        )
+        # Keep routine cron logs capped separately so they never crowd out security/trade audit events
+        if event_type == "BOT_AUTO_CRON_TICK":
+            conn.execute(
+                """
+                DELETE FROM bot_audit_logs
+                WHERE event_type = 'BOT_AUTO_CRON_TICK'
+                  AND id NOT IN (
+                      SELECT id FROM bot_audit_logs
+                      WHERE event_type = 'BOT_AUTO_CRON_TICK'
+                      ORDER BY created_at DESC, rowid DESC LIMIT ?
+                  )
+                """,
+                (_MAX_CRON_AUDIT_LOGS,),
+            )
+        # Global retention cap keeps SQLite + Supabase Free Tier tiny permanently (~100 KB)
+        conn.execute(
+            """
+            DELETE FROM bot_audit_logs
+            WHERE id NOT IN (
+                SELECT id FROM bot_audit_logs
+                ORDER BY created_at DESC, rowid DESC LIMIT ?
+            )
+            """,
+            (_MAX_AUDIT_LOGS,),
         )
     return {
         "id": log_id,
@@ -549,6 +579,11 @@ def create_password_reset_otp(
             """,
             (rid, user_id, otp_hash, channel, exp, ip_address or "", now),
         )
+        # Auto-prune stale OTP records older than 24h
+        conn.execute(
+            "DELETE FROM bot_password_resets WHERE expires_at < ?",
+            (int(time.time()) - 86400,),
+        )
     return {"id": rid, "expires_at": exp, "channel": channel}
 
 
@@ -642,6 +677,11 @@ def create_session(user_id: str, ip_address: str, user_agent: str, expires_at: i
             VALUES (?, ?, ?, ?, ?, ?, ?, 0)
             """,
             (sid, user_id, ip_address or "", (user_agent or "")[:180], now, now, int(expires_at)),
+        )
+        # Auto-prune expired/revoked sessions older than 7 days
+        conn.execute(
+            "DELETE FROM bot_sessions WHERE expires_at < ?",
+            (int(time.time()) - 7 * 86400,),
         )
     return sid
 
@@ -1138,6 +1178,17 @@ def record_signal(
                 float(price), float(stop_loss), float(hard_stop), float(take_profit), float(atr),
                 float(funding_rate_8h), score_text, status, note, now,
             ),
+        )
+        # Keep signal log compact so Supabase Free Tier never grows unbounded
+        conn.execute(
+            """
+            DELETE FROM bot_signals
+            WHERE id NOT IN (
+                SELECT id FROM bot_signals
+                ORDER BY created_at DESC, rowid DESC LIMIT ?
+            )
+            """,
+            (_MAX_SIGNALS,),
         )
     return {
         "id": sig_id,

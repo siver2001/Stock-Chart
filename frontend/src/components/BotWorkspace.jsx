@@ -3064,7 +3064,12 @@ export default function BotWorkspace({
             {/* Audit Log */}
             <div className="tv-bot-panel-card" style={{ marginTop: 14 }}>
               <div className="tv-bot-panel-head">
-                <h3>📜 Nhật ký Kiểm toán Bảo mật (Immutable Audit Log)</h3>
+                <div>
+                  <h3>📜 Nhật ký Kiểm toán Bảo mật ({auditLogs.length})</h3>
+                  <p className="tv-bot-muted" style={{ marginTop: 2, fontSize: 11.5 }}>
+                    Tự động giữ tối đa 300 dòng mới nhất (log Cron tối đa 60 dòng) · tự dọn bản cũ để tiết kiệm dung lượng Free Tier.
+                  </p>
+                </div>
               </div>
               <div className="tv-bot-audit-list">
                 {auditLogs.map((log) => (
@@ -3072,7 +3077,7 @@ export default function BotWorkspace({
                     <span className="tv-bot-audit-time">{fmtTime(log.created_at)}</span>
                     <span className="tv-bot-audit-type">{log.event_type}</span>
                     <span className="tv-bot-audit-msg">{log.summary}</span>
-                    {log.ip_address && <span className="tv-bot-muted">IP: {log.ip_address}</span>}
+                    {log.ip_address && <span className="tv-bot-audit-ip">IP: {log.ip_address}</span>}
                   </div>
                 ))}
               </div>
