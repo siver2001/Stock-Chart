@@ -43,18 +43,22 @@ from bot_mailer import is_gmail_recovery_configured, send_password_reset_otp_ema
 from bot_scheduler import get_scheduler_status, set_scheduler_enabled
 from bot_security import (
     build_otpauth_uri,
+    check_cooldown,
     check_login_rate_limit,
     clear_login_failures,
     create_session_token,
     generate_totp_secret,
     hash_password,
     hash_pin,
+    mark_cooldown,
     record_login_failure,
+    register_rate_limit_store,
     validate_password_strength,
     verify_password,
     verify_pin,
     verify_session_token,
     verify_totp,
+    verify_totp_with_step,
 )
 from bot_storage import (
     ack_mt5_command,
@@ -77,9 +81,11 @@ from bot_storage import (
     get_active_password_reset,
     get_auto_scan_config,
     get_db_path,
+    get_runtime_setting,
     get_slippage_summary,
     get_user_by_email,
     get_user_by_id,
+    get_user_telegram_credentials,
     get_user_totp_secret,
     init_bot_db,
     list_accounts,
@@ -93,9 +99,11 @@ from bot_storage import (
     record_password_reset_attempt,
     revoke_all_sessions,
     revoke_mt5_bridge_token,
+    revoke_other_sessions,
     revoke_session,
     save_account_credentials,
     save_mt5_bridge_token,
+    set_runtime_setting,
     should_log_auto_cron_audit,
     update_account,
     update_user_password,
@@ -107,7 +115,8 @@ from bot_storage import (
     validate_session,
 )
 from bot_telegram import notify_security_event, send_telegram_raw, send_test_telegram
-from bot_storage import get_user_telegram_credentials
+
+register_rate_limit_store(get_runtime_setting, set_runtime_setting)
 
 bot_router = APIRouter(prefix="/bot", tags=["Auto-Trading Bot"])
 
@@ -271,6 +280,7 @@ class TelegramConfigRequest(BaseModel):
     notify_security: Optional[bool] = None
     notify_signals: Optional[bool] = None
     notify_trades: Optional[bool] = None
+    confirm_code: Optional[str] = None
 
 
 class TelegramTestRequest(BaseModel):
@@ -283,12 +293,32 @@ class TelegramTestRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _client_ip(request: Request) -> str:
+    vxff = request.headers.get("x-vercel-forwarded-for") or ""
+    if vxff:
+        return vxff.split(",")[0].strip()
+    x_real = (request.headers.get("x-real-ip") or "").strip()
+    if x_real:
+        return x_real
     xff = request.headers.get("x-forwarded-for") or ""
     if xff:
         return xff.split(",")[0].strip()
     if request.client and request.client.host:
         return request.client.host
     return "local"
+
+
+def _check_and_mark_totp_step(user_id: str, purpose: str, matched_step: int) -> bool:
+    """Blocks reusing the exact same 30s TOTP code within the same auth purpose."""
+    key = f"totp_last_step:{user_id}:{purpose}"
+    raw_last = get_runtime_setting(key, "")
+    if raw_last:
+        try:
+            if int(raw_last) >= int(matched_step):
+                return False
+        except Exception:
+            pass
+    set_runtime_setting(key, str(int(matched_step)))
+    return True
 
 
 def _sanitize_user(user: Dict[str, Any]) -> Dict[str, Any]:
@@ -363,9 +393,13 @@ def _verify_sensitive_action(
     confirm_code: Optional[str],
     confirm_text: Optional[str] = None,
     require_secret_configured: bool = False,
+    ip_address: str = "",
+    action_label: str = "thao tác nhạy cảm",
 ) -> None:
     """
     Requires valid TOTP or 6-digit PIN if either is configured.
+    Enforces persistent brute-force lockout (5 attempts -> 15 min) + Telegram alert
+    + TOTP replay protection.
     When `require_secret_configured=True` (e.g. enabling LIVE real-money trading),
     HARD-BLOCKS if user has neither 2FA nor PIN set up!
     """
@@ -380,12 +414,51 @@ def _verify_sensitive_action(
         )
 
     if has_totp or has_pin:
+        rate_key = f"sensitive::{user['id']}"
+        allowed, retry_after = check_login_rate_limit(rate_key)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Tạm khóa xác nhận bảo mật do nhập sai PIN/2FA quá nhiều lần. Vui lòng thử lại sau {retry_after} giây.",
+            )
         if not code:
             raise HTTPException(status_code=403, detail="Hành động nhạy cảm yêu cầu nhập mã PIN hoặc mã 2FA (Google Authenticator).")
         pin_ok = has_pin and verify_pin(code, user.get("pin_hash"))
-        totp_ok = has_totp and verify_totp(get_user_totp_secret(user), code)
+        totp_ok = False
+        totp_step = -1
+        if has_totp:
+            totp_ok, totp_step = verify_totp_with_step(get_user_totp_secret(user), code)
+        if totp_ok and not _check_and_mark_totp_step(user["id"], "action", totp_step):
+            raise HTTPException(
+                status_code=403,
+                detail="Mã 2FA này vừa được sử dụng — hãy chờ mã 6 số mới (đổi mỗi 30 giây) rồi thử lại.",
+            )
         if not (pin_ok or totp_ok):
-            raise HTTPException(status_code=403, detail="Mã PIN hoặc mã 2FA không chính xác.")
+            attempts, newly_locked, _ = record_login_failure(rate_key)
+            append_audit_log(
+                user_id=user["id"],
+                event_type="SECURITY_CONFIRM_FAILED",
+                severity="CRITICAL" if newly_locked else "WARN",
+                ip_address=ip_address,
+                summary=(
+                    f"Nhập sai mã PIN/2FA lần {attempts}/5 khi thực hiện '{action_label}'."
+                    + (" ĐÃ TẠM KHÓA 15 PHÚT!" if newly_locked else "")
+                ),
+            )
+            if newly_locked or attempts >= 3:
+                notify_security_event(
+                    user["id"],
+                    "🚨 Nhập sai mã PIN/2FA nhiều lần" + (" (ĐÃ KHÓA 15 PHÚT)" if newly_locked else ""),
+                    f"Hành động: {action_label}\nSai mã xác nhận lần {attempts}/5.",
+                    ip_address=ip_address,
+                )
+            if newly_locked:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Nhập sai mã PIN/2FA quá 5 lần — đã tạm khóa thao tác nhạy cảm trong 15 phút!",
+                )
+            raise HTTPException(status_code=403, detail=f"Mã PIN hoặc mã 2FA không chính xác (sai {attempts}/5 lần).")
+        clear_login_failures(rate_key)
         return
 
     if confirm_text is not None and confirm_text.strip().upper() not in ("PANIC", "CONFIRM", "YES"):
@@ -496,7 +569,8 @@ def bot_login(req: LoginRequest, request: Request):
         if not code:
             return {"requires_totp": True, "message": "Vui lòng nhập mã 6 số Google Authenticator (2FA)."}
         secret = get_user_totp_secret(user)
-        if not verify_totp(secret, code):
+        totp_ok, totp_step = verify_totp_with_step(secret, code)
+        if not totp_ok:
             attempts, newly_locked, _ = record_login_failure(rate_key)
             append_audit_log(
                 user_id=user["id"],
@@ -512,6 +586,11 @@ def bot_login(req: LoginRequest, request: Request):
                 ip_address=ip,
             )
             raise HTTPException(status_code=401, detail="Mã 2FA (Google Authenticator) không chính xác.")
+        if not _check_and_mark_totp_step(user["id"], "login", totp_step):
+            raise HTTPException(
+                status_code=401,
+                detail="Mã 2FA này vừa được sử dụng — hãy chờ mã 6 số mới (mỗi 30 giây) rồi đăng nhập lại.",
+            )
 
     clear_login_failures(rate_key)
     ua = request.headers.get("user-agent", "")
@@ -583,8 +662,30 @@ def bot_totp_enable(req: TotpVerifyRequest, request: Request, ctx: Dict[str, Any
 @bot_router.post("/auth/pin")
 def bot_set_pin(req: PinUpdateRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
     user = ctx["user"]
+    ip = _client_ip(request)
+    pwd_key = f"pwd_chg::{user['id']}"
+    allowed, retry_after = check_login_rate_limit(pwd_key)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Tạm khóa do nhập sai mật khẩu quá nhiều lần. Thử lại sau {retry_after} giây.")
     if not verify_password(req.current_password, user["password_hash"]):
-        raise HTTPException(status_code=403, detail="Mật khẩu hiện tại không đúng.")
+        attempts, newly_locked, _ = record_login_failure(pwd_key)
+        if newly_locked:
+            append_audit_log(
+                user_id=user["id"],
+                event_type="SECURITY_PIN_PWD_LOCKED",
+                severity="CRITICAL",
+                ip_address=ip,
+                summary="Tạm khóa 15 phút do nhập sai mật khẩu hiện tại 5 lần khi đổi mã PIN.",
+            )
+            notify_security_event(
+                user["id"],
+                "🚨 Khóa tạm do nhập sai mật khẩu đổi PIN",
+                f"Tài khoản {user['email']} bị nhập sai mật khẩu hiện tại 5 lần liên tiếp.",
+                ip_address=ip,
+            )
+            raise HTTPException(status_code=429, detail="Nhập sai mật khẩu quá 5 lần — đã tạm khóa 15 phút!")
+        raise HTTPException(status_code=403, detail=f"Mật khẩu hiện tại không đúng (sai {attempts}/5 lần).")
+    clear_login_failures(pwd_key)
     pin_clean = req.new_pin.strip()
     if not pin_clean.isdigit() or not (4 <= len(pin_clean) <= 8):
         raise HTTPException(status_code=400, detail="Mã PIN phải gồm 4 đến 8 chữ số.")
@@ -593,14 +694,10 @@ def bot_set_pin(req: PinUpdateRequest, request: Request, ctx: Dict[str, Any] = D
         user_id=user["id"],
         event_type="SECURITY_PIN_UPDATED",
         severity="INFO",
-        ip_address=_client_ip(request),
+        ip_address=ip,
         summary="Đã cập nhật mã PIN xác nhận hành động nhạy cảm (Panic Close / Live Mode).",
     )
     return {"pin_configured": True, "message": "Đã lưu mã PIN bảo vệ thành công!"}
-
-
-# Rate-limit OTP send cooldown (in-memory 60s per email)
-_OTP_SEND_LAST_TS: Dict[str, float] = {}
 
 
 @bot_router.post("/auth/forgot-password")
@@ -608,23 +705,33 @@ def bot_forgot_password(req: ForgotPasswordRequest, request: Request):
     """
     Sends a cryptographic 6-digit reset PIN (OTP) to the owner's Gmail (Google SMTP)
     or verified Telegram channel. Expires in 10 minutes, max 5 wrong guesses.
+    Cooldown is persisted in DB/Cloud Vault to survive Vercel cold starts.
     """
     init_bot_db()
     ip = _client_ip(request)
     email_key = req.email.strip().lower()
-    now = time.time()
-    last_sent = _OTP_SEND_LAST_TS.get(email_key, 0.0)
-    if (now - last_sent) < 45.0:
-        wait_s = int(45 - (now - last_sent)) + 1
+    ip_ok, ip_wait = check_cooldown(f"otp_ip::{ip}", 15.0)
+    if not ip_ok:
+        raise HTTPException(status_code=429, detail=f"Vui lòng đợi {ip_wait} giây trước khi gửi yêu cầu khôi phục tiếp.")
+    email_ok, wait_s = check_cooldown(f"otp_send::{email_key}", 45.0)
+    if not email_ok:
         raise HTTPException(status_code=429, detail=f"Vui lòng đợi {wait_s} giây trước khi yêu cầu gửi lại mã PIN.")
-
-    user = get_user_by_email(req.email)
-    if not user:
-        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản quản trị với địa chỉ email này.")
 
     channel = str(req.channel or "gmail").strip().lower()
     if channel not in ("gmail", "telegram"):
         channel = "gmail"
+
+    user = get_user_by_email(req.email)
+    if not user:
+        mark_cooldown(f"otp_ip::{ip}")
+        mark_cooldown(f"otp_send::{email_key}")
+        return {
+            "ok": True,
+            "channel": channel,
+            "expires_in_seconds": 600,
+            "requires_totp": False,
+            "message": "Nếu email khớp với tài khoản quản trị, mã PIN khôi phục sẽ được gửi qua kênh đã chọn.",
+        }
 
     otp_code = f"{secrets.randbelow(1_000_000):06d}"
 
@@ -664,7 +771,8 @@ def bot_forgot_password(req: ForgotPasswordRequest, request: Request):
         msg = "Đã gửi mã PIN 6 số về Telegram của bạn thành công!"
 
     create_password_reset_otp(user["id"], hash_pin(otp_code), channel=channel, ttl_seconds=600, ip_address=ip)
-    _OTP_SEND_LAST_TS[email_key] = now
+    mark_cooldown(f"otp_ip::{ip}")
+    mark_cooldown(f"otp_send::{email_key}")
 
     append_audit_log(
         user_id=user["id"],
@@ -725,8 +833,16 @@ def bot_reset_password(req: ResetPasswordRequest, request: Request):
     # note: if user lost password only (still has Google Authenticator), require TOTP when enabled!
     if bool(user.get("totp_enabled")):
         totp_clean = (req.totp_code or "").strip()
-        if not totp_clean or not verify_totp(get_user_totp_secret(user), totp_clean):
+        if not totp_clean:
             raise HTTPException(status_code=403, detail="Tài khoản đang bật 2FA — vui lòng nhập thêm mã 6 số Google Authenticator.")
+        totp_ok, totp_step = verify_totp_with_step(get_user_totp_secret(user), totp_clean)
+        if not totp_ok:
+            raise HTTPException(status_code=403, detail="Tài khoản đang bật 2FA — vui lòng nhập thêm mã 6 số Google Authenticator.")
+        if not _check_and_mark_totp_step(user["id"], "reset", totp_step):
+            raise HTTPException(
+                status_code=403,
+                detail="Mã 2FA này vừa được sử dụng — hãy chờ mã 6 số mới (mỗi 30 giây) rồi thử lại.",
+            )
 
     record_password_reset_attempt(rec["id"], mark_used=True)
     update_user_password(user["id"], hash_password(req.new_password))
@@ -755,27 +871,53 @@ def bot_reset_password(req: ResetPasswordRequest, request: Request):
 @bot_router.post("/auth/change-password")
 def bot_change_password(req: ChangePasswordRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
     user = ctx["user"]
+    ip = _client_ip(request)
+    pwd_key = f"pwd_chg::{user['id']}"
+    allowed, retry_after = check_login_rate_limit(pwd_key)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Tạm khóa do nhập sai mật khẩu quá nhiều lần. Thử lại sau {retry_after} giây.")
     if not verify_password(req.current_password, user["password_hash"]):
-        raise HTTPException(status_code=403, detail="Mật khẩu hiện tại không đúng.")
+        attempts, newly_locked, _ = record_login_failure(pwd_key)
+        if newly_locked:
+            append_audit_log(
+                user_id=user["id"],
+                event_type="AUTH_CHANGE_PWD_LOCKED",
+                severity="CRITICAL",
+                ip_address=ip,
+                summary="Tạm khóa 15 phút do nhập sai mật khẩu hiện tại 5 lần khi đổi mật khẩu.",
+            )
+            notify_security_event(
+                user["id"],
+                "🚨 Khóa tạm do nhập sai mật khẩu đổi mật khẩu",
+                f"Tài khoản {user['email']} bị nhập sai mật khẩu hiện tại 5 lần liên tiếp.",
+                ip_address=ip,
+            )
+            raise HTTPException(status_code=429, detail="Nhập sai mật khẩu quá 5 lần — đã tạm khóa 15 phút!")
+        raise HTTPException(status_code=403, detail=f"Mật khẩu hiện tại không đúng (sai {attempts}/5 lần).")
+    clear_login_failures(pwd_key)
     pwd_err = validate_password_strength(req.new_password)
     if pwd_err:
         raise HTTPException(status_code=400, detail=pwd_err)
     update_user_password(user["id"], hash_password(req.new_password))
-    ip = _client_ip(request)
+    revoked_others = revoke_other_sessions(user["id"], ctx["session"]["id"])
     append_audit_log(
         user_id=user["id"],
         event_type="AUTH_PASSWORD_CHANGED",
         severity="WARN",
         ip_address=ip,
-        summary="Đã đổi mật khẩu đăng nhập Bot Workspace.",
+        summary=f"Đã đổi mật khẩu đăng nhập Bot Workspace và thu hồi {revoked_others} phiên khác.",
     )
     notify_security_event(
         user["id"],
         "🔐 Đổi mật khẩu Bot Workspace thành công",
-        f"Tài khoản {user['email']} vừa đổi mật khẩu đăng nhập.",
+        f"Tài khoản {user['email']} vừa đổi mật khẩu và đã đăng xuất {revoked_others} phiên khác.",
         ip_address=ip,
     )
-    return {"ok": True, "message": "Đã đổi mật khẩu thành công!"}
+    return {
+        "ok": True,
+        "revoked_other_sessions": revoked_others,
+        "message": f"Đã đổi mật khẩu thành công và đăng xuất {revoked_others} phiên đăng nhập khác!",
+    }
 
 
 @bot_router.get("/auth/sessions")
@@ -897,7 +1039,13 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
                 detail="Ví Exness / MT5 cần tạo Token Cầu nối MT5 EA (bấm 'Kết nối Exness MT5 EA') trước khi bật chế độ LIVE!",
             )
         # STRICT REAL-MONEY GATE #1: Must have 2FA or PIN configured & verified!
-        _verify_sensitive_action(ctx["user"], confirm_code, require_secret_configured=True)
+        _verify_sensitive_action(
+            ctx["user"],
+            confirm_code,
+            require_secret_configured=True,
+            ip_address=_client_ip(request),
+            action_label="bật chế độ TIỀN THẬT (LIVE)",
+        )
         # STRICT REAL-MONEY GATE #2: For Binance, MUST pass live connection check AND have Withdrawals DISABLED!
         if is_binance:
             live_check = test_binance_connection(account_id, "LIVE")
@@ -981,7 +1129,12 @@ def bot_save_credentials(account_id: str, req: CredentialsRequest, request: Requ
             detail="Tài khoản này thuộc sàn Exness CFD / Cổ phiếu (không phải Binance Crypto) nên không dùng API Key Binance. Hãy gắn API Key Binance vào ví Crypto Top-15!",
         )
     if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
-        _verify_sensitive_action(ctx["user"], req.confirm_code)
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"cập nhật API Key '{existing['name']}'",
+        )
 
     meta = save_account_credentials(
         account_id=account_id,
@@ -1130,7 +1283,13 @@ def bot_close_position(position_id: str, ctx: Dict[str, Any] = Depends(_require_
 
 @bot_router.post("/panic-close")
 def bot_panic_close(req: PanicCloseRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
-    _verify_sensitive_action(ctx["user"], req.confirm_code, req.confirm_text or "PANIC")
+    _verify_sensitive_action(
+        ctx["user"],
+        req.confirm_code,
+        req.confirm_text or "PANIC",
+        ip_address=_client_ip(request),
+        action_label="PANIC CLOSE ALL",
+    )
     return panic_close_accounts(ctx["user"]["id"], account_id=req.account_id, ip_address=_client_ip(request))
 
 
@@ -1165,8 +1324,44 @@ def bot_get_audit_logs(
 
 @bot_router.post("/telegram/config")
 def bot_telegram_config(req: TelegramConfigRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+    user = ctx["user"]
+    ip = _client_ip(request)
+    if user.get("totp_enabled") or user.get("pin_hash"):
+        _verify_sensitive_action(
+            user,
+            req.confirm_code,
+            ip_address=ip,
+            action_label="cập nhật cấu hình Telegram",
+        )
+    old_tg = get_user_telegram_credentials(user["id"])
+    new_token_supplied = bool((req.bot_token or "").strip())
+    new_chat_id = req.chat_id.strip() if req.chat_id is not None else old_tg.get("chat_id", "")
+    chat_changed = (req.chat_id is not None) and (new_chat_id != (old_tg.get("chat_id") or ""))
+    token_changed = new_token_supplied and ((req.bot_token or "").strip() != (old_tg.get("bot_token") or ""))
+    sec_disabled = (req.notify_security is False) and bool(old_tg.get("notify_security", True))
+    sensitive_tg_change = bool(token_changed or chat_changed or sec_disabled)
+
+    if sensitive_tg_change and old_tg.get("bot_token") and old_tg.get("chat_id"):
+        change_notes = []
+        if token_changed:
+            change_notes.append("đổi Bot Token")
+        if chat_changed:
+            change_notes.append(f"đổi Chat ID → {new_chat_id or '(trống)'}")
+        if sec_disabled:
+            change_notes.append("tắt Cảnh báo Bảo mật")
+        send_telegram_raw(
+            old_tg["bot_token"],
+            old_tg["chat_id"],
+            (
+                "<b>🚨 CẢNH BÁO BẢO MẬT: CẤU HÌNH TELEGRAM VỪA THAY ĐỔI</b>\n"
+                f"Thao tác: {', '.join(change_notes)}\n"
+                f"🌐 IP: <code>{ip}</code>\n"
+                "<i>Nếu không phải bạn, hãy đăng nhập ngay, bấm Đăng xuất mọi thiết bị và đổi mật khẩu + 2FA!</i>"
+            ),
+        )
+
     updated = update_user_telegram(
-        user_id=ctx["user"]["id"],
+        user_id=user["id"],
         bot_token=req.bot_token,
         chat_id=req.chat_id,
         notify_security=req.notify_security,
@@ -1174,10 +1369,10 @@ def bot_telegram_config(req: TelegramConfigRequest, request: Request, ctx: Dict[
         notify_trades=req.notify_trades,
     )
     append_audit_log(
-        user_id=ctx["user"]["id"],
+        user_id=user["id"],
         event_type="TELEGRAM_CONFIG_UPDATED",
-        severity="INFO",
-        ip_address=_client_ip(request),
+        severity="WARN" if sensitive_tg_change else "INFO",
+        ip_address=ip,
         summary=f"Cập nhật kênh thông báo Telegram độc lập (Chat ID: {updated.get('telegram_chat_id') or 'chưa đặt'}).",
     )
     return {"user": _sanitize_user(updated), "message": "Đã lưu cấu hình Telegram (Bot Token được mã hóa AES-256-GCM)."}
@@ -1590,7 +1785,12 @@ def bot_generate_mt5_token(
 ):
     existing = _get_account_or_404(account_id, ctx["user"]["id"])
     if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
-        _verify_sensitive_action(ctx["user"], req.confirm_code)
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"tạo Token MT5 '{existing['name']}'",
+        )
 
     raw_token, token_hash, token_mask = generate_mt5_bridge_token()
     updated = save_mt5_bridge_token(account_id, ctx["user"]["id"], token_hash, token_mask)

@@ -694,6 +694,16 @@ def revoke_all_sessions(user_id: str) -> int:
         return int(cur.rowcount or 0)
 
 
+def revoke_other_sessions(user_id: str, keep_session_id: str) -> int:
+    init_bot_db()
+    with db_conn() as conn:
+        cur = conn.execute(
+            "UPDATE bot_sessions SET revoked = 1 WHERE user_id = ? AND id != ? AND revoked = 0",
+            (user_id, keep_session_id),
+        )
+        return int(cur.rowcount or 0)
+
+
 # ---------------------------------------------------------------------------
 # Multi-Account Management & Write-Only Encrypted Vault
 # ---------------------------------------------------------------------------
@@ -1177,6 +1187,12 @@ def set_runtime_setting(key: str, value: str) -> None:
             """,
             (str(key), str(value), now),
         )
+
+
+def delete_runtime_setting(key: str) -> None:
+    init_bot_db()
+    with db_conn() as conn:
+        conn.execute("DELETE FROM bot_runtime_settings WHERE key = ?", (str(key),))
 
 
 def get_auto_scan_config() -> Dict[str, Any]:

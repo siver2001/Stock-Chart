@@ -21,18 +21,63 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 _MASTER_KEY_LOCK = threading.Lock()
 _CACHED_MASTER_KEY: Optional[bytes] = None
 
-# Brute-force rate limiter (in-memory per IP + email bucket)
+# Brute-force rate limiter & cooldowns (persisted via DB/Cloud Vault store when registered)
 _RATE_LOCK = threading.Lock()
 _FAILED_LOGINS: Dict[str, Dict[str, Any]] = {}
+_COOLDOWNS: Dict[str, float] = {}
+_RL_GETTER: Optional[Callable[[str, str], str]] = None
+_RL_SETTER: Optional[Callable[[str, str], None]] = None
+_RL_STORE_KEY = "security_rate_limits_v1"
+_CD_STORE_KEY = "security_cooldowns_v1"
+_MAX_TRACKED_KEYS = 200
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_SECONDS = 15 * 60  # 15 minutes
+
+
+def register_rate_limit_store(
+    getter: Optional[Callable[[str, str], str]],
+    setter: Optional[Callable[[str, str], None]],
+) -> None:
+    """Wires persistent DB/Cloud Vault storage so rate limits survive Vercel cold starts."""
+    global _RL_GETTER, _RL_SETTER
+    with _RATE_LOCK:
+        _RL_GETTER = getter
+        _RL_SETTER = setter
+
+
+def _hash_rl_key(raw_key: str) -> str:
+    return hashlib.sha256(str(raw_key or "").encode("utf-8")).hexdigest()[:24]
+
+
+def _load_json_dict(store_key: str, fallback: Dict[str, Any]) -> Dict[str, Any]:
+    if _RL_GETTER is not None:
+        try:
+            raw = _RL_GETTER(store_key, "")
+            if raw:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return parsed
+            return {}
+        except Exception:
+            pass
+    return dict(fallback)
+
+
+def _save_json_dict(store_key: str, data: Dict[str, Any], target_fallback: Dict[str, Any]) -> None:
+    target_fallback.clear()
+    target_fallback.update(data)
+    if _RL_SETTER is not None:
+        try:
+            _RL_SETTER(store_key, json.dumps(data, separators=(",", ":")))
+        except Exception:
+            pass
 
 
 def resolve_bot_data_dir() -> Path:
@@ -257,17 +302,24 @@ def generate_totp_code(secret: str, for_time: Optional[float] = None, step: int 
     return str(code_int % (10**digits)).zfill(digits)
 
 
-def verify_totp(secret: str, code: str, window: int = 1, step: int = 30) -> bool:
-    """Verifies a 6-digit TOTP code allowing +/- `window` 30-second drift steps."""
+def verify_totp_with_step(secret: str, code: str, window: int = 1, step: int = 30) -> Tuple[bool, int]:
+    """Verifies a 6-digit TOTP code allowing +/- `window` drift steps. Returns (ok, matched_counter)."""
     cleaned = "".join(ch for ch in str(code or "") if ch.isdigit())
     if len(cleaned) != 6 or not secret:
-        return False
+        return False, -1
     now = time.time()
     for delta in range(-window, window + 1):
-        expected = generate_totp_code(secret, for_time=now + delta * step, step=step)
+        ts = now + delta * step
+        expected = generate_totp_code(secret, for_time=ts, step=step)
         if hmac.compare_digest(cleaned, expected):
-            return True
-    return False
+            return True, int(ts // step)
+    return False, -1
+
+
+def verify_totp(secret: str, code: str, window: int = 1, step: int = 30) -> bool:
+    """Verifies a 6-digit TOTP code allowing +/- `window` 30-second drift steps."""
+    ok, _ = verify_totp_with_step(secret, code, window=window, step=step)
+    return ok
 
 
 def build_otpauth_uri(email: str, secret: str, issuer: str = "VNStockPro Bot") -> str:
@@ -319,51 +371,118 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 5. Brute-Force IP Rate Limiter
+# 5. Persistent Brute-Force Rate Limiter & Cooldowns
 # ---------------------------------------------------------------------------
+
+def _prune_rl_map(data: Dict[str, Any], now: float) -> Dict[str, Any]:
+    cleaned: Dict[str, Any] = {}
+    for k, rec in data.items():
+        if not isinstance(rec, dict):
+            continue
+        locked_until = float(rec.get("locked_until", 0.0))
+        last_ts = float(rec.get("last_ts", rec.get("first_ts", 0.0)))
+        if locked_until > now or (now - last_ts) <= LOCKOUT_SECONDS:
+            cleaned[k] = rec
+    if len(cleaned) > _MAX_TRACKED_KEYS:
+        ordered = sorted(
+            cleaned.items(),
+            key=lambda kv: float(kv[1].get("last_ts", 0.0)),
+            reverse=True,
+        )[:_MAX_TRACKED_KEYS]
+        cleaned = dict(ordered)
+    return cleaned
+
 
 def check_login_rate_limit(client_key: str) -> Tuple[bool, int]:
     """
-    Returns (is_allowed, retry_after_seconds).
+    Returns (is_allowed, retry_after_seconds). Read-only on store to avoid write spam.
     """
     now = time.time()
+    hk = _hash_rl_key(client_key)
     with _RATE_LOCK:
-        rec = _FAILED_LOGINS.get(client_key)
-        if not rec:
+        data = _load_json_dict(_RL_STORE_KEY, _FAILED_LOGINS)
+        rec = data.get(hk)
+        if not isinstance(rec, dict):
             return True, 0
         locked_until = float(rec.get("locked_until", 0.0))
         if locked_until > now:
             return False, max(1, int(locked_until - now))
-        if locked_until > 0 and locked_until <= now:
-            _FAILED_LOGINS.pop(client_key, None)
         return True, 0
 
 
 def record_login_failure(client_key: str) -> Tuple[int, bool, int]:
     """
-    Records a failed login attempt.
+    Records a failed authentication attempt (persistent across Vercel cold starts).
     Returns (attempts_count, newly_locked, lockout_seconds).
     """
     now = time.time()
+    hk = _hash_rl_key(client_key)
     with _RATE_LOCK:
-        rec = _FAILED_LOGINS.get(client_key)
-        if not rec or (now - float(rec.get("first_ts", now))) > LOCKOUT_SECONDS:
+        data = _prune_rl_map(_load_json_dict(_RL_STORE_KEY, _FAILED_LOGINS), now)
+        rec = data.get(hk)
+        if not isinstance(rec, dict) or (now - float(rec.get("first_ts", now))) > LOCKOUT_SECONDS:
             rec = {"count": 0, "first_ts": now, "locked_until": 0.0}
-        rec["count"] = int(rec["count"]) + 1
+        rec["count"] = int(rec.get("count", 0)) + 1
         rec["last_ts"] = now
         newly_locked = False
         if rec["count"] >= MAX_FAILED_ATTEMPTS:
             rec["locked_until"] = now + LOCKOUT_SECONDS
             newly_locked = True
-        _FAILED_LOGINS[client_key] = rec
+        data[hk] = rec
+        _save_json_dict(_RL_STORE_KEY, data, _FAILED_LOGINS)
         return int(rec["count"]), newly_locked, LOCKOUT_SECONDS if newly_locked else 0
 
 
 def clear_login_failures(client_key: str) -> None:
+    hk = _hash_rl_key(client_key)
     with _RATE_LOCK:
-        _FAILED_LOGINS.pop(client_key, None)
+        data = _load_json_dict(_RL_STORE_KEY, _FAILED_LOGINS)
+        if hk not in data:
+            return
+        data.pop(hk, None)
+        _save_json_dict(_RL_STORE_KEY, _prune_rl_map(data, time.time()), _FAILED_LOGINS)
 
 
-def reset_rate_limiter_for_tests() -> None:
+def check_cooldown(bucket_key: str, cooldown_seconds: float) -> Tuple[bool, int]:
+    """Returns (is_allowed, wait_seconds) using persistent cooldown store."""
+    now = time.time()
+    hk = _hash_rl_key(bucket_key)
+    with _RATE_LOCK:
+        data = _load_json_dict(_CD_STORE_KEY, _COOLDOWNS)
+        last_ts = float(data.get(hk, 0.0) or 0.0)
+        elapsed = now - last_ts
+        if last_ts > 0 and elapsed < cooldown_seconds:
+            return False, max(1, int(cooldown_seconds - elapsed) + 1)
+        return True, 0
+
+
+def mark_cooldown(bucket_key: str, keep_seconds: float = 3600.0) -> None:
+    now = time.time()
+    hk = _hash_rl_key(bucket_key)
+    with _RATE_LOCK:
+        raw = _load_json_dict(_CD_STORE_KEY, _COOLDOWNS)
+        cleaned: Dict[str, float] = {}
+        for k, ts in raw.items():
+            try:
+                fts = float(ts)
+            except Exception:
+                continue
+            if (now - fts) <= keep_seconds:
+                cleaned[k] = fts
+        cleaned[hk] = now
+        if len(cleaned) > _MAX_TRACKED_KEYS:
+            ordered = sorted(cleaned.items(), key=lambda kv: kv[1], reverse=True)[:_MAX_TRACKED_KEYS]
+            cleaned = dict(ordered)
+        _save_json_dict(_CD_STORE_KEY, cleaned, _COOLDOWNS)
+
+
+def reset_rate_limiter_for_tests(clear_store: bool = False) -> None:
     with _RATE_LOCK:
         _FAILED_LOGINS.clear()
+        _COOLDOWNS.clear()
+        if clear_store and _RL_SETTER is not None:
+            try:
+                _RL_SETTER(_RL_STORE_KEY, "{}")
+                _RL_SETTER(_CD_STORE_KEY, "{}")
+            except Exception:
+                pass

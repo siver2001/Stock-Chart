@@ -392,6 +392,7 @@ export default function BotWorkspace({
     notify_security: true,
     notify_signals: true,
     notify_trades: true,
+    confirm_code: '',
   })
   const [tgBusy, setTgBusy] = useState(false)
 
@@ -531,6 +532,7 @@ export default function BotWorkspace({
               notify_security: me.user?.telegram?.notify_security ?? true,
               notify_signals: me.user?.telegram?.notify_signals ?? true,
               notify_trades: me.user?.telegram?.notify_trades ?? true,
+              confirm_code: '',
             })
           } catch {
             setBotToken('')
@@ -613,6 +615,7 @@ export default function BotWorkspace({
         notify_security: res.user?.telegram?.notify_security ?? true,
         notify_signals: res.user?.telegram?.notify_signals ?? true,
         notify_trades: res.user?.telegram?.notify_trades ?? true,
+        confirm_code: '',
       })
       setAuthPassword('')
       setAuthTotp('')
@@ -1152,9 +1155,10 @@ export default function BotWorkspace({
         notify_security: tgForm.notify_security,
         notify_signals: tgForm.notify_signals,
         notify_trades: tgForm.notify_trades,
+        confirm_code: tgForm.confirm_code.trim() || null,
       })
       setUser(res.user)
-      setTgForm((prev) => ({ ...prev, bot_token: '' }))
+      setTgForm((prev) => ({ ...prev, bot_token: '', confirm_code: '' }))
       notifyToast('success', res.message || 'Đã lưu cấu hình Telegram!')
     } catch (err) {
       notifyToast('error', extractApiError(err))
@@ -2773,6 +2777,23 @@ export default function BotWorkspace({
                   <span>Thông báo khớp lệnh &amp; chốt lời/cắt lỗ Paper/Testnet</span>
                 </label>
               </div>
+
+              {(user.totp_enabled || user.pin_configured) && (
+                <div className="tv-bot-form-grid" style={{ marginTop: 10 }}>
+                  <label className="tv-bot-field">
+                    <span>Mã PIN hoặc 2FA xác nhận thay đổi Telegram (bắt buộc)</span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="Nhập mã PIN hoặc mã 6 số Google Authenticator"
+                      value={tgForm.confirm_code}
+                      onChange={(e) => setTgForm((p) => ({ ...p, confirm_code: e.target.value }))}
+                      required
+                    />
+                  </label>
+                </div>
+              )}
 
               <div className="tv-bot-acct-actions">
                 <button type="submit" className="tv-bot-primary-btn compact" disabled={tgBusy}>

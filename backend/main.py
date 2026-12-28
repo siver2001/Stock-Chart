@@ -3,9 +3,10 @@ FastAPI Backend for VN Stock KLineChart Pro + Backtest Engine
 Run: uvicorn main:app --reload --port 8000
 """
 
+import os
 from typing import Optional, List
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import FastAPI, APIRouter, HTTPException, Query, Response
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
@@ -16,20 +17,70 @@ from screener import run_signal_screener, rank_strategies_for_symbol, get_vni_re
 from bot_router import bot_router
 from bot_scheduler import start_bot_scheduler
 
+_IS_PROD = (
+    os.environ.get("VERCEL") == "1"
+    or os.environ.get("ENV", "").strip().lower() == "production"
+)
+_ENABLE_DOCS = (not _IS_PROD) or os.environ.get("ENABLE_API_DOCS", "").strip() == "1"
+
+
+def _build_allowed_origins() -> List[str]:
+    origins = {
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    }
+    raw_extra = (os.environ.get("ALLOWED_ORIGINS") or "").strip()
+    for item in raw_extra.split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned and cleaned != "*":
+            origins.add(cleaned)
+    for env_key in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+        host = (os.environ.get(env_key) or "").strip().strip("/")
+        if host:
+            if not host.startswith(("http://", "https://")):
+                host = f"https://{host}"
+            origins.add(host)
+    return sorted(origins)
+
+
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
     version="2.0.0",
     description="Vietnam & Global OHLCV Datafeed + 66 TradingView Indicators + Pro Screener + Accurate Backtest Engine",
+    docs_url="/docs" if _ENABLE_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_DOCS else None,
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_build_allowed_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-MT5-Bridge-Token", "X-Bot-Cron-Secret"],
 )
+
+
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    if proto == "https" or _IS_PROD:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    path = request.url.path or ""
+    if path.startswith("/api/bot") or path.startswith("/bot/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 router = APIRouter()
 
