@@ -403,6 +403,7 @@ export default function BotWorkspace({
   const [pinForm, setPinForm] = useState({ current_password: '', new_pin: '' })
   const [showSetupGuide, setShowSetupGuide] = useState(null)
   const [showLiveGuide, setShowLiveGuide] = useState(false)
+  const [posSideFilter, setPosSideFilter] = useState('ALL') // 'ALL' | 'LONG' | 'SHORT'
   const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
   const [creatingForLive, setCreatingForLive] = useState(false)
   const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, onConfirm }
@@ -1862,6 +1863,120 @@ export default function BotWorkspace({
               </div>
             )}
 
+            {/* Phase 3: Capital Allocation Progress Bar (Tailwind tw-* — target 25 / 40 / 35) */}
+            {(() => {
+              const bucketDefs = [
+                { key: 'GOLD', label: 'Vàng & Bạc', targetPct: 25, barCls: 'tw-bg-amber-400', dotCls: 'tw-bg-amber-400' },
+                { key: 'CRYPTO', label: 'Crypto', targetPct: 40, barCls: 'tw-bg-sky-400', dotCls: 'tw-bg-sky-400' },
+                { key: 'US_STOCK', label: 'Cổ phiếu Mỹ', targetPct: 35, barCls: 'tw-bg-indigo-400', dotCls: 'tw-bg-indigo-400' },
+                { key: 'OTHER', label: 'Khác', targetPct: 0, barCls: 'tw-bg-slate-400', dotCls: 'tw-bg-slate-400' },
+              ]
+              const totals = { GOLD: 0, CRYPTO: 0, US_STOCK: 0, OTHER: 0 }
+              let grandTotal = 0
+              for (const acct of accounts) {
+                const eq = Math.max(0, Number(acct.live_equity_usd ?? acct.equity_usd ?? acct.capital_usd ?? 0))
+                if (!Number.isFinite(eq) || eq <= 0) continue
+                const strat = String(acct.strategy || '').toLowerCase()
+                const mkt = String(acct.market || '').toUpperCase()
+                const exch = String(acct.exchange || '').toUpperCase()
+                if (strat.includes('gold') || mkt === 'GOLD' || mkt === 'METALS') {
+                  totals.GOLD += eq
+                } else if (strat.includes('crypto') || mkt === 'CRYPTO' || exch.includes('BINANCE')) {
+                  totals.CRYPTO += eq
+                } else if (strat.includes('us_') || mkt === 'US_STOCK' || mkt === 'US_STOCKS' || mkt === 'US') {
+                  totals.US_STOCK += eq
+                } else {
+                  totals.OTHER += eq
+                }
+                grandTotal += eq
+              }
+              if (accounts.length === 0 || grandTotal <= 0) return null
+              const activeBuckets = bucketDefs
+                .map((b) => {
+                  const valueUsd = totals[b.key] || 0
+                  const actualPct = (valueUsd / grandTotal) * 100
+                  const diffPct = actualPct - b.targetPct
+                  return { ...b, valueUsd, actualPct, diffPct }
+                })
+                .filter((b) => b.key !== 'OTHER' || b.valueUsd > 0)
+
+              return (
+                <div className="tw-rounded-xl tw-border tw-border-solid tw-border-slate-200 dark:tw-border-slate-700/70 tw-bg-white/95 dark:tw-bg-[#151b26]/90 tw-p-4 tw-shadow-sm">
+                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-3">
+                    <div className="tw-flex tw-items-center tw-gap-2">
+                      <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                        📊 Phân bổ vốn thực tế so với Mục tiêu
+                      </span>
+                      <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
+                        Chuẩn 25 / 40 / 35
+                      </span>
+                    </div>
+                    <span className="tw-text-xs tw-text-slate-500 dark:tw-text-slate-400 tw-tabular-nums">
+                      Tổng Equity: <strong className="tw-text-slate-800 dark:tw-text-slate-100">{fmtUsd(grandTotal)}</strong>
+                    </span>
+                  </div>
+
+                  {/* Proportional Stacked Bar */}
+                  <div className="tw-flex tw-h-2.5 tw-w-full tw-overflow-hidden tw-rounded-full tw-bg-slate-200/80 dark:tw-bg-slate-800/90 tw-mb-3.5">
+                    {activeBuckets.map((b) =>
+                      b.actualPct > 0 ? (
+                        <div
+                          key={b.key}
+                          className={`${b.barCls} tw-h-full tw-transition-all tw-duration-300 first:tw-rounded-l-full last:tw-rounded-r-full`}
+                          style={{ width: `${b.actualPct}%` }}
+                          title={`${b.label}: ${b.actualPct.toFixed(1)}% (${fmtUsd(b.valueUsd)})`}
+                        />
+                      ) : null
+                    )}
+                  </div>
+
+                  {/* Bucket Details Grid */}
+                  <div className={`tw-grid tw-grid-cols-1 sm:tw-grid-cols-2 ${activeBuckets.length > 3 ? 'lg:tw-grid-cols-4' : 'lg:tw-grid-cols-3'} tw-gap-2.5`}>
+                    {activeBuckets.map((b) => {
+                      const absDiff = Math.abs(b.diffPct)
+                      let badgeText = '✓ Cân đối'
+                      let badgeCls = 'tw-bg-emerald-500/15 tw-text-emerald-600 dark:tw-text-emerald-400 tw-border-emerald-500/30'
+                      if (b.targetPct === 0) {
+                        badgeText = `${b.actualPct.toFixed(1)}%`
+                        badgeCls = 'tw-bg-slate-500/15 tw-text-slate-600 dark:tw-text-slate-300 tw-border-slate-500/30'
+                      } else if (b.valueUsd === 0) {
+                        badgeText = 'Chưa có ví'
+                        badgeCls = 'tw-bg-slate-500/10 tw-text-slate-500 dark:tw-text-slate-400 tw-border-slate-500/25'
+                      } else if (absDiff > 4) {
+                        badgeText = b.diffPct > 0 ? `Vượt +${b.diffPct.toFixed(1)}%` : `Thiếu ${b.diffPct.toFixed(1)}%`
+                        badgeCls = 'tw-bg-amber-500/15 tw-text-amber-700 dark:tw-text-amber-300 tw-border-amber-500/35'
+                      }
+                      return (
+                        <div
+                          key={b.key}
+                          className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/50 tw-bg-slate-50/80 dark:tw-bg-slate-900/50 tw-px-3 tw-py-2"
+                        >
+                          <div className="tw-flex tw-items-center tw-justify-between tw-gap-2 tw-mb-1">
+                            <span className="tw-inline-flex tw-items-center tw-gap-1.5 tw-text-xs tw-font-medium tw-text-slate-700 dark:tw-text-slate-200">
+                              <span className={`tw-w-2 tw-h-2 tw-rounded-full tw-shrink-0 ${b.dotCls}`} />
+                              {b.label}
+                            </span>
+                            <span className={`tw-text-[10px] tw-font-semibold tw-px-1.5 tw-py-0.5 tw-rounded-full tw-border tw-border-solid tw-whitespace-nowrap tw-tabular-nums ${badgeCls}`}>
+                              {badgeText}
+                            </span>
+                          </div>
+                          <div className="tw-flex tw-items-baseline tw-justify-between tw-gap-2 tw-tabular-nums">
+                            <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                              {fmtUsd(b.valueUsd)}
+                            </span>
+                            <span className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
+                              {b.actualPct.toFixed(1)}%
+                              {b.targetPct > 0 ? ` / ${b.targetPct}%` : ''}
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
+
             {/* Quick 3-Step Interactive Setup & Status Checklist */}
             {(() => {
               const stepTgDone = Boolean(user.telegram?.configured)
@@ -2534,23 +2649,77 @@ export default function BotWorkspace({
         })()}
 
         {/* ================= TAB 3: POSITIONS & ORDERS ================= */}
-        {activeTab === 'positions' && (
+        {activeTab === 'positions' && (() => {
+          const posLongCount = positions.filter((p) => p.side === 'LONG').length
+          const posShortCount = positions.filter((p) => p.side === 'SHORT').length
+          const ordLongCount = orders.filter((o) => o.side === 'LONG').length
+          const ordShortCount = orders.filter((o) => o.side === 'SHORT').length
+          const activeAllCount = positionsTab === 'ORDERS' ? orders.length : positions.length
+          const activeLongCount = positionsTab === 'ORDERS' ? ordLongCount : posLongCount
+          const activeShortCount = positionsTab === 'ORDERS' ? ordShortCount : posShortCount
+          const filteredPositions = positions.filter(
+            (p) => posSideFilter === 'ALL' || p.side === posSideFilter
+          )
+          const filteredOrders = orders.filter(
+            (o) => posSideFilter === 'ALL' || o.side === posSideFilter
+          )
+
+          return (
           <div className="tv-bot-section">
-            <div className="tv-bot-subtabs">
-              {[
-                { id: 'OPEN', label: `Đang mở (${summary.open_positions_count || 0})` },
-                { id: 'CLOSED', label: `Đã đóng (${summary.closed_trades_count || 0})` },
-                { id: 'ORDERS', label: 'Sổ lệnh (Orders)' },
-              ].map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  className={`tv-bot-subtab ${positionsTab === st.id ? 'active' : ''}`}
-                  onClick={() => setPositionsTab(st.id)}
-                >
-                  {st.label}
-                </button>
-              ))}
+            <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2.5">
+              <div className="tv-bot-subtabs">
+                {[
+                  { id: 'OPEN', label: `Đang mở (${summary.open_positions_count || 0})` },
+                  { id: 'CLOSED', label: `Đã đóng (${summary.closed_trades_count || 0})` },
+                  { id: 'ORDERS', label: 'Sổ lệnh (Orders)' },
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`tv-bot-subtab ${positionsTab === st.id ? 'active' : ''}`}
+                    onClick={() => setPositionsTab(st.id)}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Phase 3: Quick Direction Filter Chips (LONG / SHORT) */}
+              <div className="tw-inline-flex tw-flex-wrap tw-items-center tw-gap-1.5" role="group" aria-label="Lọc chiều lệnh">
+                {[
+                  {
+                    id: 'ALL',
+                    label: `Tất cả (${activeAllCount})`,
+                    activeCls: 'tw-bg-sky-500/20 tw-text-sky-700 dark:tw-text-sky-300 tw-border-sky-500/50',
+                  },
+                  {
+                    id: 'LONG',
+                    label: `LONG ↑ (${activeLongCount})`,
+                    activeCls: 'tw-bg-emerald-500/20 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/50',
+                  },
+                  {
+                    id: 'SHORT',
+                    label: `SHORT ↓ (${activeShortCount})`,
+                    activeCls: 'tw-bg-rose-500/20 tw-text-rose-700 dark:tw-text-rose-300 tw-border-rose-500/50',
+                  },
+                ].map((chip) => {
+                  const isActive = posSideFilter === chip.id
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setPosSideFilter(chip.id)}
+                      className={`tw-inline-flex tw-items-center tw-gap-1 tw-px-2.5 tw-py-1 tw-rounded-full tw-text-xs tw-font-semibold tw-border tw-border-solid tw-transition-colors tw-cursor-pointer tw-tabular-nums ${
+                        isActive
+                          ? chip.activeCls
+                          : 'tw-bg-slate-100/80 dark:tw-bg-slate-800/70 tw-text-slate-600 dark:tw-text-slate-400 tw-border-slate-300/70 dark:tw-border-slate-700/70 hover:tw-text-slate-900 dark:hover:tw-text-slate-200 hover:tw-border-slate-400 dark:hover:tw-border-slate-500'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             {positionsTab !== 'ORDERS' ? (
@@ -2563,9 +2732,21 @@ export default function BotWorkspace({
                       : 'Chưa có lịch sử vị thế đã đóng.'}
                   </p>
                 </div>
+              ) : filteredPositions.length === 0 ? (
+                <div className="tv-bot-empty">
+                  <Activity size={24} />
+                  <p>Không có vị thế {posSideFilter} nào trong mục này.</p>
+                  <button
+                    type="button"
+                    className="tv-bot-mini-btn"
+                    onClick={() => setPosSideFilter('ALL')}
+                  >
+                    Xem tất cả ({positions.length})
+                  </button>
+                </div>
               ) : (
                 <div className="tv-bot-pos-list">
-                  {positions.map((pos) => {
+                  {filteredPositions.map((pos) => {
                     const isLong = pos.side === 'LONG'
                     const pnl = positionsTab === 'OPEN' ? pos.unrealized_pnl_usd : pos.realized_pnl_usd
                     const pnlPct = positionsTab === 'OPEN' ? pos.unrealized_pnl_pct : pos.realized_pnl_pct
@@ -2660,6 +2841,17 @@ export default function BotWorkspace({
               )
             ) : orders.length === 0 ? (
               <div className="tv-bot-empty">Chưa có lệnh khớp nào trong sổ lệnh.</div>
+            ) : filteredOrders.length === 0 ? (
+              <div className="tv-bot-empty">
+                <p>Không có lệnh {posSideFilter} nào trong sổ lệnh.</p>
+                <button
+                  type="button"
+                  className="tv-bot-mini-btn"
+                  onClick={() => setPosSideFilter('ALL')}
+                >
+                  Xem tất cả ({orders.length})
+                </button>
+              </div>
             ) : (
               <div className="tv-bot-table-wrap">
                 <table className="tv-bot-table">
@@ -2676,7 +2868,7 @@ export default function BotWorkspace({
                     </tr>
                   </thead>
                   <tbody>
-                    {orders.map((o) => (
+                    {filteredOrders.map((o) => (
                       <tr key={o.id}>
                         <td>{fmtTime(o.created_at)}</td>
                         <td>{o.account_name}</td>
@@ -2697,7 +2889,8 @@ export default function BotWorkspace({
               </div>
             )}
           </div>
-        )}
+          )
+        })()}
 
         {/* ================= TAB 4: SIGNALS & INDEPENDENT TELEGRAM ================= */}
         {activeTab === 'signals' && (

@@ -1,0 +1,4 @@
+/* Safe Tailwind CSS layer — NO @tailwind base / preflight reset, prefixed with `tw-`
+   so existing klinecharts, modals, watchlist, and pure CSS styles remain 100% untouched. */
+@tailwind components;
+@tailwind utilities;
