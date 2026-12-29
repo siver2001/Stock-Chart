@@ -237,7 +237,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.06"
+#property version   "2.07"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -354,7 +354,6 @@ bool IsTransientTradeRetcode(uint rc) {{
       || rc == TRADE_RETCODE_TOO_MANY_REQUESTS
       || rc == TRADE_RETCODE_CONNECTION
       || rc == TRADE_RETCODE_TIMEOUT
-      || rc == TRADE_RETCODE_BROKER_BUSY
    );
 }}
 
