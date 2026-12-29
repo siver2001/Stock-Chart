@@ -593,7 +593,7 @@ def _get_btc_regime_data() -> Dict[str, Any]:
         try:
             end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
             start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
-            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES")
+            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
             if bdf is not None and len(bdf) >= 55:
                 bc = bdf["close"].astype(float)
                 e50 = bc.ewm(span=50, adjust=False).mean()
@@ -630,7 +630,7 @@ def _is_spy_bullish() -> bool:
         try:
             end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
             start_dt = (_utc_now() - timedelta(days=200)).strftime("%Y-%m-%d")
-            sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D")
+            sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D", bypass_cache=True)
             if sdf is not None and len(sdf) >= 55:
                 sc = sdf["close"].astype(float)
                 e50 = sc.ewm(span=50, adjust=False).mean()
@@ -747,7 +747,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
 
     if df is None:
         try:
-            df, origin = fetch_ohlcv(symbol, start_date=start_date, end_date=end_date, interval=tf, market_source=market_src)
+            df, origin = fetch_ohlcv(
+                symbol, start_date=start_date, end_date=end_date, interval=tf,
+                market_source=market_src, bypass_cache=True,
+            )
         except Exception:
             return None
     if df is None or len(df) < 65:
@@ -974,8 +977,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     elif strategy_id == "bot_crypto_1d_supertrend":
         ema50 = close_s.ewm(span=50, adjust=False).mean()
         e50_v = float(ema50.iloc[eval_idx]) if not np.isnan(ema50.iloc[eval_idx]) else eval_close
-        st_now = int(df["st_trend"].iloc[eval_idx]) if "st_trend" in df.columns else 0
-        st_prev = int(df["st_trend"].iloc[eval_idx - 1]) if "st_trend" in df.columns and eval_idx > 0 else 0
+        raw_st_now = df["st_trend"].iloc[eval_idx] if "st_trend" in df.columns else np.nan
+        raw_st_prev = df["st_trend"].iloc[eval_idx - 1] if "st_trend" in df.columns and eval_idx > 0 else np.nan
+        st_now = int(raw_st_now) if np.isfinite(float(raw_st_now)) else 0
+        st_prev = int(raw_st_prev) if np.isfinite(float(raw_st_prev)) else 0
         btc_reg = _get_btc_regime_data()
         weekly_bull_ok = bool(eval_close > ema140_v)  # 1W HTF EMA20 equivalent
         btc_regime_ok = True if symbol.upper() in ("BTCUSDT", "ETHUSDT") else bool(btc_reg["is_bull"])
@@ -2071,7 +2076,11 @@ def reconcile_binance_account(
                 recent_cnt = int(rec_row["cnt"] or 0) if rec_row else 0
                 recent_rpnl = float(rec_row["rpnl"] or 0.0) if rec_row else 0.0
                 likely_trading_pnl = (closed_externally > 0) or (
-                    recent_cnt > 0 and abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                    recent_cnt > 0
+                    and (
+                        abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                        or abs(delta) <= max(flow_threshold * 3.0, abs(recent_rpnl) * 0.45)
+                    )
                 )
                 if abs(delta) >= flow_threshold and not likely_trading_pnl:
                     balance_delta = delta
@@ -2406,7 +2415,11 @@ def reconcile_mt5_heartbeat(
                 recent_cnt = int(rec_row["cnt"] or 0) if rec_row else 0
                 recent_rpnl = float(rec_row["rpnl"] or 0.0) if rec_row else 0.0
                 likely_trading_pnl = (closed_externally > 0) or (
-                    recent_cnt > 0 and abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                    recent_cnt > 0
+                    and (
+                        abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                        or abs(delta) <= max(flow_threshold * 3.0, abs(recent_rpnl) * 0.45)
+                    )
                 )
                 if abs(delta) >= flow_threshold and not likely_trading_pnl:
                     balance_delta = delta
@@ -2609,6 +2622,8 @@ def _run_bot_cycle_impl(
         strat = STRATEGY_CATALOG.get(strat_id, STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
 
         # 0. Real-Money Exchange Reconciliation (Sync real balance, deposits/withdrawals, ghost SL closes, missing SL watchdog!)
+        # FAIL-CLOSED: If live Binance reconciliation fails (network/503/451/auth), skip trading this account on this tick
+        # rather than firing blind orders or Pyramid/Trail updates against stale DB state!
         external_ex_positions: Dict[str, Dict[str, Any]] = {}
         if _is_live_binance_account(acct):
             rec = reconcile_binance_account(acct)
@@ -2616,6 +2631,8 @@ def _run_bot_cycle_impl(
                 total_closed += int(rec.get("closed_externally") or 0)
                 external_ex_positions = rec.get("external_positions") or {}
                 acct = get_account(aid, uid) or acct
+            elif inject_evaluations is None:
+                continue
 
         # 1. Manage existing OPEN positions
         with db_conn() as conn:
@@ -2938,12 +2955,20 @@ def _run_bot_cycle_impl(
                     if side == "LONG":
                         be_trigger_p = init_entry_p + be_lock_r_cfg * sl_dist_pos
                         be_lock_sl = round(min(init_entry_p + be_plus_r_cfg * sl_dist_pos, live_p * 0.998), 6)
-                        be_hit = live_p >= be_trigger_p or ((not is_live_managed) and bar_after_open and eval_h >= be_trigger_p)
+                        be_hit = live_p >= be_trigger_p or (
+                            bar_after_open
+                            and eval_h >= be_trigger_p
+                            and ((not is_live_managed) or live_p > be_lock_sl * 1.005)
+                        )
                         be_better = be_lock_sl > new_hard_sl
                     else:
                         be_trigger_p = init_entry_p - be_lock_r_cfg * sl_dist_pos
                         be_lock_sl = round(max(init_entry_p - be_plus_r_cfg * sl_dist_pos, live_p * 1.002), 6)
-                        be_hit = live_p <= be_trigger_p or ((not is_live_managed) and bar_after_open and eval_l <= be_trigger_p)
+                        be_hit = live_p <= be_trigger_p or (
+                            bar_after_open
+                            and eval_l <= be_trigger_p
+                            and ((not is_live_managed) or live_p < be_lock_sl * 0.995)
+                        )
                         be_better = (new_hard_sl <= 0) or (be_lock_sl < new_hard_sl)
                     if be_hit and be_better:
                         if _is_live_binance_account(acct, sym):
