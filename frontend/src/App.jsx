@@ -623,7 +623,7 @@ export default function App() {
     }
   }
 
-  const scheduleCloudSettingsSync = useCallback((overrides = {}) => {
+  const scheduleCloudSettingsSync = useCallback((overrides = {}, immediate = false) => {
     if (!isCloudEnabled()) return
     let pMap = {}
     try {
@@ -643,8 +643,7 @@ export default function App() {
         ? overrides.showFavoriteToolbar
         : showFavoriteToolbarRef.current
 
-    if (chartSettingsTimerRef.current) clearTimeout(chartSettingsTimerRef.current)
-    chartSettingsTimerRef.current = setTimeout(() => {
+    const runSync = () => {
       syncChartSettingsCloud({
         theme: themeRef.current,
         chartType: chartTypeRef.current,
@@ -655,7 +654,14 @@ export default function App() {
         favoriteDrawingToolsUpdatedAt: favTsToSave,
         showFavoriteToolbar: showFavToSave,
       })
-    }, 600)
+    }
+
+    if (chartSettingsTimerRef.current) clearTimeout(chartSettingsTimerRef.current)
+    if (immediate) {
+      runSync()
+    } else {
+      chartSettingsTimerRef.current = setTimeout(runSync, 600)
+    }
   }, [])
 
   const applyCloudFavoriteDrawingTools = useCallback((cloudSettings, pushIfLocalNewer = false) => {
@@ -703,6 +709,15 @@ export default function App() {
         try {
           localStorage.setItem('vn_show_favorite_toolbar', String(cloudSettings.showFavoriteToolbar))
         } catch {}
+      } else if (pushIfLocalNewer && cloudSettings.showFavoriteToolbar !== showFavoriteToolbarRef.current) {
+        scheduleCloudSettingsSync(
+          {
+            favoriteDrawingTools: favoritesRef.current,
+            favoriteDrawingToolsUpdatedAt: localTs,
+            showFavoriteToolbar: showFavoriteToolbarRef.current,
+          },
+          true
+        )
       }
     }
   }, [scheduleCloudSettingsSync])
@@ -746,30 +761,35 @@ export default function App() {
     })
   }, [scheduleCloudSettingsSync])
 
-  const handleToggleFavoriteToolbar = useCallback(() => {
-    setShowFavoriteToolbar((prev) => {
-      const next = !prev
-      const ts = Date.now()
-      showFavoriteToolbarRef.current = next
-      try {
-        localStorage.setItem('vn_show_favorite_toolbar', String(next))
-        localStorage.setItem('vn_favorite_drawing_tools_updated_at', String(ts))
-      } catch {}
-      if (isCloudEnabled()) {
-        broadcastSettingsSync({
+  const handleSetFavoriteToolbarVisible = useCallback((nextVisible) => {
+    const next = Boolean(nextVisible)
+    const ts = Date.now()
+    setShowFavoriteToolbar(next)
+    showFavoriteToolbarRef.current = next
+    try {
+      localStorage.setItem('vn_show_favorite_toolbar', String(next))
+      localStorage.setItem('vn_favorite_drawing_tools_updated_at', String(ts))
+    } catch {}
+    if (isCloudEnabled()) {
+      broadcastSettingsSync({
+        favoriteDrawingTools: favoritesRef.current,
+        favoriteDrawingToolsUpdatedAt: ts,
+        showFavoriteToolbar: next,
+      })
+      scheduleCloudSettingsSync(
+        {
           favoriteDrawingTools: favoritesRef.current,
           favoriteDrawingToolsUpdatedAt: ts,
           showFavoriteToolbar: next,
-        })
-        scheduleCloudSettingsSync({
-          favoriteDrawingTools: favoritesRef.current,
-          favoriteDrawingToolsUpdatedAt: ts,
-          showFavoriteToolbar: next,
-        })
-      }
-      return next
-    })
+        },
+        true
+      )
+    }
   }, [scheduleCloudSettingsSync])
+
+  const handleToggleFavoriteToolbar = useCallback(() => {
+    handleSetFavoriteToolbarVisible(!showFavoriteToolbarRef.current)
+  }, [handleSetFavoriteToolbarVisible])
 
   const handleToggleContinuousDrawing = useCallback(() => {
     setIsContinuousDrawing((prev) => !prev)
@@ -3087,7 +3107,7 @@ export default function App() {
                   favorites={favorites}
                   onToggleFavorite={handleToggleFavorite}
                   isOpen={showFavoriteToolbar}
-                  onClose={() => setShowFavoriteToolbar(false)}
+                  onClose={() => handleSetFavoriteToolbarVisible(false)}
                   allToolsMap={ALL_DRAWING_TOOLS_MAP}
                 />
               )}
