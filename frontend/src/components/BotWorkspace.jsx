@@ -711,7 +711,7 @@ export default function BotWorkspace({
       await loadSecondaryTab(activeTab)
       notifyToast(
         'success',
-        `Đã quét ${res.scanned_symbols} mã · ${res.signals_found} tín hiệu · Mở ${res.opened} / Đóng ${res.closed} lệnh Paper.`,
+        `Đã quét ${res.scanned_symbols}${res.target_symbols ? `/${res.target_symbols}` : ''} mã · ${res.signals_found} tín hiệu · Mở ${res.opened} / Đóng ${res.closed} lệnh.`,
       )
     } catch (err) {
       notifyToast('error', extractApiError(err))
@@ -2529,7 +2529,9 @@ export default function BotWorkspace({
                                 scheduler?.last_run_at ? ` · Gần nhất: ${fmtTime(scheduler.last_run_at)}` : ' (chờ chu kỳ cron tiếp theo)'
                               }${
                                 scheduler?.last_summary
-                                  ? ` · Quét ${scheduler.last_summary.scanned_symbols || 0} mã (${scheduler.last_summary.signals_found || 0} tín hiệu)`
+                                  ? ` · Quét ${scheduler.last_summary.scanned_symbols || 0}${
+                                      scheduler.last_summary.target_symbols ? `/${scheduler.last_summary.target_symbols}` : ''
+                                    } mã (${scheduler.last_summary.signals_found || 0} tín hiệu)`
                                   : ''
                               }.`
                             : 'Đang tạm dừng toàn bộ lịch quét tự động 24/7. Bấm nút dưới để bật lại ngay.'}

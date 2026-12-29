@@ -1543,12 +1543,13 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
 @bot_router.post("/run-cycle")
 def bot_run_cycle(account_id: Optional[str] = Query(default=None), ctx: Dict[str, Any] = Depends(_require_auth)):
     res = run_bot_cycle(user_id=ctx["user"]["id"], account_id=account_id)
+    tgt_n = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
     append_audit_log(
         user_id=ctx["user"]["id"],
         account_id=account_id or "",
         event_type="BOT_SCAN_CYCLE",
         severity="INFO",
-        summary=f"Quét live {res['scanned_symbols']} mã: {res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh Paper.",
+        summary=f"Quét live {res['scanned_symbols']}/{tgt_n} mã: {res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh.",
         detail=res,
     )
     return res
@@ -2459,12 +2460,13 @@ def bot_cron_tick(
         or int(res.get("closed") or 0) > 0
         or should_log_auto_cron_audit(3300)
     ):
+        tgt_cron = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
         append_audit_log(
             user_id="",
             event_type="BOT_AUTO_CRON_TICK",
             severity="CRITICAL" if has_err else "INFO",
             summary=(
-                f"Auto Cron 24/7 quét {res['scanned_symbols']} mã: "
+                f"Auto Cron 24/7 quét {res['scanned_symbols']}/{tgt_cron} mã: "
                 f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh"
                 + (f" · ⚠️ {res['errors_count']} lỗi ví!" if has_err else ".")
             ),

@@ -377,6 +377,7 @@ _CRYPTO_CORE_15 = [
     "ADAUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT", "DOTUSDT", "NEARUSDT",
     "LTCUSDT", "TONUSDT", "TRXUSDT",
 ]
+_CRYPTO_BLUECHIP_ANCHORS = list(dict.fromkeys(list(SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"]) + ["BCHUSDT", "XLMUSDT"]))
 _CRYPTO_EXTRA_15_FALLBACK = [
     "UNIUSDT", "AAVEUSDT", "ATOMUSDT", "APTUSDT", "ARBUSDT",
     "OPUSDT", "INJUSDT", "RENDERUSDT", "FETUSDT", "TAOUSDT",
@@ -395,29 +396,42 @@ _CRYPTO_TRADFI_SKIP = {
 def _get_crypto_dynamic_universe() -> List[str]:
     """
     Returns dynamic high-liquidity Binance Futures USDT Crypto universe (capped at 50):
-    - Anchors only Core-5 Blue-Chips (BTCUSDT, ETHUSDT, BNBUSDT, SOLUSDT, XRPUSDT)
-    - Dynamically pulls ALL liquid Futures ∩ Spot pairs (quoteVolume >= $15M/day,
+    - Anchors ALL 17 Blue-Chip coins (_CRYPTO_BLUECHIP_ANCHORS == _CRYPTO_MR_BLUECHIP_15)
+      so clean Blue-Chips are NEVER dropped on quiet low-volume weekends/holidays!
+    - Dynamically appends ALL liquid Futures ∩ Spot pairs (quoteVolume >= $15M/day,
       excluding stablecoins & TradFi stock/commodity perpetuals):
       Top-30 by 24h QuoteVolume + Top-20 by |priceChangePercent| (catches surging movers!)
-    - Falls back cleanly to Core-15 + Extra-15 if Binance Futures ticker is unreachable.
+    - Supports BOT_BINANCE_PROXY_URL automatically when configured.
+    - Falls back cleanly to Blue-Chip-17 + Extra-15 if Binance Futures ticker is unreachable.
     """
     now_ts = _utc_now().timestamp()
     cached = _CRYPTO_TOP30_CACHE.get("symbols") or []
     if cached and (now_ts - float(_CRYPTO_TOP30_CACHE.get("ts", 0.0))) < 6 * 3600.0:
         return list(cached)
 
-    merged: List[str] = list(_CRYPTO_CORE_5)
+    merged: List[str] = list(_CRYPTO_BLUECHIP_ANCHORS)
     live_ok = False
     try:
+        proxy_url = bot_binance._get_binance_proxy_url()
+        opener = (
+            urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+            if proxy_url
+            else None
+        )
+
+        def _fetch_json(url: str) -> Any:
+            r = urllib.request.Request(url, headers={"User-Agent": "VNStockProBot/3.0"})
+            ctx_r = opener.open(r, timeout=8) if opener else urllib.request.urlopen(r, timeout=8)
+            with ctx_r as resp:
+                return json.loads(resp.read().decode("utf-8", errors="ignore"))
+
         spot_liquid: set[str] = set()
         for spot_url in (
             "https://data-api.binance.vision/api/v3/ticker/24hr",
             "https://api.binance.com/api/v3/ticker/24hr",
         ):
             try:
-                sreq = urllib.request.Request(spot_url, headers={"User-Agent": "VNStockProBot/3.0"})
-                with urllib.request.urlopen(sreq, timeout=8) as sresp:
-                    srows = json.loads(sresp.read().decode("utf-8", errors="ignore"))
+                srows = _fetch_json(spot_url)
                 if isinstance(srows, list) and len(srows) > 50:
                     spot_liquid = {
                         str(r.get("symbol", "")).upper()
@@ -429,12 +443,7 @@ def _get_crypto_dynamic_universe() -> List[str]:
             except Exception:
                 continue
 
-        req = urllib.request.Request(
-            "https://fapi.binance.com/fapi/v1/ticker/24hr",
-            headers={"User-Agent": "VNStockProBot/3.0"},
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        rows = _fetch_json("https://fapi.binance.com/fapi/v1/ticker/24hr")
         cands: List[Tuple[str, float, float]] = []
         for r in rows:
             s = str(r.get("symbol", "")).upper()
@@ -468,7 +477,7 @@ def _get_crypto_dynamic_universe() -> List[str]:
 
     if not live_ok:
         for s in list(_CRYPTO_CORE_15) + list(_CRYPTO_EXTRA_15_FALLBACK):
-            if len(merged) >= 30:
+            if len(merged) >= 32:
                 break
             if s not in merged:
                 merged.append(s)
@@ -2480,7 +2489,7 @@ def run_bot_cycle(
         accounts = list_accounts(user_id)
 
     if not accounts:
-        return {"scanned_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0}
+        return {"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0}
 
     scan_jobs: Dict[Tuple[str, str], str] = {}
     acct_symbols_map: Dict[str, List[str]] = {}
@@ -3619,6 +3628,7 @@ def run_bot_cycle(
 
     return {
         "scanned_symbols": len(eval_results),
+        "target_symbols": len(scan_jobs),
         "signals_found": total_signals,
         "opened": total_opened,
         "closed": total_closed,

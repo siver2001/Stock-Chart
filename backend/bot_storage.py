@@ -1664,6 +1664,7 @@ def record_auto_scan_run(reason: str, summary: Optional[Dict[str, Any]] = None) 
     next_count = int(cfg.get("runs_count", 0)) + 1
     compact_sum = {
         "scanned_symbols": int((summary or {}).get("scanned_symbols") or 0),
+        "target_symbols": int((summary or {}).get("target_symbols") or 0),
         "signals_found": int((summary or {}).get("signals_found") or 0),
         "opened": int((summary or {}).get("opened") or 0),
         "closed": int((summary or {}).get("closed") or 0),
