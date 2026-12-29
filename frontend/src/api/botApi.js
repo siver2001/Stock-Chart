@@ -102,6 +102,12 @@ export const botAdjustBalance = async (accountId, payload) =>
   (await botHttp.post(`/accounts/${accountId}/adjust-balance`, payload)).data
 export const botAutoAllocate = async (payload) =>
   (await botHttp.post('/accounts/auto-allocate', payload)).data
+export const botGetRebalancePlan = async (zone = 'TEST') =>
+  (await botHttp.get('/rebalance-plan', { params: { zone } })).data
+export const botGetEquityCurve = async (days = 90, zone = 'ALL') =>
+  (await botHttp.get('/equity-curve', { params: { days, zone } })).data
+export const botGetHealth = async () =>
+  (await botHttp.get('/health')).data
 export const botGenerateMt5Token = async (accountId, confirm_code = '') =>
   (await botHttp.post(`/accounts/${accountId}/mt5-token`, { confirm_code: confirm_code || null })).data
 export const botRevokeMt5Token = async (accountId) =>

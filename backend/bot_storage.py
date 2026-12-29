@@ -326,6 +326,18 @@ def init_bot_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS bot_equity_snapshots (
+                account_id TEXT NOT NULL,
+                snap_date TEXT NOT NULL,
+                equity_usd REAL NOT NULL,
+                peak_equity_usd REAL NOT NULL,
+                dd_pct REAL NOT NULL DEFAULT 0.0,
+                open_positions_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, snap_date),
+                FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
             CREATE INDEX IF NOT EXISTS idx_bot_orders_acct ON bot_orders(account_id, created_at DESC);
@@ -333,6 +345,7 @@ def init_bot_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_bot_audit_user ON bot_audit_logs(user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_mt5_cmd_acct ON bot_mt5_commands(account_id, status, created_at ASC);
             CREATE INDEX IF NOT EXISTS idx_bot_mt5_bars_sym_tf ON bot_mt5_bars(symbol, timeframe, timestamp DESC);
+            CREATE INDEX IF NOT EXISTS idx_bot_eq_snap_date ON bot_equity_snapshots(snap_date DESC);
             """
         )
         # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
@@ -2131,3 +2144,112 @@ def get_slippage_summary(user_id: str, days: int = 30) -> Dict[str, Any]:
         "market_count": market_cnt,
         "total_fee_usd": round(total_fee, 4),
     }
+
+
+def record_equity_snapshot(
+    account_id: str,
+    equity_usd: float,
+    peak_equity_usd: float,
+    open_positions_count: int = 0,
+    snap_date: Optional[str] = None,
+    keep_days: int = 365,
+) -> None:
+    """Upserts ONE compact daily equity snapshot per account (Free Tier friendly, <=365 rows/account)."""
+    init_bot_db()
+    now_dt = datetime.now(timezone.utc)
+    day_str = str(snap_date or now_dt.strftime("%Y-%m-%d"))[:10]
+    eq = max(0.0, float(equity_usd or 0.0))
+    pk = max(eq, float(peak_equity_usd or eq))
+    dd_pct = round(((eq - pk) / pk) * 100.0, 2) if pk > 0 else 0.0
+    cutoff_day = (now_dt - timedelta(days=max(30, int(keep_days)))).strftime("%Y-%m-%d")
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_equity_snapshots
+                (account_id, snap_date, equity_usd, peak_equity_usd, dd_pct, open_positions_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_id, snap_date) DO UPDATE SET
+                equity_usd = excluded.equity_usd,
+                peak_equity_usd = MAX(bot_equity_snapshots.peak_equity_usd, excluded.peak_equity_usd),
+                dd_pct = CASE
+                    WHEN MAX(bot_equity_snapshots.peak_equity_usd, excluded.peak_equity_usd) > 0
+                    THEN ROUND(((excluded.equity_usd - MAX(bot_equity_snapshots.peak_equity_usd, excluded.peak_equity_usd)) / MAX(bot_equity_snapshots.peak_equity_usd, excluded.peak_equity_usd)) * 100.0, 2)
+                    ELSE 0.0
+                END,
+                open_positions_count = excluded.open_positions_count,
+                updated_at = excluded.updated_at
+            """,
+            (str(account_id), day_str, round(eq, 2), round(pk, 2), dd_pct, int(open_positions_count or 0), _utc_iso()),
+        )
+        conn.execute(
+            "DELETE FROM bot_equity_snapshots WHERE account_id = ? AND snap_date < ?",
+            (str(account_id), cutoff_day),
+        )
+
+
+def list_equity_snapshots(
+    user_id: str,
+    days: int = 90,
+    account_ids: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Returns daily aggregated equity & drawdown series across the selected user accounts."""
+    init_bot_db()
+    safe_days = max(7, min(int(days or 90), 365))
+    cutoff_day = (datetime.now(timezone.utc) - timedelta(days=safe_days)).strftime("%Y-%m-%d")
+    if account_ids is not None and len(account_ids) == 0:
+        return []
+    with db_conn() as conn:
+        if account_ids:
+            placeholders = ",".join("?" for _ in account_ids)
+            rows = conn.execute(
+                f"""
+                SELECT s.snap_date, s.account_id, s.equity_usd, s.peak_equity_usd, s.open_positions_count
+                FROM bot_equity_snapshots s
+                JOIN bot_accounts a ON a.id = s.account_id
+                WHERE a.user_id = ? AND s.snap_date >= ? AND s.account_id IN ({placeholders})
+                ORDER BY s.snap_date ASC
+                """,
+                [user_id, cutoff_day, *account_ids],
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT s.snap_date, s.account_id, s.equity_usd, s.peak_equity_usd, s.open_positions_count
+                FROM bot_equity_snapshots s
+                JOIN bot_accounts a ON a.id = s.account_id
+                WHERE a.user_id = ? AND s.snap_date >= ?
+                ORDER BY s.snap_date ASC
+                """,
+                (user_id, cutoff_day),
+            ).fetchall()
+
+    # Carry forward last known balance per account across dates present in the snapshot set
+    dates = sorted({str(r["snap_date"]) for r in rows})
+    by_date_acct: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for r in rows:
+        d = str(r["snap_date"])
+        by_date_acct.setdefault(d, {})[str(r["account_id"])] = {
+            "equity_usd": float(r["equity_usd"] or 0.0),
+            "peak_equity_usd": float(r["peak_equity_usd"] or r["equity_usd"] or 0.0),
+            "open_positions_count": int(r["open_positions_count"] or 0),
+        }
+
+    latest_by_acct: Dict[str, Dict[str, Any]] = {}
+    running_peak = 0.0
+    points: List[Dict[str, Any]] = []
+    for d in dates:
+        for aid, vals in by_date_acct.get(d, {}).items():
+            latest_by_acct[aid] = vals
+        total_eq = round(sum(v["equity_usd"] for v in latest_by_acct.values()), 2)
+        sum_peaks = round(sum(v["peak_equity_usd"] for v in latest_by_acct.values()), 2)
+        total_open = sum(v["open_positions_count"] for v in latest_by_acct.values())
+        running_peak = max(running_peak, total_eq, sum_peaks)
+        dd_pct = round(((total_eq - running_peak) / running_peak) * 100.0, 2) if running_peak > 0 else 0.0
+        points.append({
+            "date": d,
+            "equity_usd": total_eq,
+            "peak_equity_usd": round(running_peak, 2),
+            "dd_pct": dd_pct,
+            "open_positions_count": total_open,
+        })
+    return points

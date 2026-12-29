@@ -8083,6 +8083,17 @@ body.theme-light .tv-bot-panic-info p {
 .tv-bot-field select:focus {
   border-color: #38bdf8;
 }
+/* Hide clunky browser spinner arrows on financial numeric inputs */
+.tv-bot-field input[type='number']::-webkit-outer-spin-button,
+.tv-bot-field input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.tv-bot-field input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
 body.theme-light .tv-bot-field input,
 body.theme-light .tv-bot-field select {
   background-color: #f8fafc;
@@ -8715,15 +8726,19 @@ body.theme-light .tv-bot-modal {
 .tv-bot-modal-head {
   position: sticky;
   top: -18px;
-  z-index: 3;
-  background-color: inherit;
+  z-index: 4;
+  background-color: #161c28;
+  margin: -18px -18px 6px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  margin: -18px -18px 6px;
-  padding: 14px 18px 10px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+body.theme-light .tv-bot-modal-head {
+  background-color: #ffffff;
+  border-bottom-color: rgba(15, 23, 42, 0.1);
 }
 .tv-bot-workspace.is-mobile .tv-bot-modal-head {
   top: -14px;

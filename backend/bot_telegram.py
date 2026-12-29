@@ -158,3 +158,15 @@ def notify_trade_execution(
         f"{pnl_line}{reason_line}"
     )
     return send_telegram_raw(creds["bot_token"], creds["chat_id"], msg)
+
+
+def notify_daily_digest(user_id: str, date_label: str, body_lines: list[str]) -> Tuple[bool, str]:
+    creds = get_user_telegram_credentials(user_id)
+    if (not creds["notify_trades"] and not creds["notify_signals"]) or not creds["bot_token"] or not creds["chat_id"]:
+        return False, "skipped"
+    safe_body = "\n".join(_esc(line) for line in body_lines)
+    msg = (
+        f"<b>☀️ BÁO CÁO NGÀY BOT 2 CHIỀU · {_esc(date_label)}</b>\n"
+        f"{safe_body}"
+    )
+    return send_telegram_raw(creds["bot_token"], creds["chat_id"], msg)

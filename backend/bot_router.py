@@ -22,12 +22,15 @@ from pydantic import BaseModel, Field
 
 from bot_engine import (
     STRATEGY_CATALOG,
+    build_equity_curve,
     check_and_alert_cron_gap,
+    check_and_alert_cron_stale,
     close_position_manual,
     compute_rebalance_plan,
     panic_close_accounts,
     reconcile_binance_account,
     reconcile_mt5_heartbeat,
+    record_user_equity_snapshots,
     run_bot_cycle,
 )
 from bot_binance import ensure_one_way_mode, test_binance_connection
@@ -1204,6 +1207,14 @@ def bot_toggle_lock(account_id: str, request: Request, ctx: Dict[str, Any] = Dep
 @bot_router.get("/overview")
 def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
     uid = ctx["user"]["id"]
+    try:
+        record_user_equity_snapshots(uid)
+    except Exception:
+        pass
+    try:
+        check_and_alert_cron_stale()
+    except Exception:
+        pass
     accounts = list_accounts(uid)
     open_positions = list_positions(uid, status="OPEN")
     closed_positions = list_positions(uid, status="CLOSED")
@@ -2016,8 +2027,63 @@ def bot_mt5_ack(
     return {"ok": True, "command": cmd, "anchored": anchored}
 
 
+@bot_router.get("/equity-curve")
+def bot_equity_curve(
+    days: int = Query(90, ge=7, le=365),
+    zone: str = Query("ALL"),
+    account_id: Optional[str] = Query(default=None),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """Returns compact daily equity & drawdown snapshots scoped to the signed-in user."""
+    uid = ctx["user"]["id"]
+    try:
+        record_user_equity_snapshots(uid)
+    except Exception:
+        pass
+    return build_equity_curve(uid, days=days, zone=zone, account_id=account_id)
+
+
+@bot_router.get("/health")
+def bot_health():
+    """
+    Minimal non-sensitive health check endpoint for uptime monitors (UptimeRobot / cron-job.org).
+    Never returns emails, wallet balances, tokens, or account IDs.
+    Also acts as an active dead-man's switch if Auto 24/7 cron stops firing (>90 min).
+    """
+    try:
+        pull_vault_if_needed(get_db_path(), force=False)
+    except Exception:
+        pass
+    init_bot_db()
+    st = get_storage_status()
+    sch = get_scheduler_status()
+    stale_info = {"stale": False}
+    try:
+        stale_info = check_and_alert_cron_stale()
+    except Exception:
+        pass
+    sec_since = sch.get("seconds_since_last_run")
+    cron_healthy = (not sch.get("enabled", True)) or (sec_since is None) or (int(sec_since) <= 5400)
+    return {
+        "ok": True,
+        "status": "healthy" if cron_healthy else "degraded_cron_stale",
+        "storage_persistent": bool(st.get("persistent")),
+        "storage_label": str(st.get("label") or ""),
+        "scheduler_enabled": bool(sch.get("enabled")),
+        "scheduler_mode": str(sch.get("mode") or ""),
+        "cron_healthy": bool(cron_healthy),
+        "cron_stale_alerted": bool(stale_info.get("alerted")),
+        "last_cron_at": str(sch.get("last_run_at") or ""),
+        "seconds_since_last_cron": sec_since,
+    }
+
+
 @bot_router.get("/scheduler")
 def bot_get_scheduler(ctx: Dict[str, Any] = Depends(_require_auth)):
+    try:
+        check_and_alert_cron_stale()
+    except Exception:
+        pass
     return {"scheduler": get_scheduler_status()}
 
 

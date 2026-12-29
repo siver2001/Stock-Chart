@@ -53,11 +53,13 @@ from bot_storage import (
     get_slippage_summary,
     init_bot_db,
     list_accounts,
+    list_equity_snapshots,
     load_mt5_bars,
+    record_equity_snapshot,
     record_signal,
     set_runtime_setting,
 )
-from bot_telegram import notify_security_event, notify_signal, notify_trade_execution
+from bot_telegram import notify_daily_digest, notify_security_event, notify_signal, notify_trade_execution
 from data_provider import fetch_ohlcv, fetch_vn_exchange_universe
 from indicators import attach_all_indicators, compute_extra_indicator_signals
 from screener import SCREENER_PRESET_UNIVERSES, get_vni_regime_data
@@ -3578,11 +3580,19 @@ def run_bot_cycle(
         seen_uids = {str(a.get("user_id") or "") for a in accounts if a.get("user_id")}
         for uid_rem in seen_uids:
             try:
+                record_user_equity_snapshots(uid_rem, now_dt=now_dt)
+            except Exception:
+                pass
+            try:
                 maybe_send_monthly_rebalance_reminder(uid_rem, now_dt=now_dt)
             except Exception:
                 pass
             try:
                 maybe_send_weekly_report(uid_rem, now_dt=now_dt)
+            except Exception:
+                pass
+            try:
+                maybe_send_daily_digest(uid_rem, now_dt=now_dt)
             except Exception:
                 pass
 
@@ -3989,3 +3999,220 @@ def check_and_alert_cron_gap(
         summary=f"Nhịp quét tự động bị gián đoạn {gap_min} phút (từ {raw_prev}) — đã tự chạy lại.",
     )
     return {"alerted": True, "gap_sec": gap_sec, "gap_min": gap_min}
+
+
+def record_user_equity_snapshots(
+    user_id: Optional[str] = None,
+    now_dt: Optional[datetime] = None,
+) -> int:
+    """Safely records today's compact daily equity snapshot for each account (1 row/account/day)."""
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    day_str = dt.strftime("%Y-%m-%d")
+    if user_id:
+        uids = [str(user_id)]
+    else:
+        with db_conn() as conn:
+            uids = [str(r["id"]) for r in conn.execute("SELECT id FROM bot_users").fetchall()]
+    saved = 0
+    for uid in uids:
+        accts = list_accounts(uid)
+        if not accts:
+            continue
+        with db_conn() as conn:
+            open_rows = conn.execute(
+                """
+                SELECT p.account_id, COUNT(*) AS cnt
+                FROM bot_positions p
+                JOIN bot_accounts a ON a.id = p.account_id
+                WHERE a.user_id = ? AND p.status = 'OPEN'
+                GROUP BY p.account_id
+                """,
+                (uid,),
+            ).fetchall()
+        open_map = {str(r["account_id"]): int(r["cnt"] or 0) for r in open_rows}
+        for a in accts:
+            eq_v = float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0)
+            pk_v = max(eq_v, float(a.get("peak_equity_usd") or eq_v))
+            record_equity_snapshot(
+                account_id=str(a["id"]),
+                equity_usd=eq_v,
+                peak_equity_usd=pk_v,
+                open_positions_count=open_map.get(str(a["id"]), 0),
+                snap_date=day_str,
+            )
+            saved += 1
+    return saved
+
+
+def build_equity_curve(
+    user_id: str,
+    days: int = 90,
+    zone: str = "ALL",
+    account_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Returns zone-isolated daily equity & drawdown curve for charting."""
+    z = str(zone or "ALL").upper()
+    if z not in ("LIVE", "TEST", "ALL"):
+        z = "ALL"
+    accts = list_accounts(user_id)
+    if account_id:
+        selected = [a for a in accts if str(a["id"]) == str(account_id)]
+    elif z == "LIVE":
+        selected = [a for a in accts if _is_live_zone_account(a)]
+    elif z == "TEST":
+        selected = [a for a in accts if not _is_live_zone_account(a)]
+    else:
+        selected = accts
+
+    aids = [str(a["id"]) for a in selected]
+    points = list_equity_snapshots(user_id, days=days, account_ids=aids)
+    latest_eq = float(points[-1]["equity_usd"]) if points else round(
+        sum(float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0) for a in selected),
+        2,
+    )
+    first_eq = float(points[0]["equity_usd"]) if points else latest_eq
+    change_usd = round(latest_eq - first_eq, 2)
+    change_pct = round(((latest_eq - first_eq) / first_eq) * 100.0, 2) if first_eq > 0 else 0.0
+    max_dd = round(min((float(p.get("dd_pct") or 0.0) for p in points), default=0.0), 2)
+    return {
+        "zone": z,
+        "days": max(7, min(int(days or 90), 365)),
+        "accounts_count": len(selected),
+        "points": points,
+        "latest_equity_usd": latest_eq,
+        "first_equity_usd": first_eq,
+        "change_usd": change_usd,
+        "change_pct": change_pct,
+        "max_dd_pct": max_dd,
+    }
+
+
+def maybe_send_daily_digest(
+    user_id: str,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Sends at most ONE compact daily Telegram digest per user around 07:00 GMT+7 (>= 00:00 UTC),
+    idempotently tracked in bot_runtime_settings.
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    today_utc = dt.strftime("%Y-%m-%d")
+    vn_date_label = (dt + timedelta(hours=7)).strftime("%d/%m/%Y")
+    setting_key = f"daily_digest_date:{user_id}"
+    if get_runtime_setting(setting_key, "") == today_utc:
+        return {"sent": False, "reason": "already_sent"}
+
+    accts = list_accounts(user_id)
+    if not accts:
+        return {"sent": False, "reason": "no_accounts"}
+
+    live_accts = [a for a in accts if _is_live_zone_account(a)]
+    test_accts = [a for a in accts if not _is_live_zone_account(a)]
+    live_eq = sum(float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0) for a in live_accts)
+    test_eq = sum(float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0) for a in test_accts)
+
+    with db_conn() as conn:
+        open_rows = conn.execute(
+            """
+            SELECT p.symbol, p.side, p.unrealized_pnl_usd, p.hard_stop_price, p.stop_loss_price
+            FROM bot_positions p
+            JOIN bot_accounts a ON a.id = p.account_id
+            WHERE a.user_id = ? AND p.status = 'OPEN'
+            """,
+            (user_id,),
+        ).fetchall()
+
+    upnl = sum(float(r["unrealized_pnl_usd"] or 0.0) for r in open_rows)
+    no_sl_cnt = sum(1 for r in open_rows if float(r["hard_stop_price"] or r["stop_loss_price"] or 0.0) <= 0)
+
+    lines: List[str] = []
+    if live_accts:
+        delta_txt = ""
+        pts = list_equity_snapshots(user_id, days=7, account_ids=[str(a["id"]) for a in live_accts])
+        if len(pts) >= 2:
+            prev_eq = float(pts[-2]["equity_usd"] or 0.0)
+            if prev_eq > 0:
+                d_usd = live_eq - prev_eq
+                delta_txt = f" ({d_usd:+,.2f} USD / {d_usd / prev_eq * 100.0:+.2f}%)"
+        lines.append(f"💰 LIVE Equity: ${live_eq:,.2f}{delta_txt}")
+    if test_accts:
+        lines.append(f"🧪 TEST Equity: ${test_eq:,.2f} ({len(test_accts)} ví)")
+    lines.append(f"📌 Vị thế đang mở: {len(open_rows)} (uPnL {upnl:+,.2f} USD)")
+    if no_sl_cnt > 0:
+        lines.append(f"⚠️ CẢNH BÁO: Có {no_sl_cnt} lệnh mở chưa có giá SL bảo vệ!")
+    else:
+        lines.append("🛡 SL bảo vệ: Đầy đủ 100%")
+
+    last_run_at = get_runtime_setting("auto_scan_last_run_at", "")
+    if last_run_at:
+        lines.append(f"⏱ Cron gần nhất (UTC): {last_run_at}")
+
+    ok, msg = notify_daily_digest(user_id, f"{vn_date_label} · 07:00 GMT+7", lines)
+    if ok:
+        set_runtime_setting(setting_key, today_utc)
+        append_audit_log(
+            user_id=user_id,
+            event_type="DAILY_DIGEST_SENT",
+            severity="INFO",
+            summary=f"Đã gửi báo cáo ngày {vn_date_label} qua Telegram (LIVE ${live_eq:,.2f}, mở {len(open_rows)} lệnh).",
+        )
+    return {"sent": bool(ok), "date": today_utc, "message": msg}
+
+
+def check_and_alert_cron_stale(
+    threshold_sec: int = 5400,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Active dead-man's switch: alerts via Telegram if Auto 24/7 is ENABLED
+    but no cron scan has completed within `threshold_sec` (default 90 min).
+    Called from /health, /scheduler, and /overview (6h Telegram cooldown).
+    """
+    from bot_storage import get_auto_scan_config
+
+    cfg = get_auto_scan_config()
+    if not cfg.get("enabled", True):
+        return {"stale": False, "alerted": False, "reason": "paused_by_user"}
+    raw_last = str(cfg.get("last_run_at") or "").strip()
+    if not raw_last:
+        return {"stale": False, "alerted": False, "reason": "never_ran"}
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        last_dt = datetime.strptime(raw_last, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except Exception:
+        return {"stale": False, "alerted": False, "reason": "invalid_ts"}
+    age_sec = max(0, int((dt - last_dt).total_seconds()))
+    if age_sec <= int(threshold_sec):
+        return {"stale": False, "alerted": False, "age_sec": age_sec}
+
+    age_min = max(1, age_sec // 60)
+    with db_conn() as conn:
+        uids = [str(r["id"]) for r in conn.execute("SELECT id FROM bot_users").fetchall()]
+    alerted_any = False
+    for uid in uids:
+        ok, _ = _notify_security_throttled(
+            uid,
+            "cron_stale_deadman",
+            f"🚨 CRON 24/7 ĐÃ NGỪNG {age_min} PHÚT",
+            (
+                f"Lần quét gần nhất: {raw_last} (cách đây {age_min} phút).\n"
+                "Hãy kiểm tra GitHub Actions (coi chừng tự tạm dừng sau 60 ngày không có commit) hoặc lịch cron-job.org / Vercel!"
+            ),
+            21600.0,
+        )
+        if ok:
+            alerted_any = True
+    if alerted_any:
+        append_audit_log(
+            user_id="",
+            event_type="CRON_STALE_ALERT",
+            severity="CRITICAL",
+            summary=f"Cảnh báo dead-man's switch: Cron 24/7 đã ngừng {age_min} phút (từ {raw_last}).",
+        )
+    return {"stale": True, "alerted": alerted_any, "age_sec": age_sec, "age_min": age_min}

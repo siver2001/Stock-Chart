@@ -67,6 +67,8 @@ import {
   botSyncExchange,
   botAdjustBalance,
   botAutoAllocate,
+  botGetRebalancePlan,
+  botGetEquityCurve,
   botGenerateMt5Token,
   botRevokeMt5Token,
   botDownloadMt5Ea,
@@ -404,6 +406,16 @@ export default function BotWorkspace({
   const [showSetupGuide, setShowSetupGuide] = useState(null)
   const [showLiveGuide, setShowLiveGuide] = useState(false)
   const [posSideFilter, setPosSideFilter] = useState('ALL') // 'ALL' | 'LONG' | 'SHORT'
+  const [rebalancePlans, setRebalancePlans] = useState({ LIVE: null, TEST: null })
+  const [allocCardZone, setAllocCardZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST'
+  const [expandedAcctParams, setExpandedAcctParams] = useState({})
+  const [auditFilter, setAuditFilter] = useState('ALL') // 'ALL' | 'SECURITY' | 'TRADE' | 'ERROR'
+  const [hideCronLogs, setHideCronLogs] = useState(true)
+  const [auditSearch, setAuditSearch] = useState('')
+  const [equityCurve, setEquityCurve] = useState(null)
+  const [eqDays, setEqDays] = useState(90)
+  const [eqZone, setEqZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST' | 'ALL'
+  const [eqHoverIdx, setEqHoverIdx] = useState(null)
   const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
   const [creatingForLive, setCreatingForLive] = useState(false)
   const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, onConfirm }
@@ -431,6 +443,14 @@ export default function BotWorkspace({
   const isBinanceAccount = (acct) =>
     String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
     String(acct?.market || '').toUpperCase() === 'CRYPTO'
+
+  const formatAccountTitle = (acct) => {
+    const raw = String(acct?.name || '').trim()
+    const hasLeadingEmoji = /^(💰|🛡️|🛡|🧪|🏆|🥈|🥉|🏅|⚠️|⚠|🔔)/.test(raw)
+    if (hasLeadingEmoji) return raw
+    const prefix = acct?.mode === 'LIVE' ? '💰 ' : isLiveWallet(acct) ? '🛡️ ' : '🧪 '
+    return `${prefix}${raw}`
+  }
 
   useEffect(() => {
     let active = true
@@ -463,16 +483,32 @@ export default function BotWorkspace({
 
   const loadAllData = useCallback(async () => {
     try {
-      const [ov, sigRes, posRes, schRes] = await Promise.all([
+      const [ov, sigRes, posRes, schRes, rbLive, rbTest] = await Promise.all([
         botGetOverview(),
         botListSignals(60),
         botListPositions(positionsTab === 'ORDERS' ? 'OPEN' : positionsTab),
         botGetScheduler().catch(() => null),
+        botGetRebalancePlan('LIVE').catch(() => null),
+        botGetRebalancePlan('TEST').catch(() => null),
       ])
       setOverview(ov)
       if (ov?.storage) setStorageStatus(ov.storage)
       setSignals(sigRes.signals || [])
       if (schRes?.scheduler) setScheduler(schRes.scheduler)
+      setRebalancePlans({ LIVE: rbLive, TEST: rbTest })
+      const ovAccounts = ov?.accounts || []
+      const hasOvLive = ovAccounts.some((a) => isLiveWallet(a))
+      const hasOvTest = ovAccounts.some((a) => !isLiveWallet(a))
+      const resolvedZ =
+        eqZone === 'AUTO'
+          ? hasOvLive
+            ? 'LIVE'
+            : hasOvTest
+            ? 'TEST'
+            : 'ALL'
+          : eqZone
+      const eqRes = await botGetEquityCurve(eqDays, resolvedZ).catch(() => null)
+      if (eqRes) setEquityCurve(eqRes)
       if (positionsTab !== 'ORDERS') {
         setPositions(posRes.positions || [])
       }
@@ -483,7 +519,7 @@ export default function BotWorkspace({
         notifyToast('error', 'Phiên đăng nhập Bot đã hết hạn. Vui lòng đăng nhập lại.')
       }
     }
-  }, [positionsTab, notifyToast])
+  }, [positionsTab, eqDays, eqZone, notifyToast])
 
   const loadSecondaryTab = useCallback(async (tab) => {
     try {
@@ -1863,8 +1899,20 @@ export default function BotWorkspace({
               </div>
             )}
 
-            {/* Phase 3: Capital Allocation Progress Bar (Tailwind tw-* — target 25 / 40 / 35) */}
+            {/* Phase 3 + Package A: Capital Allocation Progress Bar wired to /rebalance-plan */}
             {(() => {
+              const hasLive = accounts.some((a) => isLiveWallet(a))
+              const hasTest = accounts.some((a) => !isLiveWallet(a))
+              const activeZone =
+                allocCardZone === 'LIVE' && hasLive
+                  ? 'LIVE'
+                  : allocCardZone === 'TEST' && hasTest
+                  ? 'TEST'
+                  : hasLive
+                  ? 'LIVE'
+                  : 'TEST'
+              const zoneAccounts = accounts.filter((a) => (activeZone === 'LIVE' ? isLiveWallet(a) : !isLiveWallet(a)))
+              const rbPlan = rebalancePlans[activeZone]
               const bucketDefs = [
                 { key: 'GOLD', label: 'Vàng & Bạc', targetPct: 25, barCls: 'tw-bg-amber-400', dotCls: 'tw-bg-amber-400' },
                 { key: 'CRYPTO', label: 'Crypto', targetPct: 40, barCls: 'tw-bg-sky-400', dotCls: 'tw-bg-sky-400' },
@@ -1873,7 +1921,7 @@ export default function BotWorkspace({
               ]
               const totals = { GOLD: 0, CRYPTO: 0, US_STOCK: 0, OTHER: 0 }
               let grandTotal = 0
-              for (const acct of accounts) {
+              for (const acct of zoneAccounts) {
                 const eq = Math.max(0, Number(acct.live_equity_usd ?? acct.equity_usd ?? acct.capital_usd ?? 0))
                 if (!Number.isFinite(eq) || eq <= 0) continue
                 const strat = String(acct.strategy || '').toLowerCase()
@@ -1900,19 +1948,49 @@ export default function BotWorkspace({
                 })
                 .filter((b) => b.key !== 'OTHER' || b.valueUsd > 0)
 
+              const rbTransfers = Array.isArray(rbPlan?.transfers) ? rbPlan.transfers : []
+
               return (
                 <div className="tw-rounded-xl tw-border tw-border-solid tw-border-slate-200 dark:tw-border-slate-700/70 tw-bg-white/95 dark:tw-bg-[#151b26]/90 tw-p-4 tw-shadow-sm">
                   <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-3">
-                    <div className="tw-flex tw-items-center tw-gap-2">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
                       <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
                         📊 Phân bổ vốn thực tế so với Mục tiêu
                       </span>
                       <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
                         Chuẩn 25 / 40 / 35
                       </span>
+                      {hasLive && hasTest ? (
+                        <div className="tw-inline-flex tw-items-center tw-rounded-full tw-border tw-border-solid tw-border-slate-300/70 dark:tw-border-slate-700 tw-p-0.5 tw-bg-slate-100/80 dark:tw-bg-slate-900/70">
+                          {['LIVE', 'TEST'].map((z) => (
+                            <button
+                              key={z}
+                              type="button"
+                              onClick={() => setAllocCardZone(z)}
+                              className={`tw-px-2 tw-py-0.5 tw-rounded-full tw-text-[10px] tw-font-bold tw-cursor-pointer tw-transition-colors ${
+                                activeZone === z
+                                  ? z === 'LIVE'
+                                    ? 'tw-bg-rose-500/20 tw-text-rose-700 dark:tw-text-rose-300'
+                                    : 'tw-bg-sky-500/20 tw-text-sky-700 dark:tw-text-sky-300'
+                                  : 'tw-text-slate-500 dark:tw-text-slate-400'
+                              }`}
+                            >
+                              {z}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className={`tw-text-[10px] tw-font-bold tw-px-2 tw-py-0.5 tw-rounded-full tw-border tw-border-solid ${
+                          activeZone === 'LIVE'
+                            ? 'tw-bg-rose-500/15 tw-text-rose-700 dark:tw-text-rose-300 tw-border-rose-500/35'
+                            : 'tw-bg-sky-500/15 tw-text-sky-700 dark:tw-text-sky-300 tw-border-sky-500/35'
+                        }`}>
+                          {activeZone === 'LIVE' ? '💰 LIVE' : '🧪 TEST'}
+                        </span>
+                      )}
                     </div>
                     <span className="tw-text-xs tw-text-slate-500 dark:tw-text-slate-400 tw-tabular-nums">
-                      Tổng Equity: <strong className="tw-text-slate-800 dark:tw-text-slate-100">{fmtUsd(grandTotal)}</strong>
+                      Tổng Equity ({activeZone}): <strong className="tw-text-slate-800 dark:tw-text-slate-100">{fmtUsd(grandTotal)}</strong>
                     </span>
                   </div>
 
@@ -1972,6 +2050,272 @@ export default function BotWorkspace({
                         </div>
                       )
                     })}
+                  </div>
+
+                  {/* Actionable Rebalance Suggestions from /api/bot/rebalance-plan */}
+                  {rbPlan && (
+                    <div className="tw-mt-3 tw-pt-2.5 tw-border-0 tw-border-t tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/50">
+                      <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2">
+                        <span className="tw-text-xs tw-text-slate-600 dark:tw-text-slate-300">
+                          {rbPlan.needs_rebalance ? '⚖️ Gợi ý tái cân bằng:' : '✅ Trạng thái cân bằng:'}{' '}
+                          <strong className="tw-font-medium tw-text-slate-800 dark:tw-text-slate-100">
+                            {rbPlan.summary || (rbPlan.needs_rebalance ? 'Có chênh lệch > 4%' : 'Đang nằm trong biên chuẩn ±4%')}
+                          </strong>
+                        </span>
+                        {typeof rbPlan.max_abs_drift_usd === 'number' && rbPlan.total_usd >= 100 && (
+                          <span className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400 tw-tabular-nums">
+                            Lệch tối đa: {fmtUsd(rbPlan.max_abs_drift_usd)} (ngưỡng {fmtUsd(rbPlan.drift_threshold_usd)})
+                          </span>
+                        )}
+                      </div>
+                      {rbTransfers.length > 0 && (
+                        <div className="tw-mt-2 tw-flex tw-flex-col tw-gap-1.5">
+                          {rbTransfers.map((tr, idx) => (
+                            <div
+                              key={`${tr.from_strategy}-${tr.to_strategy}-${idx}`}
+                              className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-rounded-lg tw-border tw-border-solid tw-border-amber-500/25 tw-bg-amber-500/10 tw-px-2.5 tw-py-1.5 tw-text-xs"
+                            >
+                              <span className="tw-text-slate-800 dark:tw-text-amber-100">
+                                <strong>{tr.from_label}</strong> → <strong>{tr.to_label}</strong>
+                                {tr.note ? <span className="tw-text-slate-500 dark:tw-text-amber-200/80"> · {tr.note}</span> : null}
+                              </span>
+                              <span className="tw-font-bold tw-text-amber-700 dark:tw-text-amber-300 tw-tabular-nums">
+                                {fmtUsd(tr.amount_usd)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+
+            {/* Package B: Daily Equity Curve & Drawdown Chart + Cron Health Strip */}
+            {(() => {
+              const hasLiveEq = accounts.some((a) => isLiveWallet(a))
+              const hasTestEq = accounts.some((a) => !isLiveWallet(a))
+              const resolvedEqZone =
+                eqZone === 'AUTO'
+                  ? hasLiveEq && !hasTestEq
+                    ? 'LIVE'
+                    : hasTestEq && !hasLiveEq
+                    ? 'TEST'
+                    : hasLiveEq
+                    ? 'LIVE'
+                    : 'ALL'
+                  : eqZone
+              const pts = Array.isArray(equityCurve?.points) ? equityCurve.points : []
+              const changeUsd = Number(equityCurve?.change_usd || 0)
+              const changePct = Number(equityCurve?.change_pct || 0)
+              const maxDd = Number(equityCurve?.max_dd_pct || 0)
+              const isPos = changeUsd >= 0
+              const strokeColor = isPos ? '#10b981' : '#f43f5e'
+              const cronSec = scheduler?.seconds_since_last_run
+              const cronEnabled = Boolean(scheduler?.enabled)
+              const cronStale = cronEnabled && cronSec !== null && cronSec !== undefined && Number(cronSec) > 5400
+
+              const W = 680
+              const H = 188
+              const padL = 56
+              const padR = 16
+              const padT = 16
+              const padB = 30
+              const plotW = W - padL - padR
+              const plotH = H - padT - padB
+              const eqVals = pts.map((p) => Number(p.equity_usd || 0))
+              const rawMin = eqVals.length ? Math.min(...eqVals) : 0
+              const rawMax = eqVals.length ? Math.max(...eqVals) : 100
+              const span = Math.max(rawMax - rawMin, rawMax * 0.02, 1)
+              const minV = Math.max(0, rawMin - span * 0.15)
+              const maxV = rawMax + span * 0.15
+              const vSpan = Math.max(maxV - minV, 1)
+
+              const xAt = (i) => (pts.length <= 1 ? padL + plotW / 2 : padL + (i / (pts.length - 1)) * plotW)
+              const yAt = (v) => padT + (1 - (v - minV) / vSpan) * plotH
+              const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(Number(p.equity_usd || 0)).toFixed(1)}`).join(' ')
+              const areaPath =
+                pts.length >= 2
+                  ? `${linePath} L${xAt(pts.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L${xAt(0).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+                  : ''
+              const activePt = eqHoverIdx !== null && pts[eqHoverIdx] ? pts[eqHoverIdx] : null
+
+              const handleZoneChange = async (z) => {
+                setEqZone(z)
+                setEqHoverIdx(null)
+                const res = await botGetEquityCurve(eqDays, z).catch(() => null)
+                if (res) setEquityCurve(res)
+              }
+              const handleDaysChange = async (d) => {
+                setEqDays(d)
+                setEqHoverIdx(null)
+                const res = await botGetEquityCurve(d, resolvedEqZone).catch(() => null)
+                if (res) setEquityCurve(res)
+              }
+
+              return (
+                <div className="tw-rounded-xl tw-border tw-border-solid tw-border-slate-200 dark:tw-border-slate-700/70 tw-bg-white/95 dark:tw-bg-[#151b26]/90 tw-p-4 tw-shadow-sm">
+                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2.5 tw-mb-3">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+                      <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                        📈 Đường cong Vốn &amp; Drawdown (Snapshot hàng ngày)
+                      </span>
+                      <span className={`tw-text-[11px] tw-font-semibold tw-px-2 tw-py-0.5 tw-rounded-full tw-border tw-border-solid tw-tabular-nums ${
+                        isPos
+                          ? 'tw-bg-emerald-500/15 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/30'
+                          : 'tw-bg-rose-500/15 tw-text-rose-700 dark:tw-text-rose-300 tw-border-rose-500/30'
+                      }`}>
+                        {changeUsd >= 0 ? '+' : ''}{fmtUsd(changeUsd)} ({changePct >= 0 ? '+' : ''}{changePct.toFixed(2)}%)
+                      </span>
+                      <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
+                        Max DD: {maxDd.toFixed(2)}%
+                      </span>
+                    </div>
+
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5">
+                      {(hasLiveEq || hasTestEq) && (
+                        <div className="tw-inline-flex tw-items-center tw-rounded-full tw-border tw-border-solid tw-border-slate-300/70 dark:tw-border-slate-700 tw-p-0.5 tw-bg-slate-100/80 dark:tw-bg-slate-900/70">
+                          {['LIVE', 'TEST', 'ALL'].map((z) => (
+                            <button
+                              key={z}
+                              type="button"
+                              onClick={() => handleZoneChange(z)}
+                              className={`tw-px-2 tw-py-0.5 tw-rounded-full tw-text-[10.5px] tw-font-semibold tw-cursor-pointer tw-transition-colors ${
+                                resolvedEqZone === z
+                                  ? 'tw-bg-sky-500/20 tw-text-sky-700 dark:tw-text-sky-300'
+                                  : 'tw-text-slate-500 dark:tw-text-slate-400'
+                              }`}
+                            >
+                              {z === 'ALL' ? 'Tất cả' : z}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="tw-inline-flex tw-items-center tw-rounded-full tw-border tw-border-solid tw-border-slate-300/70 dark:tw-border-slate-700 tw-p-0.5 tw-bg-slate-100/80 dark:tw-bg-slate-900/70">
+                        {[
+                          { d: 30, l: '30N' },
+                          { d: 90, l: '90N' },
+                          { d: 365, l: '1Y' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.d}
+                            type="button"
+                            onClick={() => handleDaysChange(opt.d)}
+                            className={`tw-px-2 tw-py-0.5 tw-rounded-full tw-text-[10.5px] tw-font-semibold tw-cursor-pointer tw-transition-colors tw-tabular-nums ${
+                              eqDays === opt.d
+                                ? 'tw-bg-emerald-500/20 tw-text-emerald-700 dark:tw-text-emerald-300'
+                                : 'tw-text-slate-500 dark:tw-text-slate-400'
+                            }`}
+                          >
+                            {opt.l}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {pts.length < 2 ? (
+                    <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/70 dark:tw-border-slate-700/50 tw-bg-slate-50/70 dark:tw-bg-slate-900/45 tw-px-4 tw-py-5 tw-text-center">
+                      <div className="tw-text-xs tw-font-semibold tw-text-slate-700 dark:tw-text-slate-200 tw-tabular-nums">
+                        {pts.length === 1
+                          ? `📍 Đã ghi nhận mốc đầu tiên (${pts[0].date}): ${fmtUsd(pts[0].equity_usd)}`
+                          : '📍 Đang chờ snapshot đầu tiên của khu vực này'}
+                      </div>
+                      <p className="tw-text-[11.5px] tw-text-slate-500 dark:tw-text-slate-400 tw-mt-1">
+                        Hệ thống tự lưu gọn 1 dòng/ví/ngày (tối đa 365 ngày) để tiết kiệm Free Tier. Từ ngày mai biểu đồ đường cong vốn &amp; Drawdown sẽ tự động nối liền.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="tw-relative">
+                      {activePt && (
+                        <div className="tw-mb-1.5 tw-flex tw-flex-wrap tw-items-center tw-gap-3 tw-text-[11.5px] tw-tabular-nums tw-text-slate-600 dark:tw-text-slate-300">
+                          <span className="tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">{activePt.date}</span>
+                          <span>Equity: <strong className="tw-text-slate-900 dark:tw-text-slate-100">{fmtUsd(activePt.equity_usd)}</strong></span>
+                          <span>DD: <strong className={Number(activePt.dd_pct) < 0 ? 'tw-text-rose-500' : 'tw-text-emerald-500'}>{Number(activePt.dd_pct).toFixed(2)}%</strong></span>
+                          <span>Mở: <strong>{activePt.open_positions_count} lệnh</strong></span>
+                        </div>
+                      )}
+                      <svg
+                        viewBox={`0 0 ${W} ${H}`}
+                        className="tw-w-full tw-h-[188px] tw-block tw-select-none"
+                        onMouseLeave={() => setEqHoverIdx(null)}
+                        onMouseMove={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          if (!rect.width) return
+                          const relX = ((e.clientX - rect.left) / rect.width) * W
+                          const idx = Math.round(((relX - padL) / plotW) * (pts.length - 1))
+                          setEqHoverIdx(Math.max(0, Math.min(pts.length - 1, idx)))
+                        }}
+                      >
+                        <defs>
+                          <linearGradient id="tvBotEqGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
+                            <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
+                          </linearGradient>
+                        </defs>
+                        {[0, 0.5, 1].map((frac) => {
+                          const gy = padT + frac * plotH
+                          const gv = maxV - frac * vSpan
+                          return (
+                            <g key={frac}>
+                              <line x1={padL} y1={gy} x2={W - padR} y2={gy} stroke="currentColor" className="tw-text-slate-300/60 dark:tw-text-slate-700/70" strokeDasharray="3 3" strokeWidth="1" />
+                              <text x={padL - 8} y={gy + 4} textAnchor="end" fontSize="10" fill="currentColor" className="tw-text-slate-500 dark:tw-text-slate-400">
+                                ${gv >= 1000 ? `${(gv / 1000).toFixed(1)}k` : gv.toFixed(0)}
+                              </text>
+                            </g>
+                          )
+                        })}
+                        {/* Subtle Drawdown bars hanging from top? Actually anchored bottom for clean reading */}
+                        {pts.map((p, i) => {
+                          const ddAbs = Math.min(50, Math.abs(Number(p.dd_pct || 0)))
+                          if (ddAbs <= 0.1) return null
+                          const bh = (ddAbs / 50) * (plotH * 0.35)
+                          return (
+                            <rect
+                              key={`dd-${p.date}`}
+                              x={xAt(i) - 1.5}
+                              y={padT + plotH - bh}
+                              width="3"
+                              height={bh}
+                              fill="#f43f5e"
+                              opacity="0.22"
+                            />
+                          )
+                        })}
+                        <path d={areaPath} fill="url(#tvBotEqGrad)" />
+                        <path d={linePath} fill="none" stroke={strokeColor} strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+                        <text x={padL} y={H - 8} fontSize="10" fill="currentColor" className="tw-text-slate-500 dark:tw-text-slate-400">
+                          {pts[0].date}
+                        </text>
+                        <text x={W - padR} y={H - 8} textAnchor="end" fontSize="10" fill="currentColor" className="tw-text-slate-500 dark:tw-text-slate-400">
+                          {pts[pts.length - 1].date}
+                        </text>
+                        {activePt && eqHoverIdx !== null && (
+                          <g>
+                            <line x1={xAt(eqHoverIdx)} y1={padT} x2={xAt(eqHoverIdx)} y2={padT + plotH} stroke={strokeColor} strokeDasharray="3 3" strokeWidth="1" opacity="0.7" />
+                            <circle cx={xAt(eqHoverIdx)} cy={yAt(Number(activePt.equity_usd || 0))} r="4.5" fill={strokeColor} stroke="#0f172a" strokeWidth="1.5" />
+                          </g>
+                        )}
+                      </svg>
+                    </div>
+                  )}
+
+                  {/* Compact System Health & Dead-man's Switch Status Footer */}
+                  <div className="tw-mt-3 tw-pt-2.5 tw-border-0 tw-border-t tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/50 tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2.5">
+                      <span className={`tw-font-semibold ${cronStale ? 'tw-text-rose-500' : cronEnabled ? 'tw-text-emerald-600 dark:tw-text-emerald-400' : 'tw-text-amber-500'}`}>
+                        {cronStale
+                          ? `⚠️ Cron trễ ${Math.round(Number(cronSec) / 60)}p (cần kiểm tra!)`
+                          : cronEnabled
+                          ? `● Cron 24/7 khoẻ mạnh${cronSec != null ? ` (${Math.max(1, Math.round(Number(cronSec) / 60))}p trước)` : ''}`
+                          : '⏸ Cron 24/7 đang tạm tắt'}
+                      </span>
+                      <span>· Báo cáo Telegram: <strong>07:00 GMT+7 hàng ngày</strong> &amp; <strong>Thứ 2 hàng tuần</strong></span>
+                    </div>
+                    <span>
+                      Uptime endpoint: <code>/api/bot/health</code>
+                    </span>
                   </div>
                 </div>
               )
@@ -2111,7 +2455,7 @@ export default function BotWorkspace({
                 <div key={acct.id} className={`tv-bot-acct-card ${acct.is_locked ? 'locked' : ''}`}>
                   <div className="tv-bot-acct-top">
                     <div>
-                      <div className="tv-bot-acct-name">{acct.name}</div>
+                      <div className="tv-bot-acct-name">{formatAccountTitle(acct)}</div>
                       <div className="tv-bot-acct-meta">
                         {STRATEGY_META[acct.strategy]?.shortLabel || acct.strategy} · {acct.direction} · x
                         {acct.leverage} · {acct.open_positions_count}/{acct.max_slots} slot
@@ -2357,8 +2701,7 @@ export default function BotWorkspace({
                         <div className="tv-bot-acct-top">
                           <div>
                             <div className="tv-bot-acct-name">
-                              {acct.mode === 'LIVE' ? '💰 ' : acctIsLiveZone ? '🛡️ ' : '🧪 '}
-                              {acct.name}
+                              {formatAccountTitle(acct)}
                             </div>
                             <div className="tv-bot-acct-meta">
                               Sàn: <strong>{acct.exchange}</strong> · Chiến lược:{' '}
@@ -2391,41 +2734,81 @@ export default function BotWorkspace({
                           </div>
                         )}
 
-                        <div className="tv-bot-param-chips">
-                          <span>Chiều: <b>{acct.direction}</b></span>
-                          <span>
-                            Chế độ vốn:{' '}
-                            <b>
-                              {acct.sync_exchange_balance !== false
-                                ? '🔄 Toàn ví (Lãi kép)'
-                                : `🔒 Cố định ${fmtUsd(acct.capital_usd)}`}
-                            </b>
-                          </span>
-                          <span>Vốn hiệu lực: <b>{fmtUsd(acct.equity_usd)}</b></span>
-                          <span>Risk/lệnh: <b>{acct.risk_per_trade_pct ?? 2.5}%</b></span>
-                          <span>Trần đòn bẩy: <b>x{acct.leverage}</b></span>
-                          <span>Slots (Cùng chiều): <b>{acct.max_slots} ({acct.max_same_dir_slots ?? acct.max_slots})</b></span>
-                          <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
-                          <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
-                          <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                          <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R@1.5R+PYR 1×+HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 L: ST+PYR 0.5× / DIP<12→PrevC | S: Bear ST↓ (R1.5%,≤2)' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 Đỉnh 52W · Gap -5%..+1% · Thoát EMA4/RSI75/12d' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
-                          <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
-                          {(acct.last_exchange_sync_at || (isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE'))) && (
-                            <>
-                              <span>
-                                Số dư thật trên sàn:{' '}
-                                <b style={{ color: '#34d399' }}>
-                                  {acct.last_exchange_sync_at ? fmtUsd(acct.exchange_wallet_usd) : 'Chưa đồng bộ'}
-                                </b>
-                              </span>
-                              {acct.last_exchange_sync_at && (
-                                <span>
-                                  Khả dụng: <b>{fmtUsd(acct.exchange_available_usd)}</b>
-                                </span>
+                        {/* Package A: 2-tier Account Metrics + Collapsible Technical Params */}
+                        {(() => {
+                          const showExchangeBal = Boolean(acct.last_exchange_sync_at || (isBinanceAccount(acct) && (acct.mode === 'TESTNET' || acct.mode === 'LIVE')))
+                          const isExpanded = Boolean(expandedAcctParams[acct.id])
+                          return (
+                            <div className="tw-flex tw-flex-col tw-gap-2 tw-my-1.5">
+                              <div className="tw-grid tw-grid-cols-2 sm:tw-grid-cols-4 lg:tw-grid-cols-6 tw-gap-2">
+                                {showExchangeBal && (
+                                  <div className="tw-rounded-lg tw-border tw-border-solid tw-border-emerald-500/25 tw-bg-emerald-500/5 tw-px-2.5 tw-py-1.5 tw-tabular-nums">
+                                    <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Số dư thật</div>
+                                    <div className="tw-text-sm tw-font-bold tw-text-emerald-600 dark:tw-text-emerald-400">
+                                      {acct.last_exchange_sync_at ? fmtUsd(acct.exchange_wallet_usd) : 'Chưa đồng bộ'}
+                                    </div>
+                                  </div>
+                                )}
+                                {acct.last_exchange_sync_at && (
+                                  <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/50 tw-px-2.5 tw-py-1.5 tw-tabular-nums">
+                                    <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Khả dụng</div>
+                                    <div className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                                      {fmtUsd(acct.exchange_available_usd)}
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/50 tw-px-2.5 tw-py-1.5 tw-tabular-nums">
+                                  <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Vốn hiệu lực</div>
+                                  <div className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                                    {fmtUsd(acct.equity_usd)}
+                                  </div>
+                                </div>
+                                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/50 tw-px-2.5 tw-py-1.5 tw-tabular-nums">
+                                  <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Risk / lệnh</div>
+                                  <div className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                                    {acct.risk_per_trade_pct ?? 2.5}%
+                                  </div>
+                                </div>
+                                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/50 tw-px-2.5 tw-py-1.5 tw-tabular-nums">
+                                  <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Đòn bẩy / Chiều</div>
+                                  <div className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                                    x{acct.leverage} · {acct.direction}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedAcctParams((prev) => ({ ...prev, [acct.id]: !prev[acct.id] }))
+                                  }
+                                  className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-300/70 dark:tw-border-slate-700/70 tw-bg-slate-100/70 dark:tw-bg-slate-800/60 hover:tw-border-sky-500/50 tw-px-2.5 tw-py-1.5 tw-text-left tw-cursor-pointer tw-transition-colors"
+                                >
+                                  <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Tham số kỹ thuật</div>
+                                  <div className="tw-text-xs tw-font-semibold tw-text-sky-600 dark:tw-text-sky-400">
+                                    {isExpanded ? 'Thu gọn ▴' : 'Xem chi tiết ▾'}
+                                  </div>
+                                </button>
+                              </div>
+                              {isExpanded && (
+                                <div className="tv-bot-param-chips">
+                                  <span>
+                                    Chế độ vốn:{' '}
+                                    <b>
+                                      {acct.sync_exchange_balance !== false
+                                        ? '🔄 Toàn ví (Lãi kép)'
+                                        : `🔒 Cố định ${fmtUsd(acct.capital_usd)}`}
+                                    </b>
+                                  </span>
+                                  <span>Slots (Cùng chiều): <b>{acct.max_slots} ({acct.max_same_dir_slots ?? acct.max_slots})</b></span>
+                                  <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
+                                  <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
+                                  <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
+                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R@1.5R+PYR 1×+HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 L: ST+PYR 0.5× / DIP<12→PrevC | S: Bear ST↓ (R1.5%,≤2)' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 Đỉnh 52W · Gap -5%..+1% · Thoát EMA4/RSI75/12d' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                                  <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
+                                </div>
                               )}
-                            </>
-                          )}
-                        </div>
+                            </div>
+                          )
+                        })()}
                         {acct.last_exchange_error && (
                           <div className="tv-bot-error-box" style={{ marginTop: 6, marginBottom: 6, fontSize: 12 }}>
                             ⚠️ Lỗi đồng bộ sàn gần nhất: {acct.last_exchange_error}
@@ -3270,27 +3653,94 @@ export default function BotWorkspace({
               </div>
             </div>
 
-            {/* Audit Log */}
-            <div className="tv-bot-panel-card" style={{ marginTop: 14 }}>
-              <div className="tv-bot-panel-head">
-                <div>
-                  <h3>📜 Nhật ký Kiểm toán Bảo mật ({auditLogs.length})</h3>
-                  <p className="tv-bot-muted" style={{ marginTop: 2, fontSize: 11.5 }}>
-                    Tự động giữ tối đa 300 dòng mới nhất (log Cron tối đa 60 dòng) · tự dọn bản cũ để tiết kiệm dung lượng Free Tier.
-                  </p>
-                </div>
-              </div>
-              <div className="tv-bot-audit-list">
-                {auditLogs.map((log) => (
-                  <div key={log.id} className={`tv-bot-audit-row sev-${String(log.severity || 'INFO').toLowerCase()}`}>
-                    <span className="tv-bot-audit-time">{fmtTime(log.created_at)}</span>
-                    <span className="tv-bot-audit-type">{log.event_type}</span>
-                    <span className="tv-bot-audit-msg">{log.summary}</span>
-                    {log.ip_address && <span className="tv-bot-audit-ip">IP: {log.ip_address}</span>}
+            {/* Audit Log with Package A Filter Chips & Cron Toggle */}
+            {(() => {
+              const cronCount = auditLogs.filter((l) => String(l.event_type || '').includes('CRON')).length
+              const q = auditSearch.trim().toLowerCase()
+              const filteredLogs = auditLogs.filter((log) => {
+                const ev = String(log.event_type || '').toUpperCase()
+                const sev = String(log.severity || 'INFO').toUpperCase()
+                if (hideCronLogs && ev.includes('CRON_TICK')) return false
+                if (auditFilter === 'SECURITY' && !/(AUTH|PIN|TOTP|2FA|LOGIN|LOGOUT|PASSWORD|KEY|CRED|VAULT|LOCK|TOKEN)/.test(ev)) return false
+                if (auditFilter === 'TRADE' && !/(OPEN|CLOSE|TRADE|ORDER|POSITION|DEPOSIT|WITHDRAW|EXCHANGE|SYNC|PANIC|SL|TP|BALANCE|ALLOC|MT5)/.test(ev)) return false
+                if (auditFilter === 'ERROR' && !/(WARN|ERROR|CRIT|FAIL)/.test(sev) && !/(ERROR|FAIL|ALERT|GAP|BREAKER|DENIED|LOCKED)/.test(ev)) return false
+                if (q) {
+                  const hay = `${log.event_type || ''} ${log.summary || ''} ${log.ip_address || ''}`.toLowerCase()
+                  if (!hay.includes(q)) return false
+                }
+                return true
+              })
+
+              return (
+                <div className="tv-bot-panel-card" style={{ marginTop: 14 }}>
+                  <div className="tv-bot-panel-head">
+                    <div>
+                      <h3>📜 Nhật ký Kiểm toán Bảo mật ({filteredLogs.length}/{auditLogs.length})</h3>
+                      <p className="tv-bot-muted" style={{ marginTop: 2, fontSize: 11.5 }}>
+                        Tự động giữ tối đa 300 dòng mới nhất (log Cron tối đa 60 dòng) · tự dọn bản cũ để tiết kiệm dung lượng Free Tier.
+                      </p>
+                    </div>
                   </div>
-                ))}
-              </div>
-            </div>
+                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-2.5">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5">
+                      {[
+                        { id: 'ALL', label: 'Tất cả' },
+                        { id: 'SECURITY', label: 'Bảo mật' },
+                        { id: 'TRADE', label: 'Giao dịch & Ví' },
+                        { id: 'ERROR', label: 'Cảnh báo / Lỗi' },
+                      ].map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setAuditFilter(chip.id)}
+                          className={`tw-px-2.5 tw-py-1 tw-rounded-full tw-text-[11.5px] tw-font-semibold tw-border tw-border-solid tw-cursor-pointer tw-transition-colors ${
+                            auditFilter === chip.id
+                              ? 'tw-bg-sky-500/20 tw-text-sky-700 dark:tw-text-sky-300 tw-border-sky-500/50'
+                              : 'tw-bg-slate-100/80 dark:tw-bg-slate-800/60 tw-text-slate-600 dark:tw-text-slate-400 tw-border-slate-300/70 dark:tw-border-slate-700/70 hover:tw-text-slate-900 dark:hover:tw-text-slate-200'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setHideCronLogs((v) => !v)}
+                        className={`tw-px-2.5 tw-py-1 tw-rounded-full tw-text-[11.5px] tw-font-semibold tw-border tw-border-solid tw-cursor-pointer tw-transition-colors tw-tabular-nums ${
+                          hideCronLogs
+                            ? 'tw-bg-amber-500/15 tw-text-amber-700 dark:tw-text-amber-300 tw-border-amber-500/40'
+                            : 'tw-bg-slate-100/80 dark:tw-bg-slate-800/60 tw-text-slate-600 dark:tw-text-slate-400 tw-border-slate-300/70 dark:tw-border-slate-700/70'
+                        }`}
+                      >
+                        {hideCronLogs ? `Đã ẩn CRON (${cronCount})` : `Hiện CRON (${cronCount})`}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      placeholder="Tìm sự kiện, IP, số tiền..."
+                      className="tw-min-w-[190px] tw-flex-1 sm:tw-flex-none tw-rounded-lg tw-border tw-border-solid tw-border-slate-300/80 dark:tw-border-slate-700 tw-bg-white dark:tw-bg-slate-900/70 tw-px-2.5 tw-py-1 tw-text-xs tw-text-slate-900 dark:tw-text-slate-100"
+                    />
+                  </div>
+                  <div className="tv-bot-audit-list">
+                    {filteredLogs.length === 0 ? (
+                      <div className="tw-py-6 tw-text-center tw-text-xs tw-text-slate-500 dark:tw-text-slate-400">
+                        Không có dòng log nào khớp bộ lọc hiện tại.
+                      </div>
+                    ) : (
+                      filteredLogs.map((log) => (
+                        <div key={log.id} className={`tv-bot-audit-row sev-${String(log.severity || 'INFO').toLowerCase()}`}>
+                          <span className="tv-bot-audit-time">{fmtTime(log.created_at)}</span>
+                          <span className="tv-bot-audit-type">{log.event_type}</span>
+                          <span className="tv-bot-audit-msg">{log.summary}</span>
+                          {log.ip_address && <span className="tv-bot-audit-ip">IP: {log.ip_address}</span>}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         )}
 
@@ -3680,48 +4130,60 @@ export default function BotWorkspace({
                   onChange={(e) => setNewAcct((p) => ({ ...p, risk_per_trade_pct: e.target.value }))}
                 />
               </label>
-              <label className="tv-bot-field">
-                <span>Số lệnh tối đa (Slots) / Cùng chiều tối đa</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    step={1}
-                    value={newAcct.max_slots}
-                    onChange={(e) => setNewAcct((p) => ({ ...p, max_slots: e.target.value }))}
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    step={1}
-                    value={newAcct.max_same_dir_slots}
-                    onChange={(e) => setNewAcct((p) => ({ ...p, max_same_dir_slots: e.target.value }))}
-                  />
+              <div className="tv-bot-field">
+                <span>Giới hạn số lượng lệnh mở đồng thời</span>
+                <div className="tw-grid tw-grid-cols-2 tw-gap-2">
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Slots tối đa</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={newAcct.max_slots}
+                      onChange={(e) => setNewAcct((p) => ({ ...p, max_slots: e.target.value }))}
+                    />
+                  </label>
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Cùng chiều tối đa</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={newAcct.max_same_dir_slots}
+                      onChange={(e) => setNewAcct((p) => ({ ...p, max_same_dir_slots: e.target.value }))}
+                    />
+                  </label>
                 </div>
-              </label>
-              <label className="tv-bot-field full">
-                <span>Ngắt mạch Lỗ Ngày (%) / Max DD (%)</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    step="any"
-                    value={newAcct.daily_max_loss_pct}
-                    onChange={(e) => setNewAcct((p) => ({ ...p, daily_max_loss_pct: e.target.value }))}
-                  />
-                  <input
-                    type="number"
-                    min={3}
-                    max={50}
-                    step="any"
-                    value={newAcct.max_dd_pct}
-                    onChange={(e) => setNewAcct((p) => ({ ...p, max_dd_pct: e.target.value }))}
-                  />
+              </div>
+              <div className="tv-bot-field full">
+                <span>Ngắt mạch an toàn (tự tạm ngưng mở lệnh mới)</span>
+                <div className="tw-grid tw-grid-cols-2 tw-gap-2">
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Lỗ ngày tối đa (%)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      step="any"
+                      value={newAcct.daily_max_loss_pct}
+                      onChange={(e) => setNewAcct((p) => ({ ...p, daily_max_loss_pct: e.target.value }))}
+                    />
+                  </label>
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Max DD tối đa (%)</span>
+                    <input
+                      type="number"
+                      min={3}
+                      max={50}
+                      step="any"
+                      value={newAcct.max_dd_pct}
+                      onChange={(e) => setNewAcct((p) => ({ ...p, max_dd_pct: e.target.value }))}
+                    />
+                  </label>
                 </div>
-              </label>
+              </div>
             </div>
             <div className="tv-bot-modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <button
@@ -3864,48 +4326,60 @@ export default function BotWorkspace({
                   onChange={(e) => setEditingAcct((p) => ({ ...p, risk_per_trade_pct: e.target.value }))}
                 />
               </label>
-              <label className="tv-bot-field">
-                <span>Max Slots / Chặn đồng pha cùng chiều</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    step={1}
-                    value={editingAcct.max_slots}
-                    onChange={(e) => setEditingAcct((p) => ({ ...p, max_slots: e.target.value }))}
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    step={1}
-                    value={editingAcct.max_same_dir_slots ?? editingAcct.max_slots}
-                    onChange={(e) => setEditingAcct((p) => ({ ...p, max_same_dir_slots: e.target.value }))}
-                  />
+              <div className="tv-bot-field">
+                <span>Giới hạn số lượng lệnh mở đồng thời</span>
+                <div className="tw-grid tw-grid-cols-2 tw-gap-2">
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Max Slots</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={editingAcct.max_slots}
+                      onChange={(e) => setEditingAcct((p) => ({ ...p, max_slots: e.target.value }))}
+                    />
+                  </label>
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Cùng chiều tối đa</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={editingAcct.max_same_dir_slots ?? editingAcct.max_slots}
+                      onChange={(e) => setEditingAcct((p) => ({ ...p, max_same_dir_slots: e.target.value }))}
+                    />
+                  </label>
                 </div>
-              </label>
-              <label className="tv-bot-field">
-                <span>Cooldown sau SL (nến) / Spike Guard (×ATR, 0=tắt)</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="number"
-                    min={0}
-                    max={20}
-                    step={1}
-                    value={editingAcct.cooldown_bars ?? 2}
-                    onChange={(e) => setEditingAcct((p) => ({ ...p, cooldown_bars: e.target.value }))}
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    max={10}
-                    step="any"
-                    value={editingAcct.spike_guard_atr ?? 0}
-                    onChange={(e) => setEditingAcct((p) => ({ ...p, spike_guard_atr: e.target.value }))}
-                  />
+              </div>
+              <div className="tv-bot-field">
+                <span>Chống quét râu &amp; vào lệnh dồn</span>
+                <div className="tw-grid tw-grid-cols-2 tw-gap-2">
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Cooldown SL (nến)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={20}
+                      step={1}
+                      value={editingAcct.cooldown_bars ?? 2}
+                      onChange={(e) => setEditingAcct((p) => ({ ...p, cooldown_bars: e.target.value }))}
+                    />
+                  </label>
+                  <label className="tw-flex tw-flex-col tw-gap-1">
+                    <span className="tw-text-[10.5px] tw-font-normal tw-text-slate-500 dark:tw-text-slate-400">Spike Guard (×ATR, 0=tắt)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      step="any"
+                      value={editingAcct.spike_guard_atr ?? 0}
+                      onChange={(e) => setEditingAcct((p) => ({ ...p, spike_guard_atr: e.target.value }))}
+                    />
+                  </label>
                 </div>
-              </label>
+              </div>
               <label className="tv-bot-field">
                 <span>Trần Funding / 8h (VD: 0.0005 = 0.05%)</span>
                 <input
