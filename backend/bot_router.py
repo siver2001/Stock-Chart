@@ -1533,23 +1533,23 @@ _ALLOC_PILLARS = [
     {
         "strategy": "bot_crypto_1d_supertrend",
         "rank": "🥈 TOP 2",
-        "title": "Crypto Top-50 DUAL12 + PYR 0.5× (NO_SG · MR PrevC · 5Y $48.8k · WR 56.5% · 10Y $1.11M)",
+        "title": "Crypto Top-50 DUAL12 + BearST (LOW_ATR · MR Top-15 · Short R2% · 5Y 80c $84.0k · WR 50.6% · 9.4Y $867k)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
-        "weight_global": 0.40,
-        "default_name_test": "🥈 TOP 2 · Crypto Top-50 DUAL12+PYR (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Binance Crypto Top-50 DUAL12+PYR (x2)",
+        "weight_global": 0.35,
+        "default_name_test": "🥈 TOP 2 · Crypto Top-50 DUAL12+BearST (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Binance Crypto Top-50 DUAL12+BearST (x2)",
         "default_leverage": 2.0,
         "default_risk_pct": 2.5,
-        "default_direction": "LONG",
+        "default_direction": "BOTH",
     },
     {
         "strategy": "us_mega15_1d_rsi2",
         "rank": "🥉 TOP 3",
-        "title": "Cổ phiếu Mỹ Top-120 (Đỉnh 52W · Thoát EMA4 · Gap -5%..+1% · 5Y $121.8k · DD -26.7%)",
+        "title": "Cổ phiếu Mỹ Top-120 (Đỉnh 52W · Thoát EMA4 · Sz2.5/HardSL 4.5× · Gap -5%..+1% · 5Y $121.9k · WR 70.7% · DD -22.1%)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
-        "weight_global": 0.35,
+        "weight_global": 0.40,
         "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 1D (Auto Split · x2)",
         "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 (x2)",
         "default_leverage": 2.0,
@@ -1651,32 +1651,32 @@ def bot_auto_allocate(
 
     if mode == "CUSTOM_TOTAL":
         t_gold = round(total_in * 0.25, 2)
-        t_crypto = round(total_in * 0.40, 2)
+        t_crypto = round(total_in * 0.35, 2)
         t_us = round(max(0.0, total_in - t_gold - t_crypto), 2)
         rebalance_advice = (
-            f"Để đạt cấu trúc lợi nhuận tối ưu 25/40/35 từ ${total_in:,.2f}: "
-            f"nạp/giữ ${t_gold + t_us:,.2f} (60%) ở Exness và ${t_crypto:,.2f} (40%) ở Binance."
+            f"Để đạt cấu trúc lợi nhuận tối ưu 25/35/40 từ ${total_in:,.2f}: "
+            f"nạp/giữ ${t_gold + t_us:,.2f} (65%) ở Exness và ${t_crypto:,.2f} (35%) ở Binance."
         )
     else:
         t_crypto = round(binance_in, 2)
-        t_gold = round(exness_in * (25.0 / 60.0), 2)
+        t_gold = round(exness_in * (25.0 / 65.0), 2)
         t_us = round(max(0.0, exness_in - t_gold), 2)
-        ideal_exness = round(total_in * 0.60, 2)
+        ideal_exness = round(total_in * 0.65, 2)
         diff_ex = round(ideal_exness - exness_in, 2)
         if total_in <= 0:
             rebalance_advice = "Chưa có số dư sàn để chia — hãy nhập vốn hoặc bấm Test/Đồng bộ Binance & Exness."
         elif diff_ex > 100.0:
             rebalance_advice = (
-                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn chuẩn 40%). "
+                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn chuẩn 35%). "
                 f"Để tối ưu Sharpe & giảm MaxDD, bạn có thể chuyển ~${diff_ex:,.0f} từ Binance sang Exness (hoặc nạp thêm vào Exness)."
             )
         elif diff_ex < -100.0:
             rebalance_advice = (
-                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn chuẩn 60%). "
-                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để đạt tỷ trọng 25/40/35 tối ưu."
+                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn chuẩn 65%). "
+                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để đạt tỷ trọng 25/35/40 tối ưu."
             )
         else:
-            rebalance_advice = "Tuyệt vời! Tỷ trọng giữa Exness (~60%) & Binance (~40%) đang đúng vùng tối ưu 25/40/35."
+            rebalance_advice = "Tuyệt vời! Tỷ trọng giữa Exness (~65%) & Binance (~35%) đang đúng vùng tối ưu 25/35/40."
     if multi_warnings:
         rebalance_advice = f"{rebalance_advice} (Lưu ý: {'; '.join(multi_warnings)} — Bot sẽ ưu tiên chia vốn vào ví chính; bạn nên xóa ví trùng để không chia đôi rủi ro)."
 
@@ -1753,7 +1753,7 @@ def bot_auto_allocate(
             detail={"zone": zone, "mode": mode, "total_usd": total_in, "targets": targets},
         )
     else:
-        msg = "Xem trước phân bổ vốn tối ưu 25/40/35."
+        msg = "Xem trước phân bổ vốn tối ưu 25/35/40."
 
     return {
         "ok": True,

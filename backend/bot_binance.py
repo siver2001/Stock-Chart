@@ -18,6 +18,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import urllib.error
@@ -543,6 +544,35 @@ def _get_exchange_position_amt(account_id: str, mode: str, symbol: str) -> Tuple
     return True, 0.0
 
 
+def _is_transient_binance_error(res: Any) -> bool:
+    """True only for retryable network/5xx/rate-limit blips (never retries business/margin rejections)."""
+    if not isinstance(res, dict):
+        return False
+    code = res.get("code")
+    if code in (-1, 429, 500, 502, 503, 504, -1001, -1007, -1008):
+        return True
+    msg = str(res.get("msg") or "").lower()
+    return any(tok in msg for tok in ("timed out", "timeout", "temporarily", "service unavailable", "bad gateway", "connection reset"))
+
+
+def _has_active_stop_order(account_id: str, mode: str, symbol: str) -> Tuple[bool, str]:
+    """Checks whether Binance already holds an active STOP_MARKET order on `symbol`."""
+    sym = symbol.upper()
+    a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
+    if a_ok:
+        a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
+        for a in a_rows:
+            atype = str(a.get("orderType") or a.get("type") or "").upper()
+            if "STOP" in atype:
+                return True, str(a.get("algoId") or a.get("orderId") or "")
+    o_ok, o_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
+    if o_ok and isinstance(o_data, list):
+        for o in o_data:
+            if "STOP" in str(o.get("type") or "").upper():
+                return True, str(o.get("orderId") or "")
+    return False, ""
+
+
 def _place_server_stop_loss(
     account_id: str,
     mode: str,
@@ -552,8 +582,8 @@ def _place_server_stop_loss(
 ) -> Tuple[bool, Any]:
     """
     Places a server-side STOP_MARKET (closePosition=true) using Binance's mandatory
-    Algo Order API (/fapi/v1/algoOrder, avoiding -4120). Falls back to legacy /fapi/v1/order
-    ONLY if the endpoint itself returns HTTP 404 / unknown endpoint.
+    Algo Order API (/fapi/v1/algoOrder, avoiding -4120). Retries up to 2x on transient
+    network/429/5xx errors, and treats -4130 safely if an active stop is verified on exchange.
     """
     if stop_price <= 0:
         return False, {"msg": "Invalid stop price"}
@@ -561,44 +591,55 @@ def _place_server_stop_loss(
     flt = _get_symbol_filters(mode, sym)
     sl_str = round_to_step(stop_price, flt["tickSize"])
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
-    ok, res = _signed_fapi(
-        account_id,
-        mode,
-        "POST",
-        "/fapi/v1/algoOrder",
-        {
-            "algoType": "CONDITIONAL",
-            "symbol": sym,
-            "side": close_side,
-            "type": "STOP_MARKET",
-            "triggerPrice": sl_str,
-            "closePosition": "true",
-            "workingType": "MARK_PRICE",
-            "priceProtect": "true",
-        },
-    )
-    if ok:
-        if isinstance(res, dict) and "algoId" in res and "orderId" not in res:
-            res = {**res, "orderId": str(res["algoId"])}
-        return True, res
+    payload = {
+        "algoType": "CONDITIONAL",
+        "symbol": sym,
+        "side": close_side,
+        "type": "STOP_MARKET",
+        "triggerPrice": sl_str,
+        "closePosition": "true",
+        "workingType": "MARK_PRICE",
+        "priceProtect": "true",
+    }
+
+    ok, res = False, {}
+    for attempt in range(3):
+        ok, res = _signed_fapi(account_id, mode, "POST", "/fapi/v1/algoOrder", payload)
+        if ok:
+            if isinstance(res, dict) and "algoId" in res and "orderId" not in res:
+                res = {**res, "orderId": str(res["algoId"])}
+            return True, res
+        err_code = res.get("code") if isinstance(res, dict) else None
+        if err_code == -4130:
+            # Duplicate closePosition stop order: verify an active stop actually exists on Binance!
+            has_sl, ex_oid = _has_active_stop_order(account_id, mode, sym)
+            if has_sl:
+                return True, {"orderId": ex_oid, "verified_existing_sl": True}
+        if attempt < 2 and _is_transient_binance_error(res):
+            time.sleep(0.4 * (attempt + 1))
+            continue
+        break
+
     # Fallback to legacy /fapi/v1/order ONLY if /fapi/v1/algoOrder is unsupported (404 / unknown endpoint)
     err_code = res.get("code") if isinstance(res, dict) else None
     err_msg = str(res.get("msg") if isinstance(res, dict) else res).lower()
     if err_code == 404 or "unknown" in err_msg or "not found" in err_msg:
-        return _signed_fapi(
-            account_id,
-            mode,
-            "POST",
-            "/fapi/v1/order",
-            {
-                "symbol": sym,
-                "side": close_side,
-                "type": "STOP_MARKET",
-                "stopPrice": sl_str,
-                "closePosition": "true",
-                "workingType": "MARK_PRICE",
-            },
-        )
+        legacy_payload = {
+            "symbol": sym,
+            "side": close_side,
+            "type": "STOP_MARKET",
+            "stopPrice": sl_str,
+            "closePosition": "true",
+            "workingType": "MARK_PRICE",
+        }
+        for attempt in range(3):
+            ok_l, res_l = _signed_fapi(account_id, mode, "POST", "/fapi/v1/order", legacy_payload)
+            if ok_l:
+                return True, res_l
+            if attempt < 2 and _is_transient_binance_error(res_l):
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            return False, res_l
     return False, res
 
 
@@ -778,6 +819,7 @@ def open_futures_position(
                         break
 
     if not ok:
+        client_oid = f"vns_{sym[:8]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
         ok, res = _signed_fapi(
             account_id,
             mode,
@@ -788,9 +830,22 @@ def open_futures_position(
                 "side": order_side,
                 "type": "MARKET",
                 "quantity": qty_str,
+                "newClientOrderId": client_oid,
                 "newOrderRespType": "RESULT",
             },
         )
+        # Package C mini: if MARKET POST timed out, verify by origClientOrderId so filled orders are never lost!
+        if (not ok) and _is_transient_binance_error(res):
+            time.sleep(0.5)
+            q_ok, q_res = _signed_fapi(
+                account_id,
+                mode,
+                "GET",
+                "/fapi/v1/order",
+                {"symbol": sym, "origClientOrderId": client_oid},
+            )
+            if q_ok and isinstance(q_res, dict) and float(q_res.get("executedQty") or 0.0) > 0:
+                ok, res = True, q_res
         used_type = "MARKET"
 
     if not ok:

@@ -154,7 +154,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "recommended_max_leverage": 2.0,
         "hard_max_leverage": 3.0,
         "default_risk_pct": 2.5,
-        "short_risk_pct": 1.5,
+        "short_risk_pct": 2.0,
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 2,
@@ -186,11 +186,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 54.2,
-        "backtest_pf": 2.28,
-        "backtest_ann_pct": 53.6,
-        "backtest_max_dd": -38.1,
-        "summary": "TOP 2 Crypto Siêu Bộ 2 Chiều (DUAL12 + PYR 0.5× + Bear ST_RAW + ScoreRank Vol40/ADX30 · BTC<EMA50 & ST↓ · Short Risk 1.5%, ≤2 slot · NO_SG): 5Y Futures $85,601 (+53.6%/năm, WR 54.2%, DD -38.1%, Sh 1.25, 0 Liqs) · 10Y Spot $1,332,140 (WR 60.4%, DD -41.7%, Sh 1.42) · Gộp 25/40/35: Swap $110,187 (+61.6%/năm, DD -15.5%, Sh 1.99) / Raw $126,453 (+66.1%/năm, DD -15.0%, Sh 2.10)!",
+        "backtest_win_rate": 50.6,
+        "backtest_pf": 1.65,
+        "backtest_ann_pct": 53.0,
+        "backtest_max_dd": -45.3,
+        "summary": "TOP 2 Crypto Siêu Bộ 2 Chiều (DUAL12 + PYR 0.5× + Bear ST_RAW + ScoreRank LOW_ATR + MR Top-15 Blue-Chip · Short Risk 2.0%, ≤2 slot · NO_SG): 80 mã 5Y Futures $83,986 (WR 50.6%, DD -45.3%, Sh 1.12, 0 Liqs) · Core-16 $80,370 (Sh 1.22) · 9.4Y Spot $867,416 (Sh 1.38) · Gộp 25/35/40: Swap $124,241 (+65.6%/năm, DD -17.1%, Sh 1.97)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -220,11 +220,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 70.4,
-        "backtest_pf": 1.54,
+        "backtest_win_rate": 70.7,
+        "backtest_pf": 1.68,
         "backtest_ann_pct": 64.9,
-        "backtest_max_dd": -26.7,
-        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 · Chọn mã gần đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d · x2/Risk 2.5%): ALL 105 5Y $121,840 (+64.9%/năm, WR 70.4%, DD -26.7%, Sh 1.73) · 9.2Y $272,119 (WR 69.7%, DD -31.0%, Sh 1.27)!",
+        "backtest_max_dd": -22.1,
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 · Chọn mã gần đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d · Sizing 2.5×ATR / Hard SL 4.5×ATR · x2/Risk 2.5%): 117 mã 5Y $121,856 (WR 70.7%, DD -22.1%, Sh 1.72) · 9.2Y $294,454 (Sh 1.27)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -613,7 +613,7 @@ def _get_btc_regime_data() -> Dict[str, Any]:
 
 
 def _is_spy_bullish() -> bool:
-    """Cached 10-minute SPY 1D regime (SPY > EMA50) — exact 1-to-1 parity with validated 5Y/9.2Y backtests!"""
+    """Cached 10-minute SPY 1D regime (SPY > EMA50) with causal closed-bar timestamp parity (no T-2 lag!)."""
     with _REGIME_LOCK:
         now_ts = _utc_now().timestamp()
         if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
@@ -625,7 +625,11 @@ def _is_spy_bullish() -> bool:
             if sdf is not None and len(sdf) >= 55:
                 sc = sdf["close"].astype(float)
                 e50 = sc.ewm(span=50, adjust=False).mean()
-                idx = len(sc) - 2 if len(sc) >= 57 else len(sc) - 1
+                now_ms = int(_utc_now().timestamp() * 1000)
+                if "timestamp" in sdf.columns and (int(sdf["timestamp"].iloc[-1]) + 7 * 3600 * 1000) <= now_ms:
+                    idx = len(sc) - 1
+                else:
+                    idx = max(0, len(sc) - 2)
                 is_bull = bool(float(sc.iloc[idx]) > float(e50.iloc[idx]))
                 _SPY_REGIME_CACHE["ts"] = now_ts
                 _SPY_REGIME_CACHE["is_bull"] = is_bull
@@ -633,6 +637,9 @@ def _is_spy_bullish() -> bool:
         except Exception:
             pass
         return bool(_SPY_REGIME_CACHE.get("is_bull", True))
+
+
+_CRYPTO_MR_BLUECHIP_15 = frozenset(SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"]) | {"BCHUSDT", "XLMUSDT"}
 
 
 def _utc_now() -> datetime:
@@ -856,6 +863,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     climax_lock_long = False
     stop_loss = 0.0
     hard_stop = 0.0
+    sizing_stop = 0.0
     take_profit = 0.0
     score_text = ""
 
@@ -986,14 +994,17 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         ):
             signal_side = "LONG"
             entry_kind = "TR"
-            # +100 boost ensures ST_RAW Trend candidates ALWAYS outrank MR Dip-Buyers!
-            signal_score = round(100.0 + _calc_priority_score("LONG", btc_ret20=float(btc_reg["ret20"]), crypto_vol_rank=True), 1)
+            # LOW_ATR ScoreRank (cleanest trend quality outranks noisy meme spikes; +100 keeps TR > MR!)
+            atr_pct_c = atr_val / max(eval_close, 1e-9)
+            low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
+            signal_score = round(100.0 + low_atr_pts, 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0  # DUAL12: BE+0.12R@1.5R + PYR+0.5x@1.8R + Trail 4.0xATR + ST Flip
-            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · BE+0.12R@1.5R + PYR+0.5×@1.8R · Vol {vol_ratio_v:.1f}× · Điểm {signal_score - 100.0:.0f}/100"
+            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · BE+0.12R@1.5R + PYR+0.5×@1.8R · ATR {atr_pct_c*100:.1f}% · Điểm {low_atr_pts*2:.0f}/100"
         elif (
-            eval_close > e50_v
+            symbol.upper() in _CRYPTO_MR_BLUECHIP_15
+            and eval_close > e50_v
             and weekly_bull_ok
             and btc_regime_ok
             and rsi2_v < mr_long_th
@@ -1001,11 +1012,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         ):
             signal_side = "LONG"
             entry_kind = "MR"
-            signal_score = round(max(0.0, min(99.9, 100.0 - rsi2_v)), 1)
+            atr_pct_c = atr_val / max(eval_close, 1e-9)
+            low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
+            signal_score = round(min(99.9, 50.0 + low_atr_pts * 0.5 + max(0.0, mr_long_th - rsi2_v)), 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
-            take_profit = 0.0  # MR Dip-Buyer: exit Close>PrevClose / RSI2>75 / 10d (no pyramid, max 2 slots)
-            score_text = f"DUAL12 MR Dip-Buyer: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Thoát Close>PrevC · Điểm {signal_score:.0f}/100"
+            take_profit = 0.0  # MR Dip-Buyer (Top-15 Blue-Chips only): exit Close>PrevClose / RSI2>75 / 10d
+            score_text = f"DUAL12 Blue-Chip MR: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Thoát Close>PrevC · Điểm {signal_score:.0f}/100"
         elif (
             btc_bear_ok
             and eval_close < e50_v
@@ -1014,14 +1027,16 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and st_prev == 1
             and direction in ("BOTH", "SHORT")
         ):
-            # Upgraded Symmetric Bear ST_RAW Flip (BTC<EMA50 & ST↓ + Coin<50<140 + ST↓ flip · Risk 1.5% · <=2 slots · Trail 4×ATR)
+            # Upgraded Symmetric Bear ST_RAW Flip (BTC<EMA50 & ST↓ + Coin<50<140 + ST↓ flip · Risk 2.0% · <=2 slots · Trail 4×ATR)
             signal_side = "SHORT"
             entry_kind = "TR"
-            signal_score = round(100.0 + _calc_priority_score("SHORT", btc_ret20=float(btc_reg["ret20"]), crypto_vol_rank=True), 1)
+            atr_pct_c = atr_val / max(eval_close, 1e-9)
+            low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
+            signal_score = round(100.0 + low_atr_pts, 1)
             stop_loss = round(live_price + 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"Bear ST_RAW↓ + BTC<50/ST↓ · Risk 1.5% · BE+0.12R@1.5R + Trail 4×ATR · Vol {vol_ratio_v:.1f}× · Điểm {signal_score - 100.0:.0f}/100"
+            score_text = f"Bear ST_RAW↓ + BTC<50/ST↓ · Risk 2.0% · BE+0.12R@1.5R + Trail 4×ATR · ATR {atr_pct_c*100:.1f}% · Điểm {low_atr_pts*2:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
@@ -1070,10 +1085,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             entry_kind = "TR"
             # Stage-2 Leader Ranking: prioritize stocks closest to 52-week high (Close / High_252d)!
             signal_score = round(near_52w_ratio * 100.0, 2)
-            stop_loss = round(live_price - 2.5 * atr_val, 2)
-            hard_stop = stop_loss
+            # Decoupled Mean-Rev Sizing (2.5xATR notional budget) vs Catastrophe Hard SL (4.5xATR anti-wickout)!
+            sizing_stop = round(live_price - 2.5 * atr_val, 2)
+            hard_stop = round(live_price - 4.5 * atr_val, 2)
+            stop_loss = hard_stop
             take_profit = 0.0  # NO_TP: exit on EMA4 / RSI2>75 / time exit
-            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CMF={cmf_v:+.2f}>0 + Đỉnh52W={near_52w_ratio*100:.1f}% + Thoát EMA4 · Điểm {signal_score:.1f}/100"
+            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CMF={cmf_v:+.2f}>0 + Đỉnh52W={near_52w_ratio*100:.1f}% + Thoát EMA4 · HardSL 4.5×ATR · Điểm {signal_score:.1f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
@@ -1115,6 +1132,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "climax_lock_long": climax_lock_long,
         "stop_loss": stop_loss,
         "hard_stop": hard_stop,
+        "sizing_stop": sizing_stop,
         "take_profit": take_profit,
         "funding_rate_8h": strat["default_funding_8h"],
         "score_text": score_text,
@@ -3175,7 +3193,7 @@ def run_bot_cycle(
                 est_qty, _, _, _ = compute_risk_sized_order(
                     equity=max(float(fresh_acct["equity_usd"]), 50.0),
                     entry_price=float(ev["live_price"]),
-                    stop_loss=float(ev["hard_stop"] or ev["stop_loss"]),
+                    stop_loss=float(ev.get("sizing_stop") or ev["hard_stop"] or ev["stop_loss"]),
                     risk_per_trade_pct=risk_pct,
                     max_leverage=float(fresh_acct["leverage"]),
                     max_slots=max_slots,
@@ -3263,6 +3281,7 @@ def run_bot_cycle(
             elif can_auto_trade:
                 live_p = float(ev["live_price"])
                 sl_ref = float(ev["hard_stop"] or ev["stop_loss"])
+                sizing_sl_ref = float(ev.get("sizing_stop") or sl_ref)
                 eq_now = _resolve_effective_trading_equity(fresh_acct, sym)
                 max_lev = float(fresh_acct["leverage"])
                 # Safety cap: limit non-BTC/ETH altcoins to max 1.5x isolated to prevent flash-crash liquidation!
@@ -3277,7 +3296,7 @@ def run_bot_cycle(
                 qty, notional_usd, margin_usd, eff_lev = compute_risk_sized_order(
                     equity=eq_now,
                     entry_price=live_p,
-                    stop_loss=sl_ref,
+                    stop_loss=sizing_sl_ref,
                     risk_per_trade_pct=eff_risk_pct,
                     max_leverage=max_lev,
                     max_slots=max_slots,
@@ -3306,7 +3325,7 @@ def run_bot_cycle(
                         sym,
                         str(strat.get("market") or ""),
                         live_p,
-                        sl_ref,
+                        sizing_sl_ref,
                         eq_now,
                         eff_risk_pct,
                         max_lev,
@@ -3611,13 +3630,13 @@ def run_bot_cycle(
 
 
 # ---------------------------------------------------------------------------
-# Monthly Portfolio Rebalance Engine (25% Gold · 40% Crypto · 35% US Stocks)
+# Monthly Portfolio Rebalance Engine (25% Gold · 35% Crypto · 40% US Stocks)
 # ---------------------------------------------------------------------------
 
 REBALANCE_TARGET_WEIGHTS: Dict[str, float] = {
     "bot_gold_4h1d_keltner": 0.25,
-    "bot_crypto_1d_supertrend": 0.40,
-    "us_mega15_1d_rsi2": 0.35,
+    "bot_crypto_1d_supertrend": 0.35,
+    "us_mega15_1d_rsi2": 0.40,
 }
 
 _REBALANCE_PILLAR_META: List[Dict[str, Any]] = [
@@ -3633,14 +3652,14 @@ _REBALANCE_PILLAR_META: List[Dict[str, Any]] = [
         "rank": "🥈 TOP 2",
         "label": "Crypto Top-50 (Binance)",
         "exchange": "BINANCE_FUTURES",
-        "weight": 0.40,
+        "weight": 0.35,
     },
     {
         "strategy": "us_mega15_1d_rsi2",
         "rank": "🥉 TOP 3",
         "label": "Cổ phiếu Mỹ Top-120 (Exness)",
         "exchange": "EXNESS_CFD",
-        "weight": 0.35,
+        "weight": 0.40,
     },
 ]
 
@@ -3697,7 +3716,7 @@ def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
         acct = primary_by_strat.get(meta["strategy"])
         cur_usd, synced = _obs_balance(acct)
         if shared_exness_login and meta["strategy"] in ("bot_gold_4h1d_keltner", "us_mega15_1d_rsi2"):
-            share = (0.25 / 0.60) if meta["strategy"] == "bot_gold_4h1d_keltner" else (0.35 / 0.60)
+            share = (0.25 / 0.65) if meta["strategy"] == "bot_gold_4h1d_keltner" else (0.40 / 0.65)
             cur_usd = round(cur_usd * share, 2)
         total_usd += max(0.0, cur_usd)
         raw_items.append({**meta, "account": acct, "current_usd": max(0.0, cur_usd), "synced": synced})
@@ -3780,24 +3799,24 @@ def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
 
     exness_current = round(exness_current, 2)
     binance_current = round(binance_current, 2)
-    exness_target = round(total_usd * 0.60, 2)
-    binance_target = round(total_usd * 0.40, 2)
+    exness_target = round(total_usd * 0.65, 2)
+    binance_target = round(total_usd * 0.35, 2)
     if total_usd < 100.0:
-        summary = "Chưa đủ số dư tối thiểu ($100) để lập kế hoạch tái cân bằng 25/40/35."
+        summary = "Chưa đủ số dư tối thiểu ($100) để lập kế hoạch tái cân bằng 25/35/40."
     elif not needs_rebalance:
         summary = (
-            f"Danh mục {z} (${total_usd:,.2f}) đang bám chuẩn 25/40/35 "
+            f"Danh mục {z} (${total_usd:,.2f}) đang bám chuẩn 25/35/40 "
             f"(độ lệch lớn nhất ${max_abs_drift_usd:,.2f} < ngưỡng ${drift_threshold_usd:,.2f}) — chưa cần điều chuyển."
         )
     else:
         ex_diff = round(exness_current - exness_target, 2)
         if abs(ex_diff) >= 25.0:
             if ex_diff > 0:
-                summary = f"Cần tái cân bằng {z}: Exness dư ${ex_diff:,.2f} so với chuẩn 60% → đề xuất chuyển sang Binance (chuẩn 40%)."
+                summary = f"Cần tái cân bằng {z}: Exness dư ${ex_diff:,.2f} so với chuẩn 65% → đề xuất chuyển sang Binance (chuẩn 35%)."
             else:
-                summary = f"Cần tái cân bằng {z}: Binance dư ${abs(ex_diff):,.2f} so với chuẩn 40% → đề xuất chuyển sang Exness (chuẩn 60%)."
+                summary = f"Cần tái cân bằng {z}: Binance dư ${abs(ex_diff):,.2f} so với chuẩn 35% → đề xuất chuyển sang Exness (chuẩn 65%)."
         else:
-            summary = "Tỷ trọng sàn Exness 60% / Binance 40% đã chuẩn — chỉ cần điều chỉnh nội bộ giữa Vàng & Cổ phiếu Mỹ trên Exness."
+            summary = "Tỷ trọng sàn Exness 65% / Binance 35% đã chuẩn — chỉ cần điều chỉnh nội bộ giữa Vàng & Cổ phiếu Mỹ trên Exness."
 
     return {
         "ok": True,
@@ -3841,7 +3860,7 @@ def maybe_send_monthly_rebalance_reminder(
             continue
         lines = [
             f"Tổng vốn {zone}: ${plan['total_usd']:,.2f} · Ngưỡng lệch: ${plan['drift_threshold_usd']:,.2f}",
-            "Chuẩn tối ưu: Vàng 25% · Crypto 40% · CP Mỹ 35% (Exness 60% / Binance 40%)",
+            "Chuẩn tối ưu: Vàng 25% · Crypto 35% · CP Mỹ 40% (Exness 65% / Binance 35%)",
             "",
         ]
         for p in plan["pillars"]:
