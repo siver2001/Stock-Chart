@@ -93,6 +93,11 @@ def _get_binance_proxy_url() -> str:
     ).strip()
 
 
+def _scrub_http_error(msg: str) -> str:
+    s = re.sub(r"://[^/\s@]+@", "://***@", str(msg or ""))
+    return re.sub(r"signature=[A-Za-z0-9%._-]+", "signature=***", s)
+
+
 def _http_request(
     url: str,
     method: str = "GET",
@@ -118,12 +123,12 @@ def _http_request(
     except urllib.error.HTTPError as e:
         try:
             body = e.read().decode("utf-8", errors="ignore")
-            parsed = json.loads(body) if body else {"code": e.code, "msg": str(e)}
+            parsed = json.loads(body) if body else {"code": e.code, "msg": _scrub_http_error(str(e))}
             return False, parsed
         except Exception:
-            return False, {"code": e.code, "msg": str(e)}
+            return False, {"code": e.code, "msg": _scrub_http_error(str(e))}
     except Exception as e:
-        return False, {"code": -1, "msg": str(e)}
+        return False, {"code": -1, "msg": _scrub_http_error(str(e))}
 
 
 def _signed_fapi(

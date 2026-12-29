@@ -410,13 +410,14 @@ def check_login_rate_limit(client_key: str) -> Tuple[bool, int]:
         return True, 0
 
 
-def record_login_failure(client_key: str) -> Tuple[int, bool, int]:
+def record_login_failure(client_key: str, max_attempts: int = MAX_FAILED_ATTEMPTS) -> Tuple[int, bool, int]:
     """
     Records a failed authentication attempt (persistent across Vercel cold starts).
     Returns (attempts_count, newly_locked, lockout_seconds).
     """
     now = time.time()
     hk = _hash_rl_key(client_key)
+    limit = max(1, int(max_attempts or MAX_FAILED_ATTEMPTS))
     with _RATE_LOCK:
         data = _prune_rl_map(_load_json_dict(_RL_STORE_KEY, _FAILED_LOGINS), now)
         rec = data.get(hk)
@@ -425,7 +426,7 @@ def record_login_failure(client_key: str) -> Tuple[int, bool, int]:
         rec["count"] = int(rec.get("count", 0)) + 1
         rec["last_ts"] = now
         newly_locked = False
-        if rec["count"] >= MAX_FAILED_ATTEMPTS:
+        if rec["count"] >= limit:
             rec["locked_until"] = now + LOCKOUT_SECONDS
             newly_locked = True
         data[hk] = rec

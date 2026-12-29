@@ -19,11 +19,26 @@ from typing import Any, Dict, Optional, Tuple
 from bot_storage import get_user_telegram_credentials
 
 
+_TG_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,100}$")
+_TG_CHAT_RE = re.compile(r"^(-?\d{4,20}|@[A-Za-z0-9_]{4,64})$")
+
+
+def _scrub_tg_secret(text: str, tok: str = "") -> str:
+    s = str(text or "")
+    if tok:
+        s = s.replace(tok, "***")
+    return re.sub(r"bot\d{5,15}:[A-Za-z0-9_-]{10,}", "bot***", s)
+
+
 def send_telegram_raw(bot_token: str, chat_id: str, text: str, parse_mode: str = "HTML") -> Tuple[bool, str]:
     tok = (bot_token or "").strip()
     cid = (chat_id or "").strip()
     if not tok or not cid:
         return False, "Chưa cấu hình Telegram Bot Token hoặc Chat ID."
+    if not _TG_TOKEN_RE.fullmatch(tok):
+        return False, "Định dạng Telegram Bot Token không hợp lệ (phải có dạng 123456789:ABCdef...)."
+    if not _TG_CHAT_RE.fullmatch(cid):
+        return False, "Định dạng Telegram Chat ID không hợp lệ (chỉ gồm số nguyên hoặc @channel)."
 
     url = f"https://api.telegram.org/bot{tok}/sendMessage"
 
@@ -46,15 +61,15 @@ def send_telegram_raw(bot_token: str, chat_id: str, text: str, parse_mode: str =
                 body = json.loads(resp.read().decode("utf-8", errors="ignore"))
                 if body.get("ok"):
                     return True, "Đã gửi thông báo Telegram thành công.", 200
-                return False, str(body.get("description") or "Telegram API trả về lỗi."), 400
+                return False, _scrub_tg_secret(str(body.get("description") or "Telegram API trả về lỗi."), tok), 400
         except urllib.error.HTTPError as e:
             try:
                 err_body = e.read().decode("utf-8", errors="ignore")
-                return False, f"HTTP {e.code}: {err_body[:180]}", e.code
+                return False, _scrub_tg_secret(f"HTTP {e.code}: {err_body[:180]}", tok), e.code
             except Exception:
                 return False, f"HTTP {e.code}", e.code
         except Exception as e:
-            return False, f"Không kết nối được Telegram API: {e}", 0
+            return False, _scrub_tg_secret(f"Không kết nối được Telegram API: {e}", tok), 0
 
     ok, msg, code = _post(text, parse_mode)
     # Fallback to plain text if Telegram rejects HTML entities so NO critical alert is ever dropped!

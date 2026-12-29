@@ -4599,7 +4599,7 @@ export default function BotWorkspace({
             </div>
             {editingAcct.mode === 'LIVE' && (
               <label className="tv-bot-field" style={{ marginTop: 10 }}>
-                <span>Mã PIN hoặc 2FA (bắt buộc khi bật LIVE)</span>
+                <span>Mã PIN hoặc 2FA (bắt buộc khi bật LIVE hoặc chỉnh tham số rủi ro ví LIVE)</span>
                 <input
                   type="password"
                   placeholder="Nhập mã PIN / 2FA"

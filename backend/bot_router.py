@@ -60,7 +60,6 @@ from bot_security import (
     verify_password,
     verify_pin,
     verify_session_token,
-    verify_totp,
     verify_totp_with_step,
 )
 from bot_storage import (
@@ -557,28 +556,38 @@ def bot_register(req: RegisterRequest, request: Request):
 def bot_login(req: LoginRequest, request: Request):
     init_bot_db()
     ip = _client_ip(request)
-    rate_key = f"{ip}::{req.email.strip().lower()}"
+    email_lower = req.email.strip().lower()
+    rate_key = f"{ip}::{email_lower}"
+    acct_rate_key = f"login_acct::{email_lower}"
     allowed, retry_after = check_login_rate_limit(rate_key)
     if not allowed:
         raise HTTPException(
             status_code=429,
             detail=f"Tạm khóa đăng nhập do nhập sai quá nhiều lần. Vui lòng thử lại sau {retry_after} giây.",
         )
+    acct_allowed, acct_retry = check_login_rate_limit(acct_rate_key)
+    if not acct_allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Tài khoản đang tạm khóa chống dò mật khẩu đa IP. Vui lòng thử lại sau {acct_retry} giây.",
+        )
 
     user = get_user_by_email(req.email)
     if not user or not verify_password(req.password, user["password_hash"]):
         attempts, newly_locked, lock_sec = record_login_failure(rate_key)
+        _, acct_locked, _ = record_login_failure(acct_rate_key, max_attempts=10)
+        any_locked = newly_locked or acct_locked
         if user:
             append_audit_log(
                 user_id=user["id"],
                 event_type="AUTH_LOGIN_FAILED",
-                severity="CRITICAL" if newly_locked else "WARN",
+                severity="CRITICAL" if any_locked else "WARN",
                 ip_address=ip,
-                summary=f"Đăng nhập sai mật khẩu lần {attempts}/5 từ IP {ip}." + (" ĐÃ TẠM KHÓA 15 PHÚT!" if newly_locked else ""),
+                summary=f"Đăng nhập sai mật khẩu lần {attempts}/5 từ IP {ip}." + (" ĐÃ TẠM KHÓA 15 PHÚT!" if any_locked else ""),
             )
             notify_security_event(
                 user["id"],
-                "🚨 Đăng nhập Bot thất bại" + (" (ĐÃ KHÓA IP 15 PHÚT)" if newly_locked else ""),
+                "🚨 Đăng nhập Bot thất bại" + (" (ĐÃ KHÓA 15 PHÚT)" if any_locked else ""),
                 f"Email: {req.email}\nSai mật khẩu lần {attempts}/5.",
                 ip_address=ip,
             )
@@ -592,6 +601,7 @@ def bot_login(req: LoginRequest, request: Request):
         totp_ok, totp_step = verify_totp_with_step(secret, code)
         if not totp_ok:
             attempts, newly_locked, _ = record_login_failure(rate_key)
+            record_login_failure(acct_rate_key, max_attempts=10)
             append_audit_log(
                 user_id=user["id"],
                 event_type="AUTH_TOTP_FAILED",
@@ -613,6 +623,7 @@ def bot_login(req: LoginRequest, request: Request):
             )
 
     clear_login_failures(rate_key)
+    clear_login_failures(acct_rate_key)
     ua = request.headers.get("user-agent", "")
     _, exp = create_session_token(user["id"], "tmp", ttl_seconds=3600)
     sid = create_session(user["id"], ip, ua, exp)
@@ -649,14 +660,26 @@ def bot_auth_me(ctx: Dict[str, Any] = Depends(_require_auth)):
 
 
 @bot_router.post("/auth/totp/setup")
-def bot_totp_setup(ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_totp_setup(request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
     user = ctx["user"]
+    if bool(user.get("totp_enabled")):
+        append_audit_log(
+            user_id=user["id"],
+            event_type="SECURITY_2FA_SECRET_BLOCKED",
+            severity="WARN",
+            ip_address=_client_ip(request),
+            summary="Từ chối xuất lại khóa bí mật 2FA vì tài khoản đã kích hoạt 2FA.",
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="2FA Google Authenticator đã được bật — hệ thống từ chối xuất lại khóa bí mật 2FA để chống đánh cắp!",
+        )
     secret = get_user_totp_secret(user)
     if not secret:
         secret = generate_totp_secret()
         update_user_totp(user["id"], totp_secret=secret, enabled=False)
     return {
-        "totp_enabled": bool(user.get("totp_enabled")),
+        "totp_enabled": False,
         "secret": secret,
         "otpauth_uri": build_otpauth_uri(user["email"], secret),
     }
@@ -665,16 +688,36 @@ def bot_totp_setup(ctx: Dict[str, Any] = Depends(_require_auth)):
 @bot_router.post("/auth/totp/enable")
 def bot_totp_enable(req: TotpVerifyRequest, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
     user = ctx["user"]
+    ip = _client_ip(request)
+    if bool(user.get("totp_enabled")):
+        return {"totp_enabled": True, "message": "2FA Google Authenticator đã được bật trước đó!"}
+    en_key = f"totp_en::{user['id']}"
+    allowed, retry_after = check_login_rate_limit(en_key)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Tạm khóa kích hoạt 2FA do nhập sai nhiều lần. Thử lại sau {retry_after} giây.")
     secret = get_user_totp_secret(user)
-    if not secret or not verify_totp(secret, req.code):
-        raise HTTPException(status_code=400, detail="Mã 6 số 2FA không khớp. Hãy kiểm tra đồng hồ điện thoại và nhập lại.")
+    totp_ok, totp_step = verify_totp_with_step(secret, req.code) if secret else (False, -1)
+    if not totp_ok:
+        attempts, newly_locked, _ = record_login_failure(en_key)
+        if newly_locked:
+            raise HTTPException(status_code=429, detail="Nhập sai mã 2FA quá 5 lần — đã tạm khóa 15 phút!")
+        raise HTTPException(status_code=400, detail=f"Mã 6 số 2FA không khớp (sai {attempts}/5 lần). Hãy kiểm tra đồng hồ điện thoại và nhập lại.")
+    if not _check_and_mark_totp_step(user["id"], "enable", totp_step):
+        raise HTTPException(status_code=400, detail="Mã 2FA này vừa được dùng — hãy chờ mã 6 số mới rồi thử lại.")
+    clear_login_failures(en_key)
     update_user_totp(user["id"], enabled=True)
     append_audit_log(
         user_id=user["id"],
         event_type="SECURITY_2FA_ENABLED",
         severity="INFO",
-        ip_address=_client_ip(request),
+        ip_address=ip,
         summary="Đã kích hoạt xác thực 2 lớp 2FA (Google Authenticator).",
+    )
+    notify_security_event(
+        user["id"],
+        "🛡 Đã kích hoạt 2FA Google Authenticator",
+        f"Tài khoản {user['email']} đã bật bảo vệ 2 lớp 2FA thành công.",
+        ip_address=ip,
     )
     return {"totp_enabled": True, "message": "Đã bật 2FA Google Authenticator thành công!"}
 
@@ -857,7 +900,23 @@ def bot_reset_password(req: ResetPasswordRequest, request: Request):
             raise HTTPException(status_code=403, detail="Tài khoản đang bật 2FA — vui lòng nhập thêm mã 6 số Google Authenticator.")
         totp_ok, totp_step = verify_totp_with_step(get_user_totp_secret(user), totp_clean)
         if not totp_ok:
-            raise HTTPException(status_code=403, detail="Tài khoản đang bật 2FA — vui lòng nhập thêm mã 6 số Google Authenticator.")
+            attempts = record_password_reset_attempt(rec["id"], mark_used=False)
+            append_audit_log(
+                user_id=user["id"],
+                event_type="AUTH_RESET_TOTP_FAILED",
+                severity="CRITICAL" if attempts >= 5 else "WARN",
+                ip_address=ip,
+                summary=f"Nhập sai mã 2FA khi đặt lại mật khẩu lần {attempts}/5 từ IP {ip}.",
+            )
+            if attempts >= 5:
+                notify_security_event(
+                    user["id"],
+                    "🚨 Hủy mã khôi phục mật khẩu do nhập sai 2FA 5 lần",
+                    f"Có lượt nhập sai mã 2FA liên tiếp khi khôi phục mật khẩu cho {user['email']}.",
+                    ip_address=ip,
+                )
+                raise HTTPException(status_code=403, detail="Nhập sai mã xác thực quá 5 lần — mã khôi phục đã bị hủy! Vui lòng gửi mã mới.")
+            raise HTTPException(status_code=403, detail=f"Mã 2FA Google Authenticator không đúng (sai {attempts}/5 lần).")
         if not _check_and_mark_totp_step(user["id"], "reset", totp_step):
             raise HTTPException(
                 status_code=403,
@@ -868,6 +927,7 @@ def bot_reset_password(req: ResetPasswordRequest, request: Request):
     update_user_password(user["id"], hash_password(req.new_password))
     revoked = revoke_all_sessions(user["id"])
     clear_login_failures(f"{ip}::{user['email'].lower()}")
+    clear_login_failures(f"login_acct::{user['email'].lower()}")
 
     append_audit_log(
         user_id=user["id"],
@@ -1126,7 +1186,38 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
             if not ow_ok:
                 raise HTTPException(status_code=400, detail=f"TỪ CHỐI BẬT LIVE: {ow_msg}")
 
+    # STRICT REAL-MONEY GATE #3: Modifying trading/risk parameters or unlocking an ALREADY-LIVE wallet requires PIN/2FA!
+    # Defensive safety stops (is_paused=True, is_locked=True, downgrading LIVE -> ALERT_ONLY/PAPER, renaming) stay 1-click!
+    live_risk_changed_fields: List[str] = []
+    if existing["mode"] == "LIVE" and target_mode == "LIVE" and (not exchange_changed):
+        _RISK_FIELDS = (
+            "strategy", "direction", "capital_usd", "leverage", "risk_per_trade_pct",
+            "max_slots", "max_same_dir_slots", "cooldown_bars", "spike_guard_atr",
+            "entry_style", "use_partial_tp_runner", "sync_exchange_balance", "order_type",
+            "max_funding_rate_8h", "daily_max_loss_pct", "max_dd_pct",
+            "symbol_blacklist", "custom_symbols",
+        )
+        for fk in _RISK_FIELDS:
+            if fk in updates and updates[fk] != existing.get(fk):
+                live_risk_changed_fields.append(fk)
+        if updates.get("is_locked") is False and bool(existing.get("is_locked")):
+            live_risk_changed_fields.append("is_locked")
+        if live_risk_changed_fields and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+            _verify_sensitive_action(
+                ctx["user"],
+                confirm_code,
+                ip_address=_client_ip(request),
+                action_label=f"chỉnh tham số rủi ro ví LIVE '{existing['name']}'",
+            )
+
     updated = update_account(account_id, ctx["user"]["id"], updates)
+    if live_risk_changed_fields:
+        notify_security_event(
+            ctx["user"]["id"],
+            "⚙️ Thay đổi tham số ví TIỀN THẬT (LIVE)",
+            f"Ví: {updated['name']}\nTham số thay đổi: {', '.join(live_risk_changed_fields)}",
+            ip_address=_client_ip(request),
+        )
     eff_sync = bool(updated.get("sync_exchange_balance", True))
     if (not eff_sync) and ("capital_usd" in updates or "sync_exchange_balance" in updates):
         target_fixed = float(updates.get("capital_usd") or updated.get("capital_usd") or 0.0)
@@ -1173,6 +1264,13 @@ def bot_delete_account(account_id: str, request: Request, ctx: Dict[str, Any] = 
         ip_address=_client_ip(request),
         summary=f"Đã xóa tài khoản Bot '{existing['name']}'.",
     )
+    if existing.get("mode") == "LIVE" or "LIVE" in str(existing.get("name") or "").upper():
+        notify_security_event(
+            ctx["user"]["id"],
+            "🗑 Đã xóa ví Bot LIVE",
+            f"Ví '{existing['name']}' vừa bị xóa khỏi danh sách (API Key trong Kho Key tái sử dụng vẫn được giữ an toàn).",
+            ip_address=_client_ip(request),
+        )
     return {"ok": True}
 
 
@@ -1230,6 +1328,13 @@ def bot_delete_credentials(account_id: str, request: Request, ctx: Dict[str, Any
         ip_address=_client_ip(request),
         summary=f"Đã gỡ API Key khỏi ví '{existing['name']}' (bản sao trong Kho Key tái sử dụng vẫn được giữ an toàn).",
     )
+    if existing.get("mode") == "LIVE" or "LIVE" in str(existing.get("name") or "").upper():
+        notify_security_event(
+            ctx["user"]["id"],
+            "🔑 Đã gỡ API Key khỏi ví LIVE",
+            f"Ví '{existing['name']}' vừa được gỡ API Key (bản sao mã hóa trong Kho Key vẫn được giữ an toàn).",
+            ip_address=_client_ip(request),
+        )
     return {"ok": True}
 
 
@@ -1978,6 +2083,12 @@ def bot_revoke_mt5_token(
         ip_address=_client_ip(request),
         summary=f"Đã thu hồi Token Cầu nối Exness MT5 EA của '{existing['name']}'.",
     )
+    notify_security_event(
+        ctx["user"]["id"],
+        "🔌 Thu hồi Token Cầu nối MT5 EA",
+        f"Ví '{existing['name']}' vừa thu hồi Token Cầu nối MT5.",
+        ip_address=_client_ip(request),
+    )
     return {"ok": True, "account": updated}
 
 
@@ -2001,24 +2112,33 @@ def bot_download_mt5_ea(
 _LAST_MT5_MISMATCH_ALERT_TS: Dict[str, float] = {}
 
 
-def _require_mt5_account(x_mt5_bridge_token: Optional[str]) -> Dict[str, Any]:
+def _require_mt5_account(x_mt5_bridge_token: Optional[str], request: Optional[Request] = None) -> Dict[str, Any]:
+    ip = _client_ip(request) if request is not None else "mt5"
+    mt5_rl_key = f"mt5_tok::{ip}"
+    allowed, retry_after = check_login_rate_limit(mt5_rl_key)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Tạm khóa kết nối MT5 do gửi sai Token quá nhiều lần ({retry_after}s).")
     tok = (x_mt5_bridge_token or "").strip()
     if len(tok) < 12:
+        record_login_failure(mt5_rl_key, max_attempts=10)
         raise HTTPException(status_code=401, detail="Thiếu header X-MT5-Bridge-Token hợp lệ.")
     pull_vault_if_needed(get_db_path())
     acct = get_account_by_mt5_token_hash(hash_mt5_token(tok))
     if not acct:
+        record_login_failure(mt5_rl_key, max_attempts=10)
         raise HTTPException(status_code=401, detail="MT5 Bridge Token không hợp lệ hoặc đã bị thu hồi.")
+    clear_login_failures(mt5_rl_key)
     return acct
 
 
 @bot_router.post("/mt5/heartbeat")
 def bot_mt5_heartbeat(
     req: Mt5HeartbeatRequest,
+    request: Request,
     x_mt5_bridge_token: Optional[str] = Header(default=None),
 ):
     """Polled every ~10s by Exness / MT5 EA (.mq5). Syncs real MT5 balance/positions & returns pending commands."""
-    acct = _require_mt5_account(x_mt5_bridge_token)
+    acct = _require_mt5_account(x_mt5_bridge_token, request)
     broker_label = f"{req.broker} (#{req.login}{' Demo' if req.is_demo else ' LIVE'})".strip()
     sync_res = reconcile_mt5_heartbeat(
         account=acct,
@@ -2103,10 +2223,11 @@ def bot_mt5_heartbeat(
 @bot_router.post("/mt5/ack")
 def bot_mt5_ack(
     req: Mt5AckRequest,
+    request: Request,
     x_mt5_bridge_token: Optional[str] = Header(default=None),
 ):
     """Called by MT5 EA immediately after executing a queued command (OPEN / PARTIAL_CLOSE / UPDATE_SL / CLOSE)."""
-    acct = _require_mt5_account(x_mt5_bridge_token)
+    acct = _require_mt5_account(x_mt5_bridge_token, request)
     cmd = ack_mt5_command(
         account_id=acct["id"],
         command_id=req.command_id,
