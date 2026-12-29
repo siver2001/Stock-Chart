@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import QRCode from 'qrcode'
 import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 import {
@@ -416,6 +416,8 @@ export default function BotWorkspace({
   const [eqDays, setEqDays] = useState(90)
   const [eqZone, setEqZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST' | 'ALL'
   const [eqHoverIdx, setEqHoverIdx] = useState(null)
+  const eqParamsRef = useRef({ days: 90, zone: 'AUTO' })
+  eqParamsRef.current = { days: eqDays, zone: eqZone }
   const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
   const [creatingForLive, setCreatingForLive] = useState(false)
   const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, onConfirm }
@@ -443,6 +445,11 @@ export default function BotWorkspace({
   const isBinanceAccount = (acct) =>
     String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
     String(acct?.market || '').toUpperCase() === 'CRYPTO'
+
+  const isLiveWallet = (a) =>
+    a?.mode === 'LIVE' ||
+    String(a?.name || '').toUpperCase().includes('LIVE') ||
+    String(a?.credentials?.permissions_note || '').toUpperCase().includes('LIVE')
 
   const formatAccountTitle = (acct) => {
     const raw = String(acct?.name || '').trim()
@@ -499,15 +506,17 @@ export default function BotWorkspace({
       const ovAccounts = ov?.accounts || []
       const hasOvLive = ovAccounts.some((a) => isLiveWallet(a))
       const hasOvTest = ovAccounts.some((a) => !isLiveWallet(a))
+      const curEqZone = eqParamsRef.current.zone
+      const curEqDays = eqParamsRef.current.days
       const resolvedZ =
-        eqZone === 'AUTO'
+        curEqZone === 'AUTO'
           ? hasOvLive
             ? 'LIVE'
             : hasOvTest
             ? 'TEST'
             : 'ALL'
-          : eqZone
-      const eqRes = await botGetEquityCurve(eqDays, resolvedZ).catch(() => null)
+          : curEqZone
+      const eqRes = await botGetEquityCurve(curEqDays, resolvedZ).catch(() => null)
       if (eqRes) setEquityCurve(eqRes)
       if (positionsTab !== 'ORDERS') {
         setPositions(posRes.positions || [])
@@ -519,7 +528,7 @@ export default function BotWorkspace({
         notifyToast('error', 'Phiên đăng nhập Bot đã hết hạn. Vui lòng đăng nhập lại.')
       }
     }
-  }, [positionsTab, eqDays, eqZone, notifyToast])
+  }, [positionsTab, notifyToast])
 
   const loadSecondaryTab = useCallback(async (tab) => {
     try {
@@ -2545,8 +2554,6 @@ export default function BotWorkspace({
 
         {/* ================= TAB 2: ACCOUNTS & ENCRYPTED VAULT (SEPARATED TEST vs LIVE ZONES) ================= */}
         {activeTab === 'accounts' && (() => {
-          const isLiveWallet = (a) =>
-            a.mode === 'LIVE' || String(a.name || '').toUpperCase().includes('LIVE') || String(a.credentials?.permissions_note || '').toUpperCase().includes('LIVE')
           const testAccounts = accounts.filter((a) => !isLiveWallet(a))
           const liveAccounts = accounts.filter((a) => isLiveWallet(a))
           const visibleAccounts =

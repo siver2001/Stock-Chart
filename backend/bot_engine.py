@@ -1659,9 +1659,9 @@ def _apply_exchange_minimum_guard(
 _LAST_EXCHANGE_ERR_ALERT_TS: Dict[str, float] = {}
 
 
-def _notify_security_throttled(user_id: str, throttle_key: str, title: str, detail: str, cooldown_sec: float = 1800.0) -> None:
+def _notify_security_throttled(user_id: str, throttle_key: str, title: str, detail: str, cooldown_sec: float = 1800.0) -> bool:
     if not user_id:
-        return
+        return False
     now_t = time.time()
     last_t = float(_LAST_EXCHANGE_ERR_ALERT_TS.get(throttle_key, 0.0))
     db_key = f"alert_ts:{throttle_key}"[:160]
@@ -1683,6 +1683,8 @@ def _notify_security_throttled(user_id: str, throttle_key: str, title: str, deta
             notify_security_event(user_id, title, detail)
         except Exception:
             pass
+        return True
+    return False
 
 
 def reconcile_binance_account(
@@ -4196,7 +4198,7 @@ def check_and_alert_cron_stale(
         uids = [str(r["id"]) for r in conn.execute("SELECT id FROM bot_users").fetchall()]
     alerted_any = False
     for uid in uids:
-        ok, _ = _notify_security_throttled(
+        sent = _notify_security_throttled(
             uid,
             "cron_stale_deadman",
             f"🚨 CRON 24/7 ĐÃ NGỪNG {age_min} PHÚT",
@@ -4206,7 +4208,7 @@ def check_and_alert_cron_stale(
             ),
             21600.0,
         )
-        if ok:
+        if sent:
             alerted_any = True
     if alerted_any:
         append_audit_log(

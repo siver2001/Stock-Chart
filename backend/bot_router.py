@@ -2034,12 +2034,8 @@ def bot_equity_curve(
     account_id: Optional[str] = Query(default=None),
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    """Returns compact daily equity & drawdown snapshots scoped to the signed-in user."""
+    """Returns compact daily equity & drawdown snapshots scoped to the signed-in user (pure read)."""
     uid = ctx["user"]["id"]
-    try:
-        record_user_equity_snapshots(uid)
-    except Exception:
-        pass
     return build_equity_curve(uid, days=days, zone=zone, account_id=account_id)
 
 

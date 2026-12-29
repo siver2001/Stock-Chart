@@ -2153,16 +2153,34 @@ def record_equity_snapshot(
     open_positions_count: int = 0,
     snap_date: Optional[str] = None,
     keep_days: int = 365,
-) -> None:
-    """Upserts ONE compact daily equity snapshot per account (Free Tier friendly, <=365 rows/account)."""
+) -> bool:
+    """
+    Upserts ONE compact daily equity snapshot per account (Free Tier friendly, <=365 rows/account).
+    Skips SQL write completely when today's row already matches so read endpoints never trigger redundant Cloud Vault uploads!
+    """
     init_bot_db()
     now_dt = datetime.now(timezone.utc)
     day_str = str(snap_date or now_dt.strftime("%Y-%m-%d"))[:10]
-    eq = max(0.0, float(equity_usd or 0.0))
-    pk = max(eq, float(peak_equity_usd or eq))
+    eq = round(max(0.0, float(equity_usd or 0.0)), 2)
+    pk = round(max(eq, float(peak_equity_usd or eq)), 2)
+    open_cnt = int(open_positions_count or 0)
     dd_pct = round(((eq - pk) / pk) * 100.0, 2) if pk > 0 else 0.0
     cutoff_day = (now_dt - timedelta(days=max(30, int(keep_days)))).strftime("%Y-%m-%d")
     with db_conn() as conn:
+        existing = conn.execute(
+            """
+            SELECT equity_usd, peak_equity_usd, open_positions_count
+            FROM bot_equity_snapshots
+            WHERE account_id = ? AND snap_date = ?
+            """,
+            (str(account_id), day_str),
+        ).fetchone()
+        if existing is not None:
+            ex_eq = round(float(existing["equity_usd"] or 0.0), 2)
+            ex_pk = round(float(existing["peak_equity_usd"] or 0.0), 2)
+            ex_open = int(existing["open_positions_count"] or 0)
+            if abs(ex_eq - eq) < 0.01 and ex_pk >= pk and ex_open == open_cnt:
+                return False
         conn.execute(
             """
             INSERT INTO bot_equity_snapshots
@@ -2179,12 +2197,13 @@ def record_equity_snapshot(
                 open_positions_count = excluded.open_positions_count,
                 updated_at = excluded.updated_at
             """,
-            (str(account_id), day_str, round(eq, 2), round(pk, 2), dd_pct, int(open_positions_count or 0), _utc_iso()),
+            (str(account_id), day_str, eq, pk, dd_pct, open_cnt, _utc_iso()),
         )
         conn.execute(
             "DELETE FROM bot_equity_snapshots WHERE account_id = ? AND snap_date < ?",
             (str(account_id), cutoff_day),
         )
+    return True
 
 
 def list_equity_snapshots(
