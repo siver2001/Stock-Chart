@@ -69,6 +69,7 @@ from bot_storage import (
     anchor_mt5_position_fill,
     anchor_mt5_pyramid_fill,
     append_audit_log,
+    attach_saved_key_to_account,
     cancel_rejected_mt5_open_position,
     rollback_rejected_mt5_pyramid,
     count_users,
@@ -78,6 +79,7 @@ from bot_storage import (
     create_user,
     delete_account,
     delete_account_credentials,
+    delete_saved_key,
     fetch_pending_mt5_commands,
     get_account,
     get_account_by_mt5_token_hash,
@@ -85,6 +87,7 @@ from bot_storage import (
     get_auto_scan_config,
     get_db_path,
     get_runtime_setting,
+    get_saved_key_meta,
     get_slippage_summary,
     get_user_by_email,
     get_user_by_id,
@@ -96,6 +99,7 @@ from bot_storage import (
     list_mt5_bar_counts,
     list_orders,
     list_positions,
+    list_saved_keys,
     list_sessions,
     list_signals,
     record_auto_scan_run,
@@ -188,6 +192,8 @@ class AccountCreateRequest(BaseModel):
     max_dd_pct: float = Field(default=25.0, ge=3.0, le=60.0)
     symbol_blacklist: List[str] = Field(default_factory=list)
     custom_symbols: List[str] = Field(default_factory=list)
+    saved_key_id: Optional[str] = Field(default=None, description="Optional reusable encrypted saved key to attach immediately")
+    confirm_code: Optional[str] = Field(default=None, description="PIN or TOTP required when attaching a saved key")
 
 
 class AccountUpdateRequest(BaseModel):
@@ -224,6 +230,17 @@ class CredentialsRequest(BaseModel):
     passphrase: str = Field(default="", max_length=128)
     key_label: str = Field(default="", max_length=80)
     permissions_note: str = Field(default="Trade-Only (No Withdraw)", max_length=120)
+    confirm_code: Optional[str] = Field(default=None)
+
+
+class ReuseSavedKeyRequest(BaseModel):
+    saved_key_id: str = Field(..., min_length=8, max_length=80)
+    key_label: Optional[str] = Field(default=None, max_length=80)
+    permissions_note: Optional[str] = Field(default=None, max_length=120)
+    confirm_code: Optional[str] = Field(default=None)
+
+
+class DeleteSavedKeyRequest(BaseModel):
     confirm_code: Optional[str] = Field(default=None)
 
 
@@ -982,15 +999,51 @@ def bot_create_account(req: AccountCreateRequest, request: Request, ctx: Dict[st
         raise HTTPException(status_code=400, detail="Tài khoản mới phải tạo ở chế độ PAPER hoặc ALERT_ONLY trước khi nâng lên LIVE.")
 
     strat = STRATEGY_CATALOG[req.strategy]
+    saved_key_id = (req.saved_key_id or "").strip()
+    want_attach_saved = bool(saved_key_id) and (
+        "BINANCE" in str(req.exchange or "").upper() or str(strat.get("market") or "").upper() == "CRYPTO"
+    )
+    if want_attach_saved:
+        sk_meta = get_saved_key_meta(ctx["user"]["id"], saved_key_id)
+        if not sk_meta:
+            raise HTTPException(status_code=404, detail="Không tìm thấy API Key đã lưu trong két sắt của bạn.")
+        if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+            _verify_sensitive_action(
+                ctx["user"],
+                req.confirm_code,
+                ip_address=_client_ip(request),
+                action_label=f"dùng lại API Key ({sk_meta['api_key_mask']}) khi tạo ví mới",
+            )
+
+    payload_dict = req.model_dump(exclude={"saved_key_id", "confirm_code"})
     acct = create_account(
         ctx["user"]["id"],
         {
-            **req.model_dump(),
+            **payload_dict,
             "market": strat["market"],
             "timeframe": strat["timeframe"],
             "htf_timeframe": strat["htf_timeframe"],
         },
     )
+    attached_meta = None
+    if want_attach_saved:
+        attached_meta = attach_saved_key_to_account(ctx["user"]["id"], acct["id"], saved_key_id)
+        acct = get_account(acct["id"], ctx["user"]["id"]) or acct
+        if attached_meta:
+            append_audit_log(
+                user_id=ctx["user"]["id"],
+                account_id=acct["id"],
+                event_type="VAULT_CREDENTIALS_REUSED",
+                severity="WARN",
+                ip_address=_client_ip(request),
+                summary=f"Đã gắn lại API Key từ Kho Key ({attached_meta['api_key_mask']} · {attached_meta.get('env', 'LIVE')}) vào ví mới '{acct['name']}'.",
+            )
+            notify_security_event(
+                ctx["user"]["id"],
+                "🔑 Dùng lại API Key từ Kho Key",
+                f"Ví mới: {acct['name']}\nKey mask: {attached_meta['api_key_mask']} ({attached_meta.get('env', 'LIVE')}) · AES-256-GCM.",
+                ip_address=_client_ip(request),
+            )
     append_audit_log(
         user_id=ctx["user"]["id"],
         account_id=acct["id"],
@@ -999,7 +1052,7 @@ def bot_create_account(req: AccountCreateRequest, request: Request, ctx: Dict[st
         ip_address=_client_ip(request),
         summary=f"Tạo tài khoản Bot '{acct['name']}' ({acct['mode']} · x{acct['leverage']:g} · ${acct['capital_usd']:,.0f}).",
     )
-    return {"account": acct}
+    return {"account": acct, "reused_key": attached_meta}
 
 
 @bot_router.patch("/accounts/{account_id}")
@@ -1175,9 +1228,96 @@ def bot_delete_credentials(account_id: str, request: Request, ctx: Dict[str, Any
         event_type="VAULT_CREDENTIALS_DELETED",
         severity="WARN",
         ip_address=_client_ip(request),
-        summary=f"Đã xóa API Key mã hóa khỏi két sắt của '{existing['name']}'.",
+        summary=f"Đã gỡ API Key khỏi ví '{existing['name']}' (bản sao trong Kho Key tái sử dụng vẫn được giữ an toàn).",
     )
     return {"ok": True}
+
+
+@bot_router.get("/saved-keys")
+def bot_get_saved_keys(ctx: Dict[str, Any] = Depends(_require_auth)):
+    return {"saved_keys": list_saved_keys(ctx["user"]["id"])}
+
+
+@bot_router.post("/accounts/{account_id}/credentials/reuse")
+def bot_reuse_saved_key(
+    account_id: str,
+    req: ReuseSavedKeyRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    existing = _get_account_or_404(account_id, ctx["user"]["id"])
+    if "BINANCE" not in str(existing.get("exchange") or "").upper() and str(existing.get("market") or "").upper() != "CRYPTO":
+        raise HTTPException(
+            status_code=400,
+            detail="Tài khoản này thuộc sàn Exness CFD / Cổ phiếu (không phải Binance Crypto) nên không dùng API Key Binance.",
+        )
+    sk_meta = get_saved_key_meta(ctx["user"]["id"], req.saved_key_id)
+    if not sk_meta:
+        raise HTTPException(status_code=404, detail="Không tìm thấy API Key đã lưu trong Kho Key của bạn.")
+    if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"dùng lại API Key ({sk_meta['api_key_mask']}) cho '{existing['name']}'",
+        )
+    meta = attach_saved_key_to_account(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        saved_key_id=req.saved_key_id,
+        key_label=req.key_label,
+        permissions_note=req.permissions_note,
+    )
+    if not meta:
+        raise HTTPException(status_code=404, detail="Không thể gắn API Key đã lưu vào tài khoản này.")
+    refreshed = get_account(account_id, ctx["user"]["id"]) or existing
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        event_type="VAULT_CREDENTIALS_REUSED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã gắn lại API Key ({meta['api_key_mask']} · {meta.get('env', 'LIVE')}) từ Kho Key cho '{existing['name']}'.",
+    )
+    notify_security_event(
+        ctx["user"]["id"],
+        "🔑 Dùng lại API Key từ Kho Key",
+        f"Tài khoản: {existing['name']}\nKey mask: {meta['api_key_mask']} ({meta.get('env', 'LIVE')}) · Write-Only AES-256-GCM.",
+        ip_address=_client_ip(request),
+    )
+    return {
+        "credentials": meta,
+        "account": refreshed,
+        "message": f"Đã gắn lại API Key {meta['api_key_mask']} từ Kho Key thành công (không cần tạo lại API trên Binance)!",
+    }
+
+
+@bot_router.post("/saved-keys/{saved_key_id}/delete")
+def bot_delete_saved_key_route(
+    saved_key_id: str,
+    req: DeleteSavedKeyRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    sk_meta = get_saved_key_meta(ctx["user"]["id"], saved_key_id)
+    if not sk_meta:
+        raise HTTPException(status_code=404, detail="Không tìm thấy API Key này trong Kho Key.")
+    if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"xóa vĩnh viễn API Key ({sk_meta['api_key_mask']}) khỏi Kho Key",
+        )
+    deleted = delete_saved_key(ctx["user"]["id"], saved_key_id)
+    append_audit_log(
+        user_id=ctx["user"]["id"],
+        event_type="SAVED_KEY_DELETED",
+        severity="WARN",
+        ip_address=_client_ip(request),
+        summary=f"Đã xóa vĩnh viễn API Key ({sk_meta['api_key_mask']} · {sk_meta['env']}) khỏi Kho Key tái sử dụng.",
+    )
+    return {"ok": True, "deleted": deleted}
 
 
 @bot_router.post("/accounts/{account_id}/toggle-lock")

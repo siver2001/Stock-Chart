@@ -52,6 +52,9 @@ import {
   botDeleteAccount,
   botSaveCredentials,
   botDeleteCredentials,
+  botListSavedKeys,
+  botReuseSavedKey,
+  botDeleteSavedKey,
   botToggleLock,
   botGetOverview,
   botRunCycle,
@@ -441,6 +444,10 @@ export default function BotWorkspace({
   const [allocBusy, setAllocBusy] = useState(false)
   const [ed25519PubKey, setEd25519PubKey] = useState('')
   const [ed25519Busy, setEd25519Busy] = useState(false)
+  const [savedKeys, setSavedKeys] = useState([])
+  const [reuseBusyId, setReuseBusyId] = useState('')
+  const [newAcctSavedKeyId, setNewAcctSavedKeyId] = useState('')
+  const [newAcctConfirmCode, setNewAcctConfirmCode] = useState('')
 
   const isBinanceAccount = (acct) =>
     String(acct?.exchange || '').toUpperCase().includes('BINANCE') ||
@@ -490,19 +497,21 @@ export default function BotWorkspace({
 
   const loadAllData = useCallback(async () => {
     try {
-      const [ov, sigRes, posRes, schRes, rbLive, rbTest] = await Promise.all([
+      const [ov, sigRes, posRes, schRes, rbLive, rbTest, skRes] = await Promise.all([
         botGetOverview(),
         botListSignals(60),
         botListPositions(positionsTab === 'ORDERS' ? 'OPEN' : positionsTab),
         botGetScheduler().catch(() => null),
         botGetRebalancePlan('LIVE').catch(() => null),
         botGetRebalancePlan('TEST').catch(() => null),
+        botListSavedKeys().catch(() => ({ saved_keys: [] })),
       ])
       setOverview(ov)
       if (ov?.storage) setStorageStatus(ov.storage)
       setSignals(sigRes.signals || [])
       if (schRes?.scheduler) setScheduler(schRes.scheduler)
       setRebalancePlans({ LIVE: rbLive, TEST: rbTest })
+      setSavedKeys(Array.isArray(skRes?.saved_keys) ? skRes.saved_keys : [])
       const ovAccounts = ov?.accounts || []
       const hasOvLive = ovAccounts.some((a) => isLiveWallet(a))
       const hasOvTest = ovAccounts.some((a) => !isLiveWallet(a))
@@ -739,13 +748,23 @@ export default function BotWorkspace({
   const handleOpenCreateAccountModal = (forLive = false) => {
     setCreatingForLive(forLive)
     const defaultStrat = forLive ? 'bot_crypto_1d_supertrend' : 'bot_gold_4h1d_keltner'
-    setNewAcct(buildStrategyDefaults(defaultStrat, forLive))
+    const defaults = buildStrategyDefaults(defaultStrat, forLive)
+    setNewAcct(defaults)
+    const wantEnv = forLive ? 'LIVE' : 'TESTNET'
+    const matchingKey =
+      defaults.exchange === 'BINANCE_FUTURES'
+        ? savedKeys.find((k) => String(k.env || '').toUpperCase() === wantEnv)
+        : null
+    setNewAcctSavedKeyId(matchingKey ? matchingKey.id : '')
+    setNewAcctConfirmCode('')
     setShowCreateAcct(true)
   }
 
   const handleCreateAccount = async (e) => {
     e.preventDefault()
     try {
+      const attachSavedId =
+        newAcct.exchange === 'BINANCE_FUTURES' && newAcctSavedKeyId ? newAcctSavedKeyId : undefined
       const createdRes = await botCreateAccount({
         ...newAcct,
         capital_usd: Number(newAcct.capital_usd),
@@ -760,16 +779,27 @@ export default function BotWorkspace({
         max_funding_rate_8h: Number(newAcct.max_funding_rate_8h),
         daily_max_loss_pct: Number(newAcct.daily_max_loss_pct),
         max_dd_pct: Number(newAcct.max_dd_pct),
+        saved_key_id: attachSavedId,
+        confirm_code: attachSavedId ? newAcctConfirmCode.trim() || undefined : undefined,
       })
       const wasForLive = creatingForLive
       setShowCreateAcct(false)
       setCreatingForLive(false)
+      setNewAcctSavedKeyId('')
+      setNewAcctConfirmCode('')
       setNewAcct((p) => ({ ...p, name: '' }))
       await loadAllData()
       const createdAcct = createdRes?.account
-      if (wasForLive && createdAcct) {
+      const reusedMeta = createdRes?.reused_key
+      if (reusedMeta && createdAcct) {
+        if (wasForLive) setAccountsZone('LIVE')
+        notifyToast(
+          'success',
+          `✅ Đã tạo ví & tự động gắn lại API Key ${reusedMeta.api_key_mask} (không cần tạo mới trên Binance)! Bấm Test Binance để kiểm tra.`,
+        )
+      } else if (wasForLive && createdAcct && isBinanceAccount(createdAcct)) {
         setAccountsZone('LIVE')
-        notifyToast('success', 'Đã tạo khung ví Trade Thật! Bước tiếp theo: gắn API Key LIVE từ binance.com.')
+        notifyToast('success', 'Đã tạo khung ví Trade Thật! Bước tiếp theo: chọn Key đã lưu hoặc gắn API Key LIVE từ binance.com.')
         setVaultAcct(createdAcct)
         setVaultForm({
           api_key: '',
@@ -780,6 +810,7 @@ export default function BotWorkspace({
           confirm_code: '',
         })
       } else {
+        if (wasForLive) setAccountsZone('LIVE')
         notifyToast('success', 'Đã tạo tài khoản Bot mới!')
       }
     } catch (err) {
@@ -854,13 +885,13 @@ export default function BotWorkspace({
   const handleDeleteAcct = (acct) => {
     setConfirmDialog({
       title: 'Xóa tài khoản Bot?',
-      message: `Bạn có chắc muốn xóa tài khoản "${acct.name}" khỏi danh sách? Toàn bộ cấu hình và API Key gắn với ví này sẽ bị xóa sạch.`,
+      message: `Bạn có chắc muốn xóa tài khoản "${acct.name}" khỏi danh sách? Cấu hình ví sẽ bị xóa, nhưng API Key Binance đã lưu trong Kho Key tái sử dụng vẫn được giữ an toàn (AES-256-GCM) để bạn dùng lại cho ví mới.`,
       confirmLabel: 'Xóa tài khoản',
       danger: true,
       onConfirm: async () => {
         await botDeleteAccount(acct.id)
         await loadAllData()
-        notifyToast('info', `Đã xóa tài khoản ${acct.name}.`)
+        notifyToast('info', `Đã xóa tài khoản ${acct.name} (API Key trong Kho Key vẫn được giữ lại để dùng sau).`)
       },
     })
   }
@@ -907,16 +938,65 @@ export default function BotWorkspace({
     }
   }
 
+  const handleReuseSavedKey = async (savedKey) => {
+    if (!vaultAcct) return
+    if ((user?.totp_enabled || user?.pin_configured) && !vaultForm.confirm_code.trim()) {
+      notifyToast('error', 'Vui lòng nhập mã PIN hoặc mã 6 số 2FA ở ô xác nhận phía trên trước khi gắn Key đã lưu.')
+      return
+    }
+    setReuseBusyId(savedKey.id)
+    try {
+      const res = await botReuseSavedKey(vaultAcct.id, {
+        saved_key_id: savedKey.id,
+        confirm_code: vaultForm.confirm_code.trim() || undefined,
+      })
+      setVaultAcct(null)
+      setEd25519PubKey('')
+      setVaultForm({
+        api_key: '',
+        api_secret: '',
+        passphrase: '',
+        key_label: '',
+        permissions_note: 'Trade-Only (No Withdraw)',
+        confirm_code: '',
+      })
+      await loadAllData()
+      notifyToast('success', res.message || `Đã gắn lại API Key ${savedKey.api_key_mask} thành công!`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setReuseBusyId('')
+    }
+  }
+
+  const handleDeleteSavedKey = (savedKey) => {
+    if ((user?.totp_enabled || user?.pin_configured) && !vaultForm.confirm_code.trim()) {
+      notifyToast('error', 'Vui lòng nhập mã PIN hoặc mã 6 số 2FA ở ô xác nhận trước khi xóa vĩnh viễn Key khỏi Kho.')
+      return
+    }
+    setConfirmDialog({
+      title: 'Xóa vĩnh viễn API Key khỏi Kho?',
+      message: `Xóa bản sao mã hóa của ${savedKey.api_key_mask} (${savedKey.key_label} · ${savedKey.env}) khỏi Kho Key tái sử dụng? Các ví hiện đang gắn Key này vẫn chạy bình thường, nhưng bạn sẽ không thể chọn lại Key này 1 chạm cho ví mới nữa.`,
+      confirmLabel: 'Xóa khỏi Kho',
+      danger: true,
+      onConfirm: async () => {
+        await botDeleteSavedKey(savedKey.id, vaultForm.confirm_code.trim())
+        await loadAllData()
+        notifyToast('info', `Đã xóa ${savedKey.api_key_mask} khỏi Kho Key tái sử dụng.`)
+      },
+    })
+  }
+
   const handleDeleteVault = (acct) => {
     setConfirmDialog({
-      title: 'Gỡ API Key khỏi két sắt?',
-      message: `Xóa API Key mã hóa đang gắn trên ví "${acct.name}"? Ví sẽ quay về chế độ an toàn không đặt lệnh sàn cho tới khi bạn gắn Key mới.`,
-      confirmLabel: 'Xóa API Key',
+      title: 'Gỡ API Key khỏi ví này?',
+      message: `Gỡ API Key đang gắn trên ví "${acct.name}"? Ví sẽ không đặt lệnh sàn nữa, nhưng bản sao mã hóa trong Kho Key tái sử dụng vẫn được giữ an toàn để bạn gắn lại 1 chạm bất cứ lúc nào.`,
+      confirmLabel: 'Gỡ khỏi ví',
       danger: true,
       onConfirm: async () => {
         await botDeleteCredentials(acct.id)
         await loadAllData()
-        notifyToast('info', 'Đã xóa API Key khỏi két sắt mã hóa.')
+        notifyToast('info', 'Đã gỡ API Key khỏi ví (bản sao trong Kho Key vẫn được giữ lại).')
       },
     })
   }
@@ -4045,6 +4125,13 @@ export default function BotWorkspace({
                   onChange={(e) => {
                     const nextStrat = e.target.value
                     const best = buildStrategyDefaults(nextStrat, creatingForLive)
+                    if (best.exchange !== 'BINANCE_FUTURES') {
+                      setNewAcctSavedKeyId('')
+                    } else {
+                      const wantEnv = creatingForLive ? 'LIVE' : 'TESTNET'
+                      const mk = savedKeys.find((k) => String(k.env || '').toUpperCase() === wantEnv)
+                      setNewAcctSavedKeyId((prev) => prev || (mk ? mk.id : ''))
+                    }
                     setNewAcct((p) => {
                       const keepCustomName = p.name && !AUTO_DEFAULT_NAMES.has(p.name)
                       const keepCustomCap =
@@ -4065,12 +4152,81 @@ export default function BotWorkspace({
               </label>
               <label className="tv-bot-field full">
                 <span>Sàn mục tiêu</span>
-                <select value={newAcct.exchange} onChange={(e) => setNewAcct((p) => ({ ...p, exchange: e.target.value }))}>
+                <select
+                  value={newAcct.exchange}
+                  onChange={(e) => {
+                    const nextEx = e.target.value
+                    setNewAcct((p) => ({ ...p, exchange: nextEx }))
+                    if (nextEx !== 'BINANCE_FUTURES') {
+                      setNewAcctSavedKeyId('')
+                    } else if (!newAcctSavedKeyId) {
+                      const wantEnv = creatingForLive ? 'LIVE' : 'TESTNET'
+                      const mk = savedKeys.find((k) => String(k.env || '').toUpperCase() === wantEnv)
+                      if (mk) setNewAcctSavedKeyId(mk.id)
+                    }
+                  }}
+                >
                   <option value="EXNESS_CFD">Exness CFD (Vàng/Bạc &amp; Cổ phiếu Mỹ · MT5 / Telegram)</option>
                   <option value="BINANCE_FUTURES">Binance Futures (Crypto · API tự động)</option>
                   <option value="PAPER_ENGINE">Paper Engine (Giả lập nội bộ)</option>
                 </select>
               </label>
+              {newAcct.exchange === 'BINANCE_FUTURES' && savedKeys.length > 0 && (() => {
+                const wantEnv = creatingForLive ? 'LIVE' : 'TESTNET'
+                const sortedSaved = [...savedKeys].sort((a, b) => {
+                  const am = String(a.env || '').toUpperCase() === wantEnv ? 0 : 1
+                  const bm = String(b.env || '').toUpperCase() === wantEnv ? 0 : 1
+                  return am - bm
+                })
+                const picked = sortedSaved.find((k) => k.id === newAcctSavedKeyId)
+                return (
+                  <div
+                    className="tw-rounded-xl tw-border tw-border-solid tw-border-emerald-500/40 tw-bg-emerald-500/10 tw-p-3 tw-flex tw-flex-col tw-gap-2"
+                    style={{ gridColumn: '1 / -1' }}
+                  >
+                    <label className="tv-bot-field" style={{ margin: 0 }}>
+                      <span className="tw-text-emerald-700 dark:tw-text-emerald-300">
+                        ⚡ Dùng lại API Binance đã lưu (1 bước — không cần tạo lại Key/Secret!)
+                      </span>
+                      <select
+                        value={newAcctSavedKeyId}
+                        onChange={(e) => setNewAcctSavedKeyId(e.target.value)}
+                      >
+                        <option value="">— Chưa gắn sẵn (tạo ví trước, nhập/tạo Key mới sau) —</option>
+                        {sortedSaved.map((k) => (
+                          <option key={k.id} value={k.id}>
+                            {k.env === 'LIVE' ? '💰 LIVE' : '🧪 TESTNET'} · {k.api_key_mask} · {k.key_label} ({k.permissions_note})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {picked && (
+                      <div className="tw-text-[11.5px] tw-text-slate-600 dark:tw-text-slate-300 tw-flex tw-flex-col tw-gap-1.5">
+                        <div>
+                          🔐 Key <code>{picked.api_key_mask}</code> sẽ được sao chép mã hóa AES-256-GCM trực tiếp trên máy chủ sang ví mới ngay khi bấm <strong>Tạo tài khoản</strong>.
+                          {picked.used_by_accounts?.length > 0 && (
+                            <span className="tw-text-amber-600 dark:tw-text-amber-300">
+                              {' '}· Hiện đang gắn ở: {picked.used_by_accounts.map((a) => a.name).join(', ')}.
+                            </span>
+                          )}
+                        </div>
+                        {(user.totp_enabled || user.pin_configured) && (
+                          <label className="tv-bot-field" style={{ margin: 0 }}>
+                            <span>Mã PIN hoặc 2FA xác nhận gắn API Key đã lưu</span>
+                            <input
+                              type="password"
+                              required
+                              placeholder="Nhập PIN hoặc mã 6 số 2FA"
+                              value={newAcctConfirmCode}
+                              onChange={(e) => setNewAcctConfirmCode(e.target.value)}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
               <label className="tv-bot-field">
                 <span>Chế độ chạy</span>
                 <select value={newAcct.mode} onChange={(e) => setNewAcct((p) => ({ ...p, mode: e.target.value }))}>
@@ -4483,6 +4639,97 @@ export default function BotWorkspace({
               </h3>
               <button type="button" onClick={() => { setVaultAcct(null); setEd25519PubKey('') }}><X size={16} /></button>
             </div>
+            {savedKeys.length > 0 && (() => {
+              const targetIsLive = isLiveWallet(vaultAcct)
+              const targetEnv = targetIsLive ? 'LIVE' : 'TESTNET'
+              const orderedKeys = [...savedKeys].sort((a, b) => {
+                const am = String(a.env || '').toUpperCase() === targetEnv ? 0 : 1
+                const bm = String(b.env || '').toUpperCase() === targetEnv ? 0 : 1
+                return am - bm
+              })
+              return (
+                <div className="tw-mb-3 tw-rounded-xl tw-border tw-border-solid tw-border-emerald-500/40 tw-bg-emerald-500/10 tw-p-3">
+                  <div className="tw-flex tw-items-center tw-justify-between tw-gap-2 tw-mb-2">
+                    <strong className="tw-text-[12.5px] tw-text-emerald-700 dark:tw-text-emerald-300">
+                      ⚡ Dùng lại API Binance đã lưu (1 chạm — không cần điền lại Key &amp; Secret!)
+                    </strong>
+                    <span className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">{orderedKeys.length} key trong Kho</span>
+                  </div>
+                  {(user.totp_enabled || user.pin_configured) && (
+                    <label className="tv-bot-field" style={{ marginBottom: 8 }}>
+                      <span className="tw-text-[11.5px]">Mã PIN hoặc 2FA xác nhận (dùng chung cho nút Gắn ngay bên dưới)</span>
+                      <input
+                        type="password"
+                        placeholder="Nhập PIN hoặc mã 6 số 2FA trước khi bấm Gắn ngay"
+                        value={vaultForm.confirm_code}
+                        onChange={(e) => setVaultForm((p) => ({ ...p, confirm_code: e.target.value }))}
+                      />
+                    </label>
+                  )}
+                  <div className="tw-flex tw-flex-col tw-gap-2">
+                    {orderedKeys.map((sk) => {
+                      const envMatch = String(sk.env || '').toUpperCase() === targetEnv
+                      const alreadyOnThisAcct = (sk.used_by_accounts || []).some((a) => a.id === vaultAcct.id)
+                      const otherAccts = (sk.used_by_accounts || []).filter((a) => a.id !== vaultAcct.id)
+                      return (
+                        <div
+                          key={sk.id}
+                          className={`tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-rounded-lg tw-border tw-border-solid tw-px-2.5 tw-py-2 ${
+                            envMatch
+                              ? 'tw-border-emerald-500/40 tw-bg-white/80 dark:tw-bg-slate-900/60'
+                              : 'tw-border-slate-300 dark:tw-border-slate-700/60 tw-bg-white/50 dark:tw-bg-slate-900/35 tw-opacity-80'
+                          }`}
+                        >
+                          <div className="tw-flex tw-flex-col tw-gap-0.5 tw-min-w-0">
+                            <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5 tw-text-[12px]">
+                              <span className={`tv-bot-pill ${sk.env === 'LIVE' ? 'red' : 'blue'}`} style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                                {sk.env === 'LIVE' ? '💰 LIVE' : '🧪 TESTNET'}
+                              </span>
+                              <code className="tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">{sk.api_key_mask}</code>
+                              <span className="tw-text-slate-700 dark:tw-text-slate-300">{sk.key_label}</span>
+                              {alreadyOnThisAcct && (
+                                <span className="tw-text-[10.5px] tw-text-emerald-600 dark:tw-text-emerald-400 tw-font-semibold">✓ Đang gắn trên ví này</span>
+                              )}
+                            </div>
+                            <div className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
+                              {sk.permissions_note}
+                              {otherAccts.length > 0 && (
+                                <span className="tw-text-amber-600 dark:tw-text-amber-300"> · Đang dùng ở: {otherAccts.map((a) => a.name).join(', ')}</span>
+                              )}
+                              {!envMatch && (
+                                <span className="tw-text-amber-600 dark:tw-text-amber-400"> · Khác môi trường ví ({targetEnv})</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="tw-flex tw-items-center tw-gap-1.5">
+                            <button
+                              type="button"
+                              className={`tv-bot-mini-btn ${envMatch ? 'primary' : ''}`}
+                              disabled={reuseBusyId === sk.id}
+                              onClick={() => handleReuseSavedKey(sk)}
+                            >
+                              <KeyRound size={12} />
+                              <span>{reuseBusyId === sk.id ? 'Đang gắn...' : alreadyOnThisAcct ? 'Gắn lại' : 'Gắn ngay'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn danger"
+                              title="Xóa vĩnh viễn Key này khỏi Kho tái sử dụng"
+                              onClick={() => handleDeleteSavedKey(sk)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div className="tw-mt-2.5 tw-pt-2 tw-border-0 tw-border-t tw-border-solid tw-border-slate-300/80 dark:tw-border-slate-700/60 tw-text-center tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
+                    — Hoặc nhập / tạo cặp API Key mới ở bên dưới (sẽ tự lưu thêm vào Kho) —
+                  </div>
+                </div>
+              )
+            })()}
             <div
               className={
                 String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')

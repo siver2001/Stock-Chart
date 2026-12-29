@@ -7,6 +7,7 @@ SQLite Persistent Storage for Multi-Account 2-Way Auto-Trading Bot Vault.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -337,6 +338,26 @@ def init_bot_db() -> None:
                 PRIMARY KEY (account_id, snap_date),
                 FOREIGN KEY (account_id) REFERENCES bot_accounts(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS bot_saved_keys (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                exchange TEXT NOT NULL DEFAULT 'BINANCE_FUTURES',
+                env TEXT NOT NULL DEFAULT 'LIVE',
+                key_label TEXT DEFAULT '',
+                permissions_note TEXT DEFAULT 'Trade-Only (No Withdraw)',
+                api_key_enc TEXT NOT NULL,
+                api_secret_enc TEXT NOT NULL,
+                passphrase_enc TEXT DEFAULT '',
+                api_key_mask TEXT NOT NULL,
+                key_fingerprint TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_saved_keys_user_fp
+                ON bot_saved_keys(user_id, key_fingerprint);
 
             CREATE INDEX IF NOT EXISTS idx_bot_accounts_user ON bot_accounts(user_id);
             CREATE INDEX IF NOT EXISTS idx_bot_positions_acct_status ON bot_positions(account_id, status);
@@ -1018,9 +1039,113 @@ def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Op
 
 def delete_account(account_id: str, user_id: str) -> bool:
     init_bot_db()
+    # Preserve any legacy per-account API Key in user-level bot_saved_keys BEFORE cascade-deleting!
+    try:
+        sync_account_secrets_to_saved_keys(user_id)
+    except Exception:
+        pass
     with db_conn() as conn:
         cur = conn.execute("DELETE FROM bot_accounts WHERE id = ? AND user_id = ?", (account_id, user_id))
         return (cur.rowcount or 0) > 0
+
+
+def _saved_key_fingerprint(user_id: str, env: str, api_key: str) -> str:
+    raw = f"{str(user_id).strip()}:{str(env or 'LIVE').upper().strip()}:{str(api_key).strip()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _infer_key_env(acct_row: Optional[Dict[str, Any]], permissions_note: str = "") -> str:
+    note_u = str(permissions_note or "").upper()
+    if "TESTNET" in note_u or "DEMO" in note_u:
+        return "TESTNET"
+    if "LIVE" in note_u:
+        return "LIVE"
+    if acct_row:
+        if str(acct_row.get("mode") or "").upper() == "LIVE":
+            return "LIVE"
+        if "LIVE" in str(acct_row.get("name") or "").upper():
+            return "LIVE"
+    return "TESTNET"
+
+
+def _upsert_saved_key_in_conn(
+    conn: sqlite3.Connection,
+    user_id: str,
+    api_key: str,
+    api_secret: str,
+    passphrase: str = "",
+    exchange: str = "BINANCE_FUTURES",
+    env: str = "LIVE",
+    key_label: str = "",
+    permissions_note: str = "Trade-Only (No Withdraw)",
+    now: Optional[str] = None,
+) -> Dict[str, Any]:
+    now_iso = now or _utc_iso()
+    env_clean = "LIVE" if str(env or "").upper() == "LIVE" else "TESTNET"
+    ex_clean = str(exchange or "BINANCE_FUTURES").upper().strip()
+    key_clean = api_key.strip()
+    sec_clean = api_secret.strip()
+    pass_clean = passphrase.strip()
+    key_mask = mask_secret(key_clean)
+    fp = _saved_key_fingerprint(user_id, env_clean, key_clean)
+
+    existing = conn.execute(
+        "SELECT id, key_label, permissions_note, created_at FROM bot_saved_keys WHERE user_id = ? AND key_fingerprint = ?",
+        (user_id, fp),
+    ).fetchone()
+    saved_id = str(existing["id"]) if existing else str(uuid.uuid4())
+    final_label = (
+        key_label.strip()
+        or (str(existing["key_label"] or "").strip() if existing else "")
+        or ("Binance LIVE" if env_clean == "LIVE" else "Binance Testnet")
+    )
+    final_note = (
+        permissions_note.strip()
+        or (str(existing["permissions_note"] or "").strip() if existing else "")
+        or ("LIVE Futures Only (No Withdraw)" if env_clean == "LIVE" else "Testnet Futures (Demo)")
+    )
+    key_enc = encrypt_secret(key_clean, aad=f"saved_key:{saved_id}:api_key")
+    sec_enc = encrypt_secret(sec_clean, aad=f"saved_key:{saved_id}:api_secret")
+    pass_enc = encrypt_secret(pass_clean, aad=f"saved_key:{saved_id}:passphrase") if pass_clean else ""
+
+    if existing:
+        conn.execute(
+            """
+            UPDATE bot_saved_keys
+            SET exchange = ?, env = ?, key_label = ?, permissions_note = ?,
+                api_key_enc = ?, api_secret_enc = ?, passphrase_enc = ?,
+                api_key_mask = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (ex_clean, env_clean, final_label, final_note, key_enc, sec_enc, pass_enc, key_mask, now_iso, saved_id),
+        )
+        created_at = str(existing["created_at"])
+    else:
+        conn.execute(
+            """
+            INSERT INTO bot_saved_keys (
+                id, user_id, exchange, env, key_label, permissions_note,
+                api_key_enc, api_secret_enc, passphrase_enc, api_key_mask,
+                key_fingerprint, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                saved_id, user_id, ex_clean, env_clean, final_label, final_note,
+                key_enc, sec_enc, pass_enc, key_mask, fp, now_iso, now_iso,
+            ),
+        )
+        created_at = now_iso
+    return {
+        "id": saved_id,
+        "exchange": ex_clean,
+        "env": env_clean,
+        "key_label": final_label,
+        "permissions_note": final_note,
+        "api_key_mask": key_mask,
+        "has_passphrase": bool(pass_enc),
+        "created_at": created_at,
+        "updated_at": now_iso,
+    }
 
 
 def save_account_credentials(
@@ -1030,10 +1155,13 @@ def save_account_credentials(
     passphrase: str = "",
     key_label: str = "",
     permissions_note: str = "Trade-Only (No Withdraw)",
+    archive_to_vault: bool = True,
 ) -> Dict[str, Any]:
     """
     Write-Only Encrypted API Key Vault.
     Encrypts api_key, api_secret, passphrase with AES-256-GCM bound to account_id AAD.
+    Also archives an encrypted copy into user-level bot_saved_keys so keys can be reused
+    across wallet recreations without regenerating on Binance.
     Returns ONLY safe masked metadata.
     """
     init_bot_db()
@@ -1046,6 +1174,7 @@ def save_account_credentials(
     pass_enc = encrypt_secret(pass_clean, aad=f"acct:{account_id}:passphrase") if pass_clean else ""
     key_mask = mask_secret(key_clean)
 
+    saved_key_meta: Optional[Dict[str, Any]] = None
     with db_conn() as conn:
         existing = conn.execute("SELECT id FROM bot_secrets WHERE account_id = ?", (account_id,)).fetchone()
         if existing:
@@ -1066,13 +1195,241 @@ def save_account_credentials(
                 """,
                 (str(uuid.uuid4()), account_id, key_enc, sec_enc, pass_enc, key_mask, key_label.strip(), permissions_note.strip(), now),
             )
+        if archive_to_vault:
+            acct_row = conn.execute(
+                "SELECT user_id, name, exchange, mode FROM bot_accounts WHERE id = ?",
+                (account_id,),
+            ).fetchone()
+            if acct_row:
+                acct_dict = dict(acct_row)
+                env = _infer_key_env(acct_dict, permissions_note)
+                saved_key_meta = _upsert_saved_key_in_conn(
+                    conn,
+                    user_id=str(acct_dict["user_id"]),
+                    api_key=key_clean,
+                    api_secret=sec_clean,
+                    passphrase=pass_clean,
+                    exchange=str(acct_dict.get("exchange") or "BINANCE_FUTURES"),
+                    env=env,
+                    key_label=key_label.strip(),
+                    permissions_note=permissions_note.strip(),
+                    now=now,
+                )
     return {
         "configured": True,
         "api_key_mask": key_mask,
         "key_label": key_label.strip(),
         "permissions_note": permissions_note.strip(),
         "updated_at": now,
+        "saved_key_id": saved_key_meta["id"] if saved_key_meta else None,
     }
+
+
+def sync_account_secrets_to_saved_keys(user_id: str) -> int:
+    """
+    Auto-backfills any pre-existing per-account bot_secrets into user-level bot_saved_keys
+    so users keep their already-configured Binance LIVE/Testnet keys for 1-click reuse.
+    Performs ZERO SQL writes when everything is already archived!
+    """
+    init_bot_db()
+    inserted = 0
+    with db_conn() as conn:
+        sec_rows = conn.execute(
+            """
+            SELECT s.account_id, s.api_key_enc, s.api_secret_enc, s.passphrase_enc,
+                   s.key_label, s.permissions_note, a.name, a.exchange, a.mode
+            FROM bot_secrets s
+            JOIN bot_accounts a ON a.id = s.account_id
+            WHERE a.user_id = ? AND s.api_key_enc != '' AND s.api_secret_enc != ''
+            """,
+            (user_id,),
+        ).fetchall()
+        if not sec_rows:
+            return 0
+        existing_fps = {
+            str(r["key_fingerprint"])
+            for r in conn.execute("SELECT key_fingerprint FROM bot_saved_keys WHERE user_id = ?", (user_id,)).fetchall()
+        }
+        now = _utc_iso()
+        for r in sec_rows:
+            rd = dict(r)
+            aid = str(rd["account_id"])
+            try:
+                api_k = decrypt_secret(rd["api_key_enc"], aad=f"acct:{aid}:api_key").strip()
+                if not api_k:
+                    continue
+                env = _infer_key_env(rd, str(rd.get("permissions_note") or ""))
+                fp = _saved_key_fingerprint(user_id, env, api_k)
+                if fp in existing_fps:
+                    continue
+                api_s = decrypt_secret(rd["api_secret_enc"], aad=f"acct:{aid}:api_secret").strip()
+                if not api_s:
+                    continue
+                pass_p = (
+                    decrypt_secret(rd["passphrase_enc"], aad=f"acct:{aid}:passphrase").strip()
+                    if rd.get("passphrase_enc")
+                    else ""
+                )
+                _upsert_saved_key_in_conn(
+                    conn,
+                    user_id=user_id,
+                    api_key=api_k,
+                    api_secret=api_s,
+                    passphrase=pass_p,
+                    exchange=str(rd.get("exchange") or "BINANCE_FUTURES"),
+                    env=env,
+                    key_label=str(rd.get("key_label") or ""),
+                    permissions_note=str(rd.get("permissions_note") or "Trade-Only (No Withdraw)"),
+                    now=now,
+                )
+                existing_fps.add(fp)
+                inserted += 1
+            except Exception:
+                continue
+    return inserted
+
+
+def list_saved_keys(user_id: str) -> List[Dict[str, Any]]:
+    """
+    Lists user-level reusable encrypted API keys (STRICT WRITE-ONLY metadata only — never plaintext/ciphertext!).
+    """
+    init_bot_db()
+    sync_account_secrets_to_saved_keys(user_id)
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, exchange, env, key_label, permissions_note, api_key_mask,
+                   passphrase_enc, key_fingerprint, created_at, updated_at
+            FROM bot_saved_keys
+            WHERE user_id = ?
+            ORDER BY CASE WHEN env = 'LIVE' THEN 0 ELSE 1 END ASC, updated_at DESC
+            """,
+            (user_id,),
+        ).fetchall()
+        # Map which live accounts currently use each key fingerprint (read-only)
+        used_map: Dict[str, List[Dict[str, Any]]] = {}
+        sec_rows = conn.execute(
+            """
+            SELECT s.account_id, s.api_key_enc, s.permissions_note, a.name, a.mode
+            FROM bot_secrets s
+            JOIN bot_accounts a ON a.id = s.account_id
+            WHERE a.user_id = ? AND s.api_key_enc != ''
+            """,
+            (user_id,),
+        ).fetchall()
+        for sr in sec_rows:
+            srd = dict(sr)
+            aid = str(srd["account_id"])
+            try:
+                api_k = decrypt_secret(srd["api_key_enc"], aad=f"acct:{aid}:api_key").strip()
+                if not api_k:
+                    continue
+                for env_cand in ("LIVE", "TESTNET"):
+                    fp_cand = _saved_key_fingerprint(user_id, env_cand, api_k)
+                    used_map.setdefault(fp_cand, []).append(
+                        {"id": aid, "name": srd["name"], "mode": srd["mode"]}
+                    )
+            except Exception:
+                continue
+        out = []
+        for r in rows:
+            rd = dict(r)
+            out.append(
+                {
+                    "id": rd["id"],
+                    "exchange": rd["exchange"],
+                    "env": rd["env"],
+                    "key_label": rd["key_label"] or ("Binance LIVE" if rd["env"] == "LIVE" else "Binance Testnet"),
+                    "permissions_note": rd["permissions_note"] or "Trade-Only (No Withdraw)",
+                    "api_key_mask": rd["api_key_mask"],
+                    "has_passphrase": bool(rd["passphrase_enc"]),
+                    "used_by_accounts": used_map.get(str(rd["key_fingerprint"]), []),
+                    "created_at": rd["created_at"],
+                    "updated_at": rd["updated_at"],
+                }
+            )
+        return out
+
+
+def get_saved_key_meta(user_id: str, saved_key_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT id, exchange, env, key_label, permissions_note, api_key_mask, created_at, updated_at
+            FROM bot_saved_keys
+            WHERE id = ? AND user_id = ?
+            """,
+            (saved_key_id, user_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def attach_saved_key_to_account(
+    user_id: str,
+    account_id: str,
+    saved_key_id: str,
+    key_label: Optional[str] = None,
+    permissions_note: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Server-side Zero-Trust Key Reuse:
+    Decrypts saved_key inside Python memory and immediately re-encrypts under acct:{account_id} AAD.
+    NEVER exposes plaintext key/secret over HTTP.
+    """
+    init_bot_db()
+    with db_conn() as conn:
+        acct = conn.execute(
+            "SELECT id FROM bot_accounts WHERE id = ? AND user_id = ?",
+            (account_id, user_id),
+        ).fetchone()
+        if not acct:
+            return None
+        row = conn.execute(
+            "SELECT * FROM bot_saved_keys WHERE id = ? AND user_id = ?",
+            (saved_key_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+        rd = dict(row)
+        api_k = decrypt_secret(rd["api_key_enc"], aad=f"saved_key:{saved_key_id}:api_key").strip()
+        api_s = decrypt_secret(rd["api_secret_enc"], aad=f"saved_key:{saved_key_id}:api_secret").strip()
+        pass_p = (
+            decrypt_secret(rd["passphrase_enc"], aad=f"saved_key:{saved_key_id}:passphrase").strip()
+            if rd.get("passphrase_enc")
+            else ""
+        )
+        final_label = (key_label or "").strip() or str(rd.get("key_label") or "")
+        final_note = (permissions_note or "").strip() or str(rd.get("permissions_note") or "Trade-Only (No Withdraw)")
+        now = _utc_iso()
+        conn.execute("UPDATE bot_saved_keys SET updated_at = ? WHERE id = ?", (now, saved_key_id))
+
+    meta = save_account_credentials(
+        account_id=account_id,
+        api_key=api_k,
+        api_secret=api_s,
+        passphrase=pass_p,
+        key_label=final_label,
+        permissions_note=final_note,
+        archive_to_vault=False,
+    )
+    meta["saved_key_id"] = saved_key_id
+    meta["env"] = rd["env"]
+    return meta
+
+
+def delete_saved_key(user_id: str, saved_key_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT id, env, key_label, api_key_mask FROM bot_saved_keys WHERE id = ? AND user_id = ?",
+            (saved_key_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+        meta = dict(row)
+        conn.execute("DELETE FROM bot_saved_keys WHERE id = ? AND user_id = ?", (saved_key_id, user_id))
+        return meta
 
 
 def decrypt_account_credentials_internal(account_id: str) -> Optional[Dict[str, str]]:
@@ -1094,6 +1451,13 @@ def decrypt_account_credentials_internal(account_id: str) -> Optional[Dict[str, 
 
 def delete_account_credentials(account_id: str) -> None:
     init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute("SELECT user_id FROM bot_accounts WHERE id = ?", (account_id,)).fetchone()
+    if row and row["user_id"]:
+        try:
+            sync_account_secrets_to_saved_keys(str(row["user_id"]))
+        except Exception:
+            pass
     with db_conn() as conn:
         conn.execute("DELETE FROM bot_secrets WHERE account_id = ?", (account_id,))
 

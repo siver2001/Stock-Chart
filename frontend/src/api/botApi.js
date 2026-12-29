@@ -76,6 +76,11 @@ export const botDeleteAccount = async (id) => (await botHttp.delete(`/accounts/$
 export const botSaveCredentials = async (id, payload) =>
   (await botHttp.post(`/accounts/${id}/credentials`, payload)).data
 export const botDeleteCredentials = async (id) => (await botHttp.delete(`/accounts/${id}/credentials`)).data
+export const botListSavedKeys = async () => (await botHttp.get('/saved-keys')).data
+export const botReuseSavedKey = async (id, payload) =>
+  (await botHttp.post(`/accounts/${id}/credentials/reuse`, payload)).data
+export const botDeleteSavedKey = async (savedKeyId, confirm_code = '') =>
+  (await botHttp.post(`/saved-keys/${savedKeyId}/delete`, { confirm_code: confirm_code || null })).data
 export const botToggleLock = async (id) => (await botHttp.post(`/accounts/${id}/toggle-lock`)).data
 
 // Overview, Execution, Positions, Orders, Signals & Audit
