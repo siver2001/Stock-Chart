@@ -5,11 +5,14 @@ import MobileBottomSheet from './MobileBottomSheet'
 
 const SHORT_CAT_LABELS = {
   LINES: 'Xu hướng',
+  HORIZONTAL: 'Đường ngang',
   FIBONACCI_GANN: 'Fibo & Gann',
-  SHAPES: 'Hình học',
   PATTERNS: 'Sóng & MH',
-  MEASUREMENT: 'Đo & R:R',
+  PROJECTION: 'Long / Short',
+  BRUSH: 'Cọ vẽ',
+  SHAPES: 'Hình học',
   TEXT: 'Ghi chú',
+  MEASUREMENT: 'Thước đo',
 }
 
 export default function MobileDrawingSheet({

@@ -661,85 +661,135 @@ body.theme-light .tv-header-btn.tv-backtest-trigger.active {
   overflow: hidden;
 }
 
-/* Left Drawing Toolbar */
+/* Left Drawing Toolbar — Authentic TradingView 52px Rail */
 .tv-drawing-toolbar {
-  width: 44px;
-  background-color: #1e222d;
+  --tv-tb-bg: #131722;
+  width: 52px;
+  background-color: #131722;
   border-right: 1px solid #2a2e39;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 0;
-  gap: 4px;
+  padding: 4px 0 0;
   flex-shrink: 0;
+  position: relative;
+  z-index: 40;
   -webkit-user-select: none;
   user-select: none;
 }
 body.theme-light .tv-drawing-toolbar {
-  background-color: #f8f9fd;
+  --tv-tb-bg: #ffffff;
+  background-color: #ffffff;
   border-right-color: #e0e3eb;
 }
 
-.tv-drawing-tools-group {
+.tv-drawing-rail-scroll {
+  flex: 1;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 2px 0 6px;
+}
+.tv-drawing-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.tv-drawing-tools-group {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
 }
 
 .tv-drawing-tools-divider {
-  width: 24px;
+  width: 28px;
   height: 1px;
   background-color: #2a2e39;
-  margin: 4px 0;
+  margin: 6px 0;
+  flex-shrink: 0;
 }
 body.theme-light .tv-drawing-tools-divider {
   background-color: #e0e3eb;
 }
 
+.tv-tool-slot {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .tv-draw-btn {
-  width: 28px;
-  height: 32px;
+  width: 38px;
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   background: transparent;
   border: none;
-  border-radius: 4px;
-  color: #787b86;
+  border-radius: 6px;
+  color: #b2b5be;
   cursor: pointer;
-  transition: all 0.15s;
+  padding: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
-.tv-draw-btn:hover {
+body.theme-light .tv-draw-btn {
+  color: #131722;
+}
+.tv-draw-btn:hover,
+.tv-tool-slot.flyout-open .tv-draw-btn {
   background-color: #2a2e39;
   color: #f0f3fa;
 }
-body.theme-light .tv-draw-btn:hover {
-  background-color: #e0e3eb;
+body.theme-light .tv-draw-btn:hover,
+body.theme-light .tv-tool-slot.flyout-open .tv-draw-btn {
+  background-color: #f0f3fa;
   color: #131722;
 }
 .tv-draw-btn.active {
-  background-color: #2962ff;
-  color: #ffffff;
+  background-color: rgba(41, 98, 255, 0.18);
+  color: #2962ff;
+}
+body.theme-light .tv-draw-btn.active {
+  background-color: rgba(41, 98, 255, 0.13);
+  color: #2962ff;
+}
+.tv-draw-btn.active-warn {
+  background-color: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+}
+.tv-draw-btn.active-danger {
+  background-color: rgba(242, 54, 69, 0.16);
+  color: #f23645;
+}
+.tv-draw-btn.tv-draw-trash:hover {
+  color: #f23645;
 }
 
-.tv-tool-slot {
-  position: relative;
-  display: flex;
+.tv-draw-icon-wrap {
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 
-.tv-tool-tiny-arrow {
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  font-size: 6px;
-  opacity: 0.7;
-  line-height: 1;
-}
-
+/* TradingView-style subtle right-edge flyout chevron (revealed cleanly on hover/open!) */
 .tv-tool-expand-btn {
-  width: 10px;
+  position: absolute;
+  right: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 13px;
   height: 32px;
   display: flex;
   align-items: center;
@@ -748,55 +798,85 @@ body.theme-light .tv-draw-btn:hover {
   border: none;
   color: #787b86;
   cursor: pointer;
-  border-radius: 0 4px 4px 0;
-  transition: all 0.15s;
+  border-radius: 3px;
+  opacity: 0.25;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
   padding: 0;
 }
-.tv-tool-expand-btn:hover {
+.tv-tool-slot:hover .tv-tool-expand-btn,
+.tv-tool-slot.flyout-open .tv-tool-expand-btn {
+  opacity: 1;
+}
+.tv-tool-expand-btn:hover,
+.tv-tool-slot.flyout-open .tv-tool-expand-btn {
   background-color: #2a2e39;
   color: #f0f3fa;
 }
-body.theme-light .tv-tool-expand-btn:hover {
+body.theme-light .tv-tool-expand-btn:hover,
+body.theme-light .tv-tool-slot.flyout-open .tv-tool-expand-btn {
   background-color: #e0e3eb;
   color: #131722;
 }
 
-.tv-tool-flyout {
+/* Magnet Weak / Strong mini badge */
+.tv-magnet-badge {
   position: absolute;
-  left: 44px;
-  top: 0;
+  right: 4px;
+  bottom: 3px;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 1px 2.5px;
+  border-radius: 2px;
+  background-color: #2962ff;
+  color: #ffffff;
+  pointer-events: none;
+}
+.tv-magnet-badge.strong {
+  background-color: #f59e0b;
+  color: #111827;
+}
+
+/* Fixed-positioned Flyout Menu (never clipped by scroll rail or viewport bottom!) */
+.tv-tool-flyout {
+  position: fixed;
+  left: 55px;
+  top: 52px;
   background-color: #1e222d;
   border: 1px solid #2a2e39;
-  border-radius: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
-  z-index: 1000;
-  width: 320px;
-  max-height: 80vh;
+  border-radius: 8px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.58);
+  z-index: 1200;
+  width: 312px;
+  max-height: calc(100vh - 72px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
 }
+.tv-tool-flyout.tv-tool-flyout-compact {
+  width: 245px;
+}
 body.theme-light .tv-tool-flyout {
   background-color: #ffffff;
   border-color: #e0e3eb;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
 }
 
 .tv-flyout-header-title {
-  padding: 10px 14px 8px;
+  padding: 9px 14px 7px;
   font-size: 11px;
   text-transform: uppercase;
   color: #9ca3af;
   font-weight: 700;
   letter-spacing: 0.5px;
   border-bottom: 1px solid #2a2e39;
-  background-color: rgba(0, 0, 0, 0.15);
+  background-color: rgba(0, 0, 0, 0.16);
 }
 body.theme-light .tv-flyout-header-title {
   border-bottom-color: #e0e3eb;
-  background-color: rgba(0, 0, 0, 0.02);
+  background-color: #f8fafc;
   color: #4b5563;
 }
 
@@ -807,15 +887,15 @@ body.theme-light .tv-flyout-header-title {
 }
 
 .tv-flyout-section {
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .tv-flyout-section-heading {
-  padding: 8px 14px 4px;
+  padding: 7px 14px 4px;
   font-size: 10px;
   text-transform: uppercase;
   color: #787b86;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.6px;
 }
 
@@ -828,7 +908,7 @@ body.theme-light .tv-flyout-header-title {
   background: transparent;
   border: none;
   color: #d1d4dc;
-  font-size: 12px;
+  font-size: 12.5px;
   cursor: pointer;
   text-align: left;
   transition: background 0.12s ease, color 0.12s ease;
@@ -846,9 +926,13 @@ body.theme-light .tv-flyout-item:hover {
   color: #2962ff;
 }
 .tv-flyout-item.active {
-  background-color: rgba(41, 98, 255, 0.2);
-  color: #2962ff;
+  background-color: rgba(41, 98, 255, 0.18);
+  color: #3b82f6;
   font-weight: 600;
+}
+body.theme-light .tv-flyout-item.active {
+  background-color: rgba(41, 98, 255, 0.12);
+  color: #2962ff;
 }
 
 .tv-flyout-icon {
@@ -866,20 +950,21 @@ body.theme-light .tv-flyout-item:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .tv-flyout-hotkey {
   font-size: 10px;
-  color: #6b7280;
+  color: #787b86;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
   padding: 2px 5px;
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: rgba(255, 255, 255, 0.06);
   border-radius: 3px;
   margin-right: 4px;
 }
 body.theme-light .tv-flyout-hotkey {
   background-color: rgba(0, 0, 0, 0.05);
+  color: #4b5563;
 }
 
 .tv-flyout-star-btn {
@@ -896,7 +981,7 @@ body.theme-light .tv-flyout-hotkey {
   padding: 0;
 }
 .tv-flyout-item:hover .tv-flyout-star-btn {
-  opacity: 0.75;
+  opacity: 0.8;
 }
 .tv-flyout-star-btn.starred {
   opacity: 1 !important;
@@ -906,17 +991,26 @@ body.theme-light .tv-flyout-hotkey {
   transform: scale(1.15);
 }
 
-/* Auxiliary Action Toolbar at bottom of left sidebar */
-.tv-auxiliary-group {
-  margin-top: auto;
+/* Bottom pinned Star toggle (exact TradingView footer) */
+.tv-drawing-footer {
+  width: 100%;
+  border-top: 1px solid #2a2e39;
+  padding: 5px 0 6px;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+body.theme-light .tv-drawing-footer {
+  border-top-color: #e0e3eb;
+}
+.tv-draw-fav-toggle.fav-on {
+  background-color: rgba(245, 158, 11, 0.14);
 }
 
 .tv-draw-btn.active-magnet {
-  background-color: rgba(41, 98, 255, 0.2) !important;
-  border-color: #2962ff !important;
+  background-color: rgba(41, 98, 255, 0.18) !important;
+  color: #2962ff !important;
 }
 
 /* ==========================================================================

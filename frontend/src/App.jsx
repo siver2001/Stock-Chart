@@ -785,6 +785,36 @@ export default function App() {
     })
   }, [])
 
+  const handleSetMagnetMode = useCallback((mode) => {
+    const next = mode === 'strong' ? 'strong' : mode === 'weak' ? 'weak' : 'off'
+    setMagnetMode(next)
+    try {
+      localStorage.setItem('vn_magnet_mode', next)
+    } catch {}
+  }, [])
+
+  const handleChartZoom = useCallback((action) => {
+    const chart = chartInstanceRef.current
+    if (!chart) return
+    try {
+      if (action === 'reset') {
+        chart.setBarSpace?.(9)
+        chart.scrollToRealTime?.()
+        return
+      }
+      const dom = chartContainerRef.current
+      const cx = dom ? dom.clientWidth * 0.5 : 400
+      const cy = dom ? dom.clientHeight * 0.5 : 250
+      if (action === 'in') {
+        chart.zoomAtCoordinate?.(0.28, { x: cx, y: cy })
+      } else if (action === 'out') {
+        chart.zoomAtCoordinate?.(-0.22, { x: cx, y: cy })
+      }
+    } catch (e) {
+      console.warn('Chart zoom error:', e)
+    }
+  }, [])
+
   // Persistent drawings state
   const [drawingsCount, setDrawingsCount] = useState(0)
   const [cloudSyncStatus, setCloudSyncStatus] = useState(() => (isCloudEnabled() ? 'synced' : 'local'))
@@ -2271,9 +2301,13 @@ export default function App() {
   // Drawing Tools
   const handleSelectOverlay = (overlayName) => {
     if (!chartInstanceRef.current) return
-    if (overlayName && overlayName !== 'crosshair') {
+    const isCursor = !overlayName || ['crosshair', 'dot', 'arrowCursor'].includes(overlayName)
+    if (!isCursor) {
       // Hủy công cụ vẽ trước đó nếu có
       cancelCurrentDrawing()
+      try {
+        chartInstanceRef.current.setStyles?.({ crosshair: { show: true } })
+      } catch {}
 
       const klineMode =
         magnetMode === 'strong'
@@ -2344,6 +2378,13 @@ export default function App() {
       setActiveDrawingTool(overlayName)
     } else {
       cancelCurrentDrawing()
+      const cursorKey = overlayName || 'crosshair'
+      setActiveDrawingTool(cursorKey)
+      try {
+        chartInstanceRef.current.setStyles?.({
+          crosshair: { show: cursorKey !== 'arrowCursor' },
+        })
+      } catch {}
     }
   }
 
@@ -2855,6 +2896,26 @@ export default function App() {
           handleSelectOverlay('rayLine')
           return
         }
+        if (k === 'f') {
+          e.preventDefault()
+          handleSelectOverlay('fibonacciLine')
+          return
+        }
+        if (k === 'v') {
+          e.preventDefault()
+          handleSelectOverlay('verticalStraightLine')
+          return
+        }
+        if (k === 'c') {
+          e.preventDefault()
+          handleSelectOverlay('crossLine')
+          return
+        }
+        if (k === 'm') {
+          e.preventDefault()
+          handleSelectOverlay('datePriceRange')
+          return
+        }
         if (k === 'a') {
           e.preventDefault()
           setIsAlertsOpen(true)
@@ -2993,12 +3054,14 @@ export default function App() {
             onSelectTool={setActiveDrawingTool}
             onSelectOverlay={handleSelectOverlay}
             onClearOverlays={handleClearOverlays}
+            onZoomChart={handleChartZoom}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             showFavoriteToolbar={showFavoriteToolbar}
             onToggleFavoriteToolbar={handleToggleFavoriteToolbar}
             magnetMode={magnetMode}
             onToggleMagnetMode={handleToggleMagnetMode}
+            onSetMagnetMode={handleSetMagnetMode}
             isContinuousDrawing={isContinuousDrawing}
             onToggleContinuousDrawing={handleToggleContinuousDrawing}
             isDrawingsLocked={isDrawingsLocked}
