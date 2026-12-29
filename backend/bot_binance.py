@@ -220,16 +220,26 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
     return {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0"}
 
 
-def round_to_step(value: float, step_str: str) -> str:
-    """Rounds value DOWN cleanly to exact Binance stepSize / tickSize string (no scientific notation)."""
+def round_to_step(value: float, step_str: str, round_nearest: bool = False) -> str:
+    """
+    Rounds value cleanly to exact Binance stepSize / tickSize string (no scientific notation).
+    - Default floors DOWN safely with 1e-9 IEEE-754 epsilon so `1.90 + 0.95 = 2.8499999999999996`
+      becomes exact `"2.85"` instead of `"2.84"` (prevents 1-stepSize dust leftovers!).
+    - `round_nearest=True` rounds to nearest step (ideal for 100% reduceOnly closes).
+    """
     if value <= 0:
         return "0"
     try:
+        from decimal import ROUND_HALF_UP
         step = Decimal(str(step_str)).normalize()
         if step <= 0:
             return f"{value:.4f}"
         d_val = Decimal(str(value))
-        quantized = (d_val // step) * step
+        if round_nearest:
+            quantized = (d_val / step).to_integral_value(rounding=ROUND_HALF_UP) * step
+        else:
+            eps = step * Decimal("1e-9")
+            quantized = ((d_val + eps) // step) * step
         return format(quantized.normalize(), "f")
     except Exception:
         return f"{value:.4f}"
@@ -577,6 +587,45 @@ def _is_transient_binance_error(res: Any) -> bool:
     return any(tok in msg for tok in ("timed out", "timeout", "temporarily", "service unavailable", "bad gateway", "connection reset"))
 
 
+def _poll_order_fill(
+    account_id: str,
+    mode: str,
+    symbol: str,
+    order_id: str = "",
+    client_order_id: str = "",
+    attempts: int = 3,
+) -> Tuple[bool, Dict[str, Any]]:
+    """
+    Polls GET /fapi/v1/order when a MARKET order returns status=NEW / executedQty=0
+    (Binance async matching congestion) or timed out on POST (recovers via origClientOrderId).
+    Prevents BOTH naked positions (untracked fills without SL) AND duplicate retries!
+    """
+    sym = symbol.upper()
+    params: Dict[str, Any] = {"symbol": sym}
+    if order_id:
+        params["orderId"] = str(order_id)
+    elif client_order_id:
+        params["origClientOrderId"] = str(client_order_id)
+    else:
+        return False, {}
+
+    last_res: Dict[str, Any] = {}
+    for i in range(max(1, int(attempts))):
+        time.sleep(0.35 * (i + 1))
+        q_ok, q_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", params)
+        if q_ok and isinstance(q_res, dict):
+            last_res = q_res
+            ex_q = float(q_res.get("executedQty") or 0.0)
+            st = str(q_res.get("status") or "").upper()
+            if ex_q > 0 and st in ("FILLED", "PARTIALLY_FILLED", "CANCELED", "EXPIRED"):
+                return True, q_res
+            if st in ("CANCELED", "EXPIRED", "REJECTED"):
+                return False, q_res
+            if ex_q > 0:
+                return True, q_res
+    return (float(last_res.get("executedQty") or 0.0) > 0), last_res
+
+
 def _has_active_stop_order(account_id: str, mode: str, symbol: str) -> Tuple[bool, str]:
     """Checks whether Binance already holds an active STOP_MARKET order on `symbol`."""
     sym = symbol.upper()
@@ -856,26 +905,33 @@ def open_futures_position(
                 "newOrderRespType": "RESULT",
             },
         )
-        # Package C mini: if MARKET POST timed out, verify by origClientOrderId so filled orders are never lost!
+        # Package C mini: if MARKET POST timed out, poll by origClientOrderId so filled orders are never lost!
         if (not ok) and _is_transient_binance_error(res):
-            time.sleep(0.5)
-            q_ok, q_res = _signed_fapi(
-                account_id,
-                mode,
-                "GET",
-                "/fapi/v1/order",
-                {"symbol": sym, "origClientOrderId": client_oid},
-            )
-            if q_ok and isinstance(q_res, dict) and float(q_res.get("executedQty") or 0.0) > 0:
-                ok, res = True, q_res
+            p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=client_oid, attempts=3)
+            if p_ok:
+                ok, res = True, p_res
         used_type = "MARKET"
 
     if not ok:
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": f"Binance từ chối mở lệnh {sym}: {msg}"}
 
-    fill_price = float(res.get("avgPrice") or res.get("price") or limit_price or 0.0)
+    # Handle Binance USD-M async matching response (HTTP 200 status=NEW, executedQty=0 before settling ~50ms later!)
     exec_qty = float(res.get("executedQty") or 0.0)
+    if exec_qty <= 0 and isinstance(res, dict) and (res.get("orderId") or res.get("clientOrderId")):
+        p_ok, p_res = _poll_order_fill(
+            account_id,
+            mode,
+            sym,
+            order_id=str(res.get("orderId") or ""),
+            client_order_id=str(res.get("clientOrderId") or ""),
+            attempts=3,
+        )
+        if p_ok and p_res:
+            res = p_res
+            exec_qty = float(res.get("executedQty") or 0.0)
+
+    fill_price = float(res.get("avgPrice") or res.get("price") or current_price or limit_price or 0.0)
     if exec_qty <= 0:
         return {"ok": False, "error": f"Lệnh {sym} không khớp được khối lượng thực tế (executedQty=0)."}
 
@@ -988,6 +1044,7 @@ def add_to_futures_position(
         return {"ok": False, "error": f"Giá trị nhồi ${q_val * current_price:,.2f} < minNotional ${min_not:,.2f}"}
 
     order_side = "BUY" if side_u == "LONG" else "SELL"
+    pyr_cid = f"vnsp_{sym[:7]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
     ok, res = _signed_fapi(
         account_id,
         mode,
@@ -998,15 +1055,28 @@ def add_to_futures_position(
             "side": order_side,
             "type": "MARKET",
             "quantity": qty_str,
+            "newClientOrderId": pyr_cid,
             "newOrderRespType": "RESULT",
         },
     )
+    if (not ok) and _is_transient_binance_error(res):
+        p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=pyr_cid, attempts=3)
+        if p_ok:
+            ok, res = True, p_res
     if not ok:
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": f"Binance từ chối nhồi lệnh {sym}: {msg}"}
 
+    exec_qty = float(res.get("executedQty") or 0.0)
+    if exec_qty <= 0 and isinstance(res, dict) and (res.get("orderId") or pyr_cid):
+        p_ok, p_res = _poll_order_fill(
+            account_id, mode, sym, order_id=str(res.get("orderId") or ""), client_order_id=pyr_cid, attempts=3
+        )
+        if p_ok and p_res:
+            res = p_res
+            exec_qty = float(res.get("executedQty") or 0.0)
     fill_px = float(res.get("avgPrice") or current_price or 0.0)
-    exec_qty = float(res.get("executedQty") or q_val)
+    exec_qty = exec_qty if exec_qty > 0 else q_val
     sl_ok = update_server_stop_loss(account_id, mode, sym, side_u, new_sl_price) if new_sl_price > 0 else True
     return {
         "ok": True,
@@ -1138,11 +1208,12 @@ def close_futures_position(
 
     flt = _get_symbol_filters(mode, sym)
     close_qty = abs(live_amt) if (pos_ok and abs(live_amt) > 0) else qty
-    qty_str = round_to_step(close_qty, flt["stepSize"])
+    qty_str = round_to_step(close_qty, flt["stepSize"], round_nearest=True)
     if Decimal(qty_str) <= 0:
         _cancel_symbol_orders(account_id, mode, sym)
         return {"ok": True, "order_id": "", "fill_price": 0.0}
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
+    cls_cid = f"vnsc_{sym[:7]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
     ok, res = _signed_fapi(
         account_id,
         mode,
@@ -1154,12 +1225,21 @@ def close_futures_position(
             "type": "MARKET",
             "quantity": qty_str,
             "reduceOnly": "true",
+            "newClientOrderId": cls_cid,
             "newOrderRespType": "RESULT",
         },
     )
+    if (not ok) and _is_transient_binance_error(res):
+        p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=cls_cid, attempts=3)
+        if p_ok:
+            ok, res = True, p_res
     if not ok:
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": msg}
+    if float(res.get("executedQty") or 0.0) <= 0 and isinstance(res, dict) and res.get("orderId"):
+        p_ok, p_res = _poll_order_fill(account_id, mode, sym, order_id=str(res.get("orderId")), attempts=2)
+        if p_ok and p_res:
+            res = p_res
     _cancel_symbol_orders(account_id, mode, sym)
     return {
         "ok": True,
