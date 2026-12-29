@@ -81,7 +81,8 @@ export const botReuseSavedKey = async (id, payload) =>
   (await botHttp.post(`/accounts/${id}/credentials/reuse`, payload)).data
 export const botDeleteSavedKey = async (savedKeyId, confirm_code = '') =>
   (await botHttp.post(`/saved-keys/${savedKeyId}/delete`, { confirm_code: confirm_code || null })).data
-export const botToggleLock = async (id) => (await botHttp.post(`/accounts/${id}/toggle-lock`)).data
+export const botToggleLock = async (id, confirm_code = '') =>
+  (await botHttp.post(`/accounts/${id}/toggle-lock`, confirm_code ? { confirm_code } : {})).data
 
 // Overview, Execution, Positions, Orders, Signals & Audit
 export const botGetOverview = async () => (await botHttp.get('/overview')).data

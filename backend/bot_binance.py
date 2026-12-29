@@ -453,25 +453,42 @@ def test_binance_connection(account_id: str, mode: str) -> Dict[str, Any]:
 
     # Security audit on LIVE: verify Withdraw permission is DISABLED!
     withdraw_warning = ""
+    withdraw_verified = True
     if str(mode).upper() == "LIVE":
+        withdraw_verified = False
         creds = decrypt_account_credentials_internal(account_id)
         if creds:
-            qs = _sign_query({}, creds["api_secret"], time_offset_ms=_TIME_OFFSET_MS.get(LIVE_FAPI_BASE, 0))
+            sapi_offset = _TIME_OFFSET_MS.get(LIVE_FAPI_BASE, 0)
+            qs = _sign_query({}, creds["api_secret"], time_offset_ms=sapi_offset)
             ok_r, rdata = _http_request(
                 f"{LIVE_SAPI_BASE}/sapi/v1/account/apiRestrictions?{qs}",
                 method="GET",
                 headers={"X-MBX-APIKEY": creds["api_key"]},
             )
-            if ok_r and isinstance(rdata, dict) and rdata.get("enableWithdrawals"):
-                withdraw_warning = "🚨 CẢNH BÁO BẢO MẬT: API Key này đang BẬT quyền RÚT TIỀN (Enable Withdrawals)! Hãy vào Binance tắt ngay lập tức!"
+            if (not ok_r) and isinstance(rdata, dict) and rdata.get("code") == -1021:
+                t_ok, t_data = _http_request(f"{LIVE_SAPI_BASE}/api/v3/time", method="GET", timeout=5)
+                if t_ok and isinstance(t_data, dict) and t_data.get("serverTime"):
+                    sapi_offset = int(t_data["serverTime"]) - int(time.time() * 1000)
+                    qs = _sign_query({}, creds["api_secret"], time_offset_ms=sapi_offset)
+                    ok_r, rdata = _http_request(
+                        f"{LIVE_SAPI_BASE}/sapi/v1/account/apiRestrictions?{qs}",
+                        method="GET",
+                        headers={"X-MBX-APIKEY": creds["api_key"]},
+                    )
+            if ok_r and isinstance(rdata, dict):
+                withdraw_verified = True
+                if rdata.get("enableWithdrawals"):
+                    withdraw_warning = "🚨 CẢNH BÁO BẢO MẬT: API Key này đang BẬT quyền RÚT TIỀN (Enable Withdrawals)! Hãy vào Binance tắt ngay lập tức!"
 
     warn_suffix = ""
     if withdraw_warning:
         warn_suffix += f" {withdraw_warning}"
+    elif str(mode).upper() == "LIVE" and not withdraw_verified:
+        warn_suffix += " ⚠️ Chưa tự động đọc được trạng thái SAPI apiRestrictions — hãy tự kiểm tra chắc chắn đã TẮT Enable Withdrawals trên binance.com."
     if hedge_mode_warning:
         warn_suffix += f" {hedge_mode_warning}"
     if not warn_suffix:
-        warn_suffix = " Quyền an toàn & One-Way Mode ✓"
+        warn_suffix = " Quyền an toàn (không rút tiền) & One-Way Mode ✓"
 
     return {
         "ok": True,

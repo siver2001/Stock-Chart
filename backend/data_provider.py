@@ -11,6 +11,7 @@ import os
 import time
 import json
 import logging
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional, Tuple
@@ -606,7 +607,8 @@ def _fetch_vndirect_live(
     else:
         res = "D"
 
-    url = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution={res}&symbol={symbol}&from={from_ts}&to={to_ts}"
+    enc_sym = urllib.parse.quote(str(symbol or "").strip().upper(), safe="")
+    url = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution={res}&symbol={enc_sym}&from={from_ts}&to={to_ts}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": "https://dchart.vndirect.com.vn/",
@@ -942,7 +944,8 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
         chunk_res: Dict[str, dict] = {}
         if not chunk:
             return chunk_res
-        url = f"https://bgapidatafeed.vps.com.vn/getliststockdata/{','.join(chunk)}"
+        safe_chunk = [urllib.parse.quote(str(s).strip().upper(), safe="") for s in chunk]
+        url = f"https://bgapidatafeed.vps.com.vn/getliststockdata/{','.join(safe_chunk)}"
         try:
             items = http_get_json(url, headers=headers, timeout=4)
             if not isinstance(items, list):
@@ -1038,7 +1041,8 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     }
 
     def _fetch_one_quote(sym: str) -> Tuple[str, Optional[dict]]:
-        url = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution=D&symbol={sym}&from={from_ts}&to={now_ts}"
+        enc_s = urllib.parse.quote(str(sym or "").strip().upper(), safe="")
+        url = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution=D&symbol={enc_s}&from={from_ts}&to={now_ts}"
         try:
             data = http_get_json(url, headers=dchart_headers, timeout=3)
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, Tuple
@@ -210,9 +211,17 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
 # Ready-to-Compile MetaTrader 5 Expert Advisor (.mq5) Generator
 # ---------------------------------------------------------------------------
 
+_SAFE_BRIDGE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._:-]{1,120}(/[A-Za-z0-9._/-]{1,80})?$")
+
+
 def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gold & US Stocks") -> str:
-    clean_url = (bridge_base_url or "https://stock-chart-c3m6.vercel.app/api/bot/mt5").rstrip("/")
-    safe_name = (account_name or "Exness MT5").replace('"', "'")
+    raw_url = (bridge_base_url or "").strip().rstrip("/")
+    clean_url = (
+        raw_url
+        if _SAFE_BRIDGE_URL_RE.fullmatch(raw_url)
+        else "https://stock-chart-c3m6.vercel.app/api/bot/mt5"
+    )
+    safe_name = re.sub(r'[\r\n"\\;{}/*]+', " ", str(account_name or "Exness MT5")).strip()[:80] or "Exness MT5"
     return f'''//+------------------------------------------------------------------+
 //|                                   VNStockPro_Exness_Bridge.mq5   |
 //|         Zero-Trust Auto-Trading Bridge for Exness & MT5 Brokers  |

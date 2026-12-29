@@ -28,6 +28,7 @@ from bot_security import decrypt_secret, encrypt_secret
 _SYNC_LOCK = threading.RLock()
 _LAST_PULL_TS = 0.0
 _LOCAL_REVISION = 0
+_LAST_PULL_FAILED = False
 _PULL_TTL_SECONDS = 0.0 if os.environ.get("VERCEL") == "1" else 0.35
 _VAULT_ROW_ID = "primary_bot_vault_v1"
 _CLOUD_DISABLED_FOR_TESTS = False
@@ -115,14 +116,16 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
     """
     Downloads & decrypts latest encrypted SQLite snapshot from Supabase if running in Cloud mode.
     Returns True if a remote snapshot was restored locally.
+    Tracks `_LAST_PULL_FAILED` so a transient Supabase outage can NEVER trigger a blank-DB overwrite!
     """
-    global _LAST_PULL_TS, _LOCAL_REVISION
+    global _LAST_PULL_TS, _LOCAL_REVISION, _LAST_PULL_FAILED
     if not is_cloud_vault_configured():
+        _LAST_PULL_FAILED = False
         return False
 
     now = time.time()
     with _SYNC_LOCK:
-        if not force and db_path.exists() and (now - _LAST_PULL_TS) < _PULL_TTL_SECONDS:
+        if not force and db_path.exists() and (now - _LAST_PULL_TS) < _PULL_TTL_SECONDS and not _LAST_PULL_FAILED:
             return False
         try:
             # Fast lightweight revision check first (20 bytes) so warm Vercel Lambdas NEVER serve stale data!
@@ -132,6 +135,7 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
                     f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
                 )
                 _LAST_PULL_TS = time.time()
+                _LAST_PULL_FAILED = False
                 if not rev_rows or not isinstance(rev_rows, list) or len(rev_rows) == 0:
                     return False
                 remote_rev_only = int(rev_rows[0].get("revision") or 0)
@@ -143,6 +147,7 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
                 f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=ciphertext,revision",
             )
             _LAST_PULL_TS = time.time()
+            _LAST_PULL_FAILED = False
             if not rows or not isinstance(rows, list) or len(rows) == 0:
                 return False
             row = rows[0]
@@ -172,23 +177,75 @@ def pull_vault_if_needed(db_path: Path, force: bool = False) -> bool:
             _LOCAL_REVISION = remote_rev
             return True
         except Exception as exc:
+            _LAST_PULL_FAILED = True
             import sys
             print(f"[CloudVault] Pull failed: {exc}", file=sys.stderr)
             return False
+
+
+def check_cloud_vault_ready_for_register() -> tuple[bool, int, str]:
+    """
+    Fail-closed guard for /auth/register on Serverless Cloud Vault:
+    Verifies directly with Supabase that NO existing vault row exists before allowing
+    initial admin registration (prevents cold-start outage vault takeover/overwrite!).
+    Returns (allowed, http_status_if_blocked, detail_message).
+    """
+    if not is_cloud_vault_configured():
+        return True, 200, ""
+    with _SYNC_LOCK:
+        try:
+            rows = _supabase_rest(
+                "GET",
+                f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
+            )
+            if rows and isinstance(rows, list) and len(rows) > 0 and int(rows[0].get("revision") or 0) > 0:
+                return (
+                    False,
+                    409,
+                    "Cloud Vault trên Supabase đã có tài khoản quản trị. Vui lòng tải lại trang và đăng nhập!",
+                )
+            return True, 200, ""
+        except Exception:
+            return (
+                False,
+                503,
+                "Không kết nối được Cloud Vault trên Supabase — tạm chặn tạo tài khoản mới để bảo vệ dữ liệu hiện có!",
+            )
 
 
 def push_vault_snapshot(db_path: Path) -> bool:
     """
     Creates a consistent SQLite backup snapshot, compresses + AES-256-GCM encrypts it,
     and upserts it to Supabase `public.bot_encrypted_vault`.
+    ALWAYS verifies remote revision (even when _LOCAL_REVISION == 0!) to guarantee an
+    unsynced cold-start Lambda can NEVER overwrite an existing production Cloud Vault!
     """
     global _LAST_PULL_TS, _LOCAL_REVISION
     if not is_cloud_vault_configured() or not db_path.exists():
         return False
 
     with _SYNC_LOCK:
+        if _LAST_PULL_FAILED:
+            import sys
+            print("[CloudVault] Safety abort: refusing push after failed pull!", file=sys.stderr)
+            return False
         snap_path = Path(tempfile.gettempdir()) / f"bot_snap_{os.getpid()}_{int(time.time()*1000)}.db"
         try:
+            # UNCONDITIONAL optimistic concurrency guard (including _LOCAL_REVISION == 0!)
+            chk_rows = _supabase_rest(
+                "GET",
+                f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
+            )
+            if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
+                remote_now = int(chk_rows[0].get("revision") or 0)
+                if remote_now > _LOCAL_REVISION:
+                    import sys
+                    print(
+                        f"[CloudVault] OCC safety abort: skipped push (local={_LOCAL_REVISION} < remote={remote_now})",
+                        file=sys.stderr,
+                    )
+                    return False
+
             # Use SQLite online backup API to produce a 100% consistent single-file DB (flushes WAL!)
             src = sqlite3.connect(str(db_path), timeout=15.0)
             dst = sqlite3.connect(str(snap_path))
@@ -200,18 +257,6 @@ def push_vault_snapshot(db_path: Path) -> bool:
 
             raw_bytes = snap_path.read_bytes()
             ct = encode_db_bytes(raw_bytes)
-            # Optimistic concurrency guard: abort push if another Lambda saved a newer revision mid-flight
-            if _LOCAL_REVISION > 0:
-                chk_rows = _supabase_rest(
-                    "GET",
-                    f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
-                )
-                if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
-                    remote_now = int(chk_rows[0].get("revision") or 0)
-                    if remote_now > _LOCAL_REVISION:
-                        import sys
-                        print(f"[CloudVault] OCC conflict: skipped push (local={_LOCAL_REVISION} < remote={remote_now})", file=sys.stderr)
-                        return False
             # Monotonic millisecond revision so concurrent Vercel Lambdas NEVER regress revision numbers!
             next_rev = max(_LOCAL_REVISION + 1, int(time.time() * 1000))
             _supabase_rest(

@@ -389,6 +389,9 @@ export default function BotWorkspace({
   const [panicTarget, setPanicTarget] = useState(null) // null | { accountId, label }
   const [panicCode, setPanicCode] = useState('')
   const [panicBusy, setPanicBusy] = useState(false)
+  const [unlockTarget, setUnlockTarget] = useState(null)
+  const [unlockCode, setUnlockCode] = useState('')
+  const [unlockBusy, setUnlockBusy] = useState(false)
 
   // Telegram form
   const [tgForm, setTgForm] = useState({
@@ -718,6 +721,11 @@ export default function BotWorkspace({
   }
 
   const handleToggleLock = async (acct) => {
+    if (acct.is_locked && acct.mode === 'LIVE' && (user?.totp_enabled || user?.pin_configured)) {
+      setUnlockTarget(acct)
+      setUnlockCode('')
+      return
+    }
     try {
       await botToggleLock(acct.id)
       await loadAllData()
@@ -729,6 +737,24 @@ export default function BotWorkspace({
       )
     } catch (err) {
       notifyToast('error', extractApiError(err))
+    }
+  }
+
+  const handleConfirmUnlockLive = async (e) => {
+    e.preventDefault()
+    if (!unlockTarget) return
+    setUnlockBusy(true)
+    try {
+      await botToggleLock(unlockTarget.id, unlockCode.trim())
+      const name = unlockTarget.name
+      setUnlockTarget(null)
+      setUnlockCode('')
+      await loadAllData()
+      notifyToast('success', `🔓 Đã xác thực & MỞ KHÓA ví LIVE "${name}".`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setUnlockBusy(false)
     }
   }
 
@@ -4851,6 +4877,39 @@ export default function BotWorkspace({
             <div className="tv-bot-modal-foot">
               <button type="button" className="tv-bot-ghost-btn" onClick={() => setVaultAcct(null)}>Hủy</button>
               <button type="submit" className="tv-bot-primary-btn compact">Mã hóa &amp; Lưu Write-Only</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL: 2-STEP UNLOCK LIVE WALLET ================= */}
+      {unlockTarget && (
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !unlockBusy && setUnlockTarget(null))}>
+          <form className="tv-bot-modal" style={{ maxWidth: 430 }} onSubmit={handleConfirmUnlockLive} onClick={(e) => e.stopPropagation()}>
+            <div className="tv-bot-modal-head">
+              <h3>🔓 Xác nhận MỞ KHÓA ví LIVE</h3>
+              <button type="button" disabled={unlockBusy} onClick={() => setUnlockTarget(null)}><X size={16} /></button>
+            </div>
+            <p className="tv-bot-muted" style={{ marginBottom: 12 }}>
+              Ví <strong>{unlockTarget.name}</strong> đang ở chế độ <strong>TIỀN THẬT (LIVE)</strong> và đã khóa an toàn.
+              Nhập mã PIN hoặc mã 6 số 2FA để cho phép Bot tiếp tục khớp lệnh.
+            </p>
+            <label className="tv-bot-field">
+              <span>Mã PIN hoặc mã 6 số 2FA</span>
+              <input
+                type="password"
+                required
+                autoFocus
+                placeholder="Nhập PIN / 2FA"
+                value={unlockCode}
+                onChange={(e) => setUnlockCode(e.target.value)}
+              />
+            </label>
+            <div className="tv-bot-modal-foot">
+              <button type="button" className="tv-bot-ghost-btn" disabled={unlockBusy} onClick={() => setUnlockTarget(null)}>Hủy</button>
+              <button type="submit" className="tv-bot-primary-btn compact" disabled={unlockBusy}>
+                {unlockBusy ? 'Đang xác thực...' : 'Xác nhận Mở khóa'}
+              </button>
             </div>
           </form>
         </div>

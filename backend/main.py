@@ -4,6 +4,7 @@ Run: uvicorn main:app --reload --port 8000
 """
 
 import os
+import re
 from typing import Optional, List
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
@@ -83,6 +84,17 @@ async def _security_headers_middleware(request: Request, call_next):
     return response
 
 router = APIRouter()
+
+_VALID_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^=:/-]{1,36}$")
+
+
+def _clean_symbol_param(raw: str, default: str = "VNINDEX") -> str:
+    s = (raw if isinstance(raw, str) else getattr(raw, "default", default)).strip()
+    if not s:
+        s = default
+    if ".." in s or not _VALID_SYMBOL_RE.fullmatch(s):
+        raise HTTPException(status_code=400, detail="Mã chứng khoán không hợp lệ.")
+    return s
 
 
 class BacktestRequest(BaseModel):
@@ -178,7 +190,7 @@ def get_history(
     """
     try:
         from datetime import datetime, timezone
-        sym_str = symbol if isinstance(symbol, str) else getattr(symbol, "default", "VNINDEX")
+        sym_str = _clean_symbol_param(symbol, "VNINDEX")
         int_str = interval if isinstance(interval, str) else getattr(interval, "default", "1D")
         is_dwm = int_str.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
         response.headers["Cache-Control"] = (
@@ -200,8 +212,10 @@ def get_history(
 
         df, _ = fetch_ohlcv(symbol=sym_str, start_date=start_date, end_date=end_date, interval=int_str)
         return df.to_dict(orient="records")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Không thể tải dữ liệu lịch sử lúc này.")
 
 
 @router.get("/latest")
@@ -219,7 +233,7 @@ def get_latest(
     try:
         from datetime import datetime, timedelta, timezone
         import re
-        sym_str = (symbol if isinstance(symbol, str) else getattr(symbol, "default", "VNINDEX")).strip().upper()
+        sym_str = _clean_symbol_param(symbol, "VNINDEX").upper()
         int_str = (interval if isinstance(interval, str) else getattr(interval, "default", "1D")).strip()
 
         # If daily/weekly/monthly resolution, use the ultra-fast synchronized quote fetcher
@@ -268,8 +282,10 @@ def get_latest(
         last_bar["change"] = round(diff, 2)
         last_bar["pct_change"] = round(pct, 2)
         return last_bar
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Không thể tải dữ liệu giá mới nhất lúc này.")
 
 
 @router.get("/quotes")
@@ -284,7 +300,11 @@ def get_quotes(
     """
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
-    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    sym_list = [
+        s.strip().upper()
+        for s in symbols.split(",")
+        if s.strip() and ".." not in s and _VALID_SYMBOL_RE.fullmatch(s.strip())
+    ][:120]
     if not sym_list:
         return {}
     return fetch_live_quotes(sym_list)
@@ -301,6 +321,8 @@ def get_klines(
     try:
         from data_provider import _VN_KNOWN_TICKERS
         from global_market import classify_symbol
+
+        symbol = _clean_symbol_param(symbol, "MWG")
 
         is_dwm = interval.upper() in ("1D", "D", "2D", "3D", "1W", "W", "1M")
         response.headers["Cache-Control"] = (
@@ -323,8 +345,10 @@ def get_klines(
             "count": len(records),
             "data": records,
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Không thể tải dữ liệu nến lúc này.")
 
 
 @router.post("/backtest")

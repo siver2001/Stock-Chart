@@ -41,7 +41,12 @@ from bot_mt5_bridge import (
     hash_mt5_token,
     normalize_mt5_symbol,
 )
-from bot_cloud_vault import get_storage_status, pull_vault_if_needed, push_vault_snapshot
+from bot_cloud_vault import (
+    check_cloud_vault_ready_for_register,
+    get_storage_status,
+    pull_vault_if_needed,
+    push_vault_snapshot,
+)
 from bot_mailer import is_gmail_recovery_configured, send_password_reset_otp_email
 from bot_scheduler import get_scheduler_status, set_scheduler_enabled
 from bot_security import (
@@ -243,6 +248,10 @@ class DeleteSavedKeyRequest(BaseModel):
     confirm_code: Optional[str] = Field(default=None)
 
 
+class ToggleLockRequest(BaseModel):
+    confirm_code: Optional[str] = Field(default=None)
+
+
 class BalanceAdjustRequest(BaseModel):
     action: str = Field(..., description="DEPOSIT | WITHDRAWAL | SET_BALANCE")
     amount_usd: float = Field(..., gt=0.0, le=10_000_000.0)
@@ -312,17 +321,22 @@ class TelegramTestRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _client_ip(request: Request) -> str:
-    vxff = request.headers.get("x-vercel-forwarded-for") or ""
-    if vxff:
-        return vxff.split(",")[0].strip()
-    x_real = (request.headers.get("x-real-ip") or "").strip()
-    if x_real:
-        return x_real
-    xff = request.headers.get("x-forwarded-for") or ""
-    if xff:
-        return xff.split(",")[0].strip()
+    if os.environ.get("VERCEL") == "1":
+        vxff = request.headers.get("x-vercel-forwarded-for") or ""
+        if vxff:
+            return vxff.split(",")[0].strip()
+    if os.environ.get("TRUST_PROXY_HEADERS", "").strip() == "1":
+        x_real = (request.headers.get("x-real-ip") or "").strip()
+        if x_real:
+            return x_real
+        xff = request.headers.get("x-forwarded-for") or ""
+        if xff:
+            return xff.split(",")[0].strip()
     if request.client and request.client.host:
         return request.client.host
+    vxff_fallback = request.headers.get("x-vercel-forwarded-for") or ""
+    if vxff_fallback:
+        return vxff_fallback.split(",")[0].strip()
     return "local"
 
 
@@ -516,6 +530,10 @@ def bot_register(req: RegisterRequest, request: Request):
     init_bot_db()
     if count_users() > 0:
         raise HTTPException(status_code=409, detail="Hệ thống Bot đã có tài khoản quản trị. Vui lòng đăng nhập.")
+    # FAIL-CLOSED Cloud Vault check: NEVER allow registering a brand-new admin during a Supabase outage or cold-start race!
+    cv_ok, cv_status, cv_msg = check_cloud_vault_ready_for_register()
+    if not cv_ok:
+        raise HTTPException(status_code=cv_status, detail=cv_msg)
     pwd_err = validate_password_strength(req.password)
     if pwd_err:
         raise HTTPException(status_code=400, detail=pwd_err)
@@ -1426,15 +1444,29 @@ def bot_delete_saved_key_route(
 
 
 @bot_router.post("/accounts/{account_id}/toggle-lock")
-def bot_toggle_lock(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_toggle_lock(
+    account_id: str,
+    request: Request,
+    req: Optional[ToggleLockRequest] = None,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
     existing = _get_account_or_404(account_id, ctx["user"]["id"])
     new_locked = not existing["is_locked"]
+    # Locking stays 1-click instant (emergency safety brake);
+    # UNLOCKING an active LIVE wallet requires PIN/2FA so a hijacked tab cannot silently re-enable real-money trading!
+    if (not new_locked) and existing.get("mode") == "LIVE" and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code if req else None,
+            ip_address=_client_ip(request),
+            action_label=f"mở khóa ví LIVE '{existing['name']}'",
+        )
     updated = update_account(account_id, ctx["user"]["id"], {"is_locked": new_locked})
     append_audit_log(
         user_id=ctx["user"]["id"],
         account_id=account_id,
         event_type="ACCOUNT_LOCK_TOGGLED",
-        severity="WARN" if new_locked else "INFO",
+        severity="WARN" if new_locked or existing.get("mode") == "LIVE" else "INFO",
         ip_address=_client_ip(request),
         summary=(
             f"Đã KHÓA giao dịch '{updated['name']}' (vẫn gửi thông báo tín hiệu 24/7)."
@@ -1442,6 +1474,13 @@ def bot_toggle_lock(account_id: str, request: Request, ctx: Dict[str, Any] = Dep
             else f"Đã MỞ KHÓA giao dịch '{updated['name']}'."
         ),
     )
+    if existing.get("mode") == "LIVE":
+        notify_security_event(
+            ctx["user"]["id"],
+            "🔒 Đã KHÓA ví LIVE" if new_locked else "🔓 Đã MỞ KHÓA ví LIVE",
+            f"Ví '{updated['name']}' vừa chuyển trạng thái sang {'KHÓA (chỉ cảnh báo)' if new_locked else 'MỞ KHÓA (cho phép khớp lệnh)'}.",
+            ip_address=_client_ip(request),
+        )
     return {"account": updated}
 
 
@@ -2099,7 +2138,11 @@ def bot_download_mt5_ea(
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
     existing = _get_account_or_404(account_id, ctx["user"]["id"])
-    origin = str(request.base_url).rstrip("/")
+    prod_host = (os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or os.environ.get("VERCEL_URL") or "").strip().strip("/")
+    if prod_host:
+        origin = prod_host if prod_host.startswith(("http://", "https://")) else f"https://{prod_host}"
+    else:
+        origin = str(request.base_url).rstrip("/")
     bridge_url = f"{origin}/api/bot/mt5"
     src = generate_mt5_ea_source(bridge_url, existing.get("name") or "Exness MT5")
     return PlainTextResponse(
