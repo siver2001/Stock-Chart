@@ -46,6 +46,7 @@ import bot_mt5_bridge
 from bot_storage import (
     append_audit_log,
     cancel_pending_mt5_commands_for_position,
+    cancel_rejected_mt5_open_position,
     db_conn,
     enqueue_mt5_command,
     get_account,
@@ -57,6 +58,7 @@ from bot_storage import (
     load_mt5_bars,
     record_equity_snapshot,
     record_signal,
+    rollback_rejected_mt5_pyramid,
     set_runtime_setting,
 )
 from bot_telegram import notify_daily_digest, notify_security_event, notify_signal, notify_trade_execution
@@ -820,7 +822,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                     htf_df = None
             if htf_df is None:
                 htf_start = (_utc_now() - timedelta(days=lookback_days + 260)).strftime("%Y-%m-%d")
-                htf_df, _ = fetch_ohlcv(symbol, start_date=htf_start, end_date=end_date, interval=htf, market_source=market_src)
+                htf_df, _ = fetch_ohlcv(
+                    symbol, start_date=htf_start, end_date=end_date, interval=htf,
+                    market_source=market_src, bypass_cache=True,
+                )
             hb_arr, hs_arr = _build_htf_trend_masks(df, ts_arr, htf, htf_df=htf_df)
             if hb_arr is None or hs_arr is None or len(hb_arr) != len(df):
                 return None  # FAIL-CLOSED: never trade without verified HTF trend!
@@ -886,8 +891,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     ds_abs_all = pc_all.abs().ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean().replace(0, 1e-12)
     tsi_all = 100.0 * ds_pc_all / ds_abs_all
     tsi_sig_all = tsi_all.ewm(span=13, adjust=False).mean()
-    tsi_v = float(tsi_all.iloc[eval_idx])
-    tsi_sig_v = float(tsi_sig_all.iloc[eval_idx])
+    tsi_v_raw = float(tsi_all.iloc[eval_idx])
+    tsi_sig_raw = float(tsi_sig_all.iloc[eval_idx])
+    tsi_v = tsi_v_raw if np.isfinite(tsi_v_raw) else 0.0
+    tsi_sig_v = tsi_sig_raw if np.isfinite(tsi_sig_raw) else 0.0
     ema140_s = close_s.ewm(span=140, adjust=False).mean()
     ema140_v = float(ema140_s.iloc[eval_idx]) if not np.isnan(ema140_s.iloc[eval_idx]) else eval_close
     delta_r2 = close_s.diff()
@@ -953,8 +960,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         # Stress-tested 2.4y: 2.5/wk, WR 47.5%, PF 1.34, +57.0%/yr, MaxDD -18.8%, WF 8/10, MC 99.2%!
         kb = bool(kelt_buy_arr[eval_idx]) if kelt_buy_arr is not None else False
         ks = bool(kelt_sell_arr[eval_idx]) if kelt_sell_arr is not None else False
-        st_now = int(df["st_trend"].iloc[eval_idx]) if "st_trend" in df.columns else 0
-        st_prev = int(df["st_trend"].iloc[eval_idx - 1]) if "st_trend" in df.columns and eval_idx > 0 else 0
+        raw_st_g1 = df["st_trend"].iloc[eval_idx] if "st_trend" in df.columns else np.nan
+        raw_st_g0 = df["st_trend"].iloc[eval_idx - 1] if "st_trend" in df.columns and eval_idx > 0 else np.nan
+        st_now = int(raw_st_g1) if np.isfinite(float(raw_st_g1)) else 0
+        st_prev = int(raw_st_g0) if np.isfinite(float(raw_st_g0)) else 0
 
         long_ok = htf_bull and htf_wk_bull and (kb or (st_now == 1 and st_prev == -1)) and (c5_b_now >= 3)
         short_ok = htf_bear and htf_wk_bear and (ks or (st_now == -1 and st_prev == 1)) and (c5_s_now >= 3)
@@ -1085,7 +1094,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         ema50 = close_s.ewm(span=50, adjust=False).mean()
         ma200 = close_s.rolling(200, min_periods=100).mean()
         h252_s = high_s.rolling(252, min_periods=100).max()
-        ema50_v = float(ema50.iloc[eval_idx])
+        ema50_raw = float(ema50.iloc[eval_idx])
+        ema50_v = ema50_raw if np.isfinite(ema50_raw) else eval_close
         ma200_v = float(ma200.iloc[eval_idx]) if not np.isnan(ma200.iloc[eval_idx]) else eval_close
         h252_raw = float(h252_s.iloc[eval_idx]) if not np.isnan(h252_s.iloc[eval_idx]) else eval_close
         h252_v = h252_raw if h252_raw > 0 else max(eval_close, 1e-6)
@@ -1635,8 +1645,10 @@ def _apply_exchange_minimum_guard(
         flt = bot_binance._get_symbol_filters(exec_mode, sym)
         step_str = str(flt.get("stepSize") or "0.001")
         min_qty = float(flt.get("minQty") or 0.001)
+        mkt_max_qty = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
         min_notional = float(flt.get("minNotional") or 5.0)
-        q_round = float(bot_binance.round_to_step(qty, step_str))
+        eff_qty_cap = min(qty, mkt_max_qty) if mkt_max_qty > 0 else qty
+        q_round = float(bot_binance.round_to_step(eff_qty_cap, step_str))
         n_round = q_round * live_p
         if q_round >= min_qty and n_round >= (min_notional * 1.02):
             m_round = n_round / max(1.0, max_lev)
@@ -1962,8 +1974,31 @@ def reconcile_binance_account(
                 account_id=aid,
                 event_type="EXCHANGE_PARTIAL_SYNC",
                 severity="INFO",
-                summary=f"Đồng bộ khối lượng {sym} từ Binance: {db_qty:g} → {ex_qty:g} (bạn đã chốt bớt 1 phần trên sàn).",
+                summary=f"Đồng bộ khối lượng {sym} từ Binance: {db_qty:g} → {ex_qty:g} (chốt bớt / khớp 1 phần trên sàn).",
             )
+            partial_synced += 1
+        elif db_qty > 0 and ex_qty > db_qty * 1.02:
+            # Exchange qty grew larger than DB (e.g. Pyramid filled right before serverless crash/timeout, or manual add-on)!
+            # Sync real qty/entry/margin AND mark pyr_done=1 so Bot NEVER fires a duplicate 2x Pyramid on the next scan!
+            ex_entry = float(ex_p.get("entryPrice") or 0.0) or float(pos["entry_price"])
+            ref_px = float(pos["current_price"] or ex_entry)
+            new_notional = round(ex_qty * ref_px, 2)
+            ex_margin = float(ex_p.get("isolatedMargin") or 0.0)
+            new_margin = round(ex_margin if ex_margin > 0 else (float(pos["margin_usd"]) * (ex_qty / db_qty)), 2)
+            with db_conn() as conn:
+                conn.execute(
+                    "UPDATE bot_positions SET qty = ?, entry_price = ?, margin_usd = ?, notional_usd = ?, pyr_done = 1 WHERE id = ?",
+                    (ex_qty, ex_entry, new_margin, new_notional, pos["id"]),
+                )
+            msg_inc = f"Đồng bộ tăng khối lượng {sym} từ Binance: {db_qty:g} → {ex_qty:g} (giá TB {ex_entry:,.4f}) — đã khóa pyr_done tránh nhồi trùng!"
+            append_audit_log(
+                user_id=uid,
+                account_id=aid,
+                event_type="EXCHANGE_QTY_INCREASE_SYNC",
+                severity="WARN",
+                summary=msg_inc,
+            )
+            _notify_security_throttled(uid, f"ex_inc:{aid}:{sym}", f"📈 ĐỒNG BỘ TĂNG KHỐI LƯỢNG BINANCE · {sym}", msg_inc, 900.0)
             partial_synced += 1
 
         # Case C: Missing Server STOP_MARKET Watchdog (auto-reattach SL if missing on Binance!)
@@ -2287,6 +2322,34 @@ def reconcile_mt5_heartbeat(
         if not ex_p:
             if opened_age_sec < 30.0:
                 continue  # Grace period for in-flight MT5 fill
+            # Check if the OPEN command itself was NEVER confirmed EXECUTED (stuck DISPATCHED / EXPIRED / FAILED):
+            # Cancel cleanly with $0 PnL instead of booking a fake -1R EXNESS_SL_OR_MANUAL_CLOSE!
+            with db_conn() as conn:
+                open_cmd_row = conn.execute(
+                    """
+                    SELECT id, status FROM bot_mt5_commands
+                    WHERE account_id = ? AND position_id = ? AND action = 'OPEN'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (aid, pos["id"]),
+                ).fetchone()
+            if open_cmd_row and str(open_cmd_row["status"] or "").upper() != "EXECUTED":
+                with db_conn() as conn:
+                    conn.execute(
+                        "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'MT5 OPEN unacked >180s (không thấy vị thế trên sàn)', updated_at = ? WHERE id = ? AND status IN ('PENDING', 'DISPATCHED')",
+                        (now_iso, open_cmd_row["id"]),
+                    )
+                cancel_pending_mt5_commands_for_position(aid, pos["id"])
+                cancel_rejected_mt5_open_position(aid, pos["id"], "MT5_OPEN_UNACKED_EXPIRED")
+                append_audit_log(
+                    user_id=uid,
+                    account_id=aid,
+                    event_type="MT5_OPEN_UNACKED_EXPIRED",
+                    severity="WARN",
+                    summary=f"Hủy dòng vị thế chờ {sym} ($0 PnL): lệnh OPEN không nhận được xác nhận từ MT5 EA sau 3 phút và không tồn tại trên sàn.",
+                )
+                closed_externally += 1
+                continue
             cancel_pending_mt5_commands_for_position(aid, pos["id"])
             exit_px = float(pos.get("hard_stop_price") or pos.get("current_price") or pos["entry_price"])
             _close_position_internal(
@@ -2306,10 +2369,54 @@ def reconcile_mt5_heartbeat(
             closed_externally += 1
             continue
 
-        # Check manual partial close on Exness app
+        # Check stale unacked DISPATCHED PYRAMID_ADD (>180s) before partial-close diff runs!
         spec = bot_mt5_bridge.get_mt5_contract_spec(sym, market)
         db_lots = abs(float(pos["qty"] or 0.0)) / max(float(spec["contract_size"]), 1e-9)
+        init_lots = abs(float(pos.get("init_qty") or pos["qty"] or 0.0)) / max(float(spec["contract_size"]), 1e-9)
         ex_lots = float(ex_p["lots"])
+        if sym not in pending_pyr_syms:
+            with db_conn() as conn:
+                stale_pyr = conn.execute(
+                    """
+                    SELECT id FROM bot_mt5_commands
+                    WHERE account_id = ? AND position_id = ? AND action = 'PYRAMID_ADD' AND status = 'DISPATCHED'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (aid, pos["id"]),
+                ).fetchone()
+            if stale_pyr:
+                if init_lots > 0 and ex_lots <= init_lots * 1.08:
+                    with db_conn() as conn:
+                        conn.execute(
+                            "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'MT5 PYRAMID_ADD unacked >180s (Lot không tăng)', updated_at = ? WHERE id = ?",
+                            (now_iso, stale_pyr["id"]),
+                        )
+                    rollback_rejected_mt5_pyramid(aid, pos["id"])
+                    append_audit_log(
+                        user_id=uid,
+                        account_id=aid,
+                        event_type="MT5_PYRAMID_UNACKED_ROLLED_BACK",
+                        severity="WARN",
+                        summary=f"Hoàn tác PYRAMID_ADD chưa xác nhận trên Exness/MT5 {sym}: Lot thực tế ({ex_lots:.2f}) vẫn bằng vị thế gốc.",
+                    )
+                    db_lots = init_lots
+                else:
+                    # Pyramid DID execute on MT5 (only /ack packet was lost): mark EXECUTED & sync exact lot/entry!
+                    new_qty_p = ex_lots * float(spec["contract_size"])
+                    ex_entry_p = float(ex_p.get("entry_price") or 0.0) or float(pos["entry_price"])
+                    new_margin_p = round((new_qty_p * ex_entry_p) / max(1.0, float(pos.get("leverage") or 1.0)), 2)
+                    with db_conn() as conn:
+                        conn.execute(
+                            "UPDATE bot_mt5_commands SET status = 'EXECUTED', fill_price = ?, fill_lots = ?, updated_at = ? WHERE id = ?",
+                            (ex_entry_p, round(max(0.0, ex_lots - init_lots), 2), now_iso, stale_pyr["id"]),
+                        )
+                        conn.execute(
+                            "UPDATE bot_positions SET entry_price = ?, qty = ?, margin_usd = ?, notional_usd = ?, pyr_done = 1 WHERE id = ?",
+                            (round(ex_entry_p, 5), round(new_qty_p, 6), new_margin_p, round(new_qty_p * ex_entry_p, 2), pos["id"]),
+                        )
+                    db_lots = ex_lots
+
+        # Check manual partial close on Exness app
         if db_lots > 0 and ex_lots > 0 and ex_lots < db_lots * 0.94 and sym not in pending_pyr_syms:
             ratio = ex_lots / db_lots
             new_qty = ex_lots * float(spec["contract_size"])
@@ -2716,13 +2823,49 @@ def _run_bot_cycle_impl(
             days_held = (now_dt - opened_dt).total_seconds() / 86400.0
 
             is_live_managed = _is_live_binance_account(acct, sym) or _is_mt5_bridge_account(acct)
+
+            def _confirm_live_binance_sl_backstop(is_long_side: bool, sl_level: float, cur_last: float) -> Tuple[bool, float]:
+                """
+                On LIVE Binance, server holds STOP_MARKET(workingType=MARK_PRICE).
+                If Last Price briefly wicks below/above hard_sl while MARK_PRICE is still safe,
+                NEVER panic-close at market and defeat wick protection!
+                Conversely, if MARK_PRICE ALSO breached hard_sl (meaning server STOP_MARKET failed to trigger!),
+                fire software MARKET backstop immediately!
+                """
+                if not _is_live_binance_account(acct, sym):
+                    return True, (min(sl_level, cur_last) if is_long_side else max(sl_level, cur_last))
+                mk_ok, mk_data = bot_binance._http_request(
+                    f"{bot_binance._base_url_for_mode(acct['mode'], aid)}/fapi/v1/premiumIndex?symbol={sym}",
+                    method="GET",
+                    timeout=4,
+                )
+                if mk_ok and isinstance(mk_data, dict):
+                    mk_px = float(mk_data.get("markPrice") or 0.0)
+                    if mk_px > 0:
+                        if is_long_side:
+                            return (mk_px <= sl_level), min(sl_level, mk_px)
+                        return (mk_px >= sl_level), max(sl_level, mk_px)
+                # If premiumIndex unreachable, only fire software backstop if Last Price is >=0.5% past SL
+                if is_long_side:
+                    return (cur_last <= sl_level * 0.995), cur_last
+                return (cur_last >= sl_level * 1.005), cur_last
+
             if side == "LONG":
                 # On LIVE Binance/MT5, server holds STOP_MARKET (MARK_PRICE) — do NOT defeat wick-hunt
-                # protection using an old Last-Price eval_l/eval_h wick! Use realistic gap-through price.
-                sl_hit = (hard_sl > 0) and (live_p <= hard_sl or ((not is_live_managed) and bar_after_open and eval_l <= hard_sl))
+                # protection using an old Last-Price eval_l/eval_h wick! Use MARK_PRICE confirmation before backstop close.
+                raw_sl_hit = (hard_sl > 0) and (live_p <= hard_sl or ((not is_live_managed) and bar_after_open and eval_l <= hard_sl))
+                sl_hit = False
+                sl_exec_px = hard_sl
+                if raw_sl_hit:
+                    if is_live_managed and _is_live_binance_account(acct, sym):
+                        sl_hit, sl_exec_px = _confirm_live_binance_sl_backstop(True, hard_sl, live_p)
+                    else:
+                        sl_hit = True
+                        sl_exec_px = min(hard_sl, live_p) if live_p <= hard_sl else hard_sl
                 tp_hit = (tp > 0) and (live_p >= tp or ((not is_live_managed) and bar_after_open and eval_h >= tp))
                 if sl_hit:
-                    exit_reason, exit_p = "HARD_STOP_LOSS", min(hard_sl, live_p) if live_p <= hard_sl else hard_sl
+                    exit_reason = "HARD_STOP_LOSS_BACKSTOP" if _is_live_binance_account(acct, sym) else "HARD_STOP_LOSS"
+                    exit_p = sl_exec_px
                 elif tp_hit:
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", max(tp, live_p) if live_p >= tp else tp
                 elif close_sl > 0 and bar_after_open and eval_c <= close_sl:
@@ -2746,10 +2889,19 @@ def _run_bot_cycle_impl(
                 elif strat_id == "us_mega15_1d_rsi2" and days_held >= 16.0:
                     exit_reason, exit_p = "TIME_EXIT_12D", live_p
             else:
-                sl_hit = (hard_sl > 0) and (live_p >= hard_sl or ((not is_live_managed) and bar_after_open and eval_h >= hard_sl))
+                raw_sl_hit = (hard_sl > 0) and (live_p >= hard_sl or ((not is_live_managed) and bar_after_open and eval_h >= hard_sl))
+                sl_hit = False
+                sl_exec_px = hard_sl
+                if raw_sl_hit:
+                    if is_live_managed and _is_live_binance_account(acct, sym):
+                        sl_hit, sl_exec_px = _confirm_live_binance_sl_backstop(False, hard_sl, live_p)
+                    else:
+                        sl_hit = True
+                        sl_exec_px = max(hard_sl, live_p) if live_p >= hard_sl else hard_sl
                 tp_hit = (tp > 0) and (live_p <= tp or ((not is_live_managed) and bar_after_open and eval_l <= tp))
                 if sl_hit:
-                    exit_reason, exit_p = "HARD_STOP_LOSS", max(hard_sl, live_p) if live_p >= hard_sl else hard_sl
+                    exit_reason = "HARD_STOP_LOSS_BACKSTOP" if _is_live_binance_account(acct, sym) else "HARD_STOP_LOSS"
+                    exit_p = sl_exec_px
                 elif tp_hit:
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", min(tp, live_p) if live_p <= tp else tp
                 elif close_sl > 0 and bar_after_open and eval_c >= close_sl:
@@ -2897,6 +3049,19 @@ def _run_bot_cycle_impl(
                     return True
 
                 has_resting_tp1 = is_live_managed and bool(pos.get("tp1_order_id"))
+                # Unfilled Resting TP1 Fallback: if live price already pushed >=0.3% past TP1 without
+                # the resting LIMIT order filling (stale order / queue miss), take over cleanly via MARKET!
+                if has_resting_tp1 and use_partial and not partial_done and partial_tp_p > 0:
+                    past_tp1 = (
+                        (side == "LONG" and live_p >= partial_tp_p * 1.003)
+                        or (side == "SHORT" and live_p <= partial_tp_p * 0.997)
+                    )
+                    if past_tp1:
+                        if _is_live_binance_account(acct, sym):
+                            bot_binance._cancel_non_stop_reduce_only_orders(acct["id"], acct["mode"], sym)
+                        with db_conn() as conn:
+                            conn.execute("UPDATE bot_positions SET tp1_order_id = '' WHERE id = ?", (pos["id"],))
+                        has_resting_tp1 = False
                 if use_partial and not partial_done and partial_tp_p > 0 and not has_resting_tp1:
                     # On LIVE Binance/MT5, trigger MARKET partial TP ONLY when live_p is actually at target
                     # (never fire a MARKET sell at a loss from an old reversal wick eval_h/eval_l!).

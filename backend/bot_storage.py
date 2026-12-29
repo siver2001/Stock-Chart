@@ -67,10 +67,11 @@ def db_conn():
         if depth == 0 and _CUSTOM_DB_PATH is None:
             pull_vault_if_needed(db_path)
         _TLS.depth = depth + 1
-        conn = sqlite3.connect(str(db_path), timeout=15.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
+        conn = None
         changed = False
         try:
+            conn = sqlite3.connect(str(db_path), timeout=15.0, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA foreign_keys=ON;")
             before_changes = conn.total_changes
@@ -80,10 +81,18 @@ def db_conn():
             if changed:
                 _TLS.dirty = True
         except Exception:
-            conn.rollback()
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
             raise
         finally:
-            conn.close()
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
             _TLS.depth = max(0, int(getattr(_TLS, "depth", 1)) - 1)
             if _TLS.depth == 0 and getattr(_TLS, "dirty", False):
                 _TLS.dirty = False
@@ -1898,6 +1907,8 @@ def fetch_pending_mt5_commands(
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     open_cutoff = datetime.fromtimestamp(now_dt.timestamp() - max(60, int(open_ttl_sec)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     retry_cutoff = datetime.fromtimestamp(now_dt.timestamp() - max(30, int(safety_retry_sec)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale_partial_cutoff = datetime.fromtimestamp(now_dt.timestamp() - 1800, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    safety_max_age_cutoff = datetime.fromtimestamp(now_dt.timestamp() - 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with db_conn() as conn:
         # 1. Expire stale OPEN & PYRAMID_ADD commands (clean phantom OPEN rows & rollback stale optimistic PYRAMID_ADD!)
         exp_open_rows = conn.execute(
@@ -1933,19 +1944,39 @@ def fetch_pending_mt5_commands(
             if er["position_id"]:
                 expired_pyr_pos_ids.append(str(er["position_id"]))
 
-        # 2. Fetch fresh PENDING commands + unacked safety commands past retry_cutoff
+        # Expire unacked PARTIAL_CLOSE (>30m) and ancient safety commands (>24h) so dead queues never spin forever
+        conn.execute(
+            """
+            UPDATE bot_mt5_commands
+            SET status = 'EXPIRED', error_msg = 'Hết hạn unacked PARTIAL_CLOSE (>30p)', updated_at = ?
+            WHERE account_id = ? AND action = 'PARTIAL_CLOSE' AND status = 'DISPATCHED'
+              AND dispatched_at != '' AND dispatched_at < ?
+            """,
+            (now_iso, account_id, stale_partial_cutoff),
+        )
+        conn.execute(
+            """
+            UPDATE bot_mt5_commands
+            SET status = 'EXPIRED', error_msg = 'Hết hạn lệnh bảo vệ quá 24h không phản hồi', updated_at = ?
+            WHERE account_id = ? AND action IN ('CLOSE', 'UPDATE_SL', 'PANIC_CLOSE_ALL')
+              AND status IN ('PENDING', 'DISPATCHED') AND created_at < ?
+            """,
+            (now_iso, account_id, safety_max_age_cutoff),
+        )
+
+        # 2. Fetch fresh PENDING commands + unacked safety commands past retry_cutoff (within 24h)
         rows = conn.execute(
             """
             SELECT id, position_id, action, symbol, side, lots, stop_loss, take_profit, sl_dist, tp_dist, created_at
             FROM bot_mt5_commands
             WHERE account_id = ? AND (
                 status = 'PENDING'
-                OR (status = 'DISPATCHED' AND action IN ('CLOSE', 'UPDATE_SL', 'PANIC_CLOSE_ALL') AND dispatched_at != '' AND dispatched_at <= ?)
+                OR (status = 'DISPATCHED' AND action IN ('CLOSE', 'UPDATE_SL', 'PANIC_CLOSE_ALL') AND dispatched_at != '' AND dispatched_at <= ? AND created_at >= ?)
             )
             ORDER BY created_at ASC, rowid ASC
             LIMIT ?
             """,
-            (account_id, retry_cutoff, max(1, min(int(limit), 25))),
+            (account_id, retry_cutoff, safety_max_age_cutoff, max(1, min(int(limit), 25))),
         ).fetchall()
         out = [dict(r) for r in rows]
         if out:

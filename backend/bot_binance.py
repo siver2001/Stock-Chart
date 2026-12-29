@@ -224,12 +224,18 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
         sym_map: Dict[str, Dict[str, str]] = {}
         for s in data.get("symbols", []):
             name = str(s.get("symbol", "")).upper()
-            step, tick, min_q, min_notional = "0.001", "0.01", "0.001", "5.0"
+            step, tick, min_q, max_q, min_notional = "0.001", "0.01", "0.001", "1000000000", "5.0"
+            mkt_step, mkt_min_q, mkt_max_q = "", "", ""
             for f in s.get("filters", []):
                 ft = f.get("filterType")
                 if ft == "LOT_SIZE":
                     step = str(f.get("stepSize") or step)
                     min_q = str(f.get("minQty") or min_q)
+                    max_q = str(f.get("maxQty") or max_q)
+                elif ft == "MARKET_LOT_SIZE":
+                    mkt_step = str(f.get("stepSize") or mkt_step)
+                    mkt_min_q = str(f.get("minQty") or mkt_min_q)
+                    mkt_max_q = str(f.get("maxQty") or mkt_max_q)
                 elif ft == "PRICE_FILTER":
                     tick = str(f.get("tickSize") or tick)
                 elif ft == "MIN_NOTIONAL":
@@ -238,13 +244,17 @@ def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, str]:
                 "stepSize": step,
                 "tickSize": tick,
                 "minQty": min_q,
+                "maxQty": max_q,
+                "marketStepSize": mkt_step or step,
+                "marketMinQty": mkt_min_q or min_q,
+                "marketMaxQty": mkt_max_q or max_q,
                 "minNotional": min_notional,
             }
         with _EXCHANGE_INFO_LOCK:
             _EXCHANGE_INFO_CACHE[base] = {"ts": now, "symbols": sym_map}
-        return sym_map.get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0"})
+        return sym_map.get(symbol.upper(), {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "maxQty": "1000000000", "marketStepSize": "0.001", "marketMinQty": "0.001", "marketMaxQty": "1000000000", "minNotional": "5.0"})
 
-    return {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0"}
+    return {"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "maxQty": "1000000000", "marketStepSize": "0.001", "marketMinQty": "0.001", "marketMaxQty": "1000000000", "minNotional": "5.0"}
 
 
 def round_to_step(value: float, step_str: str, round_nearest: bool = False) -> str:
@@ -341,14 +351,16 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
         if abs(amt) <= 0:
             continue
         sym = str(p.get("symbol", "")).upper()
+        entry_px = float(p.get("entryPrice") or 0.0)
+        notional_val = abs(float(p.get("notional") or 0.0)) or (abs(amt) * entry_px)
         positions_map[sym] = {
             "symbol": sym,
             "positionAmt": amt,
             "side": "LONG" if amt > 0 else "SHORT",
             "qty": abs(amt),
-            "entryPrice": float(p.get("entryPrice") or 0.0),
+            "entryPrice": entry_px,
             "unrealizedProfit": float(p.get("unrealizedProfit") or 0.0),
-            "notional": abs(float(p.get("notional") or 0.0)),
+            "notional": round(notional_val, 4),
             "isolatedMargin": float(p.get("isolatedWallet") or p.get("initialMargin") or 0.0),
             "leverage": float(p.get("leverage") or 1.0),
             "isolated": bool(p.get("isolated", True)),
@@ -684,6 +696,36 @@ def _has_active_stop_order(account_id: str, mode: str, symbol: str) -> Tuple[boo
     return False, ""
 
 
+def _cancel_non_stop_reduce_only_orders(account_id: str, mode: str, symbol: str) -> int:
+    """
+    Cancels ONLY non-stop LIMIT / resting TP orders on `symbol` while keeping server STOP_MARKET
+    100% alive. Used to resolve Binance -2022 ('ReduceOnly Order is rejected') when an open
+    resting TP order locks the position's reduceOnly capacity!
+    """
+    sym = symbol.upper()
+    cancelled = 0
+    ok, orders = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
+    if ok and isinstance(orders, list):
+        for o in orders:
+            oid = str(o.get("orderId", ""))
+            otype = str(o.get("type", "")).upper()
+            if otype in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET"):
+                continue
+            if oid:
+                d_ok, _ = _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                if d_ok:
+                    cancelled += 1
+    return cancelled
+
+
+def _is_reduce_only_rejected(res: Any) -> bool:
+    if not isinstance(res, dict):
+        return False
+    if res.get("code") == -2022:
+        return True
+    return "reduceonly" in str(res.get("msg") or "").lower()
+
+
 def _place_server_stop_loss(
     account_id: str,
     mode: str,
@@ -695,6 +737,8 @@ def _place_server_stop_loss(
     Places a server-side STOP_MARKET (closePosition=true) using Binance's mandatory
     Algo Order API (/fapi/v1/algoOrder, avoiding -4120). Retries up to 2x on transient
     network/429/5xx errors, and treats -4130 safely if an active stop is verified on exchange.
+    Uses workingType=MARK_PRICE (blocks single-exchange Last-Price scam wicks) WITHOUT
+    priceProtect=true (which could silently refuse to trigger STOP_MARKET during real flash crashes!).
     """
     if stop_price <= 0:
         return False, {"msg": "Invalid stop price"}
@@ -710,7 +754,6 @@ def _place_server_stop_loss(
         "triggerPrice": sl_str,
         "closePosition": "true",
         "workingType": "MARK_PRICE",
-        "priceProtect": "true",
     }
 
     ok, res = False, {}
@@ -832,7 +875,9 @@ def open_futures_position(
         return {"ok": False, "error": f"Đã có vị thế mở sẵn ({existing_amt}) trên sàn Binance cho {sym} — chặn mở trùng lệnh!"}
 
     flt = _get_symbol_filters(mode, sym)
-    qty_str = round_to_step(qty, flt["stepSize"])
+    mkt_max_q = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
+    eff_qty_in = min(float(qty), mkt_max_q) if mkt_max_q > 0 else float(qty)
+    qty_str = round_to_step(eff_qty_in, flt["stepSize"])
     if Decimal(qty_str) < Decimal(flt["minQty"]):
         return {"ok": False, "error": f"Khối lượng {qty_str} nhỏ hơn minQty {flt['minQty']} của {sym}."}
 
@@ -975,6 +1020,57 @@ def open_futures_position(
     if exec_qty <= 0:
         return {"ok": False, "error": f"Lệnh {sym} không khớp được khối lượng thực tế (executedQty=0)."}
 
+    # If LIMIT GTX got a tiny stub partial fill (<50% of intended size), top up remainder via MARKET
+    # so a 2% dust fill never under-sizes a valid 1D breakout trade!
+    target_q_val = float(Decimal(qty_str))
+    if used_type == "LIMIT_PARTIAL_FILLED" and target_q_val > 0 and exec_qty < target_q_val * 0.50:
+        rem_q = target_q_val - exec_qty
+        rem_step = str(flt.get("marketStepSize") or flt["stepSize"])
+        rem_str = round_to_step(rem_q, rem_step)
+        rem_val = float(Decimal(rem_str))
+        rem_ref_px = fill_price if fill_price > 0 else ref_px
+        if (
+            rem_val >= float(flt.get("marketMinQty") or flt["minQty"])
+            and (rem_ref_px <= 0 or (rem_val * rem_ref_px) >= (min_notional * 1.02))
+        ):
+            top_cid = f"vnst_{sym[:7]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
+            t_ok, t_res = _signed_fapi(
+                account_id,
+                mode,
+                "POST",
+                "/fapi/v1/order",
+                {
+                    "symbol": sym,
+                    "side": order_side,
+                    "type": "MARKET",
+                    "quantity": rem_str,
+                    "newClientOrderId": top_cid,
+                    "newOrderRespType": "RESULT",
+                },
+            )
+            if (not t_ok) and _is_transient_binance_error(t_res):
+                tp_ok, tp_res = _poll_order_fill(account_id, mode, sym, client_order_id=top_cid, attempts=3)
+                if tp_ok:
+                    t_ok, t_res = True, tp_res
+            if t_ok and isinstance(t_res, dict):
+                top_q = float(t_res.get("executedQty") or 0.0)
+                if top_q <= 0 and (t_res.get("orderId") or top_cid):
+                    tp_ok, tp_res = _poll_order_fill(
+                        account_id, mode, sym, order_id=str(t_res.get("orderId") or ""), client_order_id=top_cid, attempts=2
+                    )
+                    if tp_ok and tp_res:
+                        t_res = tp_res
+                        top_q = float(t_res.get("executedQty") or 0.0)
+                top_px = float(t_res.get("avgPrice") or fill_price or current_price or 0.0)
+                if top_q > 0:
+                    comb_q = exec_qty + top_q
+                    if fill_price > 0 and top_px > 0:
+                        fill_price = (exec_qty * fill_price + top_q * top_px) / comb_q
+                    elif top_px > 0:
+                        fill_price = top_px
+                    exec_qty = comb_q
+                    used_type = "LIMIT_PARTIAL_TOPUP_MARKET"
+
     # GUARD #4 — Mandatory Server-Side Hard STOP_MARKET Protection (Emergency auto-close if SL cannot be attached!)
     # Re-anchor SL to actual Futures fill_price +/- sl_distance so 1R dollar risk is conserved after slippage!
     effective_sl = float(stop_loss_price or 0.0)
@@ -1075,9 +1171,11 @@ def add_to_futures_position(
         return {"ok": False, "error": f"Chiều vị thế {sym} trên sàn lệch DB — hủy nhồi lệnh an toàn!"}
 
     flt = _get_symbol_filters(mode, sym)
-    qty_str = round_to_step(add_qty, flt["stepSize"])
+    mkt_max_q = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
+    eff_add = min(float(add_qty), mkt_max_q) if mkt_max_q > 0 else float(add_qty)
+    qty_str = round_to_step(eff_add, str(flt.get("marketStepSize") or flt["stepSize"]))
     q_val = float(Decimal(qty_str))
-    if q_val < float(flt["minQty"]):
+    if q_val < float(flt.get("marketMinQty") or flt["minQty"]):
         return {"ok": False, "error": f"Khối lượng nhồi {qty_str} < minQty {flt['minQty']}"}
     min_not = float(flt.get("minNotional") or 5.0)
     if current_price > 0 and (q_val * current_price) < (min_not * 1.02):
@@ -1145,12 +1243,18 @@ def execute_partial_tp_and_breakeven(
         return {"ok": False, "error": f"Vị thế {sym} đã đóng sẵn trên sàn Binance."}
 
     flt = _get_symbol_filters(mode, sym)
+    mkt_step = str(flt.get("marketStepSize") or flt["stepSize"])
+    mkt_min = float(flt.get("marketMinQty") or flt["minQty"])
+    mkt_max = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
     target_qty = min(close_qty, abs(live_amt)) if (pos_ok and abs(live_amt) > 0) else close_qty
-    qty_str = round_to_step(target_qty, flt["stepSize"])
-    if Decimal(qty_str) < Decimal(flt["minQty"]):
+    if mkt_max > 0:
+        target_qty = min(target_qty, mkt_max)
+    qty_str = round_to_step(target_qty, mkt_step)
+    if Decimal(qty_str) < Decimal(str(mkt_min)):
         return {"ok": False, "error": "Partial qty below minQty"}
 
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
+    pt_cid = f"vnspt_{sym[:6]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
     ok, res = _signed_fapi(
         account_id,
         mode,
@@ -1162,12 +1266,52 @@ def execute_partial_tp_and_breakeven(
             "type": "MARKET",
             "quantity": qty_str,
             "reduceOnly": "true",
+            "newClientOrderId": pt_cid,
             "newOrderRespType": "RESULT",
         },
     )
+    if (not ok) and _is_transient_binance_error(res):
+        p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=pt_cid, attempts=3)
+        if p_ok:
+            ok, res = True, p_res
+    # Recover cleanly from Binance -2022 ('ReduceOnly Order is rejected' caused by resting LIMIT TP orders!)
+    if (not ok) and _is_reduce_only_rejected(res):
+        p2_ok, live_amt2 = _get_exchange_position_amt(account_id, mode, sym)
+        if p2_ok and abs(live_amt2) <= 0:
+            return {"ok": False, "error": f"Vị thế {sym} đã đóng sẵn trên sàn Binance."}
+        _cancel_non_stop_reduce_only_orders(account_id, mode, sym)
+        retry_qty = min(close_qty, abs(live_amt2)) if (p2_ok and abs(live_amt2) > 0) else target_qty
+        if mkt_max > 0:
+            retry_qty = min(retry_qty, mkt_max)
+        qty_str2 = round_to_step(retry_qty, mkt_step)
+        if Decimal(qty_str2) >= Decimal(str(mkt_min)):
+            pt_cid2 = f"vnsp2_{sym[:6]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
+            ok, res = _signed_fapi(
+                account_id,
+                mode,
+                "POST",
+                "/fapi/v1/order",
+                {
+                    "symbol": sym,
+                    "side": close_side,
+                    "type": "MARKET",
+                    "quantity": qty_str2,
+                    "reduceOnly": "true",
+                    "newClientOrderId": pt_cid2,
+                    "newOrderRespType": "RESULT",
+                },
+            )
+            if (not ok) and _is_transient_binance_error(res):
+                p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=pt_cid2, attempts=3)
+                if p_ok:
+                    ok, res = True, p_res
     if not ok:
         msg = res.get("msg") if isinstance(res, dict) else str(res)
         return {"ok": False, "error": f"Không chốt được 50% {sym}: {msg}"}
+    if float(res.get("executedQty") or 0.0) <= 0 and isinstance(res, dict) and res.get("orderId"):
+        p_ok, p_res = _poll_order_fill(account_id, mode, sym, order_id=str(res.get("orderId")), attempts=2)
+        if p_ok and p_res:
+            res = p_res
 
     # GUARD #6 — Cancel-Old-Before-New (avoids Binance -4130 duplicate closePosition=true rejection!) + rollback old SL on failure
     sl_ok = update_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
@@ -1258,54 +1402,105 @@ def close_futures_position(
         return {"ok": True, "order_id": "", "fill_price": 0.0, "already_closed": True}
 
     flt = _get_symbol_filters(mode, sym)
+    mkt_step = str(flt.get("marketStepSize") or flt["stepSize"])
+    mkt_max = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
     close_qty = abs(live_amt) if (pos_ok and abs(live_amt) > 0) else qty
-    qty_str = round_to_step(close_qty, flt["stepSize"], round_nearest=True)
-    if Decimal(qty_str) <= 0:
+    if Decimal(round_to_step(close_qty, mkt_step, round_nearest=True)) <= 0:
         _cancel_symbol_orders(account_id, mode, sym)
         return {"ok": True, "order_id": "", "fill_price": 0.0}
+
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
-    cls_cid = f"vnsc_{sym[:7]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
-    ok, res = _signed_fapi(
-        account_id,
-        mode,
-        "POST",
-        "/fapi/v1/order",
-        {
-            "symbol": sym,
-            "side": close_side,
-            "type": "MARKET",
-            "quantity": qty_str,
-            "reduceOnly": "true",
-            "newClientOrderId": cls_cid,
-            "newOrderRespType": "RESULT",
-        },
-    )
-    if (not ok) and _is_transient_binance_error(res):
-        p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=cls_cid, attempts=3)
-        if p_ok:
-            ok, res = True, p_res
-    if not ok:
-        msg = res.get("msg") if isinstance(res, dict) else str(res)
-        return {"ok": False, "error": msg}
-    if float(res.get("executedQty") or 0.0) <= 0 and isinstance(res, dict) and res.get("orderId"):
-        p_ok, p_res = _poll_order_fill(account_id, mode, sym, order_id=str(res.get("orderId")), attempts=2)
-        if p_ok and p_res:
-            res = p_res
+
+    def _fire_reduce_close(slice_qty: float, retry_prefix: str = "vnsc") -> Tuple[bool, Any]:
+        q_str = round_to_step(slice_qty, mkt_step, round_nearest=True)
+        if Decimal(q_str) <= 0:
+            return True, {"orderId": "", "avgPrice": "0", "executedQty": "0"}
+        cid = f"{retry_prefix}_{sym[:6]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
+        c_ok, c_res = _signed_fapi(
+            account_id,
+            mode,
+            "POST",
+            "/fapi/v1/order",
+            {
+                "symbol": sym,
+                "side": close_side,
+                "type": "MARKET",
+                "quantity": q_str,
+                "reduceOnly": "true",
+                "newClientOrderId": cid,
+                "newOrderRespType": "RESULT",
+            },
+        )
+        if (not c_ok) and _is_transient_binance_error(c_res):
+            p_ok, p_res = _poll_order_fill(account_id, mode, sym, client_order_id=cid, attempts=3)
+            if p_ok:
+                c_ok, c_res = True, p_res
+        if c_ok and isinstance(c_res, dict) and float(c_res.get("executedQty") or 0.0) <= 0 and c_res.get("orderId"):
+            p_ok, p_res = _poll_order_fill(account_id, mode, sym, order_id=str(c_res.get("orderId")), attempts=2)
+            if p_ok and p_res:
+                c_res = p_res
+        return c_ok, c_res
+
+    # Chunk across MARKET_LOT_SIZE.maxQty when closing large low-priced meme positions (avoids -4005!)
+    remaining = float(close_qty)
+    chunks: List[float] = []
+    if mkt_max > 0 and remaining > mkt_max:
+        while remaining > 0 and len(chunks) < 10:
+            slc = min(remaining, mkt_max)
+            chunks.append(slc)
+            remaining = max(0.0, remaining - slc)
+    else:
+        chunks = [remaining]
+
+    total_exec_q = 0.0
+    total_exec_val = 0.0
+    last_oid = ""
+    for idx_c, slc_q in enumerate(chunks):
+        ok, res = _fire_reduce_close(slc_q, retry_prefix="vnsc")
+        # Recover cleanly from Binance -2022 ('ReduceOnly Order is rejected' due to resting LIMIT TP orders!)
+        if (not ok) and _is_reduce_only_rejected(res):
+            p2_ok, live_amt2 = _get_exchange_position_amt(account_id, mode, sym)
+            if p2_ok and abs(live_amt2) <= 0:
+                _cancel_symbol_orders(account_id, mode, sym)
+                return {
+                    "ok": True,
+                    "order_id": last_oid,
+                    "fill_price": round(total_exec_val / total_exec_q, 6) if total_exec_q > 0 else 0.0,
+                    "already_closed": total_exec_q <= 0,
+                }
+            # Cancel ONLY non-stop LIMIT orders so STOP_MARKET remains intact if retry still fails!
+            _cancel_non_stop_reduce_only_orders(account_id, mode, sym)
+            fresh_slc = min(abs(live_amt2), mkt_max) if (p2_ok and abs(live_amt2) > 0 and mkt_max > 0) else (abs(live_amt2) if (p2_ok and abs(live_amt2) > 0) else slc_q)
+            ok, res = _fire_reduce_close(fresh_slc, retry_prefix="vnscr")
+        if not ok:
+            msg = res.get("msg") if isinstance(res, dict) else str(res)
+            return {"ok": False, "error": msg}
+        if isinstance(res, dict):
+            last_oid = str(res.get("orderId") or last_oid)
+            eq = float(res.get("executedQty") or slc_q)
+            ap = float(res.get("avgPrice") or 0.0)
+            if eq > 0 and ap > 0:
+                total_exec_q += eq
+                total_exec_val += eq * ap
+        if idx_c + 1 < len(chunks):
+            time.sleep(0.15)
+
     _cancel_symbol_orders(account_id, mode, sym)
     return {
         "ok": True,
-        "order_id": str(res.get("orderId", "")),
-        "fill_price": float(res.get("avgPrice") or 0.0),
+        "order_id": last_oid,
+        "fill_price": round(total_exec_val / total_exec_q, 6) if total_exec_q > 0 else 0.0,
     }
 
 
 def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
-    """Queries live positions on Binance and immediately closes ALL of them, reporting any failures explicitly."""
+    """Queries live positions on Binance, immediately closes ALL of them, and cancels any leftover orders."""
     ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v2/positionRisk")
     if not ok or not isinstance(data, list):
         return {"ok": False, "closed": 0, "failed_symbols": [], "error": str(data)}
     closed = 0
     failed_symbols: List[str] = []
+    closed_syms = set()
     for p in data:
         amt = float(p.get("positionAmt") or 0.0)
         if abs(amt) <= 0:
@@ -1315,8 +1510,16 @@ def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
         r = close_futures_position(account_id, mode, sym, side, abs(amt))
         if r.get("ok"):
             closed += 1
+            closed_syms.add(sym)
         else:
             failed_symbols.append(f"{sym} ({r.get('error', 'unknown')})")
+    # Also sweep any orphan open LIMIT/Algo orders on symbols with zero position (never touches failed symbols' SLs!)
+    failed_sym_names = {fs.split(" ", 1)[0] for fs in failed_symbols}
+    o_ok, o_rows = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders")
+    if o_ok and isinstance(o_rows, list):
+        for sym_o in {str(o.get("symbol") or "").upper() for o in o_rows if o.get("symbol")}:
+            if sym_o not in closed_syms and sym_o not in failed_sym_names:
+                _cancel_symbol_orders(account_id, mode, sym_o)
     return {
         "ok": len(failed_symbols) == 0,
         "closed": closed,

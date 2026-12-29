@@ -131,17 +131,18 @@ def _scheduler_loop() -> None:
 
                 if reason:
                     res = run_bot_cycle(user_id=None)
-                    record_auto_scan_run(reason, res)
-                    with _SCHED_LOCK:
-                        _SCHED_STATE["last_run_at"] = _utc_iso()
-                        _SCHED_STATE["last_run_reason"] = reason
-                        _SCHED_STATE["last_summary"] = res
-                        _SCHED_STATE["runs_count"] = int(_SCHED_STATE["runs_count"]) + 1
-                        if bucket_4h > last_4h_bucket:
-                            _SCHED_STATE["last_4h_bucket"] = bucket_4h
-                        if bucket_1h > last_1h_bucket:
-                            _SCHED_STATE["last_1h_bucket"] = bucket_1h
-                        _SCHED_STATE["last_pos_check_ts"] = now_ts
+                    if not res.get("skipped"):
+                        record_auto_scan_run(reason, res)
+                        with _SCHED_LOCK:
+                            _SCHED_STATE["last_run_at"] = _utc_iso()
+                            _SCHED_STATE["last_run_reason"] = reason
+                            _SCHED_STATE["last_summary"] = res
+                            _SCHED_STATE["runs_count"] = int(_SCHED_STATE["runs_count"]) + 1
+                            if bucket_4h > last_4h_bucket:
+                                _SCHED_STATE["last_4h_bucket"] = bucket_4h
+                            if bucket_1h > last_1h_bucket:
+                                _SCHED_STATE["last_1h_bucket"] = bucket_1h
+                            _SCHED_STATE["last_pos_check_ts"] = now_ts
         except Exception:
             # Never crash daemon loop
             pass

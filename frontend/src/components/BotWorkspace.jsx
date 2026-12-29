@@ -709,10 +709,14 @@ export default function BotWorkspace({
       const res = await botRunCycle(accountId)
       await loadAllData()
       await loadSecondaryTab(activeTab)
-      notifyToast(
-        'success',
-        `Đã quét ${res.scanned_symbols}${res.target_symbols ? `/${res.target_symbols}` : ''} mã · ${res.signals_found} tín hiệu · Mở ${res.opened} / Đóng ${res.closed} lệnh.`,
-      )
+      if (res?.skipped) {
+        notifyToast('info', 'Auto Cron 24/7 đang quét cùng thời điểm — Bot đã tự tránh chạy trùng an toàn!')
+      } else {
+        notifyToast(
+          'success',
+          `Đã quét ${res.scanned_symbols}${res.target_symbols ? `/${res.target_symbols}` : ''} mã · ${res.signals_found} tín hiệu · Mở ${res.opened} / Đóng ${res.closed} lệnh.`,
+        )
+      }
     } catch (err) {
       notifyToast('error', extractApiError(err))
     } finally {
@@ -4101,7 +4105,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: CREATE ACCOUNT ================= */}
       {showCreateAcct && (
-        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setShowCreateAcct(false))}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => { setShowCreateAcct(false); setCreatingForLive(false); setNewAcctConfirmCode('') })}>
           <form className="tv-bot-modal" onSubmit={handleCreateAccount} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>
@@ -4109,7 +4113,7 @@ export default function BotWorkspace({
                   ? '💰 Bước 1: Tạo khung Ví Trade Thật (LIVE)'
                   : '🧪 Tạo Tài khoản Bot Test / Demo mới'}
               </h3>
-              <button type="button" onClick={() => { setShowCreateAcct(false); setCreatingForLive(false) }}><X size={16} /></button>
+              <button type="button" onClick={() => { setShowCreateAcct(false); setCreatingForLive(false); setNewAcctConfirmCode('') }}><X size={16} /></button>
             </div>
             {creatingForLive && (
               <div className="tv-bot-live-guide-box" style={{ marginBottom: 8, padding: '8px 11px' }}>
@@ -4393,7 +4397,7 @@ export default function BotWorkspace({
                 <span>↺ Mặc định tốt nhất</span>
               </button>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="tv-bot-ghost-btn" onClick={() => setShowCreateAcct(false)}>Hủy</button>
+                <button type="button" className="tv-bot-ghost-btn" onClick={() => { setShowCreateAcct(false); setCreatingForLive(false); setNewAcctConfirmCode('') }}>Hủy</button>
                 <button type="submit" className="tv-bot-primary-btn compact">Tạo tài khoản</button>
               </div>
             </div>
@@ -4657,7 +4661,7 @@ export default function BotWorkspace({
 
       {/* ================= MODAL: WRITE-ONLY ENCRYPTED API KEY VAULT ================= */}
       {vaultAcct && (
-        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => { setVaultAcct(null); setEd25519PubKey('') })}>
+        <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => { setVaultAcct(null); setEd25519PubKey(''); setVaultForm((p) => ({ ...p, api_key: '', api_secret: '', confirm_code: '' })) })}>
           <form className="tv-bot-modal" onSubmit={handleSaveVault} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>
@@ -4665,7 +4669,7 @@ export default function BotWorkspace({
                   ? `💰 Két sắt API Key LIVE (Tiền thật) · ${vaultAcct.name}`
                   : `🧪 Két sắt API Key DEMO / TESTNET · ${vaultAcct.name}`}
               </h3>
-              <button type="button" onClick={() => { setVaultAcct(null); setEd25519PubKey('') }}><X size={16} /></button>
+              <button type="button" onClick={() => { setVaultAcct(null); setEd25519PubKey(''); setVaultForm((p) => ({ ...p, api_key: '', api_secret: '', confirm_code: '' })) }}><X size={16} /></button>
             </div>
             {savedKeys.length > 0 && (() => {
               const targetIsLive = isLiveWallet(vaultAcct)
@@ -4877,7 +4881,7 @@ export default function BotWorkspace({
               </label>
             )}
             <div className="tv-bot-modal-foot">
-              <button type="button" className="tv-bot-ghost-btn" onClick={() => setVaultAcct(null)}>Hủy</button>
+              <button type="button" className="tv-bot-ghost-btn" onClick={() => { setVaultAcct(null); setEd25519PubKey(''); setVaultForm((p) => ({ ...p, api_key: '', api_secret: '', confirm_code: '' })) }}>Hủy</button>
               <button type="submit" className="tv-bot-primary-btn compact">Mã hóa &amp; Lưu Write-Only</button>
             </div>
           </form>

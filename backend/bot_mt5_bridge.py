@@ -237,7 +237,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.05"
+#property version   "2.06"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -327,14 +327,35 @@ string ResolveBrokerSymbol(string canonical) {{
 
 string StripBrokerSuffix(string brokerSym) {{
    string s = brokerSym;
-   StringToUpper(s);
    int posDot = StringFind(s, ".");
    if(posDot > 0) s = StringSubstr(s, 0, posDot);
    int posUnd = StringFind(s, "_");
    if(posUnd > 0) s = StringSubstr(s, 0, posUnd);
+   // Strip lowercase Exness suffix 'm' / 'c' (e.g. AAPLm -> AAPL, XAUUSDm -> XAUUSD) BEFORE uppercasing
+   // so uppercase tickers ending in M/C like IBM or BAC stay intact!
+   int n = StringLen(s);
+   if(n >= 3) {{
+      ushort lastCh = StringGetCharacter(s, n - 1);
+      if(lastCh == 'm' || lastCh == 'c' || lastCh == 'z') {{
+         s = StringSubstr(s, 0, n - 1);
+      }}
+   }}
+   StringToUpper(s);
    if(StringFind(s, "XAUUSD") == 0) return "XAUUSD";
    if(StringFind(s, "XAGUSD") == 0) return "XAGUSD";
    return s;
+}}
+
+bool IsTransientTradeRetcode(uint rc) {{
+   return (
+      rc == TRADE_RETCODE_REQUOTE
+      || rc == TRADE_RETCODE_PRICE_CHANGED
+      || rc == TRADE_RETCODE_PRICE_OFF
+      || rc == TRADE_RETCODE_TOO_MANY_REQUESTS
+      || rc == TRADE_RETCODE_CONNECTION
+      || rc == TRADE_RETCODE_TIMEOUT
+      || rc == TRADE_RETCODE_BROKER_BUSY
+   );
 }}
 
 double NormalizeLot(string sym, double rawLot) {{
@@ -638,9 +659,26 @@ void ExecuteCommandObject(string cmdObj) {{
          slPrice = NormalizeDouble(slPrice, digits);
       }}
       double vol = NormalizeLot(sym, lots);
+      double pyrFloorSl = slPrice;
       string cmt = (action == "PYRAMID_ADD") ? "VNStockProBot_PYR" : "VNStockProBot";
-      if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, cmt);
-      else               ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, cmt);
+      for(int attempt = 0; attempt < 3; attempt++) {{
+         if(attempt > 0) {{
+            Sleep(350);
+            bid = SymbolInfoDouble(sym, SYMBOL_BID);
+            ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+            minGap = GetMinStopDistance(sym, bid, ask);
+            if(side == "LONG" && ask > 0 && slDist > 0) {{
+               slPrice = NormalizeDouble(MathMin(ask - MathMax(slDist, minGap), bid - minGap), digits);
+               if(action == "PYRAMID_ADD" && pyrFloorSl > 0 && pyrFloorSl < bid - minGap) slPrice = MathMax(slPrice, pyrFloorSl);
+            }} else if(side == "SHORT" && bid > 0 && slDist > 0) {{
+               slPrice = NormalizeDouble(MathMax(bid + MathMax(slDist, minGap), ask + minGap), digits);
+               if(action == "PYRAMID_ADD" && pyrFloorSl > 0 && pyrFloorSl > ask + minGap) slPrice = MathMin(slPrice, pyrFloorSl);
+            }}
+         }}
+         if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, cmt);
+         else               ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, cmt);
+         if(ok || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+      }}
       fillPx = g_trade.ResultPrice();
       if(ok && fillPx <= 0.0) fillPx = (side == "LONG") ? ask : bid;
       fillLots = g_trade.ResultVolume();
@@ -657,7 +695,12 @@ void ExecuteCommandObject(string cmdObj) {{
                double curSl2 = PositionGetDouble(POSITION_SL);
                double curTp2 = PositionGetDouble(POSITION_TP);
                bool improve = (curSl2 <= 0.0) || (side == "LONG" && slPrice > curSl2) || (side == "SHORT" && slPrice < curSl2);
-               if(improve) g_trade.PositionModify(tk2, slPrice, curTp2);
+               if(improve) {{
+                  for(int mTry = 0; mTry < 3; mTry++) {{
+                     if(g_trade.PositionModify(tk2, slPrice, curTp2) || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                     Sleep(300);
+                  }}
+               }}
             }}
          }}
       }}
@@ -676,16 +719,28 @@ void ExecuteCommandObject(string cmdObj) {{
                if(ptype == POSITION_TYPE_SELL && slPrice <= ask + minGap) slPrice = NormalizeDouble(ask + minGap, digits);
             }}
             if(closeVol >= curVol - 0.0001 || (curVol - closeVol) < minLot - 0.0001) {{
-               if(slPrice > 0) ok = g_trade.PositionModify(tk, slPrice, 0.0);
-               else ok = true;
+               if(slPrice > 0) {{
+                  for(int ptTry = 0; ptTry < 3; ptTry++) {{
+                     ok = g_trade.PositionModify(tk, slPrice, 0.0);
+                     if(ok || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                     Sleep(300);
+                  }}
+               }} else ok = true;
                outSl = slPrice;
                if(!ok) err = g_trade.ResultRetcodeDescription();
             }} else {{
-               ok = g_trade.PositionClosePartial(tk, closeVol);
+               for(int pcTry = 0; pcTry < 3; pcTry++) {{
+                  ok = g_trade.PositionClosePartial(tk, closeVol);
+                  if(ok || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                  Sleep(350);
+               }}
                fillPx = g_trade.ResultPrice();
                fillLots = closeVol;
                if(ok && slPrice > 0) {{
-                  g_trade.PositionModify(tk, slPrice, 0.0);
+                  for(int pmTry = 0; pmTry < 3; pmTry++) {{
+                     if(g_trade.PositionModify(tk, slPrice, 0.0) || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                     Sleep(300);
+                  }}
                   outSl = slPrice;
                }}
                if(!ok) err = g_trade.ResultRetcodeDescription();
@@ -720,15 +775,20 @@ void ExecuteCommandObject(string cmdObj) {{
                outTp = curTp;
                continue;
             }}
-            bool modOk = g_trade.PositionModify(tk, tkSl, curTp);
+            bool modOk = false;
+            for(int slTry = 0; slTry < 3; slTry++) {{
+               modOk = g_trade.PositionModify(tk, tkSl, curTp);
+               if(modOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+               Sleep(300);
+            }}
             if(modOk) {{ ok = true; outSl = tkSl; outTp = curTp; }}
             else if(StringLen(err) == 0) err = g_trade.ResultRetcodeDescription();
          }}
       }}
-      if(!anyFound) err = "No matching bot position for UPDATE_SL";
+      if(!anyFound) {{ ok = true; err = "Already closed on MT5"; }}
    }}
    else if(action == "CLOSE") {{
-      // Close ALL bot tickets on this symbol (base + pyramid tickets!)
+      // Close ALL bot tickets on this symbol (base + pyramid tickets!) with transient requote retry!
       bool anyFound = false;
       bool allOk = true;
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
@@ -736,12 +796,18 @@ void ExecuteCommandObject(string cmdObj) {{
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
             anyFound = true;
-            if(!g_trade.PositionClose(tk)) {{ allOk = false; err = g_trade.ResultRetcodeDescription(); }}
+            bool clsOk = false;
+            for(int clTry = 0; clTry < 3; clTry++) {{
+               clsOk = g_trade.PositionClose(tk);
+               if(clsOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+               Sleep(350);
+            }}
+            if(!clsOk) {{ allOk = false; err = g_trade.ResultRetcodeDescription(); }}
             else fillPx = g_trade.ResultPrice();
          }}
       }}
-      ok = anyFound && allOk;
-      if(!anyFound) err = "No matching bot position for CLOSE";
+      if(!anyFound) {{ ok = true; err = "Already closed on MT5"; }}
+      else ok = allOk;
    }}
    else if(action == "PANIC_CLOSE_ALL") {{
       ok = true;
@@ -749,7 +815,13 @@ void ExecuteCommandObject(string cmdObj) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
-            if(!g_trade.PositionClose(tk)) ok = false;
+            bool pOk = false;
+            for(int pnTry = 0; pnTry < 3; pnTry++) {{
+               pOk = g_trade.PositionClose(tk);
+               if(pOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+               Sleep(350);
+            }}
+            if(!pOk) ok = false;
          }}
       }}
    }}

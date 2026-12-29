@@ -1075,6 +1075,9 @@ def bot_create_account(req: AccountCreateRequest, request: Request, ctx: Dict[st
         raise HTTPException(status_code=400, detail="Chế độ không hợp lệ (ALERT_ONLY / PAPER / TESTNET / LIVE).")
     if mode == "LIVE":
         raise HTTPException(status_code=400, detail="Tài khoản mới phải tạo ở chế độ PAPER hoặc ALERT_ONLY trước khi nâng lên LIVE.")
+    direction_u = str(req.direction or "BOTH").upper()
+    if direction_u not in ("BOTH", "LONG", "SHORT"):
+        raise HTTPException(status_code=400, detail="Chiều giao dịch không hợp lệ (BOTH / LONG / SHORT).")
 
     strat = STRATEGY_CATALOG[req.strategy]
     saved_key_id = (req.saved_key_id or "").strip()
@@ -1149,6 +1152,12 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
         updates["market"] = st["market"]
         updates["timeframe"] = st["timeframe"]
         updates["htf_timeframe"] = st["htf_timeframe"]
+
+    if "direction" in updates:
+        dir_u = str(updates["direction"] or "").upper()
+        if dir_u not in ("BOTH", "LONG", "SHORT"):
+            raise HTTPException(status_code=400, detail="Chiều giao dịch không hợp lệ (BOTH / LONG / SHORT).")
+        updates["direction"] = dir_u
 
     target_mode = str(updates.get("mode", existing["mode"])).upper()
     if "mode" in updates:
@@ -1543,6 +1552,8 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
 @bot_router.post("/run-cycle")
 def bot_run_cycle(account_id: Optional[str] = Query(default=None), ctx: Dict[str, Any] = Depends(_require_auth)):
     res = run_bot_cycle(user_id=ctx["user"]["id"], account_id=account_id)
+    if res.get("skipped"):
+        return res
     tgt_n = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
     append_audit_log(
         user_id=ctx["user"]["id"],
@@ -2447,6 +2458,14 @@ def bot_cron_tick(
         }
     prev_last_run_at = str(auto_cfg.get("last_run_at") or "")
     res = run_bot_cycle(user_id=None)
+    if res.get("skipped"):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": str(res.get("reason") or "cycle_already_running"),
+            "scheduler": get_scheduler_status(),
+            "storage": get_storage_status(),
+        }
     record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
     try:
         check_and_alert_cron_gap(prev_last_run_at)

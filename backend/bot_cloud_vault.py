@@ -259,17 +259,37 @@ def push_vault_snapshot(db_path: Path) -> bool:
             ct = encode_db_bytes(raw_bytes)
             # Monotonic millisecond revision so concurrent Vercel Lambdas NEVER regress revision numbers!
             next_rev = max(_LOCAL_REVISION + 1, int(time.time() * 1000))
-            _supabase_rest(
-                "POST",
-                "bot_encrypted_vault?on_conflict=vault_id",
-                payload={
-                    "vault_id": _VAULT_ROW_ID,
-                    "ciphertext": ct,
-                    "revision": next_rev,
-                    "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                },
-                extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
-            )
+            payload = {
+                "vault_id": _VAULT_ROW_ID,
+                "ciphertext": ct,
+                "revision": next_rev,
+                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            last_exc: Optional[Exception] = None
+            for attempt in range(3):
+                try:
+                    _supabase_rest(
+                        "POST",
+                        "bot_encrypted_vault?on_conflict=vault_id",
+                        payload=payload,
+                        extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+                    )
+                    last_exc = None
+                    break
+                except urllib.error.HTTPError as he:
+                    last_exc = he
+                    if he.code in (429, 500, 502, 503, 504) and attempt < 2:
+                        time.sleep(0.4 * (attempt + 1))
+                        continue
+                    raise
+                except Exception as ne:
+                    last_exc = ne
+                    if attempt < 2:
+                        time.sleep(0.4 * (attempt + 1))
+                        continue
+                    raise
+            if last_exc is not None:
+                raise last_exc
             _LOCAL_REVISION = next_rev
             _LAST_PULL_TS = time.time()
             return True
