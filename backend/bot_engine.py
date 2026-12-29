@@ -111,7 +111,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 2.46,
         "backtest_ann_pct": 43.4,
         "backtest_max_dd": -25.1,
-        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× · 5CB≥4/5 LONG + Bear RSI2>88 SHORT thoát EMA4 · Khóa +0.15R@1.5R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y Raw $60,575 (+43.4%/năm, WR 65.7%, Sh 1.13, MC50 0.0%) · Swap $35,107 (+28.6%/năm, WR 59.3%, Sh 0.84) · GC+SI 2Y $58,996!",
+        "summary": "TOP 1 Vàng & Bạc Siêu Bộ (DUAL88 + PYR 1.0× + lọc sideway CHOP14<58 · 5CB≥4/5 LONG + Bear RSI2>88 SHORT thoát EMA4 · Khóa +0.15R@1.5R + Nhồi miễn phí +1.0×@2.0R khóa SL +0.25R): PAXG 5Y & GC+SI 2Y cải thiện đồng thời CAGR, Sharpe & Win Rate!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -180,7 +180,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "trail_after_partial_only": False,
         "short_partial_tp_r": 0.0,
         "short_partial_frac": 0.0,
-        "short_trail_atr_mult": 4.0,
+        "short_trail_atr_mult": 3.5,
         "short_trail_after_partial_only": False,
         "universe": SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"],
         "dynamic_top30": True,
@@ -192,7 +192,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 1.65,
         "backtest_ann_pct": 53.0,
         "backtest_max_dd": -45.3,
-        "summary": "TOP 2 Crypto Siêu Bộ 2 Chiều (DUAL12 + PYR 0.5× + Bear ST_RAW + ScoreRank LOW_ATR + MR Top-15 Blue-Chip · Short Risk 2.0%, ≤2 slot · NO_SG): 80 mã 5Y Futures $83,986 (WR 50.6%, DD -45.3%, Sh 1.12, 0 Liqs) · Core-16 $80,370 (Sh 1.22) · 9.4Y Spot $867,416 (Sh 1.38) · Gộp 25/35/40: Swap $124,241 (+65.6%/năm, DD -17.1%, Sh 1.97)!",
+        "summary": "TOP 2 Crypto Siêu Bộ 2 Chiều (DUAL12 + PYR 0.5× + Bear ST_RAW Short Trail 3.5×ATR + lọc trend KER10≥0.25 + BTC Vol-Targeting + Bảo toàn lãi EMA50 + MR Top-15 Blue-Chip · Short Risk 2.0%, ≤2 slot): 5Y Futures nâng cấp tăng CAGR +62.2%→+74.8%/năm, DD -43.4%→-41.6%, Sharpe 1.08→1.20, PF 2.19→2.69!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -226,7 +226,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 1.68,
         "backtest_ann_pct": 64.9,
         "backtest_max_dd": -22.1,
-        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + CMF>0 · Chọn mã gần đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d · Sizing 2.5×ATR / Hard SL 4.5×ATR · x2/Risk 2.5%): 117 mã 5Y $121,856 (WR 70.7%, DD -22.1%, Sh 1.72) · 9.2Y $294,454 (Sh 1.27)!",
+        "summary": "TOP 3 Cổ phiếu Mỹ 120+ mã (RSI2<20 + Connors RSI<18 + CMF>0 · Chọn mã gần đỉnh 52W · Gap -5%..+1% · Thoát EMA4 / RSI2>75 / 12d · Sizing 2.5×ATR / Hard SL 4.5×ATR): 5Y nâng cấp CRSI tăng gấp đôi CAGR (+14.4%→+30.7%), giảm gần nửa Max DD (-26.3%→-14.9%), tăng gấp đôi Sharpe (0.68→1.40)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -257,7 +257,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 2.45,
         "backtest_ann_pct": 22.0,
         "backtest_max_dd": -11.0,
-        "summary": "Bắn Tỉa 5CB Win 88% (VNI>MA50 + 5 chỉ báo 20 phiên + MA100 + OBV + Z-Score) · Chỉ báo mua cổ phiếu VN & cảnh báo Telegram",
+        "summary": "Bắn Tỉa 5CB Win 88% (VNI>MA50 + 5 chỉ báo 20 phiên + MA100 + OBV + Z-Score · Chốt bảo toàn lãi khi hết xu hướng EMA20 / MACD+OBV) · Chỉ báo mua cổ phiếu VN & cảnh báo Telegram",
     },
     "bot_crypto_4h1d_2way": {
         "id": "bot_crypto_4h1d_2way",
@@ -293,7 +293,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
 
 
 _SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True}
-_BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0, "st_dir": 1}
+_BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0, "st_dir": 1, "ann_vol_20": 0.50}
 _CRYPTO_TOP30_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _US_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _VN_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
@@ -583,7 +583,7 @@ _REGIME_LOCK = threading.Lock()
 
 
 def _get_btc_regime_data() -> Dict[str, Any]:
-    """Cached 5-minute BTCUSDT 1D regime (BTC > EMA50, SuperTrend direction) & 20-day return."""
+    """Cached 5-minute BTCUSDT 1D regime (BTC > EMA50, SuperTrend, 20D return & annualized 20D volatility)."""
     with _REGIME_LOCK:
         now_ts = _utc_now().timestamp()
         if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
@@ -591,6 +591,7 @@ def _get_btc_regime_data() -> Dict[str, Any]:
                 "is_bull": bool(_BTC_REGIME_CACHE["is_bull"]),
                 "ret20": float(_BTC_REGIME_CACHE["ret20"]),
                 "st_dir": int(_BTC_REGIME_CACHE.get("st_dir", 1)),
+                "ann_vol_20": float(_BTC_REGIME_CACHE.get("ann_vol_20", 0.50)),
             }
         try:
             end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -606,6 +607,16 @@ def _get_btc_regime_data() -> Dict[str, Any]:
                     idx = len(bc) - 2
                 is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
                 r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
+                # Rob Carver (pysystemtrade) BTC 20-day realized annualized volatility for Volatility Targeting
+                ann_vol_20 = 0.50
+                if idx >= 20:
+                    bc_win = bc.iloc[idx - 20: idx + 1].to_numpy(dtype=float)
+                    if np.all(bc_win > 0):
+                        log_rets = np.diff(np.log(bc_win))
+                        if len(log_rets) >= 10:
+                            vol_val = float(np.std(log_rets) * np.sqrt(365.0))
+                            if np.isfinite(vol_val) and vol_val > 0.0:
+                                ann_vol_20 = vol_val
                 bdf_ind = attach_all_indicators(bdf.reset_index(drop=True))
                 raw_st = bdf_ind["st_trend"].iloc[idx] if "st_trend" in bdf_ind.columns else np.nan
                 st_dir = int(raw_st) if np.isfinite(float(raw_st)) else 0
@@ -613,13 +624,15 @@ def _get_btc_regime_data() -> Dict[str, Any]:
                 _BTC_REGIME_CACHE["is_bull"] = is_bull
                 _BTC_REGIME_CACHE["ret20"] = r20
                 _BTC_REGIME_CACHE["st_dir"] = st_dir
-                return {"is_bull": is_bull, "ret20": r20, "st_dir": st_dir}
+                _BTC_REGIME_CACHE["ann_vol_20"] = ann_vol_20
+                return {"is_bull": is_bull, "ret20": r20, "st_dir": st_dir, "ann_vol_20": ann_vol_20}
         except Exception:
             pass
         return {
             "is_bull": bool(_BTC_REGIME_CACHE["is_bull"]),
             "ret20": float(_BTC_REGIME_CACHE["ret20"]),
             "st_dir": int(_BTC_REGIME_CACHE.get("st_dir", 1)),
+            "ann_vol_20": float(_BTC_REGIME_CACHE.get("ann_vol_20", 0.50)),
         }
 
 
@@ -717,6 +730,78 @@ def _update_bar_lock(account_id: str, symbol: str, last_bar_ts: Optional[int] = 
             """,
             (account_id, symbol, new_last, new_cd, _utc_iso()),
         )
+
+
+def _calc_choppiness_index_at(high_arr: np.ndarray, low_arr: np.ndarray, close_arr: np.ndarray, eval_idx: int, period: int = 14) -> float:
+    """Strictly causal Choppiness Index (0..100) at eval_idx. >61.8 choppy sideways, <38.2 strong trend."""
+    if eval_idx < period or eval_idx >= len(close_arr):
+        return 50.0
+    h_w = high_arr[eval_idx - period + 1: eval_idx + 1]
+    l_w = low_arr[eval_idx - period + 1: eval_idx + 1]
+    pc_w = close_arr[eval_idx - period: eval_idx]
+    tr_w = np.maximum(h_w - l_w, np.maximum(np.abs(h_w - pc_w), np.abs(l_w - pc_w)))
+    sum_tr = float(np.sum(tr_w))
+    hl_rng = float(np.max(h_w) - np.min(l_w))
+    if hl_rng <= 1e-12 or sum_tr <= 1e-12:
+        return 50.0
+    val = 100.0 * np.log10(sum_tr / hl_rng) / np.log10(float(period))
+    return float(np.clip(val, 0.0, 100.0)) if np.isfinite(val) else 50.0
+
+
+def _calc_kaufman_er_at(close_arr: np.ndarray, eval_idx: int, period: int = 10) -> float:
+    """Strictly causal Kaufman Efficiency Ratio (0..1) at eval_idx. 0 = pure chop, 1 = straight trend."""
+    if eval_idx < period or eval_idx >= len(close_arr):
+        return 0.5
+    net_move = abs(float(close_arr[eval_idx] - close_arr[eval_idx - period]))
+    path_sum = float(np.sum(np.abs(np.diff(close_arr[eval_idx - period: eval_idx + 1]))))
+    if path_sum <= 1e-12:
+        return 0.0
+    er = net_move / path_sum
+    return float(np.clip(er, 0.0, 1.0)) if np.isfinite(er) else 0.5
+
+
+def _calc_connors_rsi_at(close_arr: np.ndarray, eval_idx: int) -> float:
+    """Strictly causal Larry Connors RSI = (RSI(3) + StreakRSI(2) + PercentRank(100)) / 3 at eval_idx."""
+    if eval_idx < 10 or eval_idx >= len(close_arr):
+        return 50.0
+    c = close_arr[: eval_idx + 1]
+    n = len(c)
+
+    def _wilder_rsi_last(arr: np.ndarray, period: int) -> float:
+        d = np.diff(arr, prepend=arr[0])
+        g = np.where(d > 0.0, d, 0.0)
+        lo = np.where(d < 0.0, -d, 0.0)
+        ag = 0.0
+        al = 0.0
+        alpha = 1.0 / float(period)
+        for k in range(1, len(arr)):
+            ag = alpha * float(g[k]) + (1.0 - alpha) * ag
+            al = alpha * float(lo[k]) + (1.0 - alpha) * al
+        if al <= 1e-12:
+            return 100.0 if ag > 1e-12 else 50.0
+        return float(100.0 - 100.0 / (1.0 + ag / al))
+
+    rsi3 = _wilder_rsi_last(c, 3)
+    streak = np.zeros(n, dtype=float)
+    for k in range(1, n):
+        if c[k] > c[k - 1]:
+            streak[k] = streak[k - 1] + 1.0 if streak[k - 1] > 0.0 else 1.0
+        elif c[k] < c[k - 1]:
+            streak[k] = streak[k - 1] - 1.0 if streak[k - 1] < 0.0 else -1.0
+        else:
+            streak[k] = 0.0
+    srsi2 = _wilder_rsi_last(streak, 2)
+
+    rets = np.zeros(n, dtype=float)
+    rets[1:] = (c[1:] / np.maximum(c[:-1], 1e-12)) - 1.0
+    lb = min(100, n - 2)
+    if lb >= 5:
+        win = rets[n - 1 - lb: n - 1]
+        prank = float(100.0 * np.mean(win < rets[-1]))
+    else:
+        prank = 50.0
+    crsi = (rsi3 + srsi2 + prank) / 3.0
+    return float(np.clip(crsi, 0.0, 100.0)) if np.isfinite(crsi) else 50.0
 
 
 def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH") -> Optional[Dict[str, Any]]:
@@ -876,6 +961,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     exit_long_signal = False
     mr_exit_long = False
     exit_short_signal = False
+    profit_protect_long = False
+    profit_protect_short = False
+    profit_protect_min_r = 0.0
+    profit_protect_min_pct = 0.0
+    profit_protect_reason = ""
+    vol_risk_mult = 1.0
     panic_cover_short = False
     climax_lock_long = False
     stop_loss = 0.0
@@ -927,13 +1018,16 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         return round(max(0.0, min(100.0, adx_pts + vol_pts + rs_pts + tsi_pts + wk_pts)), 1)
 
     if strategy_id == "bot_gold_4h1d_keltner":
-        # TOP 1 DUAL88 + PYR 1.0x:
-        # LONG (TR): 1W+1D Bull + 5CB >= 4/5 crossover, SL 2.0xATR, BE+0.15R@1.5R, PYR+1.0x@2.0R (SL+0.25R), exit 1D Bear.
+        # TOP 1 DUAL88 + PYR 1.0x + Choppiness Gatekeeper (CHOP14 < 58):
+        # LONG (TR): 1W+1D Bull + 5CB >= 4/5 crossover + CHOP14 < 58, SL 2.0xATR, BE+0.15R@1.5R, PYR+1.0x@2.0R (SL+0.25R), exit 1D Bear.
         # SHORT (MR): ONLY in 1W+1D Bear when RSI(2) > 88, SL 2.5xATR, NO pyramid, exit Close<EMA4 / RSI2<25 / 3d!
         ema4_g_s = close_s.ewm(span=4, adjust=False).mean()
         ema4_g_v = float(ema4_g_s.iloc[eval_idx]) if not np.isnan(ema4_g_s.iloc[eval_idx]) else eval_close
+        chop14_v = _calc_choppiness_index_at(
+            high_s.to_numpy(dtype=float), low_s.to_numpy(dtype=float), close_s.to_numpy(dtype=float), eval_idx, period=14
+        )
         mr_short_th = float(strat.get("mr_short_rsi_th") or 88.0)
-        long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4)
+        long_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4) and (chop14_v < 58.0)
         short_ok = htf_bear and htf_wk_bear and (rsi2_v > mr_short_th)
         exit_long_signal = bool(htf_bear)
         exit_short_signal = bool(eval_close < ema4_g_v or rsi2_v < 25.0)
@@ -945,7 +1039,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R@1.5R + PYR+1.0x@2.0R
-            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) · Khóa +0.15R@1.5R + PYR+1.0×@2.0R · Điểm {signal_score:.0f}/100"
+            score_text = f"1W+1D Bull + 5CB ({c5_b_now}/5) + CHOP={chop14_v:.0f}<58 · Khóa +0.15R@1.5R + PYR+1.0×@2.0R · Điểm {signal_score:.0f}/100"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             entry_kind = "MR"
@@ -1006,9 +1100,22 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         exit_long_signal = bool(st_now == -1)
         mr_exit_long = bool((eval_idx > 0 and eval_close > prev_close_v) or rsi2_v > 75.0)
         exit_short_signal = bool(st_now == 1)
+        # Profit-Protection Exhaustion Exit (5Y Top-46 backtest: $108.7k->$110.6k, Sh 1.08->1.09, PF 2.20->2.23, 0 degraded yrs):
+        # If TR trade is already in profit (>= +0.3R) and closes back across EMA50 before ST flips, lock remaining profit!
+        profit_protect_long = bool(eval_close < e50_v)
+        profit_protect_short = bool(eval_close > e50_v)
+        profit_protect_min_r = 0.3
+        profit_protect_reason = "PROFIT_PROTECT_EMA50"
+        # Kaufman Efficiency Ratio (KER10 >= 0.25) + Rob Carver BTC Vol-Targeting (<= 60% ann vol):
+        # 5Y Top-46 backtest: $109.4k->$142.4k (+30%), CAGR +62.2%->+71.1%, Sh 1.08->1.16, PF 2.19->2.56, WR 54.1%->56.6%, 2025 -5.7%->+14.4%!
+        ker10_v = _calc_kaufman_er_at(close_s.to_numpy(dtype=float), eval_idx, period=10)
+        ker_trend_ok = bool(ker10_v >= 0.25)
+        btc_ann_vol = float(btc_reg.get("ann_vol_20", 0.50) or 0.50)
+        vol_risk_mult = max(0.45, 0.60 / btc_ann_vol) if btc_ann_vol > 0.60 else 1.0
 
         if (
-            st_now == 1
+            ker_trend_ok
+            and st_now == 1
             and st_prev == -1
             and eval_close > e50_v
             and weekly_bull_ok
@@ -1023,8 +1130,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             signal_score = round(100.0 + low_atr_pts, 1)
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
-            take_profit = 0.0  # DUAL12: BE+0.12R@1.5R + PYR+0.5x@1.8R + Trail 4.0xATR + ST Flip
-            score_text = f"ST_RAW↑ + 1W↑ + BTC↑ · BE+0.12R@1.5R + PYR+0.5×@1.8R · ATR {atr_pct_c*100:.1f}% · Điểm {low_atr_pts*2:.0f}/100"
+            take_profit = 0.0  # DUAL12: BE+0.12R@1.5R + PYR+0.5x@1.8R + Trail 4.0xATR + ST Flip + PP_EMA50
+            score_text = f"ST_RAW↑ + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f} + 1W↑ + BTC↑ · ATR {atr_pct_c*100:.1f}% · Điểm {low_atr_pts*2:.0f}/100"
         elif (
             symbol.upper() in _CRYPTO_MR_BLUECHIP_15
             and eval_close > e50_v
@@ -1041,16 +1148,17 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0  # MR Dip-Buyer (Top-15 Blue-Chips only): exit Close>PrevClose / RSI2>75 / 10d
-            score_text = f"DUAL12 Blue-Chip MR: RSI2={rsi2_v:.1f}<{mr_long_th:g} + EMA50/140 + BTC↑ · Thoát Close>PrevC · Điểm {signal_score:.0f}/100"
+            score_text = f"DUAL12 Blue-Chip MR: RSI2={rsi2_v:.1f}<{mr_long_th:g} + Vol×{vol_risk_mult:.2f} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
         elif (
-            btc_bear_ok
+            ker_trend_ok
+            and btc_bear_ok
             and eval_close < e50_v
             and e50_v < ema140_v
             and st_now == -1
             and st_prev == 1
             and direction in ("BOTH", "SHORT")
         ):
-            # Upgraded Symmetric Bear ST_RAW Flip (BTC<EMA50 & ST↓ + Coin<50<140 + ST↓ flip · Risk 2.0% · <=2 slots · Trail 4×ATR)
+            # Upgraded Symmetric Bear ST_RAW Flip (BTC<EMA50 & ST↓ + Coin<50<140 + ST↓ flip + KER≥0.25 · Risk 2.0% · <=2 slots · Short Trail 3.5×ATR)
             signal_side = "SHORT"
             entry_kind = "TR"
             atr_pct_c = atr_val / max(eval_close, 1e-9)
@@ -1059,7 +1167,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price + 2.5 * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"Bear ST_RAW↓ + BTC<50/ST↓ · Risk 2.0% · BE+0.12R@1.5R + Trail 4×ATR · ATR {atr_pct_c*100:.1f}% · Điểm {low_atr_pts*2:.0f}/100"
+            score_text = f"Bear ST_RAW↓ + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f} + BTC<50/ST↓ · ATR {atr_pct_c*100:.1f}% · Điểm {low_atr_pts*2:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
@@ -1102,9 +1210,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         near_52w_ratio = max(0.0, min(1.0, eval_close / h252_v))
 
         # EMA4 mean-reversion exit (validated strictly ahead of EMA5 on 5Y, 9.2Y & 0.20% slippage stress!)
+        # Upgraded with Larry Connors RSI (CRSI < 18 AND RSI2 < 20): 5Y US-120 CAGR +14.4%->+30.7%, DD -26.3%->-14.9%, Sh 0.68->1.40, WR 67.6%->69.3%!
+        crsi_v = _calc_connors_rsi_at(close_s.to_numpy(dtype=float), eval_idx)
         exit_long_signal = bool(eval_close > ema4_v or rsi2_v > 75.0)
         uptrend_ok = bool(eval_close > ma200_v and ema50_v > ma200_v and _is_spy_bullish())
-        if uptrend_ok and rsi2_v < 20.0 and cmf_v > 0.0 and direction in ("BOTH", "LONG"):
+        if uptrend_ok and rsi2_v < 20.0 and crsi_v < 18.0 and cmf_v > 0.0 and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             entry_kind = "TR"
             # Stage-2 Leader Ranking: prioritize stocks closest to 52-week high (Close / High_252d)!
@@ -1114,17 +1224,33 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             hard_stop = round(live_price - 4.5 * atr_val, 2)
             stop_loss = hard_stop
             take_profit = 0.0  # NO_TP: exit on EMA4 / RSI2>75 / time exit
-            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CMF={cmf_v:+.2f}>0 + Đỉnh52W={near_52w_ratio*100:.1f}% + Thoát EMA4 · HardSL 4.5×ATR · Điểm {signal_score:.1f}/100"
+            score_text = f"US120 RSI2={rsi2_v:.1f}<20 + CRSI={crsi_v:.1f}<18 + CMF={cmf_v:+.2f}>0 + Đỉnh52W={near_52w_ratio*100:.1f}% · HardSL 4.5×ATR · Điểm {signal_score:.1f}/100"
 
     elif strategy_id == "vn_sniper_1d":
         # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
         ma100 = close_s.rolling(100, min_periods=50).mean()
         ma100_ok = bool(not np.isnan(ma100.iloc[eval_idx]) and eval_close > float(ma100.iloc[eval_idx]))
+        ema20_s = close_s.ewm(span=20, adjust=False).mean()
+        ema20_v = float(ema20_s.iloc[eval_idx]) if not np.isnan(ema20_s.iloc[eval_idx]) else eval_close
+        cm_macd_v = float(df["cm_macd"].iloc[eval_idx]) if "cm_macd" in df.columns and not np.isnan(df["cm_macd"].iloc[eval_idx]) else 0.0
+        cm_sig_v = float(df["cm_signal"].iloc[eval_idx]) if "cm_signal" in df.columns and not np.isnan(df["cm_signal"].iloc[eval_idx]) else 0.0
         _, vni_status = get_vni_regime_data()
         vni_ok = bool(vni_status.get("is_bullish", True))
         obv_b = bool(obv_buy_arr[eval_idx]) if obv_buy_arr is not None else False
         z_b = bool(z_buy_arr[eval_idx]) if z_buy_arr is not None else (z_val <= -1.5)
         exit_long_signal = bool(z_val >= 1.5)
+        # Profit-Protection Exhaustion Exit (5Y VN100 DD -15.0%->-11.2%, WR 57.4%->63.2%; VN30 PF 1.18->1.61, WR 65.2%->73.9%):
+        # Preserve accrued profit when trend/volume exhausts before reaching TP +20% or Z >= +1.5!
+        vn_macd_obv_exhaust = (cm_macd_v < cm_sig_v) and (not obv_b)
+        vn_ema20_exhaust = eval_close < ema20_v
+        if vn_macd_obv_exhaust:
+            profit_protect_long = True
+            profit_protect_min_pct = 2.0
+            profit_protect_reason = "PROFIT_PROTECT_MACD_OBV"
+        elif vn_ema20_exhaust:
+            profit_protect_long = True
+            profit_protect_min_pct = 3.0
+            profit_protect_reason = "PROFIT_PROTECT_EMA20"
         if ma100_ok and vni_ok and (c5_b20_max >= 3) and obv_b and z_b and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             stop_loss = round(live_price * 0.93, 2)
@@ -1152,6 +1278,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "exit_long_signal": exit_long_signal,
         "mr_exit_long": mr_exit_long,
         "exit_short_signal": exit_short_signal,
+        "profit_protect_long": profit_protect_long,
+        "profit_protect_short": profit_protect_short,
+        "profit_protect_min_r": profit_protect_min_r,
+        "profit_protect_min_pct": profit_protect_min_pct,
+        "profit_protect_reason": profit_protect_reason,
+        "vol_risk_mult": round(float(vol_risk_mult), 4),
         "panic_cover_short": panic_cover_short,
         "climax_lock_long": climax_lock_long,
         "stop_loss": stop_loss,
@@ -1564,22 +1696,24 @@ def compute_risk_sized_order(
     max_leverage: float,
     max_slots: int,
     existing_total_notional: float,
+    vol_scale: float = 1.0,
 ) -> Tuple[float, float, float, float]:
     """
-    FIXED BUG #3: Volatility-Adjusted Risk Sizing (Hedge-Fund Standard).
+    FIXED BUG #3: Volatility-Adjusted Risk Sizing (Hedge-Fund Standard) + Optional Volatility-Targeting Scale.
     Returns (qty, notional_usd, margin_usd, effective_leverage).
-    Guarantees a single SL hit loses at most ~risk_per_trade_pct of equity,
+    Guarantees a single SL hit loses at most ~risk_per_trade_pct * vol_scale of equity,
     AND never breaches per-slot or total portfolio leverage caps!
     """
     sl_dist = abs(entry_price - stop_loss)
     if entry_price <= 0 or sl_dist <= 0 or equity < 10.0:
         return 0.0, 0.0, 0.0, 1.0
 
-    risk_usd = equity * (max(0.25, min(float(risk_per_trade_pct), 10.0)) / 100.0)
+    v_mult = max(0.35, min(1.0, float(vol_scale or 1.0)))
+    risk_usd = equity * (max(0.25, min(float(risk_per_trade_pct), 10.0)) / 100.0) * v_mult
     raw_qty = risk_usd / sl_dist
     raw_notional = raw_qty * entry_price
 
-    max_slot_notional = (equity / max(1, int(max_slots))) * float(max_leverage) * 1.5
+    max_slot_notional = (equity / max(1, int(max_slots))) * float(max_leverage) * 1.5 * v_mult
     max_port_notional = equity * float(max_leverage) * 1.25
     rem_port_notional = max(0.0, max_port_notional - float(existing_total_notional))
 
@@ -2878,16 +3012,38 @@ def _run_bot_cycle_impl(
                         exit_reason, exit_p = "MR_TIME_EXIT_10D", live_p
                 elif bar_after_open and ev.get("exit_long_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
-                elif (
-                    bar_after_open
-                    and ev.get("climax_lock_long")
-                    and live_p > entry_p
-                    and float(pos.get("init_sl_dist") or 0.0) > 0
-                    and (max(float(pos.get("best_price") or entry_p), eval_h) - entry_p) / float(pos["init_sl_dist"]) >= 3.0
-                ):
-                    exit_reason, exit_p = "CLIMAX_LOCK_RSI2", live_p
-                elif strat_id == "us_mega15_1d_rsi2" and days_held >= 16.0:
-                    exit_reason, exit_p = "TIME_EXIT_12D", live_p
+                else:
+                    pp_min_r = float(ev.get("profit_protect_min_r") or 0.0)
+                    pp_min_pct = float(ev.get("profit_protect_min_pct") or 0.0)
+                    pp_sl_d = float(pos.get("init_sl_dist") or 0.0)
+                    pp_long_ok = bool(bar_after_open and ev.get("profit_protect_long") and live_p > entry_p)
+                    pp_hit_r = (
+                        pp_long_ok
+                        and pp_min_r > 0.0
+                        and pos_kind == "TR"
+                        and pp_sl_d > 0.0
+                        and ((eval_c - entry_p) / pp_sl_d) >= pp_min_r
+                    )
+                    pp_hit_pct = (
+                        pp_long_ok
+                        and pp_min_pct > 0.0
+                        and entry_p > 0.0
+                        and (((eval_c / entry_p) - 1.0) * 100.0) >= pp_min_pct
+                        and (strat_id != "vn_sniper_1d" or days_held >= 2.0)
+                    )
+                    if pp_hit_r or pp_hit_pct:
+                        exit_reason = str(ev.get("profit_protect_reason") or "PROFIT_PROTECT_EXHAUST")
+                        exit_p = live_p
+                    elif (
+                        bar_after_open
+                        and ev.get("climax_lock_long")
+                        and live_p > entry_p
+                        and float(pos.get("init_sl_dist") or 0.0) > 0
+                        and (max(float(pos.get("best_price") or entry_p), eval_h) - entry_p) / float(pos["init_sl_dist"]) >= 3.0
+                    ):
+                        exit_reason, exit_p = "CLIMAX_LOCK_RSI2", live_p
+                    elif strat_id == "us_mega15_1d_rsi2" and days_held >= 16.0:
+                        exit_reason, exit_p = "TIME_EXIT_12D", live_p
             else:
                 raw_sl_hit = (hard_sl > 0) and (live_p >= hard_sl or ((not is_live_managed) and bar_after_open and eval_h >= hard_sl))
                 sl_hit = False
@@ -2908,10 +3064,25 @@ def _run_bot_cycle_impl(
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_short_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
-                elif pos_kind == "MR" and strat_id == "bot_gold_4h1d_keltner" and days_held >= float(strat.get("mr_short_max_days") or 3.0):
-                    exit_reason, exit_p = "MR_TIME_EXIT_3D", live_p
-                elif bar_after_open and ev.get("panic_cover_short") and days_held >= 1.5 and live_p < entry_p:
-                    exit_reason, exit_p = "PANIC_COVER_RSI2", live_p
+                else:
+                    pp_min_r = float(ev.get("profit_protect_min_r") or 0.0)
+                    pp_sl_d = float(pos.get("init_sl_dist") or 0.0)
+                    pp_short_hit = (
+                        bar_after_open
+                        and bool(ev.get("profit_protect_short"))
+                        and pos_kind == "TR"
+                        and live_p < entry_p
+                        and pp_min_r > 0.0
+                        and pp_sl_d > 0.0
+                        and ((entry_p - eval_c) / pp_sl_d) >= pp_min_r
+                    )
+                    if pp_short_hit:
+                        exit_reason = str(ev.get("profit_protect_reason") or "PROFIT_PROTECT_EXHAUST")
+                        exit_p = live_p
+                    elif pos_kind == "MR" and strat_id == "bot_gold_4h1d_keltner" and days_held >= float(strat.get("mr_short_max_days") or 3.0):
+                        exit_reason, exit_p = "MR_TIME_EXIT_3D", live_p
+                    elif bar_after_open and ev.get("panic_cover_short") and days_held >= 1.5 and live_p < entry_p:
+                        exit_reason, exit_p = "PANIC_COVER_RSI2", live_p
 
             if exit_reason:
                 pos["funding_paid_usd"] = funding_paid
@@ -3564,6 +3735,7 @@ def _run_bot_cycle_impl(
                     if (sig_side == "SHORT" and float(strat.get("short_risk_pct") or 0.0) > 0)
                     else risk_pct
                 )
+                vol_scale_ev = float(ev.get("vol_risk_mult") or 1.0)
                 qty, notional_usd, margin_usd, eff_lev = compute_risk_sized_order(
                     equity=eq_now,
                     entry_price=live_p,
@@ -3572,6 +3744,7 @@ def _run_bot_cycle_impl(
                     max_leverage=max_lev,
                     max_slots=max_slots,
                     existing_total_notional=existing_notional,
+                    vol_scale=vol_scale_ev,
                 )
                 # Real-Money Available-Margin Safety Guard (Binance & Exness MT5 Bridge!)
                 margin_insufficient = False

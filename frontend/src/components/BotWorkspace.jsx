@@ -141,7 +141,7 @@ const STRATEGY_META = {
   },
   us_mega15_1d_rsi2: {
     rank: 3,
-    label: '🥉 TOP 3 (120 mã Mỹ · RSI2<20 + CMF>0 · Đỉnh 52W · EMA4 · Gap -5%..+1%) · Cổ phiếu Mỹ & ETF 1D (x2)',
+    label: '🥉 TOP 3 (120 mã Mỹ · RSI2<20 + CRSI<18 + CMF>0 · Đỉnh 52W · EMA4 · Gap -5%..+1%) · Cổ phiếu Mỹ & ETF 1D (x2)',
     shortLabel: '🥉 TOP 3 · US-120 (Đỉnh 52W · EMA4)',
     defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 (Đỉnh 52W + EMA4 · Gap -5%..+1% · x2)',
     defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 Pro',
@@ -2921,7 +2921,7 @@ export default function BotWorkspace({
                                   <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                                   <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                                   <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: BE+0.15R@1.5R+PYR 1×+HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 L: ST+PYR 0.5× (LOW_ATR) / MR Top-15 | S: Bear ST↓ (R2%,≤2)' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 Đỉnh 52W · Gap -5%..+1% · Sz 2.5× / HardSL 4.5× · EMA4' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 L: CHOP<58 + BE+0.15R@1.5R + PYR 1× + HTF | S: Bear RSI>88 → EMA4' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 L: ST + KER≥0.25 + VolTarget + PYR 0.5× + EMA50 / MR Top-15 | S: Bear ST↓ Tr3.5× (R2%,≤2)' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 RSI2<20 + CRSI<18 · Đỉnh 52W · Gap -5%..+1% · Sz 2.5× / HardSL 4.5× · EMA4' : acct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                                   <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                                 </div>
                               )}
@@ -3294,7 +3294,9 @@ export default function BotWorkspace({
                                 : pos.strategy === 'bot_gold_4h1d_keltner'
                                 ? (pos.entry_kind === 'MR' || pos.side === 'SHORT' ? 'MR: EMA4 / RSI2<25' : (pos.pyr_done ? 'Đã nhồi PYR +1.0×' : 'BE+0.15R@1.5R · PYR@+2R'))
                                 : pos.strategy === 'bot_crypto_1d_supertrend'
-                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : pos.side === 'SHORT' ? 'Bear ST↓ · BE+0.12R · Tr4×' : (pos.pyr_done ? 'Đã nhồi PYR +0.5×' : 'BE+0.12R · PYR@+1.8R'))
+                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : pos.side === 'SHORT' ? 'Bear ST↓ · Tr3.5× · EMA50' : (pos.pyr_done ? 'PYR +0.5× · Bảo toàn EMA50' : 'BE+0.12R · PYR@+1.8R · EMA50'))
+                                : pos.strategy === 'vn_sniper_1d'
+                                ? 'Bảo toàn lãi (T+2.5)'
                                 : pos.strategy?.startsWith('bot_gold_')
                                 ? 'Chốt 50% (+1.5R)'
                                 : 'Chốt 50% (+2R)'}
@@ -3308,6 +3310,8 @@ export default function BotWorkspace({
                                 ? fmtUsd(pos.realized_partial_usd, true)
                                 : pos.partial_tp_price > 0
                                 ? fmtPrice(pos.partial_tp_price)
+                                : pos.strategy === 'vn_sniper_1d'
+                                ? 'EMA20 / MACD+OBV'
                                 : '—'}
                             </b>
                           </div>
@@ -4136,7 +4140,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: BE+0.15R@1.5R + PYR+1.0×@2R + HTF | S: Bear RSI>88 → EMA4' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'L: ST+PYR0.5×+Tr4× (LOW_ATR) / MR Top-15 | S: Bear ST↓ (R2%, ≤2 slot)' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'Đỉnh 52W · Gap -5%..+1% · Sz 2.5× / HardSL 4.5× · Thoát EMA4' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'L: CHOP<58 + BE+0.15R@1.5R + PYR+1.0×@2R + HTF | S: Bear RSI>88 → EMA4' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'L: ST + KER≥0.25 + VolTarget + PYR0.5× + Tr4× + EMA50 / MR Top-15 | S: Bear ST↓ Tr3.5×+EMA50' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'RSI2<20 + CRSI<18 · Đỉnh 52W · Gap -5%..+1% · Sz 2.5× / HardSL 4.5× · Thoát EMA4' : newAcct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>
