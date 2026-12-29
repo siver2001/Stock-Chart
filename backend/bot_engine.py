@@ -1962,6 +1962,8 @@ def reconcile_binance_account(
             partial_synced += 1
 
         # Case C: Missing Server STOP_MARKET Watchdog (auto-reattach SL if missing on Binance!)
+        # Checks live markPrice first: if SL is already breached -> close immediately; otherwise clamp 0.2% from markPrice
+        # so Binance never rejects restoration with -2021 ("Order would immediately trigger")!
         hard_sl = float(pos.get("hard_stop_price") or 0.0)
         if hard_sl > 0:
             sym_orders = ex_orders.get(sym, [])
@@ -1971,10 +1973,34 @@ def reconcile_binance_account(
                 for o in sym_orders
             )
             if not has_sl:
-                re_ok, _ = bot_binance._place_server_stop_loss(aid, mode, sym, pos["side"], hard_sl)
+                side_u = str(pos["side"]).upper()
+                restore_sl = hard_sl
+                mk_px = 0.0
+                mk_ok, mk_data = bot_binance._http_request(
+                    f"{bot_binance._base_url_for_mode(mode, aid)}/fapi/v1/premiumIndex?symbol={sym}",
+                    method="GET",
+                    timeout=4,
+                )
+                if mk_ok and isinstance(mk_data, dict):
+                    mk_px = float(mk_data.get("markPrice") or 0.0)
+                sl_already_breached = mk_px > 0 and (
+                    (side_u == "LONG" and mk_px <= hard_sl) or (side_u == "SHORT" and mk_px >= hard_sl)
+                )
+                if sl_already_breached:
+                    c_breach = _close_position_internal(account, pos, mk_px, "WATCHDOG_SL_BREACHED")
+                    if not c_breach.get("exchange_close_failed"):
+                        closed_externally += 1
+                        bot_open_syms.discard(sym)
+                        continue
+                if mk_px > 0:
+                    if side_u == "LONG" and restore_sl >= mk_px * 0.998:
+                        restore_sl = round(mk_px * 0.998, 6)
+                    elif side_u == "SHORT" and restore_sl <= mk_px * 1.002:
+                        restore_sl = round(mk_px * 1.002, 6)
+                re_ok, _ = bot_binance._place_server_stop_loss(aid, mode, sym, pos["side"], restore_sl)
                 if re_ok:
                     sl_restored += 1
-                    msg = f"Phát hiện vị thế {pos['side']} {sym} bị thiếu lệnh STOP_MARKET trên sàn Binance — Bot đã TỰ ĐỘNG gắn lại SL @ {hard_sl:,.4f}!"
+                    msg = f"Phát hiện vị thế {pos['side']} {sym} bị thiếu lệnh STOP_MARKET trên sàn Binance — Bot đã TỰ ĐỘNG gắn lại SL @ {restore_sl:,.4f}!"
                     append_audit_log(
                         user_id=uid,
                         account_id=aid,
@@ -1984,7 +2010,7 @@ def reconcile_binance_account(
                     )
                     notify_security_event(uid, f"🛡️ TỰ KHÔI PHỤC STOP LOSS · {sym}", msg)
                 else:
-                    msg = f"CẢNH BÁO: Vị thế {pos['side']} {sym} trên sàn Binance KHÔNG có lệnh STOP_MARKET và Bot không gắn lại được @ {hard_sl:,.4f}. Hãy kiểm tra app Binance ngay!"
+                    msg = f"CẢNH BÁO: Vị thế {pos['side']} {sym} trên sàn Binance KHÔNG có lệnh STOP_MARKET và Bot không gắn lại được @ {restore_sl:,.4f}. Hãy kiểm tra app Binance ngay!"
                     append_audit_log(
                         user_id=uid,
                         account_id=aid,
@@ -2467,14 +2493,18 @@ def reconcile_mt5_heartbeat(
     }
 
 
+_CYCLE_RUN_LOCK = threading.Lock()
+
+
 def run_bot_cycle(
     user_id: Optional[str] = None,
     account_id: Optional[str] = None,
     inject_evaluations: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Runs one complete audited scan & Risk-Sized Paper-Trading execution cycle.
+    Runs one complete audited scan & Risk-Sized Paper/Live Execution cycle.
     Guarantees:
+    - Single-flight concurrency guard (prevents overlapping Cron + Manual Scan double-entries!)
     - Real HTF 1D alignment (fail-closed)
     - Bar-timestamp idempotency (no duplicate signals/entries within the same closed bar)
     - Persistent SL Cooldown (no instant re-entry loop after stop-loss)
@@ -2482,6 +2512,48 @@ def run_bot_cycle(
     - Notification Isolation (LOCKED/PAUSED/ALERT_ONLY still records & pushes Telegram signals!)
     """
     init_bot_db()
+    acquired_local = False
+    lease_key = "bot_cycle_lease_until_ts"
+    lease_acquired = False
+    if inject_evaluations is None:
+        acquired_local = _CYCLE_RUN_LOCK.acquire(blocking=False)
+        if not acquired_local:
+            return {
+                "scanned_symbols": 0, "target_symbols": 0, "signals_found": 0,
+                "opened": 0, "closed": 0, "accounts_processed": 0,
+                "skipped": True, "reason": "cycle_already_running",
+            }
+        now_lease = time.time()
+        try:
+            existing_until = float(get_runtime_setting(lease_key, "0") or 0.0)
+        except Exception:
+            existing_until = 0.0
+        if existing_until > now_lease:
+            _CYCLE_RUN_LOCK.release()
+            return {
+                "scanned_symbols": 0, "target_symbols": 0, "signals_found": 0,
+                "opened": 0, "closed": 0, "accounts_processed": 0,
+                "skipped": True, "reason": "cycle_lease_active",
+            }
+        set_runtime_setting(lease_key, str(int(now_lease + 50)))
+        lease_acquired = True
+    try:
+        return _run_bot_cycle_impl(user_id=user_id, account_id=account_id, inject_evaluations=inject_evaluations)
+    finally:
+        if lease_acquired:
+            try:
+                set_runtime_setting(lease_key, "0")
+            except Exception:
+                pass
+        if acquired_local:
+            _CYCLE_RUN_LOCK.release()
+
+
+def _run_bot_cycle_impl(
+    user_id: Optional[str] = None,
+    account_id: Optional[str] = None,
+    inject_evaluations: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     if account_id:
         acct = get_account(account_id, user_id)
         accounts = [acct] if acct else []

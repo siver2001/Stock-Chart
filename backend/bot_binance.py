@@ -93,6 +93,33 @@ def _get_binance_proxy_url() -> str:
     ).strip()
 
 
+def _as_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("true", "1", "yes")
+
+
+def _get_active_stop_price(account_id: str, mode: str, symbol: str) -> float:
+    """Read-only lookup of current active STOP_MARKET price on Binance (Algo + classic) before cancelling."""
+    sym = symbol.upper()
+    a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
+    if a_ok:
+        a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
+        for a in a_rows:
+            if "STOP" in str(a.get("orderType") or a.get("type") or "").upper():
+                sp = float(a.get("triggerPrice") or a.get("stopPrice") or 0.0)
+                if sp > 0:
+                    return sp
+    o_ok, o_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
+    if o_ok and isinstance(o_data, list):
+        for o in o_data:
+            if "STOP" in str(o.get("type") or "").upper():
+                sp = float(o.get("stopPrice") or 0.0)
+                if sp > 0:
+                    return sp
+    return 0.0
+
+
 def _scrub_http_error(msg: str) -> str:
     s = re.sub(r"://[^/\s@]+@", "://***@", str(msg or ""))
     return re.sub(r"signature=[A-Za-z0-9%._-]+", "signature=***", s)
@@ -340,8 +367,8 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
                         "side": str(o.get("side", "")).upper(),
                         "stopPrice": float(o.get("stopPrice") or 0.0),
                         "price": float(o.get("price") or 0.0),
-                        "reduceOnly": bool(o.get("reduceOnly", False)),
-                        "closePosition": bool(o.get("closePosition", False)),
+                        "reduceOnly": _as_bool(o.get("reduceOnly", False)),
+                        "closePosition": _as_bool(o.get("closePosition", False)),
                         "isAlgo": False,
                     }
                 )
@@ -360,8 +387,8 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
                         "side": str(a.get("side", "")).upper(),
                         "stopPrice": float(a.get("triggerPrice") or a.get("stopPrice") or 0.0),
                         "price": float(a.get("price") or 0.0),
-                        "reduceOnly": bool(a.get("reduceOnly", False)),
-                        "closePosition": bool(a.get("closePosition", False)),
+                        "reduceOnly": _as_bool(a.get("reduceOnly", False)),
+                        "closePosition": _as_bool(a.get("closePosition", False)),
                         "isAlgo": True,
                     }
                 )
@@ -385,14 +412,27 @@ def get_recent_close_fill(
     since_ms: int = 0,
     exact_start: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Fetches most recent closing trades on Binance for a symbol closed externally (server SL or manual close)."""
+    """
+    Fetches most recent closing trades on Binance for a symbol closed externally (server SL or manual close).
+    Respects Binance USD-M's hard 7-day startTime limit (-1127) for long-held trend winners (>7d)!
+    """
     sym = symbol.upper()
+    now_ms = int(time.time() * 1000)
+    min_allowed_ms = max(0, now_ms - 6 * 86_400_000)  # 6d window safely inside Binance's 7d limit
+    eff_since = (int(since_ms) if exact_start else max(0, int(since_ms) - 60_000)) if since_ms > 0 else 0
     params: Dict[str, Any] = {"symbol": sym, "limit": 20}
-    if since_ms > 0:
-        params["startTime"] = int(since_ms) if exact_start else max(0, int(since_ms) - 60_000)
+    if eff_since > 0:
+        params["startTime"] = max(eff_since, min_allowed_ms)
     ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/userTrades", params)
+    # Fallback without startTime if Binance still rejects lookup window (-1127)
+    if (not ok) and "startTime" in params:
+        ok, data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/userTrades", {"symbol": sym, "limit": 20})
     if not ok or not isinstance(data, list) or not data:
         return None
+    if eff_since > 0:
+        filtered = [t for t in data if int(t.get("time") or 0) >= eff_since]
+        if filtered:
+            data = filtered
     # Aggregate realized closing fills (trades with non-zero realizedPnl)
     closing = [t for t in data if abs(float(t.get("realizedPnl") or 0.0)) > 0]
     if not closing:
@@ -1170,9 +1210,20 @@ def update_server_stop_loss(
                 eff_sl = mk_px * 0.998
             elif position_side.upper() == "SHORT" and eff_sl <= mk_px * 1.002:
                 eff_sl = mk_px * 1.002
-    prev_sl = _cancel_symbol_orders(account_id, mode, sym, keep_order_id="__CANCEL_ALL_STOPS__")
-    # Monotonic guard: if existing protective SL is already tighter (and on the valid side of markPrice), preserve it!
     is_long = position_side.upper() == "LONG"
+    # Read-only monotonic check BEFORE cancelling existing stop (ZERO unprotected window if existing SL is already tighter!)
+    cur_ex_sl = _get_active_stop_price(account_id, mode, sym)
+    cur_valid = cur_ex_sl > 0 and (
+        (mk_px <= 0) or (is_long and cur_ex_sl < mk_px) or ((not is_long) and cur_ex_sl > mk_px)
+    )
+    if cur_valid:
+        if (is_long and eff_sl <= cur_ex_sl) or ((not is_long) and eff_sl >= cur_ex_sl):
+            return True
+        if abs(eff_sl - cur_ex_sl) / max(cur_ex_sl, 1e-9) < 0.0015:
+            return True
+
+    prev_sl = _cancel_symbol_orders(account_id, mode, sym, keep_order_id="__CANCEL_ALL_STOPS__")
+    # Secondary guard in case exchange stop moved between read and cancel
     prev_valid = prev_sl > 0 and (
         (mk_px <= 0) or (is_long and prev_sl < mk_px) or ((not is_long) and prev_sl > mk_px)
     )
