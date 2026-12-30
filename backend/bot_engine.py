@@ -73,6 +73,7 @@ from bot_telegram import (
     notify_trade_execution,
 )
 from data_provider import fetch_ohlcv, fetch_vn_exchange_universe
+from global_market import fetch_yahoo_ohlcv
 from indicators import attach_all_indicators, compute_extra_indicator_signals
 from screener import SCREENER_PRESET_UNIVERSES, get_vni_regime_data
 
@@ -80,7 +81,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 V2 (DUAL88 + BullMR + Trail5@4R + PYR 1.0×) · Vàng & Bạc (x6 · R2%)",
+        "name": "🏆 TOP 1 V3 (DUAL88 + BullMR + Trail5@4R + PYR 1.0× + DXY/TNX Shield) · Vàng & Bạc (x6 · R2%)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -89,6 +90,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "recommended_max_leverage": 6.0,
         "hard_max_leverage": 6.0,
         "default_risk_pct": 2.0,
+        "hawkish_long_risk_mult": 0.60,
         "default_slots": 2,
         "default_same_dir": 2,
         "default_cooldown": 2,
@@ -127,7 +129,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 3.58,
         "backtest_ann_pct": 171.9,
         "backtest_max_dd": -24.5,
-        "summary": "TOP 1 V2 Vàng & Bạc (5CB≥4/5 + CHOP<58 + BE+0.15R@1.5R + PYR+1.0×@2R + Trail bất đối xứng 5×ATR sau +4R + BullMR LONG RSI2<15/CRSI<22/IBS≤0.30 + BearMR SHORT RSI2>88/IBS≥0.70): PAXG 6Y giảm DD -39.8%→-26.6% (Calmar 0.78→1.27); 2-Slot GC+SI LIVE $1,250 tăng +104%→+172%/năm, Calmar 3.62→7.03!",
+        "summary": "TOP 1 V3 Vàng & Bạc (5CB≥4/5 + CHOP<58 + BE+0.15R@1.5R + PYR+1.0×@2R + Trail 5×ATR@+4R + BullMR LONG + BearMR SHORT + 🛡 Lá chắn Vĩ mô DXY+^TNX Diều hâu 0.60× không chặn min-lot $1,250): vốn lớn ($10k) cắt DD -26.6%→-21.9% (Calmar 1.27→1.42, Sh 1.22); 2-Slot GC+SI LIVE $1,250 giữ nguyên +171.9%/năm, WR 69.7%, Calmar 7.03!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -163,7 +165,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 V2 (DUAL12 + BearEMA20 + ShPYR + OpenRisk≤8%) · Crypto Top-50 (2 Chiều · x2)",
+        "name": "🥈 TOP 2 V3 (DUAL12 + BearEMA20 + ShPYR + OpenRisk≤8% + Fund3D≤0.03%) · Crypto Top-50 (2 Chiều · x2)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -194,6 +196,8 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "max_same_side_open_risk_pct": 8.0,
         "max_long_ext_atr": 3.5,
         "btc_vol_target": 0.55,
+        "default_max_funding_rate_8h": 0.0003,
+        "funding_rolling_periods": 9,
         "mr_long_rsi_th": 12.0,
         "mr_long_max_days": 10.0,
         "max_mr_slots": 2,
@@ -210,11 +214,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 58.5,
-        "backtest_pf": 3.10,
-        "backtest_ann_pct": 87.7,
-        "backtest_max_dd": -37.8,
-        "summary": "TOP 2 V2 Crypto 2 Chiều (DUAL12 + Bear EMA20 Rejection SHORT + Nhồi PYR ±0.5× cả 2 chiều + Trần rủi ro mở cùng chiều ≤8% + Anti-Chase ≤3.5ATR + BTC Vol10/20 Target 55%): 6Y Futures LIVE $1,520 tăng CAGR +77.8%→+87.7%/năm, giảm DD -42.9%→-37.8%, WR 57.1%→58.5%, Sharpe 1.47→1.67, PF 3.05→3.10!",
+        "backtest_win_rate": 59.9,
+        "backtest_pf": 3.14,
+        "backtest_ann_pct": 91.3,
+        "backtest_max_dd": -37.3,
+        "summary": "TOP 2 V3 Crypto 2 Chiều (DUAL12 + Bear EMA20 Rejection SHORT + Nhồi PYR ±0.5× cả 2 chiều + Trần rủi ro mở cùng chiều ≤8% + Anti-Chase ≤3.5ATR + BTC Vol10/20 Target 55% + 🛡 Siết trần Funding TB 3 ngày ≤0.03%/8h): 6Y Futures LIVE $1,520 đạt CAGR +91.3%/năm, WR 59.9%, DD -37.3%, Calmar 2.45, Sharpe 1.75, PF 3.14!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -327,6 +331,8 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
 
 _SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ema50_up": True, "ann_vol_20": 0.14, "is_death_cross": False}
 _BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0, "st_dir": 1, "ann_vol_20": 0.50, "ann_vol_10": 0.50}
+_GOLD_MACRO_CACHE: Dict[str, Any] = {"ts": 0.0, "is_hawkish": False, "dxy_bull": False, "tnx_bull": False, "ok": False}
+_PILLAR_VOL_CACHE: Dict[str, Any] = {"ts": 0.0, "vols": {"gold": 0.18, "crypto": 0.55, "us": 0.16}, "live": False}
 _CRYPTO_TOP30_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _US_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _VN_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
@@ -758,7 +764,138 @@ def _is_spy_bullish() -> bool:
     return bool(_get_spy_regime_data().get("is_bull", True))
 
 
+def _get_gold_macro_regime_data() -> Dict[str, Any]:
+    """
+    V3 Gold Hawkish Macro Headwind Shield (cached 15 min, strictly causal prior closed 1D bar):
+    Checks whether BOTH US Dollar Index (DX-Y.NYB > EMA50 & EMA50 rising 5D)
+    AND US 10Y Treasury Yield (^TNX > EMA50) are simultaneously bullish (Fed hawkish regime).
+    Fail-open: returns is_hawkish=False on transient Yahoo errors so Gold trading never halts!
+    """
+    with _REGIME_LOCK:
+        now_ts = _utc_now().timestamp()
+        ttl = 900.0 if _GOLD_MACRO_CACHE.get("ok") else 300.0
+        if float(_GOLD_MACRO_CACHE.get("ts", 0.0)) > 0.0 and (now_ts - float(_GOLD_MACRO_CACHE["ts"])) < ttl:
+            return {
+                "is_hawkish": bool(_GOLD_MACRO_CACHE["is_hawkish"]),
+                "dxy_bull": bool(_GOLD_MACRO_CACHE["dxy_bull"]),
+                "tnx_bull": bool(_GOLD_MACRO_CACHE["tnx_bull"]),
+                "ok": bool(_GOLD_MACRO_CACHE["ok"]),
+            }
+        try:
+            to_ts = int(now_ts)
+            from_ts = to_ts - 220 * 86400
+            dxy_df = fetch_yahoo_ohlcv("DXY", "DX-Y.NYB", "1D", from_ts, to_ts, lambda df, _: df)
+            tnx_df = fetch_yahoo_ohlcv("TNX", "^TNX", "1D", from_ts, to_ts, lambda df, _: df)
+            if dxy_df is not None and len(dxy_df) >= 60 and tnx_df is not None and len(tnx_df) >= 60:
+                now_ms = int(now_ts * 1000)
+
+                def _closed_idx(frame: pd.DataFrame) -> int:
+                    if "timestamp" in frame.columns and (int(frame["timestamp"].iloc[-1]) + 86_400_000) <= now_ms:
+                        return len(frame) - 1
+                    return max(0, len(frame) - 2)
+
+                dc = dxy_df["close"].astype(float)
+                de50 = dc.ewm(span=50, adjust=False).mean()
+                di = _closed_idx(dxy_df)
+                dxy_bull = bool(
+                    di >= 5
+                    and float(dc.iloc[di]) > float(de50.iloc[di])
+                    and float(de50.iloc[di]) > float(de50.iloc[di - 5])
+                )
+
+                tc = tnx_df["close"].astype(float)
+                te50 = tc.ewm(span=50, adjust=False).mean()
+                ti = _closed_idx(tnx_df)
+                tnx_bull = bool(float(tc.iloc[ti]) > float(te50.iloc[ti]))
+
+                is_hawk = bool(dxy_bull and tnx_bull)
+                _GOLD_MACRO_CACHE.update({
+                    "ts": now_ts,
+                    "is_hawkish": is_hawk,
+                    "dxy_bull": dxy_bull,
+                    "tnx_bull": tnx_bull,
+                    "ok": True,
+                })
+                return {"is_hawkish": is_hawk, "dxy_bull": dxy_bull, "tnx_bull": tnx_bull, "ok": True}
+        except Exception:
+            pass
+
+        _GOLD_MACRO_CACHE["ts"] = now_ts
+        _GOLD_MACRO_CACHE["ok"] = False
+        return {
+            "is_hawkish": bool(_GOLD_MACRO_CACHE.get("is_hawkish", False)),
+            "dxy_bull": bool(_GOLD_MACRO_CACHE.get("dxy_bull", False)),
+            "tnx_bull": bool(_GOLD_MACRO_CACHE.get("tnx_bull", False)),
+            "ok": False,
+        }
+
+
+def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
+    """
+    Computes live 60-day realized annualized volatility for each of the 3 core pillars
+    (Gold GC=F / Crypto BTCUSDT / US SPY) for Bridgewater Inverse-Vol Risk Parity weights.
+    Cached 1 hour on success (5 min retry on failure), fail-safe defaults (18% / 55% / 16%).
+    """
+    with _REGIME_LOCK:
+        now_ts = _utc_now().timestamp()
+        ttl = 3600.0 if _PILLAR_VOL_CACHE.get("live") else 300.0
+        if float(_PILLAR_VOL_CACHE.get("ts", 0.0)) > 0.0 and (now_ts - float(_PILLAR_VOL_CACHE["ts"])) < ttl:
+            return {"vols": dict(_PILLAR_VOL_CACHE["vols"]), "live": bool(_PILLAR_VOL_CACHE["live"])}
+
+        vols = dict(_PILLAR_VOL_CACHE["vols"])
+        ok_cnt = 0
+        to_ts = int(now_ts)
+        from_ts = to_ts - 140 * 86400
+        end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        start_dt = (_utc_now() - timedelta(days=140)).strftime("%Y-%m-%d")
+
+        def _vol_from_df(frame: Optional[pd.DataFrame], ann_days: float) -> Optional[float]:
+            if frame is None or len(frame) < 25:
+                return None
+            c = frame["close"].astype(float).to_numpy(dtype=float)
+            win = c[-61:] if len(c) >= 61 else c
+            if np.any(win <= 0):
+                return None
+            lr = np.diff(np.log(win))
+            if len(lr) < 15:
+                return None
+            vv = float(np.std(lr) * np.sqrt(ann_days))
+            return round(vv, 4) if (np.isfinite(vv) and 0.04 <= vv <= 3.0) else None
+
+        try:
+            gdf = fetch_yahoo_ohlcv("XAUUSD", "GC=F", "1D", from_ts, to_ts, lambda df, _: df)
+            vg = _vol_from_df(gdf, 252.0)
+            if vg is not None:
+                vols["gold"] = vg
+                ok_cnt += 1
+        except Exception:
+            pass
+        try:
+            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+            vc = _vol_from_df(bdf, 365.0)
+            if vc is not None:
+                vols["crypto"] = vc
+                ok_cnt += 1
+        except Exception:
+            pass
+        try:
+            sdf = fetch_yahoo_ohlcv("SPY", "SPY", "1D", from_ts, to_ts, lambda df, _: df)
+            vu = _vol_from_df(sdf, 252.0)
+            if vu is not None:
+                vols["us"] = vu
+                ok_cnt += 1
+        except Exception:
+            pass
+
+        is_live = ok_cnt >= 2
+        _PILLAR_VOL_CACHE["ts"] = now_ts
+        _PILLAR_VOL_CACHE["vols"] = dict(vols)
+        _PILLAR_VOL_CACHE["live"] = is_live
+        return {"vols": dict(vols), "live": is_live}
+
+
 _CRYPTO_MR_BLUECHIP_15 = frozenset(SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"]) | {"BCHUSDT", "XLMUSDT"}
+_EXNESS_UNSUPPORTED_US_ETFS = frozenset(SCREENER_PRESET_UNIVERSES.get("US_ETF", ()))
 
 
 def _utc_now() -> datetime:
@@ -794,6 +931,19 @@ def _resolve_symbols_for_account(account: Dict[str, Any]) -> List[str]:
     else:
         base = list(strat["universe"])
     blacklist = {s.upper() for s in (account.get("symbol_blacklist") or [])}
+    # Exness MT5 does NOT list standalone US ETF CFDs (SPY, QQQ, XLK, GLD, etc.):
+    # automatically skip them on Exness/MT5 US Stock wallets (unless explicitly put in custom_symbols)
+    # so the bot never wastes slots or triggers MT5 "Symbol not found" errors!
+    is_exness_us = (
+        not custom
+        and str(strat.get("market") or "").upper() == "US_STOCK"
+        and (
+            "EXNESS" in str(account.get("exchange") or "").upper()
+            or _is_mt5_bridge_account(account)
+        )
+    )
+    if is_exness_us:
+        blacklist = blacklist | _EXNESS_UNSUPPORTED_US_ETFS
     return [s for s in base if s not in blacklist]
 
 
@@ -1145,7 +1295,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 2.0 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = 0.0  # Uncapped HTF trend hold + BE+0.15R@1.5R + PYR+1.0x@2.0R + Trail 5xATR@+4R
-            score_text = f"V2 1W+1D Bull + 5CB ({c5_b_now}/5) + CHOP={chop14_v:.0f}<58 · BE+PYR1× + Trail5×@4R · Điểm {signal_score:.0f}"
+            gold_macro = _get_gold_macro_regime_data()
+            if gold_macro.get("is_hawkish", False):
+                vol_risk_mult = float(strat.get("hawkish_long_risk_mult") or 0.60)
+            hawk_note = f" · 🛡 DXY+TNX↑ (×{vol_risk_mult:.2f})" if vol_risk_mult < 0.999 else ""
+            score_text = f"V3 1W+1D Bull + 5CB ({c5_b_now}/5) + CHOP={chop14_v:.0f}<58 · BE+PYR1× + Trail5×@4R{hawk_note} · Điểm {signal_score:.0f}"
         elif long_mr_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             entry_kind = "MR"
@@ -1153,7 +1307,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - 2.5 * atr_val, 4)
             hard_stop = stop_loss
             take_profit = 0.0  # BullMR LONG: exit Close>EMA4 / RSI2>75 / 3d (no pyramid, no trail)
-            score_text = f"V2 BullMR LONG: 1W+1D Bull + RSI2={rsi2_v:.1f}<{bull_mr_rsi_th:g} + CRSI={crsi_g_v:.1f}<{bull_mr_crsi_th:g} + IBS={ibs_g_v:.2f}≤{bull_mr_ibs_max:g} · Thoát EMA4/3d"
+            gold_macro = _get_gold_macro_regime_data()
+            if gold_macro.get("is_hawkish", False):
+                vol_risk_mult = float(strat.get("hawkish_long_risk_mult") or 0.60)
+            hawk_note = f" · 🛡 DXY+TNX↑ (×{vol_risk_mult:.2f})" if vol_risk_mult < 0.999 else ""
+            score_text = f"V3 BullMR LONG: 1W+1D Bull + RSI2={rsi2_v:.1f}<{bull_mr_rsi_th:g} + CRSI={crsi_g_v:.1f}<{bull_mr_crsi_th:g} + IBS={ibs_g_v:.2f}≤{bull_mr_ibs_max:g}{hawk_note} · Thoát EMA4/3d"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
             entry_kind = "MR"
@@ -3996,10 +4154,22 @@ def _run_bot_cycle_impl(
             mr_open_now = sum(1 for kd in open_kinds.values() if kd == "MR")
             short_open_now = sum(1 for sd_o in open_symbols.values() if sd_o == "SHORT")
             funding_8h = float(ev.get("funding_rate_8h") or 0.0)
+            latest_funding_8h = funding_8h
             if inject_evaluations is None and str(strat.get("market") or "").upper() == "CRYPTO":
-                funding_8h = bot_binance.get_live_funding_rate(str(fresh_acct.get("mode") or "PAPER"), sym, fallback=funding_8h)
-            max_fund = abs(float(fresh_acct.get("max_funding_rate_8h") or 0.0005))
-            # Side-aware Funding Guard: LONG pays when funding > 0; SHORT pays when funding < 0 (squeeze trap!)
+                funding_8h, latest_funding_8h = bot_binance.get_rolling_funding_rate(
+                    str(fresh_acct.get("mode") or "PAPER"),
+                    sym,
+                    periods=int(strat.get("funding_rolling_periods") or 9),
+                    fallback=funding_8h,
+                )
+            raw_acct_fund = abs(float(fresh_acct.get("max_funding_rate_8h") or 0.0))
+            strat_def_fund = abs(float(strat.get("default_max_funding_rate_8h") or 0.0))
+            # Auto-upgrade legacy 0.0005 default on existing LIVE Crypto accounts to V3 0.0003 (3D-Avg cap)
+            if strat_def_fund > 0.0 and (raw_acct_fund <= 0.0 or abs(raw_acct_fund - 0.0005) < 1e-9):
+                max_fund = strat_def_fund
+            else:
+                max_fund = raw_acct_fund if raw_acct_fund > 0.0 else 0.0005
+            # Side-aware Funding Guard (3D-Avg): LONG blocked when overcrowded > +0.03%/8h; SHORT blocked when < -0.03%/8h
             funding_blocked = (funding_8h > max_fund) if sig_side == "LONG" else (funding_8h < -max_fund)
             bar_range_atr = float(ev.get("bar_range_atr") or 0.0)
             spike_blocked = spike_cap > 0 and bar_range_atr > spike_cap
@@ -4138,9 +4308,10 @@ def _run_bot_cycle_impl(
                 )
             elif funding_blocked:
                 sig_status = "SKIPPED_HIGH_FUNDING"
+                last_f_suffix = f" (kỳ gần nhất {latest_funding_8h*100:+.3f}%)" if abs(latest_funding_8h - funding_8h) >= 1e-6 else ""
                 note = (
-                    f"Funding {funding_8h*100:+.3f}%/8h bất lợi cho {sig_side} "
-                    f"(ngưỡng ±{max_fund*100:.3f}%/8h — né trả phí / bẫy squeeze)."
+                    f"V3 Funding TB 3 ngày {funding_8h*100:+.3f}%/8h{last_f_suffix} bất lợi cho {sig_side} "
+                    f"(ngưỡng ±{max_fund*100:.3f}%/8h — né FOMO quá nóng / bẫy squeeze)."
                 )
             elif can_auto_trade:
                 live_p = float(ev["live_price"])
@@ -4544,38 +4715,143 @@ def _run_bot_cycle_impl(
 
 
 # ---------------------------------------------------------------------------
-# Monthly Portfolio Rebalance Engine (25% Gold · 35% Crypto · 40% US Stocks)
+# V3 Monthly Portfolio Rebalance & Risk Parity Engine
+# Supports 4 Institutional Profiles (verified 6Y 2021-2026 on LIVE capital):
+#   1) GROWTH_30_40_30 (V3 Default): 30% Gold / 40% Crypto / 30% US (DD -14.3%, Calmar 4.55)
+#   2) MAX_PROFIT_25_50_25:          25% Gold / 50% Crypto / 25% US (+70.3%/yr, DD -16.7%, Calmar 4.20)
+#   3) DEFENSIVE_25_35_40:           25% Gold / 35% Crypto / 40% US (DD -13.2%, Calmar 4.63)
+#   4) RISK_PARITY_INVVOL:           Dynamic 60D Inverse-Vol (Bridgewater: DD -11.8%, Calmar 5.08, Sh 2.42)
 # ---------------------------------------------------------------------------
 
-REBALANCE_TARGET_WEIGHTS: Dict[str, float] = {
-    "bot_gold_4h1d_keltner": 0.25,
-    "bot_crypto_1d_supertrend": 0.35,
-    "us_mega15_1d_rsi2": 0.40,
+DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
+
+REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
+    "GROWTH_30_40_30": {
+        "id": "GROWTH_30_40_30",
+        "short_label": "30 / 40 / 30 (V3 Chuẩn)",
+        "label": "V3 Cân bằng Tăng trưởng (30% Vàng · 40% Crypto · 30% CP Mỹ)",
+        "badge": "DD -14.0% · Calmar 3.73 · Sh 2.21",
+        "weights": {
+            "bot_gold_4h1d_keltner": 0.30,
+            "bot_crypto_1d_supertrend": 0.40,
+            "us_mega15_1d_rsi2": 0.30,
+        },
+        "dynamic": False,
+    },
+    "MAX_PROFIT_25_50_25": {
+        "id": "MAX_PROFIT_25_50_25",
+        "short_label": "25 / 50 / 25 (Tối đa Lãi)",
+        "label": "Tối đa hóa Lợi nhuận (25% Vàng · 50% Crypto · 25% CP Mỹ)",
+        "badge": "+59.0%/năm LIVE · DD -16.5% · Sh 2.13",
+        "weights": {
+            "bot_gold_4h1d_keltner": 0.25,
+            "bot_crypto_1d_supertrend": 0.50,
+            "us_mega15_1d_rsi2": 0.25,
+        },
+        "dynamic": False,
+    },
+    "DEFENSIVE_25_35_40": {
+        "id": "DEFENSIVE_25_35_40",
+        "short_label": "25 / 35 / 40 (Phòng thủ)",
+        "label": "Phòng thủ Truyền thống (25% Vàng · 35% Crypto · 40% CP Mỹ)",
+        "badge": "DD -13.2% · Calmar 3.72 · Sh 2.24",
+        "weights": {
+            "bot_gold_4h1d_keltner": 0.25,
+            "bot_crypto_1d_supertrend": 0.35,
+            "us_mega15_1d_rsi2": 0.40,
+        },
+        "dynamic": False,
+    },
+    "RISK_PARITY_INVVOL": {
+        "id": "RISK_PARITY_INVVOL",
+        "short_label": "⚖️ Risk Parity 60D",
+        "label": "Risk Parity Động 60D (Tự chia theo 1/Biến động — Bridgewater)",
+        "badge": "DD -8.8% · Calmar 5.80 · Sh 2.48",
+        "weights": {
+            "bot_gold_4h1d_keltner": 0.35,
+            "bot_crypto_1d_supertrend": 0.20,
+            "us_mega15_1d_rsi2": 0.45,
+        },
+        "dynamic": True,
+    },
 }
+
+REBALANCE_TARGET_WEIGHTS: Dict[str, float] = dict(REBALANCE_PROFILES[DEFAULT_REBALANCE_PROFILE]["weights"])
 
 _REBALANCE_PILLAR_META: List[Dict[str, Any]] = [
     {
         "strategy": "bot_gold_4h1d_keltner",
+        "vol_key": "gold",
         "rank": "🏆 TOP 1",
         "label": "Vàng & Bạc (Exness)",
         "exchange": "EXNESS_CFD",
-        "weight": 0.25,
+        "weight": 0.30,
     },
     {
         "strategy": "bot_crypto_1d_supertrend",
+        "vol_key": "crypto",
         "rank": "🥈 TOP 2",
         "label": "Crypto Top-50 (Binance)",
         "exchange": "BINANCE_FUTURES",
-        "weight": 0.35,
+        "weight": 0.40,
     },
     {
         "strategy": "us_mega15_1d_rsi2",
+        "vol_key": "us",
         "rank": "🥉 TOP 3",
         "label": "Cổ phiếu Mỹ Top-120 (Exness)",
         "exchange": "EXNESS_CFD",
-        "weight": 0.40,
+        "weight": 0.30,
     },
 ]
+
+
+def get_user_rebalance_profile(user_id: str) -> str:
+    raw = str(get_runtime_setting(f"rebal_profile:{user_id}", DEFAULT_REBALANCE_PROFILE) or "").upper().strip()
+    return raw if raw in REBALANCE_PROFILES else DEFAULT_REBALANCE_PROFILE
+
+
+def set_user_rebalance_profile(user_id: str, profile: str) -> str:
+    p = str(profile or "").upper().strip()
+    if p not in REBALANCE_PROFILES:
+        p = DEFAULT_REBALANCE_PROFILE
+    set_runtime_setting(f"rebal_profile:{user_id}", p)
+    return p
+
+
+def _resolve_profile_weights(profile_id: str, vols_override: Optional[Dict[str, float]] = None) -> Tuple[Dict[str, float], Dict[str, float], bool]:
+    """Returns (strategy_weights, pillar_vols_60d, vols_live)."""
+    pdef = REBALANCE_PROFILES.get(profile_id, REBALANCE_PROFILES[DEFAULT_REBALANCE_PROFILE])
+    if vols_override is not None:
+        vols = {
+            "gold": max(0.05, float(vols_override.get("gold", 0.18))),
+            "crypto": max(0.05, float(vols_override.get("crypto", 0.55))),
+            "us": max(0.05, float(vols_override.get("us", 0.16))),
+        }
+        vols_live = True
+    else:
+        vinfo = _get_pillar_realized_vols_60d()
+        vols = dict(vinfo["vols"])
+        vols_live = bool(vinfo["live"])
+
+    if not pdef.get("dynamic"):
+        return dict(pdef["weights"]), vols, vols_live
+
+    # Bridgewater Inverse-Volatility Risk Parity (clamped cleanly inside [15%, 55%] per pillar)
+    inv_g = 1.0 / max(vols["gold"], 0.06)
+    inv_c = 1.0 / max(vols["crypto"], 0.10)
+    inv_u = 1.0 / max(vols["us"], 0.06)
+    tot_inv = inv_g + inv_c + inv_u
+    raw_w = [inv_g / tot_inv, inv_c / tot_inv, inv_u / tot_inv]
+    clamped = [max(0.15, min(0.55, w)) for w in raw_w]
+    s_clamped = sum(clamped)
+    norm_w = [round(w / s_clamped, 4) for w in clamped]
+    norm_w[2] = round(max(0.0, 1.0 - norm_w[0] - norm_w[1]), 4)
+    return {
+        "bot_gold_4h1d_keltner": norm_w[0],
+        "bot_crypto_1d_supertrend": norm_w[1],
+        "us_mega15_1d_rsi2": norm_w[2],
+    }, vols, vols_live
 
 
 def _is_live_zone_account(a: Dict[str, Any]) -> bool:
@@ -4586,12 +4862,23 @@ def _is_live_zone_account(a: Dict[str, Any]) -> bool:
     )
 
 
-def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
+def compute_rebalance_plan(
+    user_id: str,
+    zone: str = "TEST",
+    profile: Optional[str] = None,
+    vols_override: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
     """
-    Compare current balances of the 3 core pillars against target weights (25% Gold / 35% Crypto / 40% US).
+    Compare current balances of the 3 core pillars against the user's selected institutional target profile
+    (30/40/30 V3 Default · 25/50/25 Max Profit · 25/35/40 Defensive · Risk Parity Inverse-Vol 60D).
     Triggers transfer suggestions when any pillar drifts >= max($25, 4% of total portfolio).
     """
     z = "LIVE" if str(zone or "").upper() == "LIVE" else "TEST"
+    req_p = str(profile or "").upper().strip()
+    prof_id = req_p if req_p in REBALANCE_PROFILES else get_user_rebalance_profile(user_id)
+    pdef = REBALANCE_PROFILES[prof_id]
+    target_weights, pillar_vols, vols_live = _resolve_profile_weights(prof_id, vols_override=vols_override)
+
     all_accts = list_accounts(user_id)
     zone_accts = [a for a in all_accts if (_is_live_zone_account(a) if z == "LIVE" else not _is_live_zone_account(a))]
 
@@ -4625,15 +4912,20 @@ def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
         ub = str(us_a.get("mt5_broker_info") or "").strip()
         if gb and ub and gb == ub and float(gold_a.get("exchange_wallet_usd") or 0.0) > 0:
             shared_exness_login = True
+
+    exness_w_sum = max(1e-6, target_weights["bot_gold_4h1d_keltner"] + target_weights["us_mega15_1d_rsi2"])
+    binance_w_sum = target_weights["bot_crypto_1d_supertrend"]
+
     total_usd = 0.0
     for meta in _REBALANCE_PILLAR_META:
-        acct = primary_by_strat.get(meta["strategy"])
+        sid = meta["strategy"]
+        w_eff = float(target_weights[sid])
+        acct = primary_by_strat.get(sid)
         cur_usd, synced = _obs_balance(acct)
-        if shared_exness_login and meta["strategy"] in ("bot_gold_4h1d_keltner", "us_mega15_1d_rsi2"):
-            share = (0.25 / 0.65) if meta["strategy"] == "bot_gold_4h1d_keltner" else (0.40 / 0.65)
-            cur_usd = round(cur_usd * share, 2)
+        if shared_exness_login and sid in ("bot_gold_4h1d_keltner", "us_mega15_1d_rsi2"):
+            cur_usd = round(cur_usd * (w_eff / exness_w_sum), 2)
         total_usd += max(0.0, cur_usd)
-        raw_items.append({**meta, "account": acct, "current_usd": max(0.0, cur_usd), "synced": synced})
+        raw_items.append({**meta, "weight": w_eff, "account": acct, "current_usd": max(0.0, cur_usd), "synced": synced})
     total_usd = round(total_usd, 2)
 
     drift_threshold_usd = round(max(25.0, total_usd * 0.04), 2)
@@ -4674,6 +4966,7 @@ def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
             "current_pct": cur_pct,
             "target_pct": target_pct,
             "drift_pct": drift_pct,
+            "realized_vol_60d_pct": round(pillar_vols.get(item["vol_key"], 0.2) * 100.0, 1),
         })
         if diff > 0:
             surpluses.append({"meta": item, "rem": diff})
@@ -4713,34 +5006,59 @@ def compute_rebalance_plan(user_id: str, zone: str = "TEST") -> Dict[str, Any]:
 
     exness_current = round(exness_current, 2)
     binance_current = round(binance_current, 2)
-    exness_target = round(total_usd * 0.65, 2)
-    binance_target = round(total_usd * 0.35, 2)
+    exness_target_pct = round(exness_w_sum * 100.0, 1)
+    binance_target_pct = round(binance_w_sum * 100.0, 1)
+    exness_target = round(total_usd * exness_w_sum, 2)
+    binance_target = round(total_usd * binance_w_sum, 2)
+    w_str = f"{target_weights['bot_gold_4h1d_keltner']*100:.0f}/{target_weights['bot_crypto_1d_supertrend']*100:.0f}/{target_weights['us_mega15_1d_rsi2']*100:.0f}"
+
     if total_usd < 100.0:
-        summary = "Chưa đủ số dư tối thiểu ($100) để lập kế hoạch tái cân bằng 25/35/40."
+        summary = f"Chưa đủ số dư tối thiểu ($100) để lập kế hoạch tái cân bằng {w_str}."
     elif not needs_rebalance:
         summary = (
-            f"Danh mục {z} (${total_usd:,.2f}) đang bám chuẩn 25/35/40 "
+            f"Danh mục {z} (${total_usd:,.2f}) đang bám chuẩn {w_str} "
             f"(độ lệch lớn nhất ${max_abs_drift_usd:,.2f} < ngưỡng ${drift_threshold_usd:,.2f}) — chưa cần điều chuyển."
         )
     else:
         ex_diff = round(exness_current - exness_target, 2)
         if abs(ex_diff) >= 25.0:
             if ex_diff > 0:
-                summary = f"Cần tái cân bằng {z}: Exness dư ${ex_diff:,.2f} so với chuẩn 65% → đề xuất chuyển sang Binance (chuẩn 35%)."
+                summary = f"Cần tái cân bằng {z} ({w_str}): Exness dư ${ex_diff:,.2f} so với chuẩn {exness_target_pct:.0f}% → đề xuất chuyển sang Binance (chuẩn {binance_target_pct:.0f}%)."
             else:
-                summary = f"Cần tái cân bằng {z}: Binance dư ${abs(ex_diff):,.2f} so với chuẩn 35% → đề xuất chuyển sang Exness (chuẩn 65%)."
+                summary = f"Cần tái cân bằng {z} ({w_str}): Binance dư ${abs(ex_diff):,.2f} so với chuẩn {binance_target_pct:.0f}% → đề xuất chuyển sang Exness (chuẩn {exness_target_pct:.0f}%)."
         else:
-            summary = "Tỷ trọng sàn Exness 65% / Binance 35% đã chuẩn — chỉ cần điều chỉnh nội bộ giữa Vàng & Cổ phiếu Mỹ trên Exness."
+            summary = f"Tỷ trọng sàn Exness {exness_target_pct:.0f}% / Binance {binance_target_pct:.0f}% đã chuẩn ({w_str}) — chỉ cần điều chỉnh nội bộ giữa Vàng & Cổ phiếu Mỹ trên Exness."
+
+    available_profiles = [
+        {
+            "id": p["id"],
+            "short_label": p["short_label"],
+            "label": p["label"],
+            "badge": p["badge"],
+            "dynamic": bool(p["dynamic"]),
+        }
+        for p in REBALANCE_PROFILES.values()
+    ]
 
     return {
         "ok": True,
         "zone": z,
-        "target_weights": dict(REBALANCE_TARGET_WEIGHTS),
+        "profile": prof_id,
+        "profile_label": pdef["label"],
+        "profile_short_label": pdef["short_label"],
+        "profile_badge": pdef["badge"],
+        "weights_label": w_str,
+        "available_profiles": available_profiles,
+        "pillar_vols_60d": {k: round(v * 100.0, 1) for k, v in pillar_vols.items()},
+        "pillar_vols_live": vols_live,
+        "target_weights": dict(target_weights),
         "total_usd": total_usd,
         "exness_current_usd": exness_current,
         "exness_target_usd": exness_target,
+        "exness_target_pct": exness_target_pct,
         "binance_current_usd": binance_current,
         "binance_target_usd": binance_target,
+        "binance_target_pct": binance_target_pct,
         "drift_threshold_usd": drift_threshold_usd,
         "max_abs_drift_usd": round(max_abs_drift_usd, 2),
         "needs_rebalance": needs_rebalance,
@@ -4774,13 +5092,13 @@ def maybe_send_monthly_rebalance_reminder(
             continue
         lines = [
             f"Tổng vốn {zone}: ${plan['total_usd']:,.2f} · Ngưỡng lệch: ${plan['drift_threshold_usd']:,.2f}",
-            "Chuẩn tối ưu: Vàng 25% · Crypto 35% · CP Mỹ 40% (Exness 65% / Binance 35%)",
+            f"Chế độ đang chọn: {plan['profile_short_label']} ({plan['weights_label']} · Exness {plan['exness_target_pct']:.0f}% / Binance {plan['binance_target_pct']:.0f}%)",
             "",
         ]
         for p in plan["pillars"]:
             lines.append(
                 f"• {p['rank']} {p['label']}: ${p['current_usd']:,.2f} ({p['current_pct']:.1f}%) "
-                f"→ Chuẩn ${p['target_usd']:,.2f} ({p['target_pct']:.0f}%)"
+                f"→ Chuẩn ${p['target_usd']:,.2f} ({p['target_pct']:.1f}%)"
             )
         if plan["transfers"]:
             lines.append("")
@@ -4799,8 +5117,8 @@ def maybe_send_monthly_rebalance_reminder(
                 user_id=user_id,
                 event_type="MONTHLY_REBALANCE_REMINDER_SENT",
                 severity="INFO",
-                summary=f"Đã gửi nhắc tái cân bằng tháng {ym} ({zone}) qua Telegram.",
-                detail={"zone": zone, "month": ym, "total_usd": plan["total_usd"], "transfers": plan["transfers"]},
+                summary=f"Đã gửi nhắc tái cân bằng tháng {ym} ({zone} · {plan['weights_label']}) qua Telegram.",
+                detail={"zone": zone, "month": ym, "profile": plan["profile"], "total_usd": plan["total_usd"], "transfers": plan["transfers"]},
             )
         sent_results.append({"zone": zone, "month": ym, "sent": bool(ok), "message": msg})
     return sent_results

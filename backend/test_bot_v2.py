@@ -29,7 +29,7 @@ os.environ["SUPABASE_URL"] = ""
 os.environ["SUPABASE_SERVICE_KEY"] = ""
 
 import bot_storage  # noqa: E402
-bot_storage.DB_PATH = Path(os.environ["BOT_DB_PATH"])
+bot_storage.set_db_path_override(os.environ["BOT_DB_PATH"])
 bot_storage.init_bot_db()
 
 import bot_engine  # noqa: E402
@@ -262,11 +262,105 @@ def test_us_v2_vol_target_and_death_cross_short() -> None:
     print("[PASS] US Stocks V2: SPY Vol-Target 16% sizing + Death-Cross Core Index SHORT (Gap Guard, Trail 3xATR, Regime Exit)")
 
 
+def test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles() -> None:
+    uid = "u_v3"
+    _ensure_test_user(uid)
+
+    # 1. Gold V3 Hawkish Shield: 0.60x LONG risk scaling vs 1.0x normal
+    acct_g = _create_test_account(uid, "Gold V3 Hawk Test", "bot_gold_4h1d_keltner", "BOTH", 10000.0, 6.0, 2.0, 2)
+    t0 = 1_930_000_000_000
+    # XAUUSD LONG @ 3000, SL=2960 (sd=40) with Hawkish vol_risk_mult=0.60 -> risk = $120 -> qty = 3.0 oz (vs 5.0 oz at 1.0x!)
+    ev_hawk = _make_ev("XAUUSD", 3000.0, 20.0, t0, signal_side="LONG", entry_kind="TR", stop_loss=2960.0, hard_stop=2960.0, vol_risk_mult=0.60, signal_score=130.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_g["id"], inject_evaluations={"XAUUSD": ev_hawk})["opened"] == 1
+    with bot_storage.db_conn() as conn:
+        gp = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'XAUUSD'", (acct_g["id"],)).fetchone())
+    assert abs(float(gp["qty"]) - 3.0) < 0.05, f"Expected Hawkish 0.60x qty=3.0 oz, got {gp['qty']}"
+
+    # 2. Crypto V3 Legacy 0.0005 Auto-Tighten -> 0.0003 Funding Cap (blocks +0.035% LONG, allows +0.025% LONG, blocks -0.035% SHORT)
+    strat_c = bot_engine.STRATEGY_CATALOG["bot_crypto_1d_supertrend"]
+    acct_c = bot_storage.create_account(
+        uid,
+        {
+            "name": "Crypto V3 Legacy 0.0005 Upgrade",
+            "exchange": "PAPER_ENGINE",
+            "mode": "PAPER",
+            "strategy": "bot_crypto_1d_supertrend",
+            "market": strat_c["market"],
+            "timeframe": strat_c["timeframe"],
+            "htf_timeframe": strat_c["htf_timeframe"],
+            "direction": "BOTH",
+            "capital_usd": 10000.0,
+            "leverage": 2.0,
+            "risk_per_trade_pct": 2.5,
+            "max_slots": 5,
+            "max_same_dir_slots": 5,
+            "cooldown_bars": 2,
+            "spike_guard_atr": 0.0,
+            "entry_style": "NEXT_OPEN_MARKET",
+            "use_partial_tp_runner": False,
+            "order_type": "MARKET",
+            "max_funding_rate_8h": 0.0005,  # Legacy DB default -> auto-tightened to V3 0.0003!
+            "daily_max_loss_pct": 15.0,
+            "max_dd_pct": 40.0,
+            "custom_symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+        },
+    )
+    evs_f = {
+        "BTCUSDT": _make_ev("BTCUSDT", 90000.0, 2000.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=85000.0, hard_stop=85000.0, funding_rate_8h=0.00035, signal_score=140.0),
+        "ETHUSDT": _make_ev("ETHUSDT", 3000.0, 80.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=2800.0, hard_stop=2800.0, funding_rate_8h=0.00025, signal_score=135.0),
+        "SOLUSDT": _make_ev("SOLUSDT", 180.0, 6.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="SHORT", entry_kind="TR", stop_loss=195.0, hard_stop=195.0, funding_rate_8h=-0.00035, signal_score=130.0),
+    }
+    rc = bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c["id"], inject_evaluations=evs_f)
+    assert rc["opened"] == 1, f"Expected ONLY ETHUSDT (+0.025%) to open; BTC (+0.035%) & SOL (-0.035%) blocked by V3 0.03% cap! Got opened={rc['opened']}"
+    with bot_storage.db_conn() as conn:
+        btc_s = conn.execute("SELECT status FROM bot_signals WHERE account_id = ? AND symbol = 'BTCUSDT' ORDER BY created_at DESC LIMIT 1", (acct_c["id"],)).fetchone()
+        sol_s = conn.execute("SELECT status FROM bot_signals WHERE account_id = ? AND symbol = 'SOLUSDT' ORDER BY created_at DESC LIMIT 1", (acct_c["id"],)).fetchone()
+    assert btc_s and btc_s["status"] == "SKIPPED_HIGH_FUNDING"
+    assert sol_s and sol_s["status"] == "SKIPPED_HIGH_FUNDING"
+
+    # 3. Portfolio Rebalance Profiles & Bridgewater Risk Parity 60D
+    uid_rb = "u_rebal"
+    _create_test_account(uid_rb, "LIVE Gold", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 6.0, 2.0, 2)
+    _create_test_account(uid_rb, "LIVE Crypto", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 2.5, 5)
+    _create_test_account(uid_rb, "LIVE US", "us_mega15_1d_rsi2", "LONG", 770.98, 2.0, 2.5, 5)
+
+    p_def = bot_engine.compute_rebalance_plan(uid_rb, zone="LIVE", vols_override={"gold": 0.18, "crypto": 0.55, "us": 0.16})
+    assert p_def["profile"] == "GROWTH_30_40_30"
+    assert abs(p_def["target_weights"]["bot_gold_4h1d_keltner"] - 0.30) < 1e-6
+    assert abs(p_def["target_weights"]["bot_crypto_1d_supertrend"] - 0.40) < 1e-6
+    assert p_def["needs_rebalance"] is True and len(p_def["transfers"]) >= 1
+
+    bot_engine.set_user_rebalance_profile(uid_rb, "RISK_PARITY_INVVOL")
+    p_rp = bot_engine.compute_rebalance_plan(uid_rb, zone="LIVE", vols_override={"gold": 0.20, "crypto": 0.60, "us": 0.15})
+    assert p_rp["profile"] == "RISK_PARITY_INVVOL"
+    tw = p_rp["target_weights"]
+    assert abs(sum(tw.values()) - 1.0) < 1e-3
+    assert tw["us_mega15_1d_rsi2"] > tw["bot_gold_4h1d_keltner"] > tw["bot_crypto_1d_supertrend"], f"Inverse-Vol Risk Parity weights must rank US > Gold > Crypto! Got {tw}"
+
+    # 4. Exness MT5 Unsupported US ETF Auto-Filter (skips 15 ETFs on Exness US, keeps real US stocks & custom_symbols)
+    orig_us_dyn = bot_engine._get_us_dynamic_universe
+    try:
+        bot_engine._get_us_dynamic_universe = lambda: list(bot_engine.SCREENER_PRESET_UNIVERSES["US_ALL"])
+        exness_us_acct = {"strategy": "us_mega15_1d_rsi2", "exchange": "EXNESS_CFD", "mode": "LIVE", "symbol_blacklist": [], "custom_symbols": []}
+        paper_us_acct = {"strategy": "us_mega15_1d_rsi2", "exchange": "PAPER_ENGINE", "mode": "PAPER", "symbol_blacklist": [], "custom_symbols": []}
+        ex_syms = set(bot_engine._resolve_symbols_for_account(exness_us_acct))
+        pp_syms = set(bot_engine._resolve_symbols_for_account(paper_us_acct))
+        assert "AAPL" in ex_syms and "NVDA" in ex_syms and "MSFT" in ex_syms
+        assert ex_syms.isdisjoint(bot_engine._EXNESS_UNSUPPORTED_US_ETFS), "Exness US account must filter out unsupported US ETFs!"
+        assert "QQQ" in pp_syms and "SPY" in pp_syms, "Paper US account should retain ETFs for simulation!"
+        custom_acct = {**exness_us_acct, "custom_symbols": ["AAPL", "QQQ"]}
+        assert bot_engine._resolve_symbols_for_account(custom_acct) == ["AAPL", "QQQ"], "Explicit custom_symbols must be respected!"
+    finally:
+        bot_engine._get_us_dynamic_universe = orig_us_dyn
+    print("[PASS] V3 Upgrades: Gold Hawkish 0.60x + Crypto 3D-Funding <= 0.03% + Risk Parity 60D + Exness US ETF Filter")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
     test_gold_v2_trail_after_4r_and_bull_mr()
     test_crypto_v2_open_risk_cap_and_short_pyramid()
     test_us_v2_vol_target_and_death_cross_short()
+    test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles()
     _TMP_DIR.cleanup()
-    print("\nALL V2 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 BOT ENGINE TESTS PASSED!")

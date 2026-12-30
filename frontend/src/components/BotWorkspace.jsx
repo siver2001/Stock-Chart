@@ -71,6 +71,7 @@ import {
   botAdjustBalance,
   botAutoAllocate,
   botGetRebalancePlan,
+  botSetRebalanceProfile,
   botGetEquityCurve,
   botGenerateMt5Token,
   botRevokeMt5Token,
@@ -83,10 +84,10 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 V2 (DUAL88 + BullMR + Trail5@4R + PYR 1.0×) · Vàng & Bạc (x6 · R2%)',
-    shortLabel: '🏆 TOP 1 V2 · Vàng DUAL88+BullMR+Tr5',
-    defaultName: '🏆 TOP 1 V2 · Vàng & Bạc DUAL88+BullMR (x6)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V2',
+    label: '🏆 TOP 1 V3 (DUAL88 + BullMR + Trail5@4R + PYR 1.0× + DXY/TNX Shield) · Vàng & Bạc (x6 · R2%)',
+    shortLabel: '🏆 TOP 1 V3 · Vàng DUAL88+DXYShield',
+    defaultName: '🏆 TOP 1 V3 · Vàng & Bạc DUAL88+MacroShield (x6)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V3',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 6,
@@ -104,18 +105,18 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 26,
-    winRate: '69.7% (2-Slot GC+SI) · 64.2% (PAXG 6Y)',
+    winRate: '69.7% (2-Slot GC+SI) · 64.2% (PAXG 6Y $10k)',
     pf: 'PF 3.58 (GC+SI) · Calmar 7.03 · Sh 2.39',
-    annReturn: '+171.9%/năm (GC+SI 2Y) · +33.9%/năm (PAXG 6Y)',
-    maxDd: '-24.5% (GC+SI) · -26.6% (PAXG 6Y, giảm 13.2%)',
+    annReturn: '+171.9%/năm (GC+SI 2Y) · +31.2%/năm ($10k)',
+    maxDd: '-24.5% (GC+SI) · -21.9% PAXG $10k (cắt -4.7% DD nhờ DXY/TNX)',
     timeframe: '4h',
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 V2 (DUAL12 + BearEMA20 + ShPYR + OpenRisk≤8%) · Crypto Top-50 (2 Chiều · x2)',
-    shortLabel: '🥈 TOP 2 V2 · Crypto Top-50 2-Chiều',
-    defaultName: '🥈 TOP 2 V2 · Crypto Top-50 BearEMA20+ShPYR (x2)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V2',
+    label: '🥈 TOP 2 V3 (DUAL12 + BearEMA20 + ShPYR + OpenRisk≤8% + Fund3D≤0.03%) · Crypto Top-50 (2 Chiều · x2)',
+    shortLabel: '🥈 TOP 2 V3 · Crypto Top-50 2-Chiều',
+    defaultName: '🥈 TOP 2 V3 · Crypto Top-50 Fund3D≤0.03% (x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V3',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
@@ -130,13 +131,13 @@ const STRATEGY_META = {
     defaultOrderType: 'LIMIT_MAKER',
     defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
-    defaultFunding: 0.0005,
+    defaultFunding: 0.0003,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 30,
-    winRate: '58.5% (48 mã Futures 6Y · tăng +1.4%)',
-    pf: 'PF 3.10 · Calmar 2.32 · Sh 1.67 (0 Liqs)',
-    annReturn: '+87.7%/năm (6Y $1.52k→$66.2k · +10%/năm)',
-    maxDd: '-37.8% (giảm -5.1% so với V1) · Gộp 3 trụ: -23.8%',
+    winRate: '59.9% (48 mã Futures 6Y · tăng +2.8% vs V1)',
+    pf: 'PF 3.14 · Calmar 2.45 · Sh 1.75 (0 Liqs)',
+    annReturn: '+91.3%/năm (6Y $1.52k→$74k+ · +13.5%/năm vs V1)',
+    maxDd: '-37.3% (giảm -5.6% vs V1) · Gộp 3 trụ Rebal: -14.3%',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
@@ -413,6 +414,7 @@ export default function BotWorkspace({
   const [showLiveGuide, setShowLiveGuide] = useState(false)
   const [posSideFilter, setPosSideFilter] = useState('ALL') // 'ALL' | 'LONG' | 'SHORT'
   const [rebalancePlans, setRebalancePlans] = useState({ LIVE: null, TEST: null })
+  const [rebalProfileBusy, setRebalProfileBusy] = useState(false)
   const [allocCardZone, setAllocCardZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST'
   const [expandedAcctParams, setExpandedAcctParams] = useState({})
   const [auditFilter, setAuditFilter] = useState('ALL') // 'ALL' | 'SECURITY' | 'TRADE' | 'ERROR'
@@ -734,6 +736,25 @@ export default function BotWorkspace({
       notifyToast('error', extractApiError(err))
     } finally {
       setIsScanning(false)
+    }
+  }
+
+  const handleSelectRebalanceProfile = async (profileId) => {
+    if (!profileId || rebalProfileBusy) return
+    setRebalProfileBusy(true)
+    try {
+      const res = await botSetRebalanceProfile(profileId)
+      if (res?.LIVE || res?.TEST) {
+        setRebalancePlans({
+          LIVE: res.LIVE || rebalancePlans.LIVE,
+          TEST: res.TEST || rebalancePlans.TEST,
+        })
+      }
+      notifyToast('success', res?.message || 'Đã cập nhật chế độ tái cân bằng.')
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setRebalProfileBusy(false)
     }
   }
 
@@ -2031,7 +2052,7 @@ export default function BotWorkspace({
               </div>
             )}
 
-            {/* Phase 3 + Package A: Capital Allocation Progress Bar wired to /rebalance-plan */}
+            {/* Phase 3 + V3 Institutional Multi-Profile & Risk Parity Rebalance Card */}
             {(() => {
               const hasLive = accounts.some((a) => isLiveWallet(a))
               const hasTest = accounts.some((a) => !isLiveWallet(a))
@@ -2045,11 +2066,16 @@ export default function BotWorkspace({
                   : 'TEST'
               const zoneAccounts = accounts.filter((a) => (activeZone === 'LIVE' ? isLiveWallet(a) : !isLiveWallet(a)))
               const rbPlan = rebalancePlans[activeZone]
+              const tw = rbPlan?.target_weights || {}
+              const tGoldPct = Math.round((Number(tw.bot_gold_4h1d_keltner ?? 0.30)) * 1000) / 10
+              const tCryptoPct = Math.round((Number(tw.bot_crypto_1d_supertrend ?? 0.40)) * 1000) / 10
+              const tUsPct = Math.round((Number(tw.us_mega15_1d_rsi2 ?? 0.30)) * 1000) / 10
+              const pVols = rbPlan?.pillar_vols_60d || null
               const bucketDefs = [
-                { key: 'GOLD', label: 'Vàng & Bạc', targetPct: 25, barCls: 'tw-bg-amber-400', dotCls: 'tw-bg-amber-400' },
-                { key: 'CRYPTO', label: 'Crypto', targetPct: 35, barCls: 'tw-bg-sky-400', dotCls: 'tw-bg-sky-400' },
-                { key: 'US_STOCK', label: 'Cổ phiếu Mỹ', targetPct: 40, barCls: 'tw-bg-indigo-400', dotCls: 'tw-bg-indigo-400' },
-                { key: 'OTHER', label: 'Khác', targetPct: 0, barCls: 'tw-bg-slate-400', dotCls: 'tw-bg-slate-400' },
+                { key: 'GOLD', volKey: 'gold', label: 'Vàng & Bạc', targetPct: tGoldPct, barCls: 'tw-bg-amber-400', dotCls: 'tw-bg-amber-400' },
+                { key: 'CRYPTO', volKey: 'crypto', label: 'Crypto', targetPct: tCryptoPct, barCls: 'tw-bg-sky-400', dotCls: 'tw-bg-sky-400' },
+                { key: 'US_STOCK', volKey: 'us', label: 'Cổ phiếu Mỹ', targetPct: tUsPct, barCls: 'tw-bg-indigo-400', dotCls: 'tw-bg-indigo-400' },
+                { key: 'OTHER', volKey: null, label: 'Khác', targetPct: 0, barCls: 'tw-bg-slate-400', dotCls: 'tw-bg-slate-400' },
               ]
               const totals = { GOLD: 0, CRYPTO: 0, US_STOCK: 0, OTHER: 0 }
               let grandTotal = 0
@@ -2076,21 +2102,31 @@ export default function BotWorkspace({
                   const valueUsd = totals[b.key] || 0
                   const actualPct = (valueUsd / grandTotal) * 100
                   const diffPct = actualPct - b.targetPct
-                  return { ...b, valueUsd, actualPct, diffPct }
+                  const vol60 = b.volKey && pVols && pVols[b.volKey] != null ? Number(pVols[b.volKey]) : null
+                  return { ...b, valueUsd, actualPct, diffPct, vol60 }
                 })
                 .filter((b) => b.key !== 'OTHER' || b.valueUsd > 0)
 
               const rbTransfers = Array.isArray(rbPlan?.transfers) ? rbPlan.transfers : []
+              const availProfiles = Array.isArray(rbPlan?.available_profiles) && rbPlan.available_profiles.length > 0
+                ? rbPlan.available_profiles
+                : [
+                    { id: 'GROWTH_30_40_30', short_label: '30 / 40 / 30 (V3 Chuẩn)', badge: 'DD -14.0% · Calmar 3.73 · Sh 2.21' },
+                    { id: 'MAX_PROFIT_25_50_25', short_label: '25 / 50 / 25 (Tối đa Lãi)', badge: '+59.0%/năm LIVE · DD -16.5% · Sh 2.13' },
+                    { id: 'DEFENSIVE_25_35_40', short_label: '25 / 35 / 40 (Phòng thủ)', badge: 'DD -13.2% · Calmar 3.72 · Sh 2.24' },
+                    { id: 'RISK_PARITY_INVVOL', short_label: '⚖️ Risk Parity 60D', badge: 'DD -8.8% · Calmar 5.80 · Sh 2.48' },
+                  ]
+              const activeProfileId = rbPlan?.profile || 'GROWTH_30_40_30'
 
               return (
                 <div className="tw-rounded-xl tw-border tw-border-solid tw-border-slate-200 dark:tw-border-slate-700/70 tw-bg-white/95 dark:tw-bg-[#151b26]/90 tw-p-4 tw-shadow-sm">
-                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-3">
+                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-2.5">
                     <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
                       <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
-                        📊 Phân bổ vốn thực tế so với Mục tiêu
+                        📊 Phân bổ vốn thực tế & Trợ lý Rebalance V3
                       </span>
                       <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
-                        Chuẩn 25 / 35 / 40
+                        Mục tiêu {rbPlan?.weights_label || `${Math.round(tGoldPct)}/${Math.round(tCryptoPct)}/${Math.round(tUsPct)}`}
                       </span>
                       {hasLive && hasTest ? (
                         <div className="tw-inline-flex tw-items-center tw-rounded-full tw-border tw-border-solid tw-border-slate-300/70 dark:tw-border-slate-700 tw-p-0.5 tw-bg-slate-100/80 dark:tw-bg-slate-900/70">
@@ -2124,6 +2160,39 @@ export default function BotWorkspace({
                     <span className="tw-text-xs tw-text-slate-500 dark:tw-text-slate-400 tw-tabular-nums">
                       Tổng Equity ({activeZone}): <strong className="tw-text-slate-800 dark:tw-text-slate-100">{fmtUsd(grandTotal)}</strong>
                     </span>
+                  </div>
+
+                  {/* V3 Institutional Rebalance Profile Switcher */}
+                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-3">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5">
+                      {availProfiles.map((prof) => {
+                        const isAct = activeProfileId === prof.id
+                        return (
+                          <button
+                            key={prof.id}
+                            type="button"
+                            disabled={rebalProfileBusy}
+                            onClick={() => handleSelectRebalanceProfile(prof.id)}
+                            title={prof.badge || prof.label}
+                            className={`tw-px-2.5 tw-py-1 tw-rounded-lg tw-text-[11px] tw-font-semibold tw-border tw-border-solid tw-cursor-pointer tw-transition-colors ${
+                              isAct
+                                ? 'tw-bg-sky-500/15 tw-text-sky-700 dark:tw-text-sky-300 tw-border-sky-500/45'
+                                : 'tw-bg-slate-100/70 dark:tw-bg-slate-800/60 tw-text-slate-600 dark:tw-text-slate-400 tw-border-slate-200 dark:tw-border-slate-700/70 hover:tw-text-slate-900 dark:hover:tw-text-slate-200'
+                            }`}
+                          >
+                            {prof.short_label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {rbPlan?.profile_badge && (
+                      <span className="tw-text-[11px] tw-text-emerald-700 dark:tw-text-emerald-400 tw-font-medium tw-tabular-nums">
+                        6Y Backtest: {rbPlan.profile_badge}
+                        {activeProfileId === 'RISK_PARITY_INVVOL' && pVols
+                          ? ` · Vol60D (${pVols.gold}% / ${pVols.crypto}% / ${pVols.us}%)`
+                          : ''}
+                      </span>
+                    )}
                   </div>
 
                   {/* Proportional Stacked Bar */}
@@ -2165,6 +2234,9 @@ export default function BotWorkspace({
                             <span className="tw-inline-flex tw-items-center tw-gap-1.5 tw-text-xs tw-font-medium tw-text-slate-700 dark:tw-text-slate-200">
                               <span className={`tw-w-2 tw-h-2 tw-rounded-full tw-shrink-0 ${b.dotCls}`} />
                               {b.label}
+                              {b.vol60 != null && activeProfileId === 'RISK_PARITY_INVVOL' ? (
+                                <span className="tw-text-[10px] tw-text-slate-400 tw-tabular-nums">(Vol {b.vol60}%)</span>
+                              ) : null}
                             </span>
                             <span className={`tw-text-[10px] tw-font-semibold tw-px-1.5 tw-py-0.5 tw-rounded-full tw-border tw-border-solid tw-whitespace-nowrap tw-tabular-nums ${badgeCls}`}>
                               {badgeText}
@@ -2176,7 +2248,7 @@ export default function BotWorkspace({
                             </span>
                             <span className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
                               {b.actualPct.toFixed(1)}%
-                              {b.targetPct > 0 ? ` / ${b.targetPct}%` : ''}
+                              {b.targetPct > 0 ? ` / ${b.targetPct.toFixed(b.targetPct % 1 === 0 ? 0 : 1)}%` : ''}
                             </span>
                           </div>
                         </div>

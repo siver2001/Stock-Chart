@@ -1546,3 +1546,63 @@ def get_live_funding_rate(mode: str, symbol: str, fallback: float = 0.0) -> floa
     except Exception:
         pass
     return float(fallback)
+
+
+_ROLLING_FUNDING_LOCK = threading.Lock()
+_ROLLING_FUNDING_CACHE: Dict[str, Tuple[float, float, float]] = {}
+
+
+def get_rolling_funding_rate(
+    mode: str,
+    symbol: str,
+    periods: int = 9,
+    fallback: float = 0.0,
+) -> Tuple[float, float]:
+    """
+    Fetches rolling N-period (default 9 × 8h = 3-day) Binance Futures funding rate average
+    plus the latest 8h funding print via public /fapi/v1/fundingRate (zero auth, cached 15m).
+    Returns (avg_funding_8h, latest_funding_8h). Falls back cleanly to get_live_funding_rate().
+    """
+    sym = str(symbol or "").upper()
+    if not is_binance_futures_symbol(sym):
+        fb = float(fallback)
+        return fb, fb
+    n_per = max(1, min(int(periods or 9), 30))
+    cache_key = f"{str(mode or '').upper()}:{sym}:{n_per}"
+    now = time.time()
+    with _ROLLING_FUNDING_LOCK:
+        cached = _ROLLING_FUNDING_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < 900.0:
+            return cached[1], cached[2]
+
+    base = _base_url_for_mode(mode)
+    urls = [f"{base}/fapi/v1/fundingRate?symbol={sym}&limit={n_per}"]
+    if base != LIVE_FAPI_BASE:
+        urls.append(f"{LIVE_FAPI_BASE}/fapi/v1/fundingRate?symbol={sym}&limit={n_per}")
+
+    rates: List[float] = []
+    for url in urls:
+        try:
+            ok, data = _http_request(url, method="GET", timeout=4)
+            if ok and isinstance(data, list) and len(data) >= 1:
+                parsed = []
+                for row in data:
+                    if isinstance(row, dict) and row.get("fundingRate") is not None:
+                        v = float(row["fundingRate"])
+                        if -0.05 <= v <= 0.05:
+                            parsed.append(v)
+                if parsed:
+                    rates = parsed
+                    break
+        except Exception:
+            continue
+
+    if rates:
+        avg_r = float(sum(rates) / len(rates))
+        last_r = float(rates[-1])
+        with _ROLLING_FUNDING_LOCK:
+            _ROLLING_FUNDING_CACHE[cache_key] = (now, avg_r, last_r)
+        return avg_r, last_r
+
+    live_r = get_live_funding_rate(mode, sym, fallback=fallback)
+    return live_r, live_r

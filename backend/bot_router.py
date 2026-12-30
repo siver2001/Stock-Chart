@@ -21,6 +21,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from bot_engine import (
+    REBALANCE_PROFILES,
     STRATEGY_CATALOG,
     build_equity_curve,
     check_and_alert_cron_gap,
@@ -32,6 +33,7 @@ from bot_engine import (
     reconcile_mt5_heartbeat,
     record_user_equity_snapshots,
     run_bot_cycle,
+    set_user_rebalance_profile,
 )
 from bot_binance import ensure_one_way_mode, test_binance_connection
 from bot_mt5_bridge import (
@@ -271,6 +273,10 @@ class AutoAllocateRequest(BaseModel):
     binance_total_usd: Optional[float] = Field(default=None, ge=0.0, le=10_000_000.0)
     sync_first: bool = Field(default=True)
     apply_changes: bool = Field(default=False)
+
+
+class RebalanceProfileRequest(BaseModel):
+    profile: str = Field(..., min_length=3, max_length=40)
 
 
 class Mt5TokenRequest(BaseModel):
@@ -2094,10 +2100,48 @@ def bot_auto_allocate(
 @bot_router.get("/rebalance-plan")
 def bot_rebalance_plan(
     zone: str = Query("TEST"),
+    profile: Optional[str] = Query(default=None),
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    """Return monthly rebalance transfer plan against target 25% Gold / 35% Crypto / 40% US Stocks."""
-    return compute_rebalance_plan(ctx["user"]["id"], zone=zone)
+    """Return monthly rebalance transfer plan against user's chosen institutional V3 profile (or Risk Parity 60D)."""
+    return compute_rebalance_plan(ctx["user"]["id"], zone=zone, profile=profile)
+
+
+@bot_router.post("/rebalance-profile")
+def bot_set_rebalance_profile(
+    req: RebalanceProfileRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """Persist user's preferred cross-pillar rebalance profile (30/40/30, 25/50/25, 25/35/40, or Risk Parity 60D)."""
+    prof = str(req.profile or "").upper().strip()
+    if prof not in REBALANCE_PROFILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Chế độ tái cân bằng không hợp lệ. Chọn một trong: {', '.join(REBALANCE_PROFILES.keys())}.",
+        )
+    uid = ctx["user"]["id"]
+
+    def _save_prof() -> str:
+        saved = set_user_rebalance_profile(uid, prof)
+        append_audit_log(
+            user_id=uid,
+            event_type="REBALANCE_PROFILE_UPDATED",
+            severity="INFO",
+            ip_address=_client_ip(request),
+            summary=f"Đổi chế độ tái cân bằng liên trụ sang '{REBALANCE_PROFILES[saved]['short_label']}'.",
+            detail={"profile": saved},
+        )
+        return saved
+
+    saved_prof = run_vault_atomic(_save_prof, max_retries=3)
+    return {
+        "ok": True,
+        "profile": saved_prof,
+        "LIVE": compute_rebalance_plan(uid, zone="LIVE", profile=saved_prof),
+        "TEST": compute_rebalance_plan(uid, zone="TEST", profile=saved_prof),
+        "message": f"Đã lưu chế độ tái cân bằng: {REBALANCE_PROFILES[saved_prof]['short_label']}.",
+    }
 
 
 @bot_router.post("/accounts/{account_id}/mt5-token")

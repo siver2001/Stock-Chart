@@ -1,10 +1,11 @@
 """
-Reproducible 3-Pillar Institutional Benchmark Suite: Baseline (V1) vs Upgraded (V2)
-===================================================================================
-Compares the current production strategies (V1 Baseline) against the V2 Institutional
-2-Way (LONG + SHORT) upgrades across 6 full years (2021-2026) of real OHLCV data:
+Reproducible 3-Pillar Institutional Benchmark Suite: V1 vs V2 vs V3 + Rebalancing
+================================================================================
+Compares V1 (Baseline) vs V2 (Institutional 2-Way) vs V3 (Gold Hawkish Macro Shield
++ Crypto 3D-Avg Funding Cap <= 0.03%/8h + Monthly Cross-Pillar Rebalancing / Risk Parity)
+across 6 full years (2021-2026) of real OHLCV, Macro (DXY, ^TNX), and Binance Funding data:
   - Pillar 1: Gold & Silver (PAXG 4h+1D 6Y & GC=F+SI=F 4h+1D 2-slot 2025-2026)
-  - Pillar 2: Crypto Dynamic Top-50 (48 Binance Futures 1D coins, Maker/Taker + Funding)
+  - Pillar 2: Crypto Dynamic Top-50 (48 Binance Futures 1D coins + real 8h funding rates)
   - Pillar 3: US Stocks Top-120 (119 US Stocks/ETFs + SPY 1D, NEXT_OPEN + Gap Guard)
 
 Outputs reproducible comparison artifacts for future upgrade diffs:
@@ -49,7 +50,7 @@ from screener import SCREENER_PRESET_UNIVERSES  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Strategy Parameter Presets (V1 Baseline vs V2 Optimal Champion)
+# Strategy Parameter Presets (V1 Baseline vs V2 2-Way vs V3 Institutional)
 # ---------------------------------------------------------------------------
 GOLD_V1_CFG: Dict[str, Any] = {}
 GOLD_V2_CFG: Dict[str, Any] = {
@@ -62,6 +63,10 @@ GOLD_V2_CFG: Dict[str, Any] = {
     "bull_mr_risk": 2.0,
     "short_ibs_min": 0.70,
 }
+GOLD_V3_CFG: Dict[str, Any] = {
+    **GOLD_V2_CFG,
+    "hawk_scale": 0.60,
+}
 
 CRYPTO_V1_CFG: Dict[str, Any] = {}
 CRYPTO_V2_CFG: Dict[str, Any] = {
@@ -72,6 +77,10 @@ CRYPTO_V2_CFG: Dict[str, Any] = {
     "use_vol10": True,
     "bear_e20_rej_short": True,
     "max_short_slots": 3,
+}
+CRYPTO_V3_CFG: Dict[str, Any] = {
+    **CRYPTO_V2_CFG,
+    "fund_cap_3d": 0.0003,
 }
 
 US_V1_CFG: Dict[str, Any] = {}
@@ -89,6 +98,7 @@ US_V2_BOTH_CFG: Dict[str, Any] = {
     "max_short_slots": 2,
     "short_risk": 1.8,
 }
+US_V3_BOTH_CFG: Dict[str, Any] = dict(US_V2_BOTH_CFG)
 
 
 # ---------------------------------------------------------------------------
@@ -310,10 +320,72 @@ def ensure_market_cache(cache_dir: Path, refresh: bool = False) -> Tuple[Dict[st
     return gd, cd, ud
 
 
+def ensure_v3_aux_cache(cache_dir: Path, crypto_syms: List[str], refresh: bool = False) -> Tuple[Dict[str, pd.DataFrame], Dict[str, pd.DataFrame]]:
+    """Loads or fetches 6Y Macro 1D (DX-Y.NYB, ^TNX) & Binance 8h Funding Rate history for V3 parity."""
+    mp, fp = cache_dir / "macro_1d.pkl", cache_dir / "crypto_funding.pkl"
+    macro_data: Dict[str, pd.DataFrame] = {}
+    fund_data: Dict[str, pd.DataFrame] = {}
+    if not refresh and mp.exists() and fp.exists():
+        with open(mp, "rb") as f:
+            macro_data = pickle.load(f)
+        with open(fp, "rb") as f:
+            fund_data = pickle.load(f)
+        return macro_data, fund_data
+
+    import urllib.request
+    from global_market import fetch_yahoo_ohlcv
+
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    from_ts = int(datetime(2020, 7, 1, tzinfo=timezone.utc).timestamp())
+    for y_sym in ("DX-Y.NYB", "^TNX"):
+        try:
+            df_m = fetch_yahoo_ohlcv(y_sym, y_sym, "1D", from_ts, now_ts, lambda df, _: df)
+            if df_m is not None and len(df_m) >= 200:
+                macro_data[y_sym] = df_m.reset_index(drop=True)
+        except Exception:
+            continue
+    if macro_data:
+        with open(mp, "wb") as f:
+            pickle.dump(macro_data, f)
+
+    start_ms = from_ts * 1000
+    end_ms = now_ts * 1000
+    for sym in crypto_syms:
+        rows: List[Dict[str, Any]] = []
+        cur = start_ms
+        for _ in range(10):
+            url = f"https://fapi.binance.com/fapi/v1/fundingRate?symbol={sym}&startTime={cur}&endTime={end_ms}&limit=1000"
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 VNStockProBench/3.0"})
+                with urllib.request.urlopen(req, timeout=12) as r:
+                    chunk = json.loads(r.read().decode("utf-8"))
+                if not chunk:
+                    break
+                for x in chunk:
+                    rows.append({"timestamp": int(x["fundingTime"]), "rate": float(x["fundingRate"])})
+                last_t = int(chunk[-1]["fundingTime"])
+                if last_t <= cur or len(chunk) < 1000:
+                    break
+                cur = last_t + 1
+            except Exception:
+                break
+        if rows:
+            fund_data[sym] = pd.DataFrame(rows).drop_duplicates(subset=["timestamp"]).sort_values("timestamp").reset_index(drop=True)
+    if fund_data:
+        with open(fp, "wb") as f:
+            pickle.dump(fund_data, f)
+    return macro_data, fund_data
+
+
 # ---------------------------------------------------------------------------
 # Feature Preparation (100% Causal)
 # ---------------------------------------------------------------------------
-def prepare_gold_symbol(sym: str, df_4h: pd.DataFrame, df_1d: pd.DataFrame) -> Dict[str, Any]:
+def prepare_gold_symbol(
+    sym: str,
+    df_4h: pd.DataFrame,
+    df_1d: pd.DataFrame,
+    macro_data: Optional[Dict[str, pd.DataFrame]] = None,
+) -> Dict[str, Any]:
     df = df_4h.reset_index(drop=True).copy()
     df = attach_all_indicators(df)
     ts = df["timestamp"].to_numpy(dtype=np.int64)
@@ -344,6 +416,24 @@ def prepare_gold_symbol(sym: str, df_4h: pd.DataFrame, df_1d: pd.DataFrame) -> D
     c_arr = c_s.to_numpy(dtype=float)
     rng = np.maximum(h_arr - l_arr, 1e-9)
 
+    hawkish = np.zeros(len(df), dtype=bool)
+    if macro_data and "DX-Y.NYB" in macro_data and "^TNX" in macro_data:
+        dxy_df = macro_data["DX-Y.NYB"]
+        tnx_df = macro_data["^TNX"]
+        dxy_c = dxy_df["close"].astype(float)
+        dxy_e50 = dxy_c.ewm(span=50, adjust=False).mean().to_numpy(dtype=float)
+        dxy_arr = dxy_c.to_numpy(dtype=float)
+        dxy_ts = dxy_df["timestamp"].to_numpy(dtype=np.int64)
+        tnx_c = tnx_df["close"].astype(float)
+        tnx_e50 = tnx_c.ewm(span=50, adjust=False).mean().to_numpy(dtype=float)
+        tnx_arr = tnx_c.to_numpy(dtype=float)
+        tnx_ts = tnx_df["timestamp"].to_numpy(dtype=np.int64)
+        for i in range(len(df)):
+            p1 = int(np.searchsorted(dxy_ts, int(ts[i]) - 86_400_000, side="right")) - 1
+            p2 = int(np.searchsorted(tnx_ts, int(ts[i]) - 86_400_000, side="right")) - 1
+            if p1 >= 5 and p2 >= 5:
+                hawkish[i] = bool(dxy_arr[p1] > dxy_e50[p1] and dxy_e50[p1] > dxy_e50[p1 - 5] and tnx_arr[p2] > tnx_e50[p2])
+
     return {
         "sym": sym,
         "ts": ts,
@@ -363,11 +453,15 @@ def prepare_gold_symbol(sym: str, df_4h: pd.DataFrame, df_1d: pd.DataFrame) -> D
         "htf_bear": np.asarray(hs, dtype=bool),
         "wk_bull": wk_b,
         "wk_bear": wk_s,
+        "hawkish": hawkish,
         "ts_map": {int(t): i for i, t in enumerate(ts)},
     }
 
 
-def prepare_crypto_universe(symbols_dict: Dict[str, pd.DataFrame]) -> Tuple[Dict[str, Dict[str, Any]], Dict[int, Dict[str, Any]], Dict[int, float]]:
+def prepare_crypto_universe(
+    symbols_dict: Dict[str, pd.DataFrame],
+    funding_data: Optional[Dict[str, pd.DataFrame]] = None,
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[int, Dict[str, Any]], Dict[int, float]]:
     prepped: Dict[str, Dict[str, Any]] = {}
     for sym, raw_df in symbols_dict.items():
         df = raw_df.reset_index(drop=True).copy()
@@ -375,6 +469,16 @@ def prepare_crypto_universe(symbols_dict: Dict[str, pd.DataFrame]) -> Tuple[Dict
         c_s = df["close"].astype(float)
         c_arr = c_s.to_numpy(dtype=float)
         ts = df["timestamp"].to_numpy(dtype=np.int64)
+        f_3d = np.full(len(ts), 0.0001, dtype=float)
+        if funding_data and sym in funding_data and len(funding_data[sym]) > 10:
+            fdf = funding_data[sym]
+            fts = fdf["timestamp"].to_numpy(dtype=np.int64)
+            fr = fdf["rate"].to_numpy(dtype=float)
+            f9 = pd.Series(fr).rolling(9, min_periods=3).mean().fillna(0.0001).to_numpy(dtype=float)
+            for i, t_v in enumerate(ts):
+                p = int(np.searchsorted(fts, int(t_v), side="right")) - 1
+                if p >= 0:
+                    f_3d[i] = float(f9[p])
         prepped[sym] = {
             "sym": sym,
             "ts": ts,
@@ -389,6 +493,7 @@ def prepare_crypto_universe(symbols_dict: Dict[str, pd.DataFrame]) -> Tuple[Dict
             "rsi2": _calc_rsi2_series(c_s),
             "ker10": _calc_ker10_array(c_arr, 10),
             "st": st_df["st_trend"].fillna(0).to_numpy(dtype=int),
+            "f_3d": f_3d,
             "ts_map": {int(t): i for i, t in enumerate(ts)},
         }
 
@@ -505,6 +610,7 @@ def sim_gold(
     bull_mr_ibs = float(cfg.get("bull_mr_ibs", 0.30))
     bull_mr_risk = float(cfg.get("bull_mr_risk", 2.0))
     short_ibs_min = float(cfg.get("short_ibs_min", 0.0))
+    hawk_scale = float(cfg.get("hawk_scale", 1.0))
 
     for t in all_ts:
         closed_syms = set()
@@ -588,21 +694,22 @@ def sim_gold(
                 continue
             c5_now, c5_prev = int(d["c5_b"][idx]), int(d["c5_b"][idx - 1])
             bc, atr_v = d["c"][idx], d["atr"][idx]
+            lm = hawk_scale if (hawk_scale < 0.999 and d.get("hawkish") is not None and d["hawkish"][idx]) else 1.0
             if d["htf_bull"][idx] and d["wk_bull"][idx] and c5_now >= 4 and c5_prev < 4 and d["chop14"][idx] < 58.0:
-                cands.append((100.0 + float(d["adx"][idx]), sym, "LONG", "TR", bc, bc - 2.0 * atr_v, 2.0))
+                cands.append((100.0 + float(d["adx"][idx]), sym, "LONG", "TR", bc, bc - 2.0 * atr_v, 2.0, lm))
             elif bull_mr_long and d["htf_bull"][idx] and d["wk_bull"][idx] and d["rsi2"][idx] < bull_mr_rsi and d["crsi"][idx] < bull_mr_crsi and d["ibs"][idx] <= bull_mr_ibs:
-                cands.append((80.0 + (bull_mr_rsi - d["rsi2"][idx]), sym, "LONG", "MR", bc, bc - 2.5 * atr_v, bull_mr_risk))
+                cands.append((80.0 + (bull_mr_rsi - d["rsi2"][idx]), sym, "LONG", "MR", bc, bc - 2.5 * atr_v, bull_mr_risk, lm))
             elif d["htf_bear"][idx] and d["wk_bear"][idx] and d["rsi2"][idx] > 88.0 and d["ibs"][idx] >= short_ibs_min:
-                cands.append((float(d["rsi2"][idx]), sym, "SHORT", "MR", bc, bc + 2.5 * atr_v, 2.0))
+                cands.append((float(d["rsi2"][idx]), sym, "SHORT", "MR", bc, bc + 2.5 * atr_v, 2.0, 1.0))
 
         cands.sort(key=lambda x: x[0], reverse=True)
-        for _, sym, side, kind, ep, sl, eff_r in cands:
+        for _, sym, side, kind, ep, sl, eff_r, lm in cands:
             if len(open_pos) >= 2:
                 break
             ex_not = sum(abs(op["qty"] * op["last"]) for op in open_pos.values())
             cur_r = sum(max(0.0, ((op["entry"] - op["sl"]) if op["side"] == "LONG" else (op["sl"] - op["entry"])) * op["qty"]) for op in open_pos.values())
             avail_m = max(0.0, eq - sum(abs(op["qty"] * op["last"]) / 20.0 for op in open_pos.values()))
-            qty, notl, mrg, _ = bot_engine.compute_risk_sized_order(eq, ep, sl, eff_r, 6.0, 2, ex_not)
+            qty, notl, mrg, _ = bot_engine.compute_risk_sized_order(eq, ep, sl, eff_r, 6.0, 2, ex_not, vol_scale=lm)
             if use_min_lot:
                 acct_s = {"mode": "LIVE", "exchange": "EXNESS_CFD", "mt5_bridge": {"configured": True}, "daily_max_loss_pct": 6.0, "max_slots": 2}
                 ok_g, qty, notl, mrg, _ = bot_engine._apply_exchange_minimum_guard(
@@ -649,6 +756,7 @@ def sim_crypto(
     vol_target = float(cfg.get("vol_target", 0.60))
     use_vol10 = bool(cfg.get("use_vol10", False))
     bear_e20_rej_short = bool(cfg.get("bear_e20_rej_short", False))
+    fund_cap_3d = float(cfg.get("fund_cap_3d", 0.0))
 
     all_ts = sorted({int(t) for t in prepped["BTCUSDT"]["ts"] if sy <= _year_of(int(t)) <= ey})
     eq = float(cap)
@@ -773,14 +881,21 @@ def sim_crypto(
             atr_pct = atr_v / max(bc, 1e-9)
             low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct * 500.0))
             ext_atr = (bc - e50) / max(atr_v, 1e-9)
+            fv = float(d["f_3d"][idx]) if "f_3d" in d else 0.0001
 
             if ker_ok and st_now == 1 and st_prev == -1 and bc > e50 and wk_bull and btc_ok:
                 if max_ext_atr > 0 and ext_atr > max_ext_atr:
                     continue
+                if fund_cap_3d > 0 and fv > fund_cap_3d:
+                    continue
                 cands.append((100.0 + low_atr_pts, sym, "LONG", "TR", bc, bc - 2.5 * atr_v, 2.5 * vol_mult))
             elif sym in bluechips and bc > e50 and wk_bull and btc_ok and d["rsi2"][idx] < 12.0:
+                if fund_cap_3d > 0 and fv > fund_cap_3d:
+                    continue
                 cands.append((min(99.9, 50.0 + low_atr_pts * 0.5 + (12.0 - d["rsi2"][idx])), sym, "LONG", "MR", bc, bc - 2.5 * atr_v, 2.5 * vol_mult))
             elif ker_ok and btc_bear and bc < e50 and e50 < e140:
+                if fund_cap_3d > 0 and fv < -fund_cap_3d:
+                    continue
                 if st_now == -1 and st_prev == 1:
                     cands.append((105.0 + low_atr_pts, sym, "SHORT", "TR", bc, bc + 2.5 * atr_v, 2.0 * vol_mult))
                 elif bear_e20_rej_short and st_now == -1 and d["h"][idx] >= d["ema20"][idx] and bc < d["ema20"][idx] and d["c"][idx - 1] >= d["ema20"][idx - 1]:
@@ -1088,6 +1203,46 @@ def summarize_curve(
     }
 
 
+def simulate_monthly_rebalance(
+    init_total: float,
+    curves: List[Tuple[float, Dict[str, float]]],
+    weights: Optional[Tuple[float, float, float]] = None,
+    inv_vol_60d: bool = False,
+) -> Dict[str, float]:
+    """Causal monthly cross-pillar rebalance or Bridgewater 60D Inverse-Volatility Risk Parity."""
+    all_dates = sorted({d for _, c in curves for d in c.keys()})
+    n_p = len(curves)
+    vals = np.zeros((len(all_dates), n_p), dtype=float)
+    last_v = [float(ic) for ic, _ in curves]
+    for i, dt in enumerate(all_dates):
+        for k, (_, c) in enumerate(curves):
+            if dt in c:
+                last_v[k] = float(c[dt])
+            vals[i, k] = last_v[k]
+    rets = np.zeros_like(vals)
+    rets[1:] = (vals[1:] / np.maximum(vals[:-1], 1e-9)) - 1.0
+
+    w_cur = np.array(weights if weights is not None else (0.30, 0.40, 0.30), dtype=float)
+    eq = float(init_total)
+    out: Dict[str, float] = {}
+    prev_ym = ""
+    for i, dt in enumerate(all_dates):
+        ym = dt[:7]
+        if i > 0 and ym != prev_ym:
+            if inv_vol_60d and i >= 60:
+                vols = np.array([max(float(np.std(rets[i - 60: i, k])) * math.sqrt(365.0), 0.08) for k in range(n_p)])
+                inv = 1.0 / vols
+                rw = np.clip(inv / np.sum(inv), 0.15, 0.55)
+                w_cur = rw / np.sum(rw)
+            elif weights is not None:
+                w_cur = np.array(weights, dtype=float)
+        prev_ym = ym
+        p_ret = float(np.dot(w_cur, rets[i]))
+        eq = max(10.0, eq * (1.0 + p_ret))
+        out[dt] = eq
+    return out
+
+
 def eval_portfolio_block(
     gold_ds: Dict[str, Dict[str, Any]],
     crypto_prep: Dict[str, Dict[str, Any]],
@@ -1105,6 +1260,7 @@ def eval_portfolio_block(
     c_cfg: Dict[str, Any],
     u_cfg: Dict[str, Any],
     fee_mult: float = 1.0,
+    include_rebalance: bool = False,
 ) -> Dict[str, Any]:
     dg, tg = sim_gold(gold_ds, cg, sy, ey, use_min_lot, g_cfg, fee_mult=fee_mult)
     dc, tc = sim_crypto(crypto_prep, btc_reg, btc_vol10, cc, sy, ey, c_cfg, fee_mult=fee_mult)
@@ -1119,13 +1275,23 @@ def eval_portfolio_block(
             "us": summarize_curve(cu, du, tu, y, 252.0),
             "total": summarize_curve(cg + cc + cu, comb, all_t, y, 365.0),
         }
-    return {
+    res: Dict[str, Any] = {
         "gold": summarize_curve(cg, dg, tg, None, 365.0),
         "crypto": summarize_curve(cc, dc, tc, None, 365.0),
         "us": summarize_curve(cu, du, tu, None, 252.0),
         "total": summarize_curve(cg + cc + cu, comb, all_t, None, 365.0),
         "yearly": yearly,
     }
+    if include_rebalance:
+        tot_cap = cg + cc + cu
+        raw_curves = [(cg, dg), (cc, dc), (cu, du)]
+        res["rebalanced"] = {
+            "growth_30_40_30": summarize_curve(tot_cap, simulate_monthly_rebalance(tot_cap, raw_curves, (0.30, 0.40, 0.30)), all_t, None, 365.0),
+            "max_profit_25_50_25": summarize_curve(tot_cap, simulate_monthly_rebalance(tot_cap, raw_curves, (0.25, 0.50, 0.25)), all_t, None, 365.0),
+            "defensive_25_35_40": summarize_curve(tot_cap, simulate_monthly_rebalance(tot_cap, raw_curves, (0.25, 0.35, 0.40)), all_t, None, 365.0),
+            "risk_parity_60d": summarize_curve(tot_cap, simulate_monthly_rebalance(tot_cap, raw_curves, None, inv_vol_60d=True), all_t, None, 365.0),
+        }
+    return res
 
 
 def _git_short_sha() -> str:
@@ -1140,24 +1306,30 @@ def render_markdown_report(rep: Dict[str, Any]) -> str:
     cap = rep["capital"]
     v1_b = rep["modes"]["continuous_6y_live"]["v1_baseline"]
     v2_b = rep["modes"]["continuous_6y_live"]["v2_both"]
-    v2_l = rep["modes"]["continuous_6y_live"]["v2_us_long"]
+    v3_b = rep["modes"]["continuous_6y_live"]["v3_clean"]
+    v3_rb = v3_b.get("rebalanced") or {}
     is_v1 = rep["modes"]["walk_forward_is_2021_2023"]["v1_baseline"]["total"]
     is_v2 = rep["modes"]["walk_forward_is_2021_2023"]["v2_both"]["total"]
+    is_v3 = rep["modes"]["walk_forward_is_2021_2023"]["v3_clean"]["total"]
     oo_v1 = rep["modes"]["walk_forward_oos_2024_2026"]["v1_baseline"]["total"]
     oo_v2 = rep["modes"]["walk_forward_oos_2024_2026"]["v2_both"]["total"]
+    oo_v3 = rep["modes"]["walk_forward_oos_2024_2026"]["v3_clean"]["total"]
     s2_v1 = rep["modes"]["stress_2x_fees_6y_live"]["v1_baseline"]["total"]
     s2_v2 = rep["modes"]["stress_2x_fees_6y_live"]["v2_both"]["total"]
+    s2_v3 = rep["modes"]["stress_2x_fees_6y_live"]["v3_clean"]["total"]
     u30_v1 = rep["modes"]["unconstrained_30k_6y"]["v1_baseline"]
     u30_v2 = rep["modes"]["unconstrained_30k_6y"]["v2_both"]
+    u30_v3 = rep["modes"]["unconstrained_30k_6y"]["v3_clean"]
     gs_v1 = rep["modes"]["gcsi_2slot_2025_2026_live"]["v1_baseline"]
     gs_v2 = rep["modes"]["gcsi_2slot_2025_2026_live"]["v2_both"]
+    gs_v3 = rep["modes"]["gcsi_2slot_2025_2026_live"]["v3_clean"]
 
     lines: List[str] = [
-        "# Benchmark So sánh Chiến lược Bot Trade: V1 (Baseline) vs V2 (Institutional 2-Way)",
+        "# Benchmark So sánh Chiến lược Bot Trade: V1 vs V2 vs V3 (Institutional Clean + Rebalance)",
         "",
         f"- **Thời điểm chạy (UTC)**: `{rep['generated_utc']}`",
         f"- **Git commit**: `{rep['git_commit']}`",
-        f"- **Dữ liệu thị trường**: `{rep['data_snapshot_utc']}` (`PAXG 4h+1D 6Y`, `GC+SI 4h+1D 2Y`, `{rep['universe_counts']['crypto']} Crypto Futures 1D`, `{rep['universe_counts']['us']} US Stocks + SPY 1D`)",
+        f"- **Dữ liệu thị trường**: `{rep['data_snapshot_utc']}` (`PAXG 4h+1D 6Y`, `GC+SI 4h+1D 2Y`, `{rep['universe_counts']['crypto']} Crypto Futures 1D + Funding thật`, `{rep['universe_counts']['us']} US Stocks + SPY 1D`, `DXY & ^TNX 1D`)",
         f"- **Vốn LIVE chuẩn**: Vàng `${cap['gold']:,.2f}` · Crypto `${cap['crypto']:,.2f}` · CP Mỹ `${cap['us']:,.2f}` · **Tổng `${cap['total']:,.2f}`**",
         "",
         "## 1. Tổng hợp Lãi kép 6 năm (`2021–2026`) ở đúng vốn LIVE",
@@ -1165,32 +1337,47 @@ def render_markdown_report(rep: Dict[str, Any]) -> str:
         "| Phiên bản | Vốn cuối 6Y | Tổng lãi | CAGR/năm | Max DD | Win Rate | Calmar | Sharpe | PF |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         f"| **V1 Baseline (Cũ)** | `${v1_b['total']['end_eq']:,.2f}` | `{v1_b['total']['ret_pct']:+.1f}%` | `{v1_b['total']['cagr_pct']:+.1f}%` | `{v1_b['total']['max_dd_pct']:.1f}%` | `{v1_b['total']['wr_pct']:.1f}%` | `{v1_b['total']['calmar']:.2f}` | `{v1_b['total']['sharpe']:.2f}` | `{v1_b['total']['pf']:.2f}` |",
-        f"| **V2 Optimal (US-LONG Safe)** | `${v2_l['total']['end_eq']:,.2f}` | `{v2_l['total']['ret_pct']:+.1f}%` | `{v2_l['total']['cagr_pct']:+.1f}%` | `{v2_l['total']['max_dd_pct']:.1f}%` | `{v2_l['total']['wr_pct']:.1f}%` | `{v2_l['total']['calmar']:.2f}` | `{v2_l['total']['sharpe']:.2f}` | `{v2_l['total']['pf']:.2f}` |",
-        f"| **V2 Optimal (Full 2-Way BOTH)** | **`${v2_b['total']['end_eq']:,.2f}`** | **`{v2_b['total']['ret_pct']:+.1f}%`** | **`{v2_b['total']['cagr_pct']:+.1f}%`** | **`{v2_b['total']['max_dd_pct']:.1f}%`** | **`{v2_b['total']['wr_pct']:.1f}%`** | **`{v2_b['total']['calmar']:.2f}`** | **`{v2_b['total']['sharpe']:.2f}`** | **`{v2_b['total']['pf']:.2f}`** |",
+        f"| **V2 Institutional (2-Way)** | `${v2_b['total']['end_eq']:,.2f}` | `{v2_b['total']['ret_pct']:+.1f}%` | `{v2_b['total']['cagr_pct']:+.1f}%` | `{v2_b['total']['max_dd_pct']:.1f}%` | `{v2_b['total']['wr_pct']:.1f}%` | `{v2_b['total']['calmar']:.2f}` | `{v2_b['total']['sharpe']:.2f}` | `{v2_b['total']['pf']:.2f}` |",
+        f"| **V3 Clean (Không Rebalance)** | **`${v3_b['total']['end_eq']:,.2f}`** | **`{v3_b['total']['ret_pct']:+.1f}%`** | **`{v3_b['total']['cagr_pct']:+.1f}%`** | **`{v3_b['total']['max_dd_pct']:.1f}%`** | **`{v3_b['total']['wr_pct']:.1f}%`** | **`{v3_b['total']['calmar']:.2f}`** | **`{v3_b['total']['sharpe']:.2f}`** | **`{v3_b['total']['pf']:.2f}`** |",
+    ]
+    if v3_rb:
+        rb_rows = [
+            ("⚖️ **V3 + Rebalance Tháng `30/40/30` (Chuẩn V3)**", v3_rb["growth_30_40_30"]),
+            ("🚀 **V3 + Rebalance Tháng `25/50/25` (Tối đa Lãi)**", v3_rb["max_profit_25_50_25"]),
+            ("🛡 **V3 + Rebalance Tháng `25/35/40` (Phòng thủ)**", v3_rb["defensive_25_35_40"]),
+            ("💎 **V3 + Risk Parity 60D (Bridgewater InvVol)**", v3_rb["risk_parity_60d"]),
+        ]
+        for lbl, m in rb_rows:
+            lines.append(
+                f"| {lbl} | **`${m['end_eq']:,.2f}`** | **`{m['ret_pct']:+.1f}%`** | **`{m['cagr_pct']:+.1f}%`** | **`{m['max_dd_pct']:.1f}%`** | `{m['wr_pct']:.1f}%` | **`{m['calmar']:.2f}`** | **`{m['sharpe']:.2f}`** | `{m['pf']:.2f}` |"
+            )
+
+    lines.extend([
         "",
-        "## 2. Chi tiết từng Trụ (Vốn LIVE vs Vốn mở rộng `$10,000`/trụ & 2-Slot `GC+SI`)",
+        "## 2. Chi tiết từng Trụ (V1 vs V2 vs V3 · Vốn LIVE vs `$10,000`/trụ & 2-Slot `GC+SI`)",
         "",
         "| Trụ & Kịch bản | Phiên bản | Lệnh (Short) | WR | CAGR/năm | Max DD | Calmar | Sharpe | PF | Vốn cuối |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
-    ]
+    ])
     pillar_rows = [
         ("🏆 Vàng PAXG 6Y (`$1,250` LIVE)", "V1", v1_b["gold"]),
-        ("🏆 Vàng PAXG 6Y (`$1,250` LIVE)", "**V2**", v2_b["gold"]),
-        ("🏆 Vàng PAXG 6Y (`$10,000`)", "V1", u30_v1["gold"]),
-        ("🏆 Vàng PAXG 6Y (`$10,000`)", "**V2**", u30_v2["gold"]),
+        ("🏆 Vàng PAXG 6Y (`$1,250` LIVE)", "V2", v2_b["gold"]),
+        ("🏆 Vàng PAXG 6Y (`$1,250` LIVE)", "**V3**", v3_b["gold"]),
+        ("🏆 Vàng PAXG 6Y (`$10,000`)", "V2", u30_v2["gold"]),
+        ("🏆 Vàng PAXG 6Y (`$10,000`)", "**V3**", u30_v3["gold"]),
         ("🏆 Vàng+Bạc 2-Slot `GC+SI` (`$1,250`, 2Y)", "V1", gs_v1["gold"]),
-        ("🏆 Vàng+Bạc 2-Slot `GC+SI` (`$1,250`, 2Y)", "**V2**", gs_v2["gold"]),
+        ("🏆 Vàng+Bạc 2-Slot `GC+SI` (`$1,250`, 2Y)", "V2", gs_v2["gold"]),
+        ("🏆 Vàng+Bạc 2-Slot `GC+SI` (`$1,250`, 2Y)", "**V3**", gs_v3["gold"]),
         ("🥈 Crypto Top-50 6Y (`$1,520.39` LIVE)", "V1", v1_b["crypto"]),
-        ("🥈 Crypto Top-50 6Y (`$1,520.39` LIVE)", "**V2**", v2_b["crypto"]),
-        ("🥈 Crypto Top-50 6Y (`$10,000`)", "V1", u30_v1["crypto"]),
-        ("🥈 Crypto Top-50 6Y (`$10,000`)", "**V2**", u30_v2["crypto"]),
+        ("🥈 Crypto Top-50 6Y (`$1,520.39` LIVE)", "V2", v2_b["crypto"]),
+        ("🥈 Crypto Top-50 6Y (`$1,520.39` LIVE)", "**V3**", v3_b["crypto"]),
+        ("🥈 Crypto Top-50 6Y (`$10,000`)", "V2", u30_v2["crypto"]),
+        ("🥈 Crypto Top-50 6Y (`$10,000`)", "**V3**", u30_v3["crypto"]),
         ("🥉 CP Mỹ Top-120 6Y (`$770.98` LIVE)", "V1", v1_b["us"]),
-        ("🥉 CP Mỹ Top-120 6Y (`$770.98` LIVE)", "**V2 (LONG)**", v2_l["us"]),
-        ("🥉 CP Mỹ Top-120 6Y (`$770.98` LIVE)", "**V2 (BOTH)**", v2_b["us"]),
-        ("🥉 CP Mỹ Top-120 6Y (`$10,000`)", "V1", u30_v1["us"]),
-        ("🥉 CP Mỹ Top-120 6Y (`$10,000`)", "**V2 (BOTH)**", u30_v2["us"]),
+        ("🥉 CP Mỹ Top-120 6Y (`$770.98` LIVE)", "**V2/V3 (BOTH)**", v3_b["us"]),
         ("💎 Tổng 3 trụ (`$30,000` = `$10k`×3)", "V1", u30_v1["total"]),
-        ("💎 Tổng 3 trụ (`$30,000` = `$10k`×3)", "**V2 (BOTH)**", u30_v2["total"]),
+        ("💎 Tổng 3 trụ (`$30,000` = `$10k`×3)", "V2", u30_v2["total"]),
+        ("💎 Tổng 3 trụ (`$30,000` = `$10k`×3)", "**V3**", u30_v3["total"]),
     ]
     for title, ver, m in pillar_rows:
         lines.append(
@@ -1201,30 +1388,31 @@ def render_markdown_report(rep: Dict[str, Any]) -> str:
         "",
         "## 3. Kiểm chứng Chống Overfit (Walk-Forward IS/OOS, 2× Phí Stress-Test, 2-Slot `GC+SI`)",
         "",
-        "| Bài kiểm tra | V1 Baseline | **V2 Optimal (2-Way)** |",
-        "|---|---|---|",
-        f"| **In-Sample (`2021–2023`)** | `{is_v1['ret_pct']:+.1f}%` (`${is_v1['end_eq']:,.0f}`) · WR `{is_v1['wr_pct']:.1f}%` · DD `{is_v1['max_dd_pct']:.1f}%` · Sh `{is_v1['sharpe']:.2f}` | **`{is_v2['ret_pct']:+.1f}%` (`${is_v2['end_eq']:,.0f}`) · WR `{is_v2['wr_pct']:.1f}%` · DD `{is_v2['max_dd_pct']:.1f}%` · Sh `{is_v2['sharpe']:.2f}`** |",
-        f"| **Out-of-Sample (`2024–2026`)** | `{oo_v1['ret_pct']:+.1f}%` (`${oo_v1['end_eq']:,.0f}`) · WR `{oo_v1['wr_pct']:.1f}%` · DD `{oo_v1['max_dd_pct']:.1f}%` · Sh `{oo_v1['sharpe']:.2f}` | **`{oo_v2['ret_pct']:+.1f}%` (`${oo_v2['end_eq']:,.0f}`) · WR `{oo_v2['wr_pct']:.1f}%` · DD `{oo_v2['max_dd_pct']:.1f}%` · Sh `{oo_v2['sharpe']:.2f}`** |",
-        f"| **Stress-Test 2× Phí & Funding (6Y)** | `${s2_v1['end_eq']:,.0f}` (`CAGR {s2_v1['cagr_pct']:+.1f}%`) · DD `{s2_v1['max_dd_pct']:.1f}%` · Sh `{s2_v1['sharpe']:.2f}` | **`${s2_v2['end_eq']:,.0f}` (`CAGR {s2_v2['cagr_pct']:+.1f}%`) · DD `{s2_v2['max_dd_pct']:.1f}%` · Sh `{s2_v2['sharpe']:.2f}`** |",
-        f"| **2-Slot `GC+SI` + Crypto + US (`2025–2026`)** | `${gs_v1['total']['end_eq']:,.0f}` (`{gs_v1['total']['ret_pct']:+.1f}%`) · DD `{gs_v1['total']['max_dd_pct']:.1f}%` · Cal `{gs_v1['total']['calmar']:.2f}` | **`${gs_v2['total']['end_eq']:,.0f}` (`{gs_v2['total']['ret_pct']:+.1f}%`) · DD `{gs_v2['total']['max_dd_pct']:.1f}%` · Cal `{gs_v2['total']['calmar']:.2f}`** |",
+        "| Bài kiểm tra | V1 Baseline | V2 (2-Way) | **V3 Clean (Mới nhất)** |",
+        "|---|---|---|---|",
+        f"| **In-Sample (`2021–2023`)** | `{is_v1['ret_pct']:+.1f}%` (`${is_v1['end_eq']:,.0f}`) · DD `{is_v1['max_dd_pct']:.1f}%` | `{is_v2['ret_pct']:+.1f}%` (`${is_v2['end_eq']:,.0f}`) · Sh `{is_v2['sharpe']:.2f}` | **`{is_v3['ret_pct']:+.1f}%` (`${is_v3['end_eq']:,.0f}`) · WR `{is_v3['wr_pct']:.1f}%` · Sh `{is_v3['sharpe']:.2f}`** |",
+        f"| **Out-of-Sample (`2024–2026`)** | `{oo_v1['ret_pct']:+.1f}%` (`${oo_v1['end_eq']:,.0f}`) · Sh `{oo_v1['sharpe']:.2f}` | `{oo_v2['ret_pct']:+.1f}%` (`${oo_v2['end_eq']:,.0f}`) · Sh `{oo_v2['sharpe']:.2f}` | **`{oo_v3['ret_pct']:+.1f}%` (`${oo_v3['end_eq']:,.0f}`) · WR `{oo_v3['wr_pct']:.1f}%` · Sh `{oo_v3['sharpe']:.2f}`** |",
+        f"| **Stress-Test 2× Phí & Funding (6Y)** | `${s2_v1['end_eq']:,.0f}` (`{s2_v1['cagr_pct']:+.1f}%`) · Sh `{s2_v1['sharpe']:.2f}` | `${s2_v2['end_eq']:,.0f}` (`{s2_v2['cagr_pct']:+.1f}%`) · Sh `{s2_v2['sharpe']:.2f}` | **`${s2_v3['end_eq']:,.0f}` (`{s2_v3['cagr_pct']:+.1f}%`) · WR `{s2_v3['wr_pct']:.1f}%` · Sh `{s2_v3['sharpe']:.2f}`** |",
+        f"| **2-Slot `GC+SI` + Crypto + US (`2025–2026`)** | `${gs_v1['total']['end_eq']:,.0f}` (`{gs_v1['total']['ret_pct']:+.1f}%`) · Cal `{gs_v1['total']['calmar']:.2f}` | `${gs_v2['total']['end_eq']:,.0f}` (`{gs_v2['total']['ret_pct']:+.1f}%`) · Cal `{gs_v2['total']['calmar']:.2f}` | **`${gs_v3['total']['end_eq']:,.0f}` (`{gs_v3['total']['ret_pct']:+.1f}%`) · Cal `{gs_v3['total']['calmar']:.2f}` · PF `{gs_v3['total']['pf']:.2f}`** |",
         "",
         "## 4. Từng năm Độc lập (Reset đúng vốn LIVE đầu mỗi năm)",
         "",
-        "| Năm | V1 Lãi `%` (`$`) | V1 WR / DD / PF | **V2 Lãi `%` (`$`)** | **V2 WR / DD / PF** |",
-        "|---|---:|---|---:|---|",
+        "| Năm | V1 Lãi `%` (`$`) | V2 Lãi `%` (`$`) · WR/DD | **V3 Lãi `%` (`$`) · WR/DD/PF** |",
+        "|---|---:|---:|---:|",
     ])
     for yr, ydata in rep["modes"]["independent_yearly_live"].items():
         b0 = ydata["v1_baseline"]["total"]
         b1 = ydata["v2_both"]["total"]
+        b2 = ydata["v3_clean"]["total"]
         lines.append(
-            f"| **{yr}** | `{b0['ret_pct']:+.1f}%` (`${b0['pnl_usd']:+,.0f}`) | `{b0['wr_pct']:.1f}%` / `{b0['max_dd_pct']:.1f}%` / `{b0['pf']:.2f}` | **`{b1['ret_pct']:+.1f}%` (`${b1['pnl_usd']:+,.0f}`)** | **`{b1['wr_pct']:.1f}%` / `{b1['max_dd_pct']:.1f}%` / `{b1['pf']:.2f}`** |"
+            f"| **{yr}** | `{b0['ret_pct']:+.1f}%` (`${b0['pnl_usd']:+,.0f}`) | `{b1['ret_pct']:+.1f}%` (`${b1['pnl_usd']:+,.0f}`) · `{b1['wr_pct']:.1f}%`/`{b1['max_dd_pct']:.1f}%` | **`{b2['ret_pct']:+.1f}%` (`${b2['pnl_usd']:+,.0f}`) · `{b2['wr_pct']:.1f}%`/`{b2['max_dd_pct']:.1f}%`/`{b2['pf']:.2f}`** |"
         )
     lines.append("")
     return "\n".join(lines)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run reproducible Baseline (V1) vs Upgraded (V2) 3-Pillar Quant Benchmark")
+    parser = argparse.ArgumentParser(description="Run reproducible V1 vs V2 vs V3 3-Pillar Quant Benchmark")
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--refresh-data", action="store_true", help="Re-download 6Y data from Binance/Yahoo")
@@ -1237,48 +1425,56 @@ def main() -> None:
     print("[PASS] Verified 0.0-diff mathematical parity with bot_engine.py causal indicators.")
 
     gd, cd, ud = ensure_market_cache(args.cache_dir, refresh=args.refresh_data)
-    paxg = {"XAUUSD": prepare_gold_symbol("XAUUSD", gd["PAXG_4h"], gd["PAXG_1D"])}
+    macro_data, fund_data = ensure_v3_aux_cache(args.cache_dir, list(cd["symbols"].keys()), refresh=args.refresh_data)
+    paxg = {"XAUUSD": prepare_gold_symbol("XAUUSD", gd["PAXG_4h"], gd["PAXG_1D"], macro_data=macro_data)}
     gcsi = {
-        "XAUUSD": prepare_gold_symbol("XAUUSD", gd["XAUUSD_4h"], gd["XAUUSD_1D"]),
-        "XAGUSD": prepare_gold_symbol("XAGUSD", gd["XAGUSD_4h"], gd["XAGUSD_1D"]),
+        "XAUUSD": prepare_gold_symbol("XAUUSD", gd["XAUUSD_4h"], gd["XAUUSD_1D"], macro_data=macro_data),
+        "XAGUSD": prepare_gold_symbol("XAGUSD", gd["XAGUSD_4h"], gd["XAGUSD_1D"], macro_data=macro_data),
     }
-    crypto_prep, btc_reg, btc_vol10 = prepare_crypto_universe(cd["symbols"])
+    crypto_prep, btc_reg, btc_vol10 = prepare_crypto_universe(cd["symbols"], funding_data=fund_data)
     us_prep, spy_reg = prepare_us_universe(ud["symbols"])
 
     cg, cc, cu = float(args.gold), float(args.crypto), float(args.us)
     common = (crypto_prep, btc_reg, btc_vol10, us_prep, spy_reg)
 
-    print(f"[Benchmark] Running 6 verification suites at LIVE capital (${cg+cc+cu:,.2f}) + $30,000 + 2x Fees...")
+    print(f"[Benchmark] Running V1 vs V2 vs V3 suites at LIVE capital (${cg+cc+cu:,.2f}) + $30,000 + 2x Fees + Rebalancing...")
     cont_6y = {
         "v1_baseline": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG),
         "v2_us_long": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_LONG_CFG),
         "v2_both": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG),
+        "v3_clean": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG, include_rebalance=True),
     }
     wf_is = {
         "v1_baseline": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2023, True, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG),
         "v2_both": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2023, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG),
+        "v3_clean": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2023, True, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG),
     }
     wf_oos = {
         "v1_baseline": eval_portfolio_block(paxg, *common, cg, cc, cu, 2024, 2026, True, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG),
         "v2_both": eval_portfolio_block(paxg, *common, cg, cc, cu, 2024, 2026, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG),
+        "v3_clean": eval_portfolio_block(paxg, *common, cg, cc, cu, 2024, 2026, True, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG),
     }
     stress_2x = {
         "v1_baseline": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG, fee_mult=2.0),
         "v2_both": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG, fee_mult=2.0),
+        "v3_clean": eval_portfolio_block(paxg, *common, cg, cc, cu, 2021, 2026, True, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG, fee_mult=2.0),
     }
     uncon_30k = {
         "v1_baseline": eval_portfolio_block(paxg, *common, 10000.0, 10000.0, 10000.0, 2021, 2026, False, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG),
         "v2_both": eval_portfolio_block(paxg, *common, 10000.0, 10000.0, 10000.0, 2021, 2026, False, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG),
+        "v3_clean": eval_portfolio_block(paxg, *common, 10000.0, 10000.0, 10000.0, 2021, 2026, False, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG, include_rebalance=True),
     }
     gcsi_2y = {
         "v1_baseline": eval_portfolio_block(gcsi, *common, cg, cc, cu, 2025, 2026, True, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG),
         "v2_both": eval_portfolio_block(gcsi, *common, cg, cc, cu, 2025, 2026, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG),
+        "v3_clean": eval_portfolio_block(gcsi, *common, cg, cc, cu, 2025, 2026, True, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG),
     }
     indep_yearly: Dict[str, Any] = {}
     for yr in range(2021, 2027):
         indep_yearly[str(yr)] = {
             "v1_baseline": eval_portfolio_block(paxg, *common, cg, cc, cu, yr, yr, True, GOLD_V1_CFG, CRYPTO_V1_CFG, US_V1_CFG),
             "v2_both": eval_portfolio_block(paxg, *common, cg, cc, cu, yr, yr, True, GOLD_V2_CFG, CRYPTO_V2_CFG, US_V2_BOTH_CFG),
+            "v3_clean": eval_portfolio_block(paxg, *common, cg, cc, cu, yr, yr, True, GOLD_V3_CFG, CRYPTO_V3_CFG, US_V3_BOTH_CFG),
         }
 
     report = {
@@ -1290,6 +1486,7 @@ def main() -> None:
         "presets": {
             "v1_baseline": {"gold": GOLD_V1_CFG, "crypto": CRYPTO_V1_CFG, "us": US_V1_CFG},
             "v2_optimal": {"gold": GOLD_V2_CFG, "crypto": CRYPTO_V2_CFG, "us_long": US_V2_LONG_CFG, "us_both": US_V2_BOTH_CFG},
+            "v3_clean": {"gold": GOLD_V3_CFG, "crypto": CRYPTO_V3_CFG, "us_both": US_V3_BOTH_CFG},
         },
         "modes": {
             "continuous_6y_live": cont_6y,
