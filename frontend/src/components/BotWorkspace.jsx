@@ -70,6 +70,7 @@ import {
   botSyncExchange,
   botAdjustBalance,
   botAutoAllocate,
+  botApplySizingProfile,
   botGetRebalancePlan,
   botSetRebalanceProfile,
   botGetEquityCurve,
@@ -84,16 +85,16 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 V3 (DUAL88 + BullMR + Trail5@4R + PYR 1.0× + DXY/TNX Shield) · Vàng & Bạc (x6 · R2%)',
-    shortLabel: '🏆 TOP 1 V3 · Vàng DUAL88+DXYShield',
-    defaultName: '🏆 TOP 1 V3 · Vàng & Bạc DUAL88+MacroShield (x6)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V3',
+    label: '🏆 TOP 1 V3.1 Golden (DUAL88 + BullMR + Trail5@4R + PYR 1.0× + DXY/TNX Shield) · Vàng & Bạc (x8 · R2.5%)',
+    shortLabel: '🏆 TOP 1 V3.1 · Vàng Golden (x8 · R2.5%)',
+    defaultName: '🏆 TOP 1 V3.1 · Vàng & Bạc Golden MacroShield (x8)',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V3.1 Golden',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
-    defaultLeverage: 6,
-    recMaxLeverage: 6,
-    hardMaxLeverage: 6,
-    defaultRiskPct: 2.0,
+    defaultLeverage: 8,
+    recMaxLeverage: 8,
+    hardMaxLeverage: 8,
+    defaultRiskPct: 2.5,
     defaultSlots: 2,
     defaultSameDir: 2,
     defaultCooldown: 2,
@@ -106,23 +107,23 @@ const STRATEGY_META = {
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 26,
     winRate: '69.7% (2-Slot GC+SI) · 64.2% (PAXG 6Y $10k)',
-    pf: 'PF 3.58 (GC+SI) · Calmar 7.03 · Sh 2.39',
-    annReturn: '+171.9%/năm (GC+SI 2Y) · +31.2%/năm ($10k)',
-    maxDd: '-24.5% (GC+SI) · -21.9% PAXG $10k (cắt -4.7% DD nhờ DXY/TNX)',
+    pf: 'PF 3.62 (GC+SI) · Calmar 7.50 · 0 Thanh lý',
+    annReturn: '+180.9%/năm (GC+SI 2Y) · +38.8%/năm ($10k)',
+    maxDd: '-24.1% (GC+SI · giảm vs x6) · -25.8% PAXG $10k (gỡ nghẽn 2-slot+PYR)',
     timeframe: '4h',
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 V3 (DUAL12 + BearEMA20 + ShPYR + OpenRisk≤8% + Fund3D≤0.03%) · Crypto Top-50 (2 Chiều · x2)',
-    shortLabel: '🥈 TOP 2 V3 · Crypto Top-50 2-Chiều',
-    defaultName: '🥈 TOP 2 V3 · Crypto Top-50 Fund3D≤0.03% (x2)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V3',
+    label: '🥈 TOP 2 V3.1 Golden (DUAL12 + BearEMA20 SL2.0× + ShPYR + OpenRisk≤10% + Fund3D≤0.03%) · Crypto Top-50 (x2/x1.5)',
+    shortLabel: '🥈 TOP 2 V3.1 · Crypto Golden (x2/x1.5)',
+    defaultName: '🥈 TOP 2 V3.1 · Crypto Top-50 SL2.0S+Fund3D (x2)',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V3.1 Golden',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
     recMaxLeverage: 2,
     hardMaxLeverage: 3,
-    defaultRiskPct: 2.5,
+    defaultRiskPct: 3.0,
     defaultSlots: 5,
     defaultSameDir: 5,
     defaultCooldown: 2,
@@ -132,26 +133,26 @@ const STRATEGY_META = {
     defaultEntryStyle: 'LIMIT_RETEST_CLOSE',
     defaultPartialRunner: true,
     defaultFunding: 0.0003,
-    defaultDailyMaxLoss: 6,
-    defaultMaxDd: 30,
-    winRate: '59.9% (48 mã Futures 6Y · tăng +2.8% vs V1)',
-    pf: 'PF 3.14 · Calmar 2.45 · Sh 1.75 (0 Liqs)',
-    annReturn: '+91.3%/năm (6Y $1.52k→$74k+ · +13.5%/năm vs V1)',
-    maxDd: '-37.3% (giảm -5.6% vs V1) · Gộp 3 trụ Rebal: -14.3%',
+    defaultDailyMaxLoss: 7,
+    defaultMaxDd: 38,
+    winRate: '60.3% (48 mã Futures 6Y · Short SL 2.0×ATR)',
+    pf: 'PF 3.26 · Calmar 2.55 · Sh 1.79 (0 Thanh lý · Alt khóa x1.5)',
+    annReturn: '+109.7%/năm (6Y $1.52k→$128k+ · Short size +25%, BE gần 20%)',
+    maxDd: '-43.3% đơn lẻ · Gộp 3 trụ Rebal 30/40/30 chỉ -14.8% (Calmar 4.22)',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
     rank: 3,
-    label: '🥉 TOP 3 V2 (120 mã Mỹ · >EMA50 + SPY Vol16% + DeathCross SHORT) · Cổ phiếu Mỹ & ETF 1D (x2)',
-    shortLabel: '🥉 TOP 3 V2 · US-120 (>EMA50 · Vol16%)',
-    defaultName: '🥉 TOP 3 V2 · Cổ phiếu Mỹ Top-120 (>EMA50 + Vol16% · x2)',
-    defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V2',
+    label: '🥉 TOP 3 V3.1 Golden (120 mã Mỹ · >EMA50 + SPY Vol16% + Exness ETF Filter) · Cổ phiếu Mỹ 1D (x2 · R3%)',
+    shortLabel: '🥉 TOP 3 V3.1 · US-120 Golden (x2 · R3%)',
+    defaultName: '🥉 TOP 3 V3.1 · Cổ phiếu Mỹ Top-120 Golden (x2 · R3%)',
+    defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1 Golden',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 2,
     recMaxLeverage: 3,
     hardMaxLeverage: 3,
-    defaultRiskPct: 2.5,
+    defaultRiskPct: 3.0,
     defaultSlots: 5,
     defaultSameDir: 5,
     defaultCooldown: 1,
@@ -161,12 +162,12 @@ const STRATEGY_META = {
     defaultEntryStyle: 'NEXT_OPEN_MARKET',
     defaultPartialRunner: false,
     defaultFunding: 0.0005,
-    defaultDailyMaxLoss: 5,
-    defaultMaxDd: 22,
+    defaultDailyMaxLoss: 6,
+    defaultMaxDd: 25,
     winRate: '66.1% LONG / 65.5% BOTH (119 mã Mỹ 6Y)',
-    pf: 'PF 1.73 · Calmar 1.33 (+60%) · Sh 1.23',
-    annReturn: '+24.6%..+25.5%/năm ($771 LIVE) · +28.3%/năm ($10k)',
-    maxDd: '-18.4% LONG / -19.3% BOTH (giảm gần -9% DD!)',
+    pf: 'PF 1.73 · Calmar 1.31 · Sh 1.22 (0 Thanh lý)',
+    annReturn: '+28.7%/năm ($771 LIVE · +5.9%/năm vs V3) · +32.2%/năm ($10k)',
+    maxDd: '-21.8% ($771 LIVE) · Tự bỏ 15 ETF không có trên Exness MT5',
     timeframe: '1D',
   },
   vn_sniper_1d: {
@@ -262,16 +263,58 @@ function buildStrategyDefaults(strategyKey, forLive = false) {
   }
 }
 
+const SIZING_PROFILES_FALLBACK = [
+  {
+    id: 'P1_SAFE',
+    short_label: '🛡️ P1 An toàn',
+    label: 'P1 An toàn Chuẩn (V3 gốc · 0 Thanh lý)',
+    badge: '6Y $81.1k NoRebal · $42.4k Rebal 30/40/30 (DD -14.0%, Cal 3.66, 0 Liq)',
+    description: 'Phòng thủ cao nhất (Gold R2% x6 · Crypto R2.5%/2% x2/1.5 Cap8% · US R2.5% x2).',
+    recommended: false,
+    pillars: {
+      bot_gold_4h1d_keltner: { risk_per_trade_pct: 2.0, leverage: 6.0, daily_max_loss_pct: 6.0, max_dd_pct: 26.0 },
+      bot_crypto_1d_supertrend: { risk_per_trade_pct: 2.5, leverage: 2.0, daily_max_loss_pct: 6.0, max_dd_pct: 32.0, max_funding_rate_8h: 0.0003 },
+      us_mega15_1d_rsi2: { risk_per_trade_pct: 2.5, leverage: 2.0, daily_max_loss_pct: 5.0, max_dd_pct: 22.0 },
+    },
+  },
+  {
+    id: 'P6_GOLDEN_0LIQ',
+    short_label: '🏆 V3.1 Golden (0 Liq)',
+    label: 'V3.1 Golden Zero-Liq (Khuyên dùng · Tối ưu Lãi/Rủi ro)',
+    badge: '6Y $141.5k (+85%/năm) · Rebal 30/40/30 $64.4k (DD -14.8%, Cal 4.22, Sh 2.23, 0 Liq)',
+    description: 'Cân bằng Vàng: tăng +75% lợi nhuận, 0 thanh lý, giữ cứng Altcoin x1.5 + Short SL 2.0×ATR (Gold R2.5% x8 · Crypto R3.0%/2.5% x2/1.5 Cap10% · US R3.0% x2).',
+    recommended: true,
+    pillars: {
+      bot_gold_4h1d_keltner: { risk_per_trade_pct: 2.5, leverage: 8.0, daily_max_loss_pct: 6.0, max_dd_pct: 26.0 },
+      bot_crypto_1d_supertrend: { risk_per_trade_pct: 3.0, leverage: 2.0, daily_max_loss_pct: 7.0, max_dd_pct: 38.0, max_funding_rate_8h: 0.0003 },
+      us_mega15_1d_rsi2: { risk_per_trade_pct: 3.0, leverage: 2.0, daily_max_loss_pct: 6.0, max_dd_pct: 25.0 },
+    },
+  },
+  {
+    id: 'P7_TURBO_0LIQ',
+    short_label: '🔥 V3.1 Turbo (0 Liq)',
+    label: 'V3.1 Turbo Zero-Liq (Tối đa Lãi · Nên kèm Rebalance tháng)',
+    badge: '6Y $167.3k (+90%/năm) · Rebal 30/40/30 $83.2k (DD -15.6%, Cal 4.43, Sh 2.24, 0 Liq)',
+    description: 'Tối đa hóa lãi kép 0 thanh lý (Gold R2.5% x8 · Crypto R3.5%/3.0% x2/1.5 Cap12% · US R3.5% x3). Rất mạnh khi kết hợp Rebalance hàng tháng hoặc Risk Parity 60D.',
+    recommended: false,
+    pillars: {
+      bot_gold_4h1d_keltner: { risk_per_trade_pct: 2.5, leverage: 8.0, daily_max_loss_pct: 6.0, max_dd_pct: 26.0 },
+      bot_crypto_1d_supertrend: { risk_per_trade_pct: 3.5, leverage: 2.0, daily_max_loss_pct: 8.0, max_dd_pct: 42.0, max_funding_rate_8h: 0.0003 },
+      us_mega15_1d_rsi2: { risk_per_trade_pct: 3.5, leverage: 3.0, daily_max_loss_pct: 7.0, max_dd_pct: 30.0 },
+    },
+  },
+]
+
 function getMinCapitalGuidance(strategy, exchange) {
   const s = String(strategy || '').toLowerCase()
   const ex = String(exchange || '').toUpperCase()
   if (s.includes('crypto') || ex.includes('BINANCE')) {
-    return 'Gợi ý vốn Binance Futures: từ ~$50–$100 đánh tốt các Altcoin (min $5/lệnh); ~$250+ để vào được cả BTC/ETH (BTC min $100). Nếu ví chưa đủ min 1 mã, Bot tự bỏ qua an toàn theo đúng % rủi ro và chọn mã khác phù hợp.'
+    return 'V3.1 Golden Crypto: khóa cứng đòn bẩy x2 BTC/ETH · x1.5 Altcoin (0 thanh lý 6 năm!) + SL Short 2.0×ATR (+25% khối lượng Short, BE/PYR gần 20%) + tăng lãi bằng Risk 3.0%/2.5% & OpenRisk động ≤10%. Từ ~$50–$100 đánh tốt Altcoin, ~$250+ vào mượt BTC/ETH.'
   }
   if (s.includes('us_') || s.includes('stock')) {
-    return 'Gợi ý vốn Cổ phiếu Mỹ (Exness MT5): 0.01 Lot = 1 cổ phiếu (~$100–$400/lệnh, khớp đúng phiên Mỹ 20:42–02:42 / 21:42–03:42 VN). Vốn từ ~$750+ vào mượt ~85% rổ 120 mã; từ ~$1,200–$1,500+ phủ gần như toàn bộ rổ.'
+    return 'V3.1 Golden Cổ phiếu Mỹ (Exness MT5): tự động bỏ 15 ETF không có trên Exness, dùng Risk 3.0% · x2 (+28.7%/năm LIVE $771, Calmar 1.31). 0.01 Lot = 1 CP (~$100–$400/lệnh); vốn ~$750+ vào mượt ~85% rổ 105+ mã cổ phiếu thật.'
   }
-  return 'Lưu ý Vàng & Bạc (Exness MT5 tối thiểu 0.01 Lot = 1 oz Vàng / 50 oz Bạc): vốn từ ~$1,250+ đã có bộ đệm rủi ro danh mục (giữ tổng rủi ro mở ≤ 4%, đòn bẩy ≤ x6 và mở khóa nhồi Pyramid khi còn slot trống); từ ~$2,000+ chạy mượt cả 2 slot đồng thời ở đúng Risk 2%.'
+  return 'V3.1 Golden Vàng & Bạc (Exness MT5 · 0.01 Lot = 1 oz Vàng / 50 oz Bạc): đòn bẩy x8 + Risk 2.5% gỡ nghẽn margin khi mở đồng thời cả Vàng + Bạc + nhồi PYR 1× từ vốn ~$1,250+ (0 thanh lý, Calmar 7.50, DD chỉ -24.1%)!'
 }
 
 function fmtUsd(val, showSign = false) {
@@ -415,6 +458,9 @@ export default function BotWorkspace({
   const [posSideFilter, setPosSideFilter] = useState('ALL') // 'ALL' | 'LONG' | 'SHORT'
   const [rebalancePlans, setRebalancePlans] = useState({ LIVE: null, TEST: null })
   const [rebalProfileBusy, setRebalProfileBusy] = useState(false)
+  const [sizingModal, setSizingModal] = useState(null) // null | { profile, zone, targets }
+  const [sizingConfirmCode, setSizingConfirmCode] = useState('')
+  const [sizingBusy, setSizingBusy] = useState(false)
   const [allocCardZone, setAllocCardZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST'
   const [expandedAcctParams, setExpandedAcctParams] = useState({})
   const [auditFilter, setAuditFilter] = useState('ALL') // 'ALL' | 'SECURITY' | 'TRADE' | 'ERROR'
@@ -755,6 +801,27 @@ export default function BotWorkspace({
       notifyToast('error', extractApiError(err))
     } finally {
       setRebalProfileBusy(false)
+    }
+  }
+
+  const handleConfirmSizingProfile = async (e) => {
+    e.preventDefault()
+    if (!sizingModal || sizingBusy) return
+    setSizingBusy(true)
+    try {
+      const res = await botApplySizingProfile({
+        profile: sizingModal.profile.id,
+        zone: sizingModal.zone,
+        confirm_code: sizingConfirmCode.trim() || undefined,
+      })
+      setSizingModal(null)
+      setSizingConfirmCode('')
+      await loadAllData()
+      notifyToast('success', res?.message || `Đã áp dụng hồ sơ ${sizingModal.profile.short_label}!`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err))
+    } finally {
+      setSizingBusy(false)
     }
   }
 
@@ -2111,10 +2178,10 @@ export default function BotWorkspace({
               const availProfiles = Array.isArray(rbPlan?.available_profiles) && rbPlan.available_profiles.length > 0
                 ? rbPlan.available_profiles
                 : [
-                    { id: 'GROWTH_30_40_30', short_label: '30 / 40 / 30 (V3 Chuẩn)', badge: 'DD -14.0% · Calmar 3.73 · Sh 2.21' },
-                    { id: 'MAX_PROFIT_25_50_25', short_label: '25 / 50 / 25 (Tối đa Lãi)', badge: '+59.0%/năm LIVE · DD -16.5% · Sh 2.13' },
-                    { id: 'DEFENSIVE_25_35_40', short_label: '25 / 35 / 40 (Phòng thủ)', badge: 'DD -13.2% · Calmar 3.72 · Sh 2.24' },
-                    { id: 'RISK_PARITY_INVVOL', short_label: '⚖️ Risk Parity 60D', badge: 'DD -8.8% · Calmar 5.80 · Sh 2.48' },
+                    { id: 'GROWTH_30_40_30', short_label: '30 / 40 / 30 (V3.1 Chuẩn)', badge: 'V3.1 Golden: +62.3%/năm ($64.4k) · DD -14.8% · Cal 4.22 · Sh 2.23' },
+                    { id: 'MAX_PROFIT_25_50_25', short_label: '25 / 50 / 25 (Tối đa Lãi)', badge: 'V3.1 Golden: +70.5%/năm ($86.8k) · DD -17.3% · Cal 4.08 · Sh 2.14' },
+                    { id: 'DEFENSIVE_25_35_40', short_label: '25 / 35 / 40 (Phòng thủ)', badge: 'DD -13.2%..-14.0% · Calmar 3.72+ · Sh 2.24' },
+                    { id: 'RISK_PARITY_INVVOL', short_label: '⚖️ Risk Parity 60D', badge: 'V3.1 Golden: +57.3%/năm ($53.4k) · DD -9.6% · Cal 5.94 · Sh 2.46' },
                   ]
               const activeProfileId = rbPlan?.profile || 'GROWTH_30_40_30'
 
@@ -2123,7 +2190,7 @@ export default function BotWorkspace({
                   <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-2.5">
                     <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
                       <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
-                        📊 Phân bổ vốn thực tế & Trợ lý Rebalance V3
+                        📊 Phân bổ vốn thực tế & Trợ lý Rebalance V3.1
                       </span>
                       <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
                         Mục tiêu {rbPlan?.weights_label || `${Math.round(tGoldPct)}/${Math.round(tCryptoPct)}/${Math.round(tUsPct)}`}
@@ -2770,7 +2837,7 @@ export default function BotWorkspace({
                     type="button"
                     className="tv-bot-scan-btn"
                     onClick={handleOpenAutoAllocate}
-                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu lợi nhuận (25% Vàng/Bạc · 35% Crypto · 40% CP Mỹ)"
+                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu theo chế độ Rebalance V3.1 đang chọn (mặc định 30/40/30)"
                   >
                     <span>⚖️ Tự động Chia vốn Tối ưu</span>
                   </button>
@@ -2870,6 +2937,101 @@ export default function BotWorkspace({
                   </div>
                 )
               )}
+
+              {/* V3.1 One-Click Zero-Liquidation Sizing & Leverage Profile Switcher */}
+              {(() => {
+                const profilesList =
+                  Array.isArray(overview?.sizing_profiles) && overview.sizing_profiles.length > 0
+                    ? overview.sizing_profiles
+                    : SIZING_PROFILES_FALLBACK
+                const zoneForSizing = accountsZone === 'ALL' ? (liveAccounts.length > 0 ? 'LIVE' : 'TEST') : accountsZone
+                const pillarAccts = visibleAccounts.filter(
+                  (a) => a.strategy && profilesList[0]?.pillars?.[a.strategy],
+                )
+                if (pillarAccts.length === 0) return null
+                const detectMatchedProfile = () => {
+                  for (const prof of profilesList) {
+                    const allMatch = pillarAccts.every((a) => {
+                      const p = prof.pillars?.[a.strategy]
+                      if (!p) return true
+                      return (
+                        Math.abs(Number(a.risk_per_trade_pct ?? 0) - Number(p.risk_per_trade_pct)) < 0.05 &&
+                        Math.abs(Number(a.leverage ?? 0) - Number(p.leverage)) < 0.05
+                      )
+                    })
+                    if (allMatch) return prof.id
+                  }
+                  return 'CUSTOM'
+                }
+                const matchedId = detectMatchedProfile()
+                const activeProf = profilesList.find((p) => p.id === matchedId)
+                const goldenProf = profilesList.find((p) => p.id === 'P6_GOLDEN_0LIQ') || profilesList[1]
+                const needsGoldenUpgrade = matchedId !== 'P6_GOLDEN_0LIQ' && matchedId !== 'P7_TURBO_0LIQ'
+
+                return (
+                  <div className="tw-rounded-xl tw-border tw-border-solid tw-border-emerald-500/30 tw-bg-white/95 dark:tw-bg-[#151b26]/90 tw-p-3.5 tw-shadow-sm tw-mb-2">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-2">
+                      <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+                        <span className="tw-text-xs tw-font-bold tw-text-slate-900 dark:tw-text-slate-100">
+                          ⚡ Hồ sơ Đòn bẩy &amp; Khối lượng V3.1 (0 Thanh lý · {zoneForSizing})
+                        </span>
+                        <span className={`tw-text-[10.5px] tw-font-semibold tw-px-2 tw-py-0.5 tw-rounded-full tw-border tw-border-solid ${
+                          matchedId === 'P6_GOLDEN_0LIQ'
+                            ? 'tw-bg-emerald-500/15 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/35'
+                            : matchedId === 'P7_TURBO_0LIQ'
+                            ? 'tw-bg-amber-500/15 tw-text-amber-700 dark:tw-text-amber-300 tw-border-amber-500/35'
+                            : 'tw-bg-slate-500/15 tw-text-slate-600 dark:tw-text-slate-300 tw-border-slate-500/30'
+                        }`}>
+                          {activeProf ? `Đang chạy: ${activeProf.short_label}` : 'Đang chạy: Tùy chỉnh'}
+                        </span>
+                      </div>
+                      <span className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
+                        Crypto khóa cứng Altcoin <strong>x1.5</strong> (0 Liq) + <strong>SL Short 2.0×ATR</strong> (+25% size Short)
+                      </span>
+                    </div>
+
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5">
+                      {profilesList.map((prof) => {
+                        const isCur = matchedId === prof.id
+                        return (
+                          <button
+                            key={prof.id}
+                            type="button"
+                            onClick={() => {
+                              setSizingConfirmCode('')
+                              setSizingModal({
+                                profile: prof,
+                                zone: zoneForSizing,
+                                targets: pillarAccts,
+                              })
+                            }}
+                            title={prof.badge}
+                            className={`tw-px-2.5 tw-py-1.5 tw-rounded-lg tw-text-[11.5px] tw-font-semibold tw-border tw-border-solid tw-cursor-pointer tw-transition-colors ${
+                              isCur
+                                ? 'tw-bg-emerald-500/20 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/50'
+                                : prof.recommended
+                                ? 'tw-bg-sky-500/15 tw-text-sky-700 dark:tw-text-sky-300 tw-border-sky-500/45 hover:tw-bg-sky-500/25'
+                                : 'tw-bg-slate-100/75 dark:tw-bg-slate-800/65 tw-text-slate-700 dark:tw-text-slate-300 tw-border-slate-300/70 dark:tw-border-slate-700 hover:tw-border-sky-500/45'
+                            }`}
+                          >
+                            {prof.short_label}
+                            {prof.recommended && !isCur ? ' · Khuyên dùng' : ''}
+                            {isCur ? ' ✓' : ''}
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    {needsGoldenUpgrade && goldenProf && (
+                      <div className="tw-mt-2 tw-text-[11.5px] tw-text-emerald-700 dark:tw-text-emerald-300">
+                        💡 <strong>Gợi ý nâng cấp 1 chạm:</strong> Bấm{' '}
+                        <strong>{goldenProf.short_label}</strong> để áp dụng đồng bộ lên {pillarAccts.length} ví{' '}
+                        ({goldenProf.badge}) — giữ nguyên các vị thế đang mở!
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               {visibleAccounts.length === 0 ? (
                 <div className="tv-bot-empty">
@@ -3006,7 +3168,7 @@ export default function BotWorkspace({
                                   <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                                   <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                                   <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 V2 L: 5CB+PYR1×+Trail5@4R / BullMR(IBS≤0.3) | S: Bear RSI>88+IBS≥0.7' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 V2 L: ST+KER+AntiChase≤3.5+OpenR≤8%+Vol55 | S: Bear ST/EMA20+ShPYR (≤3)' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 V2 >EMA50 + SPY↑ + Vol16% · RSI2<20/CRSI<18 · BOTH: DeathCross QQQ/SPY' : acct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 V3.1 L: 5CB+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 V3.1 L: ST+SL2.5+KER+AntiChase+Vol55 | S: Bear ST/EMA20 SL2.0×+ShPYR · Fund3D≤0.03%' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 V3.1 >EMA50 + SPY↑ + Vol16% · RSI2<20/CRSI<18 · Exness lọc 15 ETF' : acct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                                   <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                                 </div>
                               )}
@@ -4524,12 +4686,53 @@ export default function BotWorkspace({
               <div className="tv-bot-info-banner" style={{ marginBottom: 8 }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
                 <span>
-                  <strong>Hiệu suất chuẩn:</strong> Win Rate{' '}
+                  <strong>Hiệu suất chuẩn V3.1:</strong> Win Rate{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].winRate}</strong> · PF{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].pf}</strong> · Lợi nhuận{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].annReturn}</strong> · Max DD{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].maxDd}</strong>
                 </span>
+              </div>
+            )}
+            {SIZING_PROFILES_FALLBACK[0]?.pillars?.[editingAcct.strategy] && (
+              <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5 tw-mb-2.5">
+                <span className="tw-text-[11px] tw-font-semibold tw-text-slate-500 dark:tw-text-slate-400">
+                  Nạp nhanh hồ sơ 0 Thanh lý:
+                </span>
+                {(Array.isArray(overview?.sizing_profiles) && overview.sizing_profiles.length > 0
+                  ? overview.sizing_profiles
+                  : SIZING_PROFILES_FALLBACK
+                ).map((prof) => {
+                  const cfg = prof.pillars?.[editingAcct.strategy]
+                  if (!cfg) return null
+                  const isMatch =
+                    Math.abs(Number(editingAcct.risk_per_trade_pct ?? 0) - Number(cfg.risk_per_trade_pct)) < 0.05 &&
+                    Math.abs(Number(editingAcct.leverage ?? 0) - Number(cfg.leverage)) < 0.05
+                  return (
+                    <button
+                      key={prof.id}
+                      type="button"
+                      onClick={() => {
+                        setEditingAcct((p) => ({
+                          ...p,
+                          risk_per_trade_pct: cfg.risk_per_trade_pct,
+                          leverage: cfg.leverage,
+                          daily_max_loss_pct: cfg.daily_max_loss_pct,
+                          max_dd_pct: cfg.max_dd_pct,
+                          ...(cfg.max_funding_rate_8h != null ? { max_funding_rate_8h: cfg.max_funding_rate_8h } : {}),
+                        }))
+                        notifyToast('info', `Đã nạp ${prof.short_label} (Risk ${cfg.risk_per_trade_pct}% · x${cfg.leverage}). Bấm "Lưu thay đổi" để áp dụng!`)
+                      }}
+                      className={`tw-px-2 tw-py-1 tw-rounded-md tw-text-[11px] tw-font-semibold tw-border tw-border-solid tw-cursor-pointer ${
+                        isMatch
+                          ? 'tw-bg-emerald-500/20 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/45'
+                          : 'tw-bg-slate-100/80 dark:tw-bg-slate-800/70 tw-text-slate-700 dark:tw-text-slate-300 tw-border-slate-300/70 dark:tw-border-slate-700'
+                      }`}
+                    >
+                      {prof.short_label} (R{cfg.risk_per_trade_pct}% · x{cfg.leverage})
+                    </button>
+                  )
+                })}
               </div>
             )}
             <div className="tv-bot-form-grid">
@@ -5631,6 +5834,88 @@ export default function BotWorkspace({
           </div>
         </div>
       )}
+
+      {/* ================= MODAL: ONE-CLICK V3.1 SIZING & LEVERAGE PROFILE APPLY ================= */}
+      {sizingModal && (() => {
+        const prof = sizingModal.profile
+        const targets = sizingModal.targets || []
+        const touchesLive = targets.some((a) => String(a.mode || '').toUpperCase() === 'LIVE')
+        return (
+          <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !sizingBusy && setSizingModal(null))}>
+            <form className="tv-bot-modal" onSubmit={handleConfirmSizingProfile} onClick={(e) => e.stopPropagation()}>
+              <div className="tv-bot-modal-head">
+                <h3>⚡ Áp dụng {prof.short_label} ({sizingModal.zone})</h3>
+                <button type="button" disabled={sizingBusy} onClick={() => setSizingModal(null)}><X size={16} /></button>
+              </div>
+              <div className="tv-bot-info-banner" style={{ marginBottom: 10 }}>
+                <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>{prof.label}</strong><br />
+                  {prof.badge}<br />
+                  <span style={{ opacity: 0.9 }}>{prof.description}</span>
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                {targets.map((a) => {
+                  const p = prof.pillars?.[a.strategy]
+                  if (!p) return null
+                  const sameR = Math.abs(Number(a.risk_per_trade_pct ?? 0) - Number(p.risk_per_trade_pct)) < 0.05
+                  const sameL = Math.abs(Number(a.leverage ?? 0) - Number(p.leverage)) < 0.05
+                  const sameDd = Math.abs(Number(a.max_dd_pct ?? 0) - Number(p.max_dd_pct)) < 0.05
+                  return (
+                    <div
+                      key={a.id}
+                      className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200 dark:tw-border-slate-700/70 tw-bg-slate-50/80 dark:tw-bg-slate-900/60 tw-px-3 tw-py-2 tw-text-xs"
+                    >
+                      <div className="tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100 tw-mb-1">
+                        {formatAccountTitle(a)} <span className="tw-opacity-70">[{a.mode}]</span>
+                      </div>
+                      <div className="tw-flex tw-flex-wrap tw-gap-3 tw-tabular-nums tw-text-slate-600 dark:tw-text-slate-300">
+                        <span>
+                          Risk: <strong>{a.risk_per_trade_pct}%</strong>
+                          {!sameR ? <span className="tw-text-emerald-600 dark:tw-text-emerald-400"> → <strong>{p.risk_per_trade_pct}%</strong></span> : ' ✓'}
+                        </span>
+                        <span>
+                          Đòn bẩy: <strong>x{a.leverage}</strong>
+                          {!sameL ? <span className="tw-text-emerald-600 dark:tw-text-emerald-400"> → <strong>x{p.leverage}</strong></span> : ' ✓'}
+                        </span>
+                        <span>
+                          Ngắt mạch DD: <strong>-{a.max_dd_pct}%</strong>
+                          {!sameDd ? <span className="tw-text-emerald-600 dark:tw-text-emerald-400"> → <strong>-{p.max_dd_pct}%</strong></span> : ' ✓'}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="tv-bot-guide-box" style={{ marginBottom: 10, fontSize: 12 }}>
+                🛡️ Các vị thế đang mở, API Key và Token MT5 EA đều <strong>giữ nguyên 100% an toàn</strong>. Các lệnh mới sẽ tự dùng thông số mới ngay từ chu kỳ quét kế tiếp!
+              </div>
+              {touchesLive && (user.totp_enabled || user.pin_configured) && (
+                <label className="tv-bot-field" style={{ marginBottom: 10 }}>
+                  <span>Mã PIN hoặc 2FA (bắt buộc khi cập nhật ví LIVE tiền thật)</span>
+                  <input
+                    type="password"
+                    required
+                    autoFocus
+                    placeholder="Nhập mã PIN hoặc 6 số 2FA"
+                    value={sizingConfirmCode}
+                    onChange={(e) => setSizingConfirmCode(e.target.value)}
+                  />
+                </label>
+              )}
+              <div className="tv-bot-modal-foot">
+                <button type="button" className="tv-bot-ghost-btn" disabled={sizingBusy} onClick={() => setSizingModal(null)}>
+                  Hủy
+                </button>
+                <button type="submit" className="tv-bot-primary-btn compact" disabled={sizingBusy}>
+                  <span>{sizingBusy ? 'Đang áp dụng...' : `✅ Áp dụng ${prof.short_label} ngay`}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )
+      })()}
     </div>
   )
 }

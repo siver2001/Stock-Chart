@@ -108,6 +108,8 @@ export const botAdjustBalance = async (accountId, payload) =>
   (await botHttp.post(`/accounts/${accountId}/adjust-balance`, payload)).data
 export const botAutoAllocate = async (payload) =>
   (await botHttp.post('/accounts/auto-allocate', payload)).data
+export const botApplySizingProfile = async (payload) =>
+  (await botHttp.post('/accounts/apply-sizing-profile', payload)).data
 export const botGetRebalancePlan = async (zone = 'TEST', profile = null) =>
   (await botHttp.get('/rebalance-plan', { params: { zone, ...(profile ? { profile } : {}) } })).data
 export const botSetRebalanceProfile = async (profile) =>

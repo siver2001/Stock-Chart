@@ -846,7 +846,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc DUAL88+PYR1.0 (WR 65% · Risk 2% · x6)",
+            "name": "🏆 TOP 1 V3.1 · Vàng & Bạc DUAL88+MacroShield (Risk 2.5% · x8)",
             "exchange": "EXNESS_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
@@ -855,8 +855,8 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "htf_timeframe": "1D",
             "direction": "BOTH",
             "capital_usd": 7500.0,
-            "leverage": 6.0,
-            "risk_per_trade_pct": 2.0,
+            "leverage": 8.0,
+            "risk_per_trade_pct": 2.5,
             "max_slots": 2,
             "max_same_dir_slots": 2,
             "cooldown_bars": 2,
@@ -869,17 +869,17 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "max_dd_pct": 26.0,
         },
         {
-            "name": "🥈 TOP 2 · Crypto Top-50 DUAL12+BearST (2 Chiều · x2)",
+            "name": "🥈 TOP 2 V3.1 · Crypto Top-50 SL2.0S+Fund3D (Risk 3% · x2/x1.5)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",
             "market": "CRYPTO",
             "timeframe": "1D",
-            "htf_timeframe": "",
+            "htf_timeframe": "1W",
             "direction": "BOTH",
             "capital_usd": 2500.0,
             "leverage": 2.0,
-            "risk_per_trade_pct": 2.5,
+            "risk_per_trade_pct": 3.0,
             "max_slots": 5,
             "max_same_dir_slots": 5,
             "cooldown_bars": 2,
@@ -887,9 +887,9 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "entry_style": "LIMIT_RETEST_CLOSE",
             "use_partial_tp_runner": True,
             "order_type": "LIMIT_MAKER",
-            "max_funding_rate_8h": 0.0005,
-            "daily_max_loss_pct": 6.0,
-            "max_dd_pct": 30.0,
+            "max_funding_rate_8h": 0.0003,
+            "daily_max_loss_pct": 7.0,
+            "max_dd_pct": 38.0,
         },
     ]
     for cfg in defaults:

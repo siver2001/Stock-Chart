@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from bot_engine import (
     REBALANCE_PROFILES,
+    SIZING_PROFILES,
     STRATEGY_CATALOG,
     build_equity_curve,
     check_and_alert_cron_gap,
@@ -189,8 +190,8 @@ class AccountCreateRequest(BaseModel):
     direction: str = Field(default="BOTH")
     capital_usd: float = Field(default=7500.0, ge=10.0, le=10_000_000.0)
     sync_exchange_balance: bool = Field(default=True)
-    leverage: float = Field(default=6.0, ge=1.0, le=8.0)
-    risk_per_trade_pct: float = Field(default=2.0, ge=0.25, le=10.0)
+    leverage: float = Field(default=8.0, ge=1.0, le=8.0)
+    risk_per_trade_pct: float = Field(default=2.5, ge=0.25, le=10.0)
     max_slots: int = Field(default=2, ge=1, le=15)
     max_same_dir_slots: int = Field(default=2, ge=1, le=15)
     cooldown_bars: int = Field(default=2, ge=0, le=20)
@@ -277,6 +278,12 @@ class AutoAllocateRequest(BaseModel):
 
 class RebalanceProfileRequest(BaseModel):
     profile: str = Field(..., min_length=3, max_length=40)
+
+
+class ApplySizingProfileRequest(BaseModel):
+    profile: str = Field(..., min_length=3, max_length=40)
+    zone: str = Field(default="LIVE", description="LIVE | TEST | ALL")
+    confirm_code: Optional[str] = Field(default=None, description="PIN or TOTP required when updating LIVE accounts")
 
 
 class Mt5TokenRequest(BaseModel):
@@ -1556,6 +1563,7 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
             "win_rate_pct": win_rate,
         },
         "accounts": accounts,
+        "sizing_profiles": list(SIZING_PROFILES.values()),
         "open_positions": open_positions,
         "recent_signals": recent_signals,
         "slippage_stats": get_slippage_summary(uid, days=30),
@@ -1838,44 +1846,173 @@ def bot_adjust_balance(
 _ALLOC_PILLARS = [
     {
         "strategy": "bot_gold_4h1d_keltner",
-        "rank": "🏆 TOP 1",
-        "title": "Vàng & Bạc DUAL88 + PYR 1.0× (BE@1.5R · MR EMA4 · WR 65.7% · 5Y $60.6k Raw / $35.1k Swap)",
+        "rank": "🏆 TOP 1 V3.1",
+        "title": "Vàng & Bạc V3.1 Golden (DUAL88 + BullMR + Trail5@4R + PYR1× + DXY/TNX Shield · x8 · R2.5% · 0 Liq)",
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
-        "weight_global": 0.25,
-        "default_name_test": "🏆 TOP 1 · Vàng & Bạc DUAL88+PYR (Auto Split · x6)",
-        "default_name_live": "💰 LIVE · Exness Vàng & Bạc DUAL88+PYR (x6)",
-        "default_leverage": 6.0,
-        "default_risk_pct": 2.0,
+        "weight_global": 0.30,
+        "default_name_test": "🏆 TOP 1 V3.1 · Vàng & Bạc Golden (Auto Split · x8)",
+        "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.1 Golden (x8)",
+        "default_leverage": 8.0,
+        "default_risk_pct": 2.5,
         "default_direction": "BOTH",
     },
     {
         "strategy": "bot_crypto_1d_supertrend",
-        "rank": "🥈 TOP 2",
-        "title": "Crypto Top-50 DUAL12 + BearST (LOW_ATR · MR Top-15 · Short R2% · 5Y 80c $84.0k · WR 50.6% · 9.4Y $867k)",
+        "rank": "🥈 TOP 2 V3.1",
+        "title": "Crypto Top-50 V3.1 Golden (DUAL12 + BearEMA20 SL2.0× + ShPYR + OpenRisk≤10% + Fund3D≤0.03% · x2/x1.5 · R3% · 0 Liq)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
-        "weight_global": 0.35,
-        "default_name_test": "🥈 TOP 2 · Crypto Top-50 DUAL12+BearST (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Binance Crypto Top-50 DUAL12+BearST (x2)",
+        "weight_global": 0.40,
+        "default_name_test": "🥈 TOP 2 V3.1 · Crypto Top-50 Golden (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.1 Golden (x2)",
         "default_leverage": 2.0,
-        "default_risk_pct": 2.5,
+        "default_risk_pct": 3.0,
         "default_direction": "BOTH",
     },
     {
         "strategy": "us_mega15_1d_rsi2",
-        "rank": "🥉 TOP 3",
-        "title": "Cổ phiếu Mỹ Top-120 (Đỉnh 52W · Thoát EMA4 · Sz2.5/HardSL 4.5× · Gap -5%..+1% · 5Y $121.9k · WR 70.7% · DD -22.1%)",
+        "rank": "🥉 TOP 3 V3.1",
+        "title": "Cổ phiếu Mỹ Top-120 V3.1 Golden (>EMA50 + SPY Vol16% + RSI2<20/CRSI<18 · Exness ETF Filter · x2 · R3%)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
-        "weight_global": 0.40,
-        "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 1D (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 (x2)",
+        "weight_global": 0.30,
+        "default_name_test": "🥉 TOP 3 V3.1 · Cổ phiếu Mỹ Top-120 Golden (Auto Split · x2)",
+        "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1 Golden (x2)",
         "default_leverage": 2.0,
-        "default_risk_pct": 2.5,
+        "default_risk_pct": 3.0,
         "default_direction": "LONG",
     },
 ]
+
+
+@bot_router.post("/accounts/apply-sizing-profile")
+def bot_apply_sizing_profile(
+    req: ApplySizingProfileRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """
+    Atomically applies a verified Zero-Liquidation Risk/Leverage profile (P1_SAFE | P6_GOLDEN_0LIQ | P7_TURBO_0LIQ)
+    across all matching 3-pillar accounts in the requested zone (LIVE | TEST | ALL).
+    Enforces PIN/2FA Zero-Trust confirmation whenever any target account is in LIVE mode.
+    Never modifies open positions, API keys, MT5 bridge tokens, or trading mode/direction.
+    """
+    prof_id = str(req.profile or "").upper().strip()
+    if prof_id not in SIZING_PROFILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Hồ sơ Risk/Đòn bẩy không hợp lệ ({', '.join(SIZING_PROFILES.keys())}).",
+        )
+    prof = SIZING_PROFILES[prof_id]
+    zone = str(req.zone or "LIVE").upper().strip()
+    if zone not in ("LIVE", "TEST", "ALL"):
+        zone = "LIVE"
+
+    uid = ctx["user"]["id"]
+    ip = _client_ip(request)
+    all_accts = list_accounts(uid)
+    targets = [
+        a for a in all_accts
+        if (
+            zone == "ALL"
+            or (zone == "LIVE" and _is_live_zone_acct(a))
+            or (zone == "TEST" and not _is_live_zone_acct(a))
+        )
+        and str(a.get("strategy") or "") in prof["pillars"]
+    ]
+    if not targets:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Không tìm thấy ví nào trong khu vực {zone} thuộc 3 trụ chính (Vàng/Crypto/CP Mỹ).",
+        )
+
+    touches_live = any(str(a.get("mode") or "").upper() == "LIVE" for a in targets)
+    if touches_live and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=ip,
+            action_label=f"áp dụng hồ sơ {prof['short_label']} cho ví LIVE",
+        )
+
+    changes: List[Dict[str, Any]] = []
+
+    def _apply_all() -> List[Dict[str, Any]]:
+        updated_accts: List[Dict[str, Any]] = []
+        for a in targets:
+            sid = str(a["strategy"])
+            p_cfg = dict(prof["pillars"][sid])
+            _validate_strategy_leverage(sid, float(p_cfg["leverage"]))
+            diff_fields = {}
+            for k, v in p_cfg.items():
+                cur_v = a.get(k)
+                if cur_v is None or abs(float(cur_v) - float(v)) > 1e-6:
+                    diff_fields[k] = v
+            if diff_fields:
+                upd = update_account(a["id"], uid, diff_fields)
+                updated_accts.append(upd)
+                changes.append({
+                    "account_id": a["id"],
+                    "account_name": a["name"],
+                    "strategy": sid,
+                    "before": {k: a.get(k) for k in diff_fields},
+                    "after": diff_fields,
+                })
+            else:
+                updated_accts.append(a)
+        if changes:
+            summary_str = "; ".join(
+                f"{c['account_name']}: R{c['after'].get('risk_per_trade_pct', '?')}% / x{c['after'].get('leverage', '?')}"
+                for c in changes
+            )
+            append_audit_log(
+                user_id=uid,
+                account_id=changes[0]["account_id"] if len(changes) == 1 else "",
+                event_type="ACCOUNT_SIZING_PROFILE_APPLIED",
+                severity="WARN" if touches_live else "INFO",
+                ip_address=ip,
+                summary=f"Áp dụng hồ sơ {prof['short_label']} ({zone}) cho {len(changes)} ví: {summary_str}.",
+                detail={"profile": prof_id, "zone": zone, "changes": changes},
+            )
+        return updated_accts
+
+    updated_list = run_vault_atomic(_apply_all, max_retries=3)
+    if touches_live and changes:
+        lines = [
+            f"Hồ sơ mới: {prof['label']}",
+            f"Khu vực: {zone} ({len(changes)} ví đã cập nhật):",
+        ]
+        for c in changes:
+            b_r = c["before"].get("risk_per_trade_pct")
+            a_r = c["after"].get("risk_per_trade_pct")
+            b_l = c["before"].get("leverage")
+            a_l = c["after"].get("leverage")
+            parts = []
+            if a_r is not None:
+                parts.append(f"Risk {b_r}% → {a_r}%")
+            if a_l is not None:
+                parts.append(f"Đòn bẩy x{b_l} → x{a_l}")
+            if "max_dd_pct" in c["after"]:
+                parts.append(f"MaxDD -{c['before'].get('max_dd_pct')}% → -{c['after']['max_dd_pct']}%")
+            lines.append(f"• {c['account_name']}: {', '.join(parts)}")
+        lines.append("Các vị thế đang mở được giữ nguyên an toàn; các lệnh mới sẽ tự dùng cấu hình mới.")
+        notify_security_event(uid, f"⚡ ĐÃ ÁP DỤNG HỒ SƠ {prof['short_label']} (LIVE)", "\n".join(lines), ip_address=ip)
+
+    return {
+        "ok": True,
+        "profile": prof_id,
+        "profile_label": prof["label"],
+        "zone": zone,
+        "updated_count": len(changes),
+        "changes": changes,
+        "accounts": updated_list,
+        "message": (
+            f"Đã áp dụng {prof['short_label']} cho {len(changes)}/{len(targets)} ví ({zone})!"
+            if changes
+            else f"Tất cả {len(targets)} ví ({zone}) đã đang ở đúng thông số {prof['short_label']}!"
+        ),
+    }
 
 
 def _is_live_zone_acct(a: Dict[str, Any]) -> bool:
@@ -1968,34 +2105,44 @@ def bot_auto_allocate(
         else round(exness_in + binance_in, 2)
     )
 
+    rb_ref = compute_rebalance_plan(uid, zone=zone)
+    tw_ref = rb_ref.get("target_weights") or {}
+    w_gold = float(tw_ref.get("bot_gold_4h1d_keltner", 0.30))
+    w_crypto = float(tw_ref.get("bot_crypto_1d_supertrend", 0.40))
+    w_us = float(tw_ref.get("us_mega15_1d_rsi2", 0.30))
+    w_exness = max(1e-6, w_gold + w_us)
+    w_lbl = str(rb_ref.get("weights_label") or "30/40/30")
+    ex_pct_lbl = round(w_exness * 100.0)
+    bn_pct_lbl = round(w_crypto * 100.0)
+
     if mode == "CUSTOM_TOTAL":
-        t_gold = round(total_in * 0.25, 2)
-        t_crypto = round(total_in * 0.35, 2)
+        t_gold = round(total_in * w_gold, 2)
+        t_crypto = round(total_in * w_crypto, 2)
         t_us = round(max(0.0, total_in - t_gold - t_crypto), 2)
         rebalance_advice = (
-            f"Để đạt cấu trúc lợi nhuận tối ưu 25/35/40 từ ${total_in:,.2f}: "
-            f"nạp/giữ ${t_gold + t_us:,.2f} (65%) ở Exness và ${t_crypto:,.2f} (35%) ở Binance."
+            f"Để đạt cấu trúc lợi nhuận mục tiêu {w_lbl} từ ${total_in:,.2f}: "
+            f"nạp/giữ ${t_gold + t_us:,.2f} ({ex_pct_lbl}%) ở Exness và ${t_crypto:,.2f} ({bn_pct_lbl}%) ở Binance."
         )
     else:
         t_crypto = round(binance_in, 2)
-        t_gold = round(exness_in * (25.0 / 65.0), 2)
+        t_gold = round(exness_in * (w_gold / w_exness), 2)
         t_us = round(max(0.0, exness_in - t_gold), 2)
-        ideal_exness = round(total_in * 0.65, 2)
+        ideal_exness = round(total_in * w_exness, 2)
         diff_ex = round(ideal_exness - exness_in, 2)
         if total_in <= 0:
             rebalance_advice = "Chưa có số dư sàn để chia — hãy nhập vốn hoặc bấm Test/Đồng bộ Binance & Exness."
         elif diff_ex > 100.0:
             rebalance_advice = (
-                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn chuẩn 35%). "
-                f"Để tối ưu Sharpe & giảm MaxDD, bạn có thể chuyển ~${diff_ex:,.0f} từ Binance sang Exness (hoặc nạp thêm vào Exness)."
+                f"Binance đang chiếm {(binance_in/total_in)*100:.0f}% (cao hơn mục tiêu {bn_pct_lbl}%). "
+                f"Để tối ưu Sharpe & giảm MaxDD ({w_lbl}), bạn có thể chuyển ~${diff_ex:,.0f} từ Binance sang Exness (hoặc nạp thêm vào Exness)."
             )
         elif diff_ex < -100.0:
             rebalance_advice = (
-                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn chuẩn 65%). "
-                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để đạt tỷ trọng 25/35/40 tối ưu."
+                f"Exness đang chiếm {(exness_in/total_in)*100:.0f}% (cao hơn mục tiêu {ex_pct_lbl}%). "
+                f"Bạn có thể phân bổ thêm ~${abs(diff_ex):,.0f} sang Binance Futures để đạt tỷ trọng {w_lbl}."
             )
         else:
-            rebalance_advice = "Tuyệt vời! Tỷ trọng giữa Exness (~65%) & Binance (~35%) đang đúng vùng tối ưu 25/35/40."
+            rebalance_advice = f"Tuyệt vời! Tỷ trọng giữa Exness (~{ex_pct_lbl}%) & Binance (~{bn_pct_lbl}%) đang đúng vùng mục tiêu {w_lbl}."
     if multi_warnings:
         rebalance_advice = f"{rebalance_advice} (Lưu ý: {'; '.join(multi_warnings)} — Bot sẽ ưu tiên chia vốn vào ví chính; bạn nên xóa ví trùng để không chia đôi rủi ro)."
 

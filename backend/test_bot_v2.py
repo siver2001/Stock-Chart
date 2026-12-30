@@ -355,6 +355,81 @@ def test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles() -> None:
     print("[PASS] V3 Upgrades: Gold Hawkish 0.60x + Crypto 3D-Funding <= 0.03% + Risk Parity 60D + Exness US ETF Filter")
 
 
+def test_v31_golden_zero_liq_upgrades() -> None:
+    # 1. Verify STRATEGY_CATALOG V3.1 Golden Zero-Liq parameters
+    g_cat = bot_engine.STRATEGY_CATALOG["bot_gold_4h1d_keltner"]
+    c_cat = bot_engine.STRATEGY_CATALOG["bot_crypto_1d_supertrend"]
+    u_cat = bot_engine.STRATEGY_CATALOG["us_mega15_1d_rsi2"]
+    assert float(g_cat["hard_max_leverage"]) == 8.0 and float(g_cat["default_leverage"]) == 8.0 and float(g_cat["default_risk_pct"]) == 2.5
+    assert float(c_cat["default_risk_pct"]) == 3.0 and float(c_cat["short_sl_atr_mult"]) == 2.0 and float(c_cat["long_sl_atr_mult"]) == 2.5
+    assert float(u_cat["default_risk_pct"]) == 3.0 and float(u_cat["default_leverage"]) == 2.0
+
+    # 2. Verify Dynamic Short Risk & Dynamic Same-Side Open Risk Cap across P1 / P6 Golden / P7 Turbo
+    assert bot_engine._resolve_effective_side_risk(c_cat, "LONG", 2.5) == 2.5
+    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 2.5) == 2.0
+    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 3.0) == 2.5
+    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 3.5) == 3.0
+    assert bot_engine._resolve_effective_side_risk(u_cat, "SHORT", 3.0) == 1.8
+
+    assert bot_engine._resolve_same_side_open_risk_cap(c_cat, 2.5) == 8.0
+    assert bot_engine._resolve_same_side_open_risk_cap(c_cat, 3.0) == 10.0
+    assert bot_engine._resolve_same_side_open_risk_cap(c_cat, 3.5) == 12.0
+
+    # 3. Verify Crypto V3.1 OpenRisk Cap 10.0% at R3.0%: allows 3 LONGs (9.0% <= 10.0%), blocks 4th (12.0% > 10.0%)!
+    uid = "u_v31"
+    acct_c31 = _create_test_account(uid, "Crypto V3.1 Golden", "bot_crypto_1d_supertrend", "BOTH", 10000.0, 2.0, 3.0, 5, custom_symbols=["BTCUSDT", "ETHUSDT", "SOLUSDT", "AVAXUSDT"])
+    t0 = 1_940_000_000_000
+    evs1 = {
+        "BTCUSDT": _make_ev("BTCUSDT", 100000.0, 2000.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=95000.0, hard_stop=95000.0, signal_score=140.0),
+        "ETHUSDT": _make_ev("ETHUSDT", 3000.0, 80.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=2800.0, hard_stop=2800.0, signal_score=135.0),
+    }
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c31["id"], inject_evaluations=evs1)["opened"] == 2
+    t1 = t0 + 86_400_000
+    evs2 = {
+        "BTCUSDT": _make_ev("BTCUSDT", 100000.0, 2000.0, t1, eval_bar_close_ms=t1 + 86_400_000),
+        "ETHUSDT": _make_ev("ETHUSDT", 3000.0, 80.0, t1, eval_bar_close_ms=t1 + 86_400_000),
+        "SOLUSDT": _make_ev("SOLUSDT", 200.0, 6.0, t1, eval_bar_close_ms=t1 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=185.0, hard_stop=185.0, signal_score=130.0),
+        "AVAXUSDT": _make_ev("AVAXUSDT", 40.0, 1.2, t1, eval_bar_close_ms=t1 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=37.0, hard_stop=37.0, signal_score=125.0),
+    }
+    r2 = bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c31["id"], inject_evaluations=evs2)
+    assert r2["opened"] == 1, f"At R3.0% (Cap 10%), 3rd LONG (9.0%) must open & 4th (12.0%) must block! Got {r2['opened']}"
+
+    # 4. Verify Crypto V3.1 SHORT sizing uses 2.5% risk at R3.0% & Altcoin hard-capped at x1.5 (0 Liq)!
+    acct_sh = _create_test_account(uid, "Crypto V3.1 Short Size", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 3.0, 5, custom_symbols=["AAVEUSDT"])
+    # Price 90.0, ATR 6.3 -> 2.0x ATR SHORT SL = 102.6 (sd = 12.6, +14% vs old +17.5%)
+    # Risk = 2.5% of $1520.39 = $38.01 -> qty = 38.01 / 12.6 = 3.0167 AAVE -> Notional = $271.50 -> Margin @ x1.5 = $181.00
+    ev_aave = _make_ev("AAVEUSDT", 90.0, 6.3, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="SHORT", entry_kind="TR", stop_loss=102.6, hard_stop=102.6, signal_score=120.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_sh["id"], inject_evaluations={"AAVEUSDT": ev_aave})["opened"] == 1
+    with bot_storage.db_conn() as conn:
+        ap = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'AAVEUSDT'", (acct_sh["id"],)).fetchone())
+    assert abs(float(ap["leverage"]) - 1.5) < 0.05, f"Altcoin leverage must stay strictly <= 1.5x (0 Liq)! Got {ap['leverage']}"
+    assert float(ap["qty"]) > 2.95 and float(ap["qty"]) < 3.08, f"Expected AAVE V3.1 Short qty ~3.02 (2.5% risk / 2.0x ATR SL), got {ap['qty']}"
+
+    # 5. Verify SIZING_PROFILES & /accounts/apply-sizing-profile endpoint logic
+    import bot_router
+    from fastapi import Request as _Req
+    uid_sp = "u_sizing_prof"
+    _create_test_account(uid_sp, "TEST Gold", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 6.0, 2.0, 2)
+    _create_test_account(uid_sp, "TEST Crypto", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 2.5, 5)
+    _create_test_account(uid_sp, "TEST US", "us_mega15_1d_rsi2", "LONG", 770.98, 2.0, 2.5, 5)
+    dummy_req = _Req({"type": "http", "headers": [], "client": ("127.0.0.1", 0)})
+    dummy_ctx = {"user": {"id": uid_sp, "email": "sp@test.local", "totp_enabled": 0, "pin_hash": ""}}
+    res_p6 = bot_router.bot_apply_sizing_profile(
+        bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST"),
+        dummy_req,
+        dummy_ctx,
+    )
+    assert res_p6["ok"] is True and res_p6["updated_count"] == 3
+    accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
+    assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
+    assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 2.5) < 1e-6
+    assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
+    assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
+    assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
+    assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
+    print("[PASS] V3.1 Golden Zero-Liq: Gold x8/R2.5 + Crypto SL2.0S/R3.0-2.5/Cap10%/Alt1.5x + US R3.0/x2 + 1-Click Sizing Profile API")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -362,5 +437,6 @@ if __name__ == "__main__":
     test_crypto_v2_open_risk_cap_and_short_pyramid()
     test_us_v2_vol_target_and_death_cross_short()
     test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles()
+    test_v31_golden_zero_liq_upgrades()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 BOT ENGINE TESTS PASSED!")

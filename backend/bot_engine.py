@@ -81,15 +81,15 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 V3 (DUAL88 + BullMR + Trail5@4R + PYR 1.0× + DXY/TNX Shield) · Vàng & Bạc (x6 · R2%)",
+        "name": "🏆 TOP 1 V3.1 Golden (DUAL88 + BullMR + Trail5@4R + PYR 1.0× + DXY/TNX Shield) · Vàng & Bạc (x8 · R2.5%)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
         "bar_ms": 4 * 3600 * 1000,
-        "default_leverage": 6.0,
-        "recommended_max_leverage": 6.0,
-        "hard_max_leverage": 6.0,
-        "default_risk_pct": 2.0,
+        "default_leverage": 8.0,
+        "recommended_max_leverage": 8.0,
+        "hard_max_leverage": 8.0,
+        "default_risk_pct": 2.5,
         "hawkish_long_risk_mult": 0.60,
         "default_slots": 2,
         "default_same_dir": 2,
@@ -126,10 +126,10 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_taker": 0.0005,
         "default_funding_8h": 0.00005,
         "backtest_win_rate": 69.7,
-        "backtest_pf": 3.58,
-        "backtest_ann_pct": 171.9,
-        "backtest_max_dd": -24.5,
-        "summary": "TOP 1 V3 Vàng & Bạc (5CB≥4/5 + CHOP<58 + BE+0.15R@1.5R + PYR+1.0×@2R + Trail 5×ATR@+4R + BullMR LONG + BearMR SHORT + 🛡 Lá chắn Vĩ mô DXY+^TNX Diều hâu 0.60× không chặn min-lot $1,250): vốn lớn ($10k) cắt DD -26.6%→-21.9% (Calmar 1.27→1.42, Sh 1.22); 2-Slot GC+SI LIVE $1,250 giữ nguyên +171.9%/năm, WR 69.7%, Calmar 7.03!",
+        "backtest_pf": 3.62,
+        "backtest_ann_pct": 180.9,
+        "backtest_max_dd": -24.1,
+        "summary": "TOP 1 V3.1 Golden Vàng & Bạc (R2.5% · x8 · 0 Thanh lý · 5CB≥4/5 + CHOP<58 + BE+0.15R@1.5R + PYR+1.0×@2R + Trail 5×ATR@+4R + BullMR + BearMR + 🛡 Lá chắn DXY/TNX 0.60×): gỡ nghẽn margin 2-slot+PYR, 2-Slot GC+SI LIVE $1,250 đạt +180.9%/năm, DD giảm -24.5%→-24.1%, Calmar 7.50 (PAXG $10k +38.8%/năm, Calmar 1.50)!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -165,7 +165,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 V3 (DUAL12 + BearEMA20 + ShPYR + OpenRisk≤8% + Fund3D≤0.03%) · Crypto Top-50 (2 Chiều · x2)",
+        "name": "🥈 TOP 2 V3.1 Golden (DUAL12 + BearEMA20 SL2.0× + ShPYR + OpenRisk≤10% + Fund3D≤0.03%) · Crypto Top-50 (x2/x1.5)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -173,8 +173,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_leverage": 2.0,
         "recommended_max_leverage": 2.0,
         "hard_max_leverage": 3.0,
-        "default_risk_pct": 2.5,
-        "short_risk_pct": 2.0,
+        "default_risk_pct": 3.0,
+        "short_risk_pct": 2.5,
+        "short_risk_delta_pct": 0.5,
+        "long_sl_atr_mult": 2.5,
+        "short_sl_atr_mult": 2.0,
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 2,
@@ -193,7 +196,8 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "short_pyr_r": 1.8,
         "short_pyr_frac": 0.5,
         "short_pyr_sl_lock_r": 0.25,
-        "max_same_side_open_risk_pct": 8.0,
+        "max_same_side_open_risk_pct": 10.0,
+        "scale_open_risk_with_risk": True,
         "max_long_ext_atr": 3.5,
         "btc_vol_target": 0.55,
         "default_max_funding_rate_8h": 0.0003,
@@ -214,16 +218,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 59.9,
-        "backtest_pf": 3.14,
-        "backtest_ann_pct": 91.3,
-        "backtest_max_dd": -37.3,
-        "summary": "TOP 2 V3 Crypto 2 Chiều (DUAL12 + Bear EMA20 Rejection SHORT + Nhồi PYR ±0.5× cả 2 chiều + Trần rủi ro mở cùng chiều ≤8% + Anti-Chase ≤3.5ATR + BTC Vol10/20 Target 55% + 🛡 Siết trần Funding TB 3 ngày ≤0.03%/8h): 6Y Futures LIVE $1,520 đạt CAGR +91.3%/năm, WR 59.9%, DD -37.3%, Calmar 2.45, Sharpe 1.75, PF 3.14!",
+        "backtest_win_rate": 60.3,
+        "backtest_pf": 3.26,
+        "backtest_ann_pct": 109.7,
+        "backtest_max_dd": -43.3,
+        "summary": "TOP 2 V3.1 Golden Crypto 2 Chiều (Giữ cứng x2 BTC/ETH · x1.5 Altcoin = 0 Thanh lý · SL Short tối ưu 2.0×ATR tăng size Short +25% & kéo BE/PYR gần 20% · R3.0%/2.5% · Trần OpenRisk động 8–12% · Fund3D ≤0.03%/8h): 6Y Futures LIVE $1,520 tăng vượt trội cả IS & OOS (WR 60.3%, PF 3.26, 3-Trụ Rebal 30/40/30 DD chỉ -14.8%, Calmar 4.22)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 V2 (120+ mã Mỹ · >EMA50 + SPY Vol16% + DeathCross SHORT) · Cổ phiếu Mỹ & ETF 1D (x2)",
+        "name": "🥉 TOP 3 V3.1 Golden (120+ mã Mỹ · >EMA50 + SPY Vol16% + DeathCross SHORT) · Cổ phiếu Mỹ & ETF 1D (x2 · R3%)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -231,7 +235,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_leverage": 2.0,
         "recommended_max_leverage": 3.0,
         "hard_max_leverage": 3.0,
-        "default_risk_pct": 2.5,
+        "default_risk_pct": 3.0,
         "short_risk_pct": 1.8,
         "default_slots": 5,
         "default_same_dir": 5,
@@ -261,9 +265,9 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_funding_8h": 0.00006,
         "backtest_win_rate": 66.1,
         "backtest_pf": 1.73,
-        "backtest_ann_pct": 25.5,
-        "backtest_max_dd": -18.4,
-        "summary": "TOP 3 V2 Cổ phiếu Mỹ 120+ mã (Close>EMA50 + SPY EMA50 dốc lên + Moreira-Muir SPY VolTarget 16% + RSI2<20/CRSI<18/CMF>0 · Chế độ BOTH bật thêm Death-Cross Core Index SHORT QQQ/SPY/IWM): 6Y LIVE $771 giảm DD -27.2%→-18.4%/-19.3%, tăng WR 65.1%→66.1%, PF 1.50→1.73, Calmar 0.83→1.33 (+60%)!",
+        "backtest_ann_pct": 28.7,
+        "backtest_max_dd": -21.8,
+        "summary": "TOP 3 V3.1 Golden Cổ phiếu Mỹ 120+ mã (R3.0% · x2 · tự lọc ETF không có trên Exness · Close>EMA50 + SPY EMA50↑ + VolTarget 16% + RSI2<20/CRSI<18/CMF>0): 6Y LIVE $771 tăng CAGR +22.8%→+28.7%/năm (+5.9%/năm), Calmar 1.24→1.31, Sharpe 1.13→1.22, DD -21.8%!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -1391,6 +1395,9 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         ext_atr = (eval_close - e50_v) / max(atr_val, 1e-9)
         not_overextended = (max_ext_atr <= 0.0) or (ext_atr <= max_ext_atr)
 
+        long_sl_mult = float(strat.get("long_sl_atr_mult") or 2.5)
+        short_sl_mult = float(strat.get("short_sl_atr_mult") or 2.0)
+
         if (
             ker_trend_ok
             and not_overextended
@@ -1406,10 +1413,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             atr_pct_c = atr_val / max(eval_close, 1e-9)
             low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
             signal_score = round(100.0 + low_atr_pts, 1)
-            stop_loss = round(live_price - 2.5 * atr_val, 6)
+            stop_loss = round(live_price - long_sl_mult * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"V2 ST_RAW↑ + KER={ker10_v:.2f} + Ext={ext_atr:.1f}ATR + Vol×{vol_risk_mult:.2f} + 1W↑ + BTC↑ · Điểm {low_atr_pts*2:.0f}/100"
+            score_text = f"V3.1 ST_RAW↑ + SL{long_sl_mult:g}× + KER={ker10_v:.2f} + Ext={ext_atr:.1f}ATR + Vol×{vol_risk_mult:.2f} + 1W↑ + BTC↑ · Điểm {low_atr_pts*2:.0f}/100"
         elif (
             symbol.upper() in _CRYPTO_MR_BLUECHIP_15
             and eval_close > e50_v
@@ -1423,10 +1430,10 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             atr_pct_c = atr_val / max(eval_close, 1e-9)
             low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
             signal_score = round(min(99.9, 50.0 + low_atr_pts * 0.5 + max(0.0, mr_long_th - rsi2_v)), 1)
-            stop_loss = round(live_price - 2.5 * atr_val, 6)
+            stop_loss = round(live_price - long_sl_mult * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"V2 Blue-Chip MR: RSI2={rsi2_v:.1f}<{mr_long_th:g} + Vol×{vol_risk_mult:.2f} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
+            score_text = f"V3.1 Blue-Chip MR: RSI2={rsi2_v:.1f}<{mr_long_th:g} + Vol×{vol_risk_mult:.2f} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
         elif (
             ker_trend_ok
             and btc_bear_ok
@@ -1434,7 +1441,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and e50_v < ema140_v
             and direction in ("BOTH", "SHORT")
         ):
-            # V2 Bear SHORT Engine: 1) Exact ST_RAW flip down; 2) Bear EMA20 Pullback Rejection (Man AHL / AQR)
+            # V3.1 Bear SHORT Engine: Asymmetric tighter SHORT SL (2.0x ATR -> +25% size, 20% closer BE/PYR, higher WR & PF!)
             is_st_flip_short = (st_now == -1 and st_prev == 1)
             is_e20_rej_short = (
                 st_now == -1
@@ -1450,11 +1457,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                 low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
                 base_prio = 105.0 if is_st_flip_short else 102.0
                 signal_score = round(base_prio + low_atr_pts, 1)
-                stop_loss = round(live_price + 2.5 * atr_val, 6)
+                stop_loss = round(live_price + short_sl_mult * atr_val, 6)
                 hard_stop = stop_loss
                 take_profit = 0.0
                 tag_s = "Bear ST_RAW↓" if is_st_flip_short else "Bear EMA20 Reject↓"
-                score_text = f"V2 {tag_s} + ShPYR0.5× + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f} + BTC<50/ST↓ · Điểm {low_atr_pts*2:.0f}/100"
+                score_text = f"V3.1 {tag_s} + SL{short_sl_mult:g}× + ShPYR0.5× + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f} + BTC<50/ST↓ · Điểm {low_atr_pts*2:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
@@ -2004,6 +2011,40 @@ def _check_and_apply_circuit_breakers(account: Dict[str, Any], live_equity: floa
             f"{reason}\nBot đã tự động chuyển tài khoản sang ALERT_ONLY (không mở lệnh mới, vẫn gửi tín hiệu).",
         )
     return reason
+
+
+def _resolve_effective_side_risk(strat: Dict[str, Any], sig_side: str, risk_pct: float) -> float:
+    """
+    Computes effective per-trade Risk % for LONG vs SHORT cleanly across P1 / P6 Golden / P7 Turbo:
+    - Crypto (`short_risk_delta_pct=0.5`): R2.5->S2.0, R3.0->S2.5, R3.5->S3.0 (always 0.5% below LONG!)
+    - US Stocks (`short_risk_pct=1.8`): caps rare Death-Cross Index SHORT at 1.8%.
+    - Gold: symmetric LONG/SHORT risk_pct.
+    """
+    r = max(0.25, float(risk_pct or 2.0))
+    if str(sig_side or "").upper() != "SHORT":
+        return r
+    delta = float(strat.get("short_risk_delta_pct") or 0.0)
+    if delta > 0.0:
+        return max(0.5, round(r - delta, 4))
+    fixed_s = float(strat.get("short_risk_pct") or 0.0)
+    if fixed_s > 0.0:
+        return min(r, fixed_s)
+    return r
+
+
+def _resolve_same_side_open_risk_cap(strat: Dict[str, Any], risk_pct: float) -> float:
+    """
+    Computes same-side un-hedged open-risk heat cap (% of equity):
+    - Scales dynamically on Crypto (`scale_open_risk_with_risk=True`) so exactly 3 un-hedged slots fit
+      before requiring a BE-Lock to unlock slot #4: R2.5% -> 8.0%, R3.0% -> 10.0%, R3.5% -> 12.0% (capped 14.0%).
+    """
+    base_cap = float(strat.get("max_same_side_open_risk_pct") or 0.0)
+    if base_cap <= 0.0:
+        return 0.0
+    if bool(strat.get("scale_open_risk_with_risk", False)):
+        r = max(0.25, float(risk_pct or 2.5))
+        return min(14.0, round(max(r * 3.2, r * 4.0 - 2.0), 1))
+    return base_cap
 
 
 def compute_risk_sized_order(
@@ -4192,14 +4233,10 @@ def _run_bot_cycle_impl(
             same_dir_open = sum(1 for sd in open_symbols.values() if sd == sig_side)
             rank_tag = f"[Top #{rank_idx}/{len(ranked_candidates)} · {sig_score:.0f}/100] " if len(ranked_candidates) > 1 else ""
 
-            # Same-side portfolio open-risk heat cap (e.g. Crypto V2 <= 8.0% total un-hedged open risk per side!)
-            max_same_side_risk_cap = float(strat.get("max_same_side_open_risk_pct") or 0.0)
+            # Same-side portfolio open-risk heat cap (scales cleanly: R2.5%->8%, R3.0%->10%, R3.5%->12%!)
+            max_same_side_risk_cap = _resolve_same_side_open_risk_cap(strat, risk_pct)
             eq_for_rcap = _resolve_effective_trading_equity(fresh_acct, sym)
-            eff_r_base_chk = (
-                min(risk_pct, float(strat["short_risk_pct"]))
-                if (sig_side == "SHORT" and float(strat.get("short_risk_pct") or 0.0) > 0)
-                else risk_pct
-            )
+            eff_r_base_chk = _resolve_effective_side_risk(strat, sig_side, risk_pct)
             vol_scale_chk = float(ev.get("vol_risk_mult") or 1.0)
             cur_side_risk_pct = (same_side_open_risk_usd.get(sig_side, 0.0) / max(eq_for_rcap, 1e-6)) * 100.0
             new_side_risk_pct = eff_r_base_chk * vol_scale_chk
@@ -4323,11 +4360,7 @@ def _run_bot_cycle_impl(
                 if strat["market"] == "CRYPTO" and sym.upper() not in ("BTCUSDT", "ETHUSDT"):
                     max_lev = min(max_lev, 1.5)
 
-                eff_risk_pct = (
-                    min(risk_pct, float(strat["short_risk_pct"]))
-                    if (sig_side == "SHORT" and float(strat.get("short_risk_pct") or 0.0) > 0)
-                    else risk_pct
-                )
+                eff_risk_pct = _resolve_effective_side_risk(strat, sig_side, risk_pct)
                 vol_scale_ev = float(ev.get("vol_risk_mult") or 1.0)
                 qty, notional_usd, margin_usd, eff_lev = compute_risk_sized_order(
                     equity=eq_now,
@@ -4715,12 +4748,63 @@ def _run_bot_cycle_impl(
 
 
 # ---------------------------------------------------------------------------
-# V3 Monthly Portfolio Rebalance & Risk Parity Engine
-# Supports 4 Institutional Profiles (verified 6Y 2021-2026 on LIVE capital):
-#   1) GROWTH_30_40_30 (V3 Default): 30% Gold / 40% Crypto / 30% US (DD -14.3%, Calmar 4.55)
-#   2) MAX_PROFIT_25_50_25:          25% Gold / 50% Crypto / 25% US (+70.3%/yr, DD -16.7%, Calmar 4.20)
-#   3) DEFENSIVE_25_35_40:           25% Gold / 35% Crypto / 40% US (DD -13.2%, Calmar 4.63)
-#   4) RISK_PARITY_INVVOL:           Dynamic 60D Inverse-Vol (Bridgewater: DD -11.8%, Calmar 5.08, Sh 2.42)
+# V3.1 Zero-Liquidation Sizing & Leverage Profiles (6Y 2021-2026 Verified)
+#   - P1_SAFE:        Current safe baseline ($81k NoRebal / $42.4k Rebal 30/40/30, DD -14.0%, 0 Liq)
+#   - P6_GOLDEN_0LIQ: Recommended V3.1 Golden ($141.5k NoRebal / $64.4k Rebal 30/40/30, DD -14.8%, Cal 4.22, 0 Liq)
+#   - P7_TURBO_0LIQ:  Max Profit Zero-Liq ($167.3k NoRebal / $83.2k Rebal 30/40/30, DD -15.6%, Cal 4.43, 0 Liq)
+# ---------------------------------------------------------------------------
+
+DEFAULT_SIZING_PROFILE = "P6_GOLDEN_0LIQ"
+
+SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
+    "P1_SAFE": {
+        "id": "P1_SAFE",
+        "short_label": "🛡️ P1 An toàn",
+        "label": "P1 An toàn Chuẩn (V3 gốc · 0 Thanh lý)",
+        "badge": "6Y $81.1k NoRebal · $42.4k Rebal 30/40/30 (DD -14.0%, Cal 3.66, 0 Liq)",
+        "description": "Phòng thủ cao nhất (Gold R2% x6 · Crypto R2.5%/2% x2/1.5 Cap8% · US R2.5% x2).",
+        "recommended": False,
+        "pillars": {
+            "bot_gold_4h1d_keltner": {"risk_per_trade_pct": 2.0, "leverage": 6.0, "daily_max_loss_pct": 6.0, "max_dd_pct": 26.0},
+            "bot_crypto_1d_supertrend": {"risk_per_trade_pct": 2.5, "leverage": 2.0, "daily_max_loss_pct": 6.0, "max_dd_pct": 32.0, "max_funding_rate_8h": 0.0003},
+            "us_mega15_1d_rsi2": {"risk_per_trade_pct": 2.5, "leverage": 2.0, "daily_max_loss_pct": 5.0, "max_dd_pct": 22.0},
+        },
+    },
+    "P6_GOLDEN_0LIQ": {
+        "id": "P6_GOLDEN_0LIQ",
+        "short_label": "🏆 V3.1 Golden (0 Liq)",
+        "label": "V3.1 Golden Zero-Liq (Khuyên dùng · Tối ưu Lãi/Rủi ro)",
+        "badge": "6Y $141.5k (+85%/năm) · Rebal 30/40/30 $64.4k (DD -14.8%, Cal 4.22, Sh 2.23, 0 Liq)",
+        "description": "Cân bằng Vàng: tăng +75% lợi nhuận, 0 thanh lý, giữ cứng Altcoin x1.5 + Short SL 2.0×ATR (Gold R2.5% x8 · Crypto R3.0%/2.5% x2/1.5 Cap10% · US R3.0% x2).",
+        "recommended": True,
+        "pillars": {
+            "bot_gold_4h1d_keltner": {"risk_per_trade_pct": 2.5, "leverage": 8.0, "daily_max_loss_pct": 6.0, "max_dd_pct": 26.0},
+            "bot_crypto_1d_supertrend": {"risk_per_trade_pct": 3.0, "leverage": 2.0, "daily_max_loss_pct": 7.0, "max_dd_pct": 38.0, "max_funding_rate_8h": 0.0003},
+            "us_mega15_1d_rsi2": {"risk_per_trade_pct": 3.0, "leverage": 2.0, "daily_max_loss_pct": 6.0, "max_dd_pct": 25.0},
+        },
+    },
+    "P7_TURBO_0LIQ": {
+        "id": "P7_TURBO_0LIQ",
+        "short_label": "🔥 V3.1 Turbo (0 Liq)",
+        "label": "V3.1 Turbo Zero-Liq (Tối đa Lãi · Nên kèm Rebalance tháng)",
+        "badge": "6Y $167.3k (+90%/năm) · Rebal 30/40/30 $83.2k (DD -15.6%, Cal 4.43, Sh 2.24, 0 Liq)",
+        "description": "Tối đa hóa lãi kép 0 thanh lý (Gold R2.5% x8 · Crypto R3.5%/3.0% x2/1.5 Cap12% · US R3.5% x3). Rất mạnh khi kết hợp Rebalance hàng tháng hoặc Risk Parity 60D.",
+        "recommended": False,
+        "pillars": {
+            "bot_gold_4h1d_keltner": {"risk_per_trade_pct": 2.5, "leverage": 8.0, "daily_max_loss_pct": 6.0, "max_dd_pct": 26.0},
+            "bot_crypto_1d_supertrend": {"risk_per_trade_pct": 3.5, "leverage": 2.0, "daily_max_loss_pct": 8.0, "max_dd_pct": 42.0, "max_funding_rate_8h": 0.0003},
+            "us_mega15_1d_rsi2": {"risk_per_trade_pct": 3.5, "leverage": 3.0, "daily_max_loss_pct": 7.0, "max_dd_pct": 30.0},
+        },
+    },
+}
+
+# ---------------------------------------------------------------------------
+# V3.1 Monthly Portfolio Rebalance & Risk Parity Engine
+# Supports 4 Institutional Profiles (verified 6Y 2021-2026 on LIVE capital $3,541):
+#   1) GROWTH_30_40_30 (V3.1 Default): 30% Gold / 40% Crypto / 30% US (Golden: +62.3%/yr, DD -14.8%, Calmar 4.22)
+#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US (Golden: +70.5%/yr, DD -17.3%, Calmar 4.08)
+#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD -13.2%..-14.0%, Sh 2.24)
+#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol (Golden: +57.3%/yr, DD -9.6%, Calmar 5.94, Sh 2.46)
 # ---------------------------------------------------------------------------
 
 DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
@@ -4728,9 +4812,9 @@ DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
 REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
     "GROWTH_30_40_30": {
         "id": "GROWTH_30_40_30",
-        "short_label": "30 / 40 / 30 (V3 Chuẩn)",
-        "label": "V3 Cân bằng Tăng trưởng (30% Vàng · 40% Crypto · 30% CP Mỹ)",
-        "badge": "DD -14.0% · Calmar 3.73 · Sh 2.21",
+        "short_label": "30 / 40 / 30 (V3.1 Chuẩn)",
+        "label": "V3.1 Cân bằng Tăng trưởng (30% Vàng · 40% Crypto · 30% CP Mỹ)",
+        "badge": "V3.1 Golden: +62.3%/năm ($64.4k) · DD -14.8% · Cal 4.22 · Sh 2.23",
         "weights": {
             "bot_gold_4h1d_keltner": 0.30,
             "bot_crypto_1d_supertrend": 0.40,
@@ -4742,7 +4826,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "MAX_PROFIT_25_50_25",
         "short_label": "25 / 50 / 25 (Tối đa Lãi)",
         "label": "Tối đa hóa Lợi nhuận (25% Vàng · 50% Crypto · 25% CP Mỹ)",
-        "badge": "+59.0%/năm LIVE · DD -16.5% · Sh 2.13",
+        "badge": "V3.1 Golden: +70.5%/năm ($86.8k) · DD -17.3% · Cal 4.08 · Sh 2.14",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.50,
@@ -4754,7 +4838,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "DEFENSIVE_25_35_40",
         "short_label": "25 / 35 / 40 (Phòng thủ)",
         "label": "Phòng thủ Truyền thống (25% Vàng · 35% Crypto · 40% CP Mỹ)",
-        "badge": "DD -13.2% · Calmar 3.72 · Sh 2.24",
+        "badge": "DD -13.2%..-14.0% · Calmar 3.72+ · Sh 2.24",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.35,
@@ -4766,7 +4850,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "RISK_PARITY_INVVOL",
         "short_label": "⚖️ Risk Parity 60D",
         "label": "Risk Parity Động 60D (Tự chia theo 1/Biến động — Bridgewater)",
-        "badge": "DD -8.8% · Calmar 5.80 · Sh 2.48",
+        "badge": "V3.1 Golden: +57.3%/năm ($53.4k) · DD -9.6% · Cal 5.94 · Sh 2.46",
         "weights": {
             "bot_gold_4h1d_keltner": 0.35,
             "bot_crypto_1d_supertrend": 0.20,
