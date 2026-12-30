@@ -2360,6 +2360,7 @@ def reconcile_mt5_heartbeat(
     free_margin: float,
     mt5_positions: List[Dict[str, Any]],
     broker_info: str = "",
+    emit_notifications: bool = True,
 ) -> Dict[str, Any]:
     """
     Universal Real-Money Exchange Reconciliation for Exness & ALL MT5 Brokers (Gold, Silver, US Stocks):
@@ -2612,6 +2613,7 @@ def reconcile_mt5_heartbeat(
     flow_event = ""
 
     # Skip redundant DB write on unchanged 10s heartbeats to prevent hammering Cloud Vault!
+    # Also ensure cur_equity matches wallet_bal so any post-transfer/OCC drift heals immediately!
     unchanged_hb = (
         bool(prev_sync_at)
         and prev_sync_age < 55.0
@@ -2620,6 +2622,7 @@ def reconcile_mt5_heartbeat(
         and sl_queued == 0
         and abs(wallet_bal - prev_ex_wallet) < 0.01
         and abs(avail_bal - prev_ex_avail) < 0.01
+        and ((not sync_balance_enabled) or abs(wallet_bal - cur_equity) < 0.01)
     )
 
     with db_conn() as conn:
@@ -2718,20 +2721,27 @@ def reconcile_mt5_heartbeat(
                 (wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid),
             )
 
+    pending_notifications: List[Tuple[str, str, str]] = []
     if flow_event == "DEPOSIT":
         msg = (
             f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} vào tài khoản Exness/MT5 ({fresh['name']})! "
             f"Số dư mới: ${wallet_bal:,.2f} (Free Margin: ${avail_bal:,.2f}) — Bot đã tự nâng Lot cho các lệnh tiếp theo."
         )
         append_audit_log(user_id=uid, account_id=aid, event_type="MT5_DEPOSIT_DETECTED", severity="INFO", summary=msg)
-        notify_security_event(uid, f"💰 ĐỒNG BỘ TIỀN NẠP EXNESS/MT5 · {fresh['name']}", msg)
+        if emit_notifications:
+            notify_security_event(uid, f"💰 ĐỒNG BỘ TIỀN NẠP EXNESS/MT5 · {fresh['name']}", msg)
+        else:
+            pending_notifications.append((uid, f"💰 ĐỒNG BỘ TIỀN NẠP EXNESS/MT5 · {fresh['name']}", msg))
     elif flow_event == "WITHDRAWAL":
         msg = (
             f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} khỏi tài khoản Exness/MT5 ({fresh['name']})! "
             f"Số dư mới: ${wallet_bal:,.2f} — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
         )
         append_audit_log(user_id=uid, account_id=aid, event_type="MT5_WITHDRAWAL_DETECTED", severity="INFO", summary=msg)
-        notify_security_event(uid, f"💸 ĐỒNG BỘ TIỀN RÚT EXNESS/MT5 · {fresh['name']}", msg)
+        if emit_notifications:
+            notify_security_event(uid, f"💸 ĐỒNG BỘ TIỀN RÚT EXNESS/MT5 · {fresh['name']}", msg)
+        else:
+            pending_notifications.append((uid, f"💸 ĐỒNG BỘ TIỀN RÚT EXNESS/MT5 · {fresh['name']}", msg))
 
     return {
         "ok": True,
@@ -2744,6 +2754,7 @@ def reconcile_mt5_heartbeat(
         "balance_delta": balance_delta,
         "flow_event": flow_event,
         "synced_at": now_iso,
+        "pending_notifications": pending_notifications,
     }
 
 

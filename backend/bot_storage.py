@@ -25,6 +25,7 @@ from bot_security import (
     resolve_bot_data_dir,
 )
 from bot_cloud_vault import (
+    get_last_push_status,
     pull_vault_if_needed,
     push_vault_snapshot,
 )
@@ -98,6 +99,56 @@ def db_conn():
                 _TLS.dirty = False
                 if _CUSTOM_DB_PATH is None:
                     push_vault_snapshot(db_path)
+
+
+class VaultOccConflictError(RuntimeError):
+    """Raised by vault_batch(raise_on_occ=True) when a concurrent Lambda updated Cloud Vault first."""
+
+
+@contextmanager
+def vault_batch(force_pull: bool = False, raise_on_occ: bool = False):
+    """
+    Batches multiple SQLite db_conn() operations into ONE single Cloud Vault pull at entry
+    and ONE atomic Cloud Vault push at exit. Eliminates mid-request OCC wipes when 2+ MT5 EAs
+    and Vercel Cron run concurrently!
+    """
+    db_path = get_db_path()
+    depth = int(getattr(_TLS, "depth", 0))
+    if depth == 0 and _CUSTOM_DB_PATH is None:
+        with _DB_LOCK:
+            pull_vault_if_needed(db_path, force=force_pull)
+    _TLS.depth = depth + 1
+    raised_inner = False
+    try:
+        yield
+    except Exception:
+        raised_inner = True
+        raise
+    finally:
+        _TLS.depth = max(0, int(getattr(_TLS, "depth", 1)) - 1)
+        if _TLS.depth == 0 and getattr(_TLS, "dirty", False):
+            _TLS.dirty = False
+            if (not raised_inner) and _CUSTOM_DB_PATH is None:
+                with _DB_LOCK:
+                    pushed = push_vault_snapshot(db_path)
+                if (not pushed) and raise_on_occ and get_last_push_status() == "occ_conflict":
+                    raise VaultOccConflictError("Concurrent Cloud Vault revision conflict")
+
+
+def run_vault_atomic(fn, max_retries: int = 3):
+    """
+    Executes an idempotent multi-step DB workflow inside vault_batch(); if a concurrent
+    MT5 EA / Cron bumps the Cloud Vault revision before push completes, forces a fresh
+    pull and replays cleanly (up to max_retries) so balance/position updates are NEVER lost!
+    """
+    attempts = max(1, int(max_retries))
+    for attempt in range(attempts):
+        try:
+            with vault_batch(force_pull=(attempt > 0), raise_on_occ=(attempt < attempts - 1)):
+                return fn()
+        except VaultOccConflictError:
+            time.sleep(0.15 * (attempt + 1))
+    return fn()
 
 
 def init_bot_db() -> None:

@@ -112,6 +112,7 @@ from bot_storage import (
     revoke_mt5_bridge_token,
     revoke_other_sessions,
     revoke_session,
+    run_vault_atomic,
     save_account_credentials,
     save_mt5_bridge_token,
     set_runtime_setting,
@@ -1237,7 +1238,33 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
                 action_label=f"chỉnh tham số rủi ro ví LIVE '{existing['name']}'",
             )
 
-    updated = update_account(account_id, ctx["user"]["id"], updates)
+    def _apply_update():
+        upd = update_account(account_id, ctx["user"]["id"], updates)
+        eff_sync = bool(upd.get("sync_exchange_balance", True))
+        if (not eff_sync) and ("capital_usd" in updates or "sync_exchange_balance" in updates):
+            target_fixed = float(updates.get("capital_usd") or upd.get("capital_usd") or 0.0)
+            if target_fixed >= 10.0 and int(upd.get("open_positions_count") or 0) == 0:
+                adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", target_fixed)
+                if adj and adj.get("account"):
+                    upd = adj["account"]
+        elif eff_sync and ("sync_exchange_balance" in updates) and upd.get("last_exchange_sync_at"):
+            ex_bal = float(upd.get("exchange_wallet_usd") or 0.0)
+            if ex_bal >= 10.0 and int(upd.get("open_positions_count") or 0) == 0:
+                adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", ex_bal)
+                if adj and adj.get("account"):
+                    upd = adj["account"]
+        append_audit_log(
+            user_id=ctx["user"]["id"],
+            account_id=account_id,
+            event_type="ACCOUNT_UPDATED",
+            severity="INFO",
+            ip_address=_client_ip(request),
+            summary=f"Cập nhật cấu hình tài khoản '{upd['name']}': {', '.join(updates.keys())}.",
+            detail=updates,
+        )
+        return upd
+
+    updated = run_vault_atomic(_apply_update, max_retries=3)
     if live_risk_changed_fields:
         notify_security_event(
             ctx["user"]["id"],
@@ -1245,35 +1272,13 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
             f"Ví: {updated['name']}\nTham số thay đổi: {', '.join(live_risk_changed_fields)}",
             ip_address=_client_ip(request),
         )
-    eff_sync = bool(updated.get("sync_exchange_balance", True))
-    if (not eff_sync) and ("capital_usd" in updates or "sync_exchange_balance" in updates):
-        target_fixed = float(updates.get("capital_usd") or updated.get("capital_usd") or 0.0)
-        if target_fixed >= 10.0 and int(updated.get("open_positions_count") or 0) == 0:
-            adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", target_fixed)
-            if adj and adj.get("account"):
-                updated = adj["account"]
-    elif eff_sync and ("sync_exchange_balance" in updates) and updated.get("last_exchange_sync_at"):
-        ex_bal = float(updated.get("exchange_wallet_usd") or 0.0)
-        if ex_bal >= 10.0 and int(updated.get("open_positions_count") or 0) == 0:
-            adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", ex_bal)
-            if adj and adj.get("account"):
-                updated = adj["account"]
     # Auto-sync real balance & positions immediately upon switching into TESTNET / LIVE!
     if "mode" in updates and str(updated.get("mode") or "").upper() in ("TESTNET", "LIVE"):
         try:
-            reconcile_binance_account(updated)
+            run_vault_atomic(lambda: reconcile_binance_account(updated), max_retries=2)
             updated = get_account(account_id, ctx["user"]["id"]) or updated
         except Exception:
             pass
-    append_audit_log(
-        user_id=ctx["user"]["id"],
-        account_id=account_id,
-        event_type="ACCOUNT_UPDATED",
-        severity="INFO",
-        ip_address=_client_ip(request),
-        summary=f"Cập nhật cấu hình tài khoản '{updated['name']}': {', '.join(updates.keys())}.",
-        detail=updates,
-    )
     return {"account": updated}
 
 
@@ -1757,22 +1762,30 @@ def bot_sync_exchange(
             detail="Hãy chuyển chế độ ví sang TESTNET (Demo) hoặc LIVE trước khi đồng bộ số dư trực tiếp từ sàn!",
         )
 
-    rec = reconcile_binance_account(acct)
-    if not rec.get("ok"):
+    def _apply_sync():
+        a_cur = get_account(account_id, ctx["user"]["id"]) or acct
+        r_sync = reconcile_binance_account(a_cur)
+        if not r_sync.get("ok"):
+            return {"ok": False, "rec": r_sync, "account": a_cur}
+        ref = get_account(account_id, ctx["user"]["id"]) or a_cur
+        append_audit_log(
+            user_id=ctx["user"]["id"],
+            account_id=account_id,
+            event_type="EXCHANGE_MANUAL_SYNC",
+            severity="INFO",
+            ip_address=_client_ip(request),
+            summary=(
+                f"Đồng bộ sàn Binance ({ref['name']}): Số dư ${r_sync['usdt_wallet_balance']:,.2f} · "
+                f"Khả dụng ${r_sync['usdt_available_balance']:,.2f} · Đóng ngoài: {r_sync['closed_externally']} · SL khôi phục: {r_sync['sl_restored']}."
+            ),
+        )
+        return {"ok": True, "rec": r_sync, "account": ref}
+
+    sync_out = run_vault_atomic(_apply_sync, max_retries=3)
+    rec = sync_out["rec"]
+    if not sync_out.get("ok"):
         raise HTTPException(status_code=400, detail=rec.get("error", "Không đồng bộ được sàn Binance."))
-    refreshed = get_account(account_id, ctx["user"]["id"]) or acct
-    append_audit_log(
-        user_id=ctx["user"]["id"],
-        account_id=account_id,
-        event_type="EXCHANGE_MANUAL_SYNC",
-        severity="INFO",
-        ip_address=_client_ip(request),
-        summary=(
-            f"Đồng bộ sàn Binance ({refreshed['name']}): Số dư ${rec['usdt_wallet_balance']:,.2f} · "
-            f"Khả dụng ${rec['usdt_available_balance']:,.2f} · Đóng ngoài: {rec['closed_externally']} · SL khôi phục: {rec['sl_restored']}."
-        ),
-    )
-    return {"ok": True, "sync": rec, "account": refreshed}
+    return {"ok": True, "sync": rec, "account": sync_out["account"]}
 
 
 # ---------------------------------------------------------------------------
@@ -2192,87 +2205,111 @@ def bot_mt5_heartbeat(
     request: Request,
     x_mt5_bridge_token: Optional[str] = Header(default=None),
 ):
-    """Polled every ~10s by Exness / MT5 EA (.mq5). Syncs real MT5 balance/positions & returns pending commands."""
-    acct = _require_mt5_account(x_mt5_bridge_token, request)
+    """
+    Polled every ~10s by Exness / MT5 EA (.mq5).
+    Runs atomically inside run_vault_atomic() (1 pull + 1 push + automatic OCC retry)
+    so 2+ concurrent MT5 EAs (Gold + US Stocks) NEVER drop each other's balance/transfer updates!
+    """
+    acct_initial = _require_mt5_account(x_mt5_bridge_token, request)
+    acct_id = acct_initial["id"]
+    acct_uid = acct_initial["user_id"]
     broker_label = f"{req.broker} (#{req.login}{' Demo' if req.is_demo else ' LIVE'})".strip()
-    sync_res = reconcile_mt5_heartbeat(
-        account=acct,
-        balance=req.balance,
-        equity=req.equity,
-        free_margin=req.free_margin,
-        mt5_positions=req.positions,
-        broker_info=broker_label,
-    )
-    # Ingest live Exness Bid/Ask quotes & CopyRates() OHLCV bars (canonicalized, throttled!)
-    norm_quotes: List[Dict[str, Any]] = []
-    for q in (req.quotes or [])[:12]:
-        canon = normalize_mt5_symbol(str(q.get("symbol") or q.get("broker_symbol") or ""))
-        if canon:
+
+    def _apply_heartbeat() -> Dict[str, Any]:
+        acct = get_account(acct_id, acct_uid) or acct_initial
+        sync_res = reconcile_mt5_heartbeat(
+            account=acct,
+            balance=req.balance,
+            equity=req.equity,
+            free_margin=req.free_margin,
+            mt5_positions=req.positions,
+            broker_info=broker_label,
+            emit_notifications=False,
+        )
+        acct_market = str(acct.get("market") or "").upper()
+        is_gold_wallet = acct_market in ("GOLD", "FOREX")
+        # Only stream XAUUSD/XAGUSD quotes & bars from Gold/Forex EAs (or non-XAU symbols for US Stocks),
+        # eliminating duplicate 2x Cloud Vault writes when running both Gold MT5 & US Stocks MT5!
+        norm_quotes: List[Dict[str, Any]] = []
+        for q in (req.quotes or [])[:12]:
+            canon = normalize_mt5_symbol(str(q.get("symbol") or q.get("broker_symbol") or ""))
+            if not canon:
+                continue
+            if (not is_gold_wallet) and canon in ("XAUUSD", "XAGUSD"):
+                continue
             norm_quotes.append({**q, "symbol": canon})
-    quotes_saved = upsert_mt5_quotes(norm_quotes) if norm_quotes else 0
+        quotes_saved = upsert_mt5_quotes(norm_quotes) if norm_quotes else 0
 
-    bars_saved = 0
-    for b in (req.bars or [])[:6]:
-        canon = normalize_mt5_symbol(str(b.get("symbol") or ""))
-        tf_str = str(b.get("timeframe") or "").strip()
-        rows = b.get("rows") or []
-        if canon and tf_str and isinstance(rows, list) and rows:
-            bars_saved += upsert_mt5_bars(
-                symbol=canon,
-                timeframe=tf_str,
-                bars_rows=rows[:400],
-                server_time_offset_sec=req.server_time_offset_sec,
-                broker_info=broker_label,
-                keep_max=650 if tf_str.lower() == "4h" else 450,
-            )
+        bars_saved = 0
+        for b in (req.bars or [])[:6]:
+            canon = normalize_mt5_symbol(str(b.get("symbol") or ""))
+            if (not is_gold_wallet) and canon in ("XAUUSD", "XAGUSD"):
+                continue
+            tf_str = str(b.get("timeframe") or "").strip()
+            rows = b.get("rows") or []
+            if canon and tf_str and isinstance(rows, list) and rows:
+                bars_saved += upsert_mt5_bars(
+                    symbol=canon,
+                    timeframe=tf_str,
+                    bars_rows=rows[:400],
+                    server_time_offset_sec=req.server_time_offset_sec,
+                    broker_info=broker_label,
+                    keep_max=650 if tf_str.lower() == "4h" else 450,
+                )
 
-    bar_counts = list_mt5_bar_counts()
-    need_history: List[str] = []
-    for sym_h in ("XAUUSD", "XAGUSD"):
-        if int(bar_counts.get(f"{sym_h}:4h") or 0) < 190:
-            need_history.append(f"{sym_h}:4h")
-        if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
-            need_history.append(f"{sym_h}:1D")
+        need_history: List[str] = []
+        if is_gold_wallet:
+            bar_counts = list_mt5_bar_counts()
+            for sym_h in ("XAUUSD", "XAGUSD"):
+                if int(bar_counts.get(f"{sym_h}:4h") or 0) < 190:
+                    need_history.append(f"{sym_h}:4h")
+                if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
+                    need_history.append(f"{sym_h}:1D")
 
-    # Hard Demo vs LIVE Environment-Match Guard:
-    # NEVER dispatch TESTNET/Demo Bot orders onto a REAL-MONEY LIVE Exness account!
-    acct_mode = str(acct.get("mode") or "").upper()
-    env_warning = ""
-    env_blocked = False
-    if acct_mode == "TESTNET" and not req.is_demo:
-        env_blocked = True
-        env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt TESTNET (Demo) nhưng MT5 đang đăng nhập tài khoản TIỀN THẬT (LIVE)! Đã khóa phát lệnh để bảo vệ tiền."
-    elif acct_mode == "LIVE" and req.is_demo:
-        env_warning = "CẢNH BÁO: Ví Bot đang đặt LIVE nhưng MT5 đang đăng nhập tài khoản DEMO! Hãy kiểm tra đúng BridgeToken."
+        # Hard Demo vs LIVE Environment-Match Guard:
+        # NEVER dispatch TESTNET/Demo Bot orders onto a REAL-MONEY LIVE Exness account!
+        acct_mode = str(acct.get("mode") or "").upper()
+        env_warning = ""
+        env_blocked = False
+        if acct_mode == "TESTNET" and not req.is_demo:
+            env_blocked = True
+            env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt TESTNET (Demo) nhưng MT5 đang đăng nhập tài khoản TIỀN THẬT (LIVE)! Đã khóa phát lệnh để bảo vệ tiền."
+        elif acct_mode == "LIVE" and req.is_demo:
+            env_warning = "CẢNH BÁO: Ví Bot đang đặt LIVE nhưng MT5 đang đăng nhập tài khoản DEMO! Hãy kiểm tra đúng BridgeToken."
 
-    if env_warning:
-        last_ts = _LAST_MT5_MISMATCH_ALERT_TS.get(acct["id"], 0.0)
-        if (time.time() - last_ts) >= 3600.0:
-            _LAST_MT5_MISMATCH_ALERT_TS[acct["id"]] = time.time()
-            append_audit_log(
-                user_id=acct["user_id"],
-                account_id=acct["id"],
-                event_type="MT5_ENV_MISMATCH",
-                severity="CRITICAL" if env_blocked else "WARN",
-                summary=env_warning,
-            )
-            notify_security_event(
-                acct["user_id"],
-                "🚨 LỆCH MÔI TRƯỜNG DEMO / LIVE TRÊN EXNESS MT5",
-                env_warning,
-            )
+        env_alerts: List[Tuple[str, str, str]] = []
+        if env_warning:
+            last_ts = _LAST_MT5_MISMATCH_ALERT_TS.get(acct["id"], 0.0)
+            if (time.time() - last_ts) >= 3600.0:
+                _LAST_MT5_MISMATCH_ALERT_TS[acct["id"]] = time.time()
+                append_audit_log(
+                    user_id=acct["user_id"],
+                    account_id=acct["id"],
+                    event_type="MT5_ENV_MISMATCH",
+                    severity="CRITICAL" if env_blocked else "WARN",
+                    summary=env_warning,
+                )
+                env_alerts.append((acct["user_id"], "🚨 LỆCH MÔI TRƯỜNG DEMO / LIVE TRÊN EXNESS MT5", env_warning))
 
-    commands = [] if env_blocked else fetch_pending_mt5_commands(acct["id"], limit=10)
-    return {
-        "ok": True,
-        "sync": sync_res,
-        "quotes_saved": quotes_saved,
-        "bars_saved": bars_saved,
-        "need_history": need_history,
-        "env_warning": env_warning,
-        "env_blocked": env_blocked,
-        "commands": commands,
-    }
+        commands = [] if env_blocked else fetch_pending_mt5_commands(acct["id"], limit=10)
+        return {
+            "sync": sync_res,
+            "quotes_saved": quotes_saved,
+            "bars_saved": bars_saved,
+            "need_history": need_history,
+            "env_warning": env_warning,
+            "env_blocked": env_blocked,
+            "commands": commands,
+            "alerts": list(sync_res.pop("pending_notifications", [])) + env_alerts,
+        }
+
+    out = run_vault_atomic(_apply_heartbeat, max_retries=3)
+    for n_uid, n_title, n_body in out.pop("alerts", []):
+        try:
+            notify_security_event(n_uid, n_title, n_body)
+        except Exception:
+            pass
+    return {"ok": True, **out}
 
 
 @bot_router.post("/mt5/ack")
@@ -2283,64 +2320,73 @@ def bot_mt5_ack(
 ):
     """Called by MT5 EA immediately after executing a queued command (OPEN / PARTIAL_CLOSE / UPDATE_SL / CLOSE)."""
     acct = _require_mt5_account(x_mt5_bridge_token, request)
-    cmd = ack_mt5_command(
-        account_id=acct["id"],
-        command_id=req.command_id,
-        ok=req.ok,
-        fill_price=req.fill_price,
-        fill_lots=req.fill_lots,
-        error_msg=req.error,
-    )
-    if not cmd:
-        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
-    if cmd.get("already_acked"):
-        return {"ok": True, "command": cmd, "anchored": None, "duplicate": True}
-    anchored = None
-    act_u = str(cmd.get("action") or "").upper()
-    if req.ok and act_u in ("OPEN", "PYRAMID_ADD") and req.fill_price > 0 and cmd.get("position_id"):
-        strat_cfg = STRATEGY_CATALOG.get(acct.get("strategy", ""), {})
-        spec = get_mt5_contract_spec(str(cmd.get("symbol") or ""), str(strat_cfg.get("market") or "GOLD"))
-        if act_u == "OPEN":
-            anchored = anchor_mt5_position_fill(
-                account_id=acct["id"],
-                position_id=str(cmd["position_id"]),
-                fill_price=req.fill_price,
-                fill_lots=req.fill_lots,
-                actual_sl=req.actual_sl,
-                actual_tp=req.actual_tp,
-                contract_size=float(spec["contract_size"]),
-            )
-        else:
-            anchored = anchor_mt5_pyramid_fill(
-                account_id=acct["id"],
-                position_id=str(cmd["position_id"]),
-                fill_price=req.fill_price,
-                fill_lots=req.fill_lots,
-                actual_sl=req.actual_sl,
-                contract_size=float(spec["contract_size"]),
-            )
-    if not req.ok:
-        if act_u == "OPEN" and cmd.get("position_id"):
-            cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
-        elif act_u == "PYRAMID_ADD" and cmd.get("position_id"):
-            rollback_rejected_mt5_pyramid(acct["id"], str(cmd["position_id"]))
-        msg_mf = f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}"
-        append_audit_log(
-            user_id=acct["user_id"],
+
+    def _apply_ack() -> Dict[str, Any]:
+        cmd = ack_mt5_command(
             account_id=acct["id"],
-            event_type="MT5_ORDER_FAILED",
-            severity="CRITICAL",
-            summary=msg_mf,
+            command_id=req.command_id,
+            ok=req.ok,
+            fill_price=req.fill_price,
+            fill_lots=req.fill_lots,
+            error_msg=req.error,
         )
-        m_key = f"{acct['id']}:{cmd['action']}:{cmd['symbol']}"
-        if (time.time() - _LAST_MT5_MISMATCH_ALERT_TS.get(m_key, 0.0)) >= 900.0:
-            _LAST_MT5_MISMATCH_ALERT_TS[m_key] = time.time()
-            notify_security_event(
-                acct["user_id"],
-                f"🚨 LỖI THỰC THI EXNESS MT5 · {cmd['symbol']}",
-                msg_mf,
+        if not cmd:
+            return {"not_found": True}
+        if cmd.get("already_acked"):
+            return {"ok": True, "command": cmd, "anchored": None, "duplicate": True, "alerts": []}
+        anchored = None
+        alerts: List[Tuple[str, str, str]] = []
+        act_u = str(cmd.get("action") or "").upper()
+        if req.ok and act_u in ("OPEN", "PYRAMID_ADD") and req.fill_price > 0 and cmd.get("position_id"):
+            strat_cfg = STRATEGY_CATALOG.get(acct.get("strategy", ""), {})
+            spec = get_mt5_contract_spec(str(cmd.get("symbol") or ""), str(strat_cfg.get("market") or "GOLD"))
+            if act_u == "OPEN":
+                anchored = anchor_mt5_position_fill(
+                    account_id=acct["id"],
+                    position_id=str(cmd["position_id"]),
+                    fill_price=req.fill_price,
+                    fill_lots=req.fill_lots,
+                    actual_sl=req.actual_sl,
+                    actual_tp=req.actual_tp,
+                    contract_size=float(spec["contract_size"]),
+                )
+            else:
+                anchored = anchor_mt5_pyramid_fill(
+                    account_id=acct["id"],
+                    position_id=str(cmd["position_id"]),
+                    fill_price=req.fill_price,
+                    fill_lots=req.fill_lots,
+                    actual_sl=req.actual_sl,
+                    contract_size=float(spec["contract_size"]),
+                )
+        if not req.ok:
+            if act_u == "OPEN" and cmd.get("position_id"):
+                cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
+            elif act_u == "PYRAMID_ADD" and cmd.get("position_id"):
+                rollback_rejected_mt5_pyramid(acct["id"], str(cmd["position_id"]))
+            msg_mf = f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}"
+            append_audit_log(
+                user_id=acct["user_id"],
+                account_id=acct["id"],
+                event_type="MT5_ORDER_FAILED",
+                severity="CRITICAL",
+                summary=msg_mf,
             )
-    return {"ok": True, "command": cmd, "anchored": anchored}
+            m_key = f"{acct['id']}:{cmd['action']}:{cmd['symbol']}"
+            if (time.time() - _LAST_MT5_MISMATCH_ALERT_TS.get(m_key, 0.0)) >= 900.0:
+                _LAST_MT5_MISMATCH_ALERT_TS[m_key] = time.time()
+                alerts.append((acct["user_id"], f"🚨 LỖI THỰC THI EXNESS MT5 · {cmd['symbol']}", msg_mf))
+        return {"ok": True, "command": cmd, "anchored": anchored, "alerts": alerts}
+
+    res_ack = run_vault_atomic(_apply_ack, max_retries=3)
+    if res_ack.get("not_found"):
+        raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
+    for n_uid, n_title, n_body in res_ack.pop("alerts", []):
+        try:
+            notify_security_event(n_uid, n_title, n_body)
+        except Exception:
+            pass
+    return res_ack
 
 
 @bot_router.get("/equity-curve")

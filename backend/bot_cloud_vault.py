@@ -29,9 +29,14 @@ _SYNC_LOCK = threading.RLock()
 _LAST_PULL_TS = 0.0
 _LOCAL_REVISION = 0
 _LAST_PULL_FAILED = False
+_LAST_PUSH_STATUS = "idle"
 _PULL_TTL_SECONDS = 0.0 if os.environ.get("VERCEL") == "1" else 0.35
 _VAULT_ROW_ID = "primary_bot_vault_v1"
 _CLOUD_DISABLED_FOR_TESTS = False
+
+
+def get_last_push_status() -> str:
+    return _LAST_PUSH_STATUS
 
 
 def set_cloud_disabled_for_tests(disabled: bool) -> None:
@@ -220,12 +225,14 @@ def push_vault_snapshot(db_path: Path) -> bool:
     ALWAYS verifies remote revision (even when _LOCAL_REVISION == 0!) to guarantee an
     unsynced cold-start Lambda can NEVER overwrite an existing production Cloud Vault!
     """
-    global _LAST_PULL_TS, _LOCAL_REVISION
+    global _LAST_PULL_TS, _LOCAL_REVISION, _LAST_PUSH_STATUS
     if not is_cloud_vault_configured() or not db_path.exists():
+        _LAST_PUSH_STATUS = "skipped"
         return False
 
     with _SYNC_LOCK:
         if _LAST_PULL_FAILED:
+            _LAST_PUSH_STATUS = "error"
             import sys
             print("[CloudVault] Safety abort: refusing push after failed pull!", file=sys.stderr)
             return False
@@ -239,6 +246,8 @@ def push_vault_snapshot(db_path: Path) -> bool:
             if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
                 remote_now = int(chk_rows[0].get("revision") or 0)
                 if remote_now > _LOCAL_REVISION:
+                    _LAST_PUSH_STATUS = "occ_conflict"
+                    _LAST_PULL_TS = 0.0
                     import sys
                     print(
                         f"[CloudVault] OCC safety abort: skipped push (local={_LOCAL_REVISION} < remote={remote_now})",
@@ -292,8 +301,10 @@ def push_vault_snapshot(db_path: Path) -> bool:
                 raise last_exc
             _LOCAL_REVISION = next_rev
             _LAST_PULL_TS = time.time()
+            _LAST_PUSH_STATUS = "ok"
             return True
         except Exception as exc:
+            _LAST_PUSH_STATUS = "error"
             import sys
             print(f"[CloudVault] Push failed: {exc}", file=sys.stderr)
             return False

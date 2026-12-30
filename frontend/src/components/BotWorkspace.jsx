@@ -616,6 +616,19 @@ export default function BotWorkspace({
     }
   }, [isOpen, user, loadAllData])
 
+  // Gentle 20s auto-refresh of balances/positions when workspace is visible and no modal is open
+  useEffect(() => {
+    if (!isOpen || !user) return undefined
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      if (showCreateAcct || editingAcct || vaultAcct || panicTarget || balanceModalAcct || mt5ModalAcct || allocModalOpen) {
+        return
+      }
+      loadAllData()
+    }, 20000)
+    return () => clearInterval(timer)
+  }, [isOpen, user, showCreateAcct, editingAcct, vaultAcct, panicTarget, balanceModalAcct, mt5ModalAcct, allocModalOpen, loadAllData])
+
   useEffect(() => {
     if (isOpen && user) {
       loadSecondaryTab(activeTab)
@@ -3043,6 +3056,20 @@ export default function BotWorkspace({
                               )}
                             </div>
                             <div className="tv-bot-vault-btns">
+                              {acct.mt5_bridge?.configured && (
+                                <button
+                                  type="button"
+                                  className="tv-bot-mini-btn"
+                                  onClick={async () => {
+                                    await loadAllData()
+                                    notifyToast('info', `🔄 Đã làm mới số dư MT5 cho ${acct.name}.`)
+                                  }}
+                                  title="Tải lại số dư MT5 mới nhất từ EA"
+                                >
+                                  <RefreshCw size={13} />
+                                  <span>Làm mới</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="tv-bot-mini-btn primary"
