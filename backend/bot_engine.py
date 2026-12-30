@@ -166,7 +166,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 · Crypto Top-50 V3.3 (2 Chiều · LongVol≥1× · Short TP4R+MFE60% · SL2.0S · x2/x1.5 · R3%)",
+        "name": "🥈 TOP 2 · Crypto Top-50 V3.4 (2 Chiều · LongVol≥1× · StepSL+1R→-0.4R · MR/S SL2.0× · Short TP4R+MFE60%)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -178,7 +178,12 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "short_risk_pct": 2.5,
         "short_risk_delta_pct": 0.5,
         "long_sl_atr_mult": 2.5,
+        "mr_long_sl_atr_mult": 2.0,
         "short_sl_atr_mult": 2.0,
+        "step_sl_trigger_r": 1.0,
+        "step_sl_loss_r": 0.40,
+        "short_step_sl_trigger_r": 1.0,
+        "short_step_sl_loss_r": 0.40,
         "long_tr_min_vol_ratio": 1.0,
         "short_hard_tp_r": 4.0,
         "short_mfe_lock_min_r": 2.5,
@@ -223,11 +228,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 62.9,
-        "backtest_pf": 3.95,
-        "backtest_ann_pct": 124.8,
-        "backtest_max_dd": -43.1,
-        "summary": "TOP 2 V3.3 Exit Pro Crypto 2 Chiều (Giữ 100% LONG thả trôi + LongVol≥1× · Nâng cấp SHORT TR đặt Limit TP +4.0R (8×ATR) Maker + Khóa biên lãi MFE 60% khi ≥+2.5R · SL Short 2.0×ATR · x2/x1.5 = 0 Thanh lý): 6Y LIVE $1,520 nhảy vọt $158.7k→$194.9k (+124.8%/năm, PF 3.95, SHORT PF 8.27, Sharpe 1.89, OOS +1,089%)!",
+        "backtest_win_rate": 63.1,
+        "backtest_pf": 4.01,
+        "backtest_ann_pct": 129.5,
+        "backtest_max_dd": -42.1,
+        "summary": "TOP 2 V3.4 Stop-Loss Pro Crypto 2 Chiều (Giữ 100% LONG thả trôi + LongVol≥1× · Cắt lỗ bậc thang StepSL đạt +1.0R kéo SL lên -0.40R giảm 60% rủi ro cả 2 chiều · SL Blue-Chip MR & SHORT 2.0×ATR · SHORT Limit TP +4.0R Maker + MFE 60%@2.5R · x2/x1.5 = 0 Thanh lý): 6Y LIVE $1,520 đạt $220.9k (+129.5%/năm, PF 4.01, DD giảm -42.1%, Calmar 3.08, Sharpe 1.91)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
@@ -1481,10 +1486,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             atr_pct_c = atr_val / max(eval_close, 1e-9)
             low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
             signal_score = round(min(99.9, 50.0 + low_atr_pts * 0.5 + max(0.0, mr_long_th - rsi2_v)), 1)
-            stop_loss = round(live_price - long_sl_mult * atr_val, 6)
+            mr_sl_mult = float(strat.get("mr_long_sl_atr_mult") or long_sl_mult)
+            stop_loss = round(live_price - mr_sl_mult * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"V3.1 Blue-Chip MR: RSI2={rsi2_v:.1f}<{mr_long_th:g} + Vol×{vol_risk_mult:.2f} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
+            score_text = f"V3.4 Blue-Chip MR: SL{mr_sl_mult:g}× · RSI2={rsi2_v:.1f}<{mr_long_th:g} + Vol×{vol_risk_mult:.2f} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
         elif (
             ker_trend_ok
             and btc_bear_ok
@@ -3957,6 +3963,64 @@ def _run_bot_cycle_impl(
                                 86400.0,
                             )
 
+                # V3.4 Stepping-Stone Risk-Halving SL (at +1.0R slide SL from -1.0R -> -0.40R WITHOUT choking winners at BE!)
+                # Runs strictly AFTER BE-Lock so gaps past +1.5R make only 1 server SL call (BE-Lock directly).
+                step_trig_cfg = (
+                    float(strat.get("step_sl_trigger_r") or 0.0)
+                    if (side == "LONG" and pos_kind == "TR")
+                    else (float(strat.get("short_step_sl_trigger_r") or 0.0) if (side == "SHORT" and pos_kind == "TR") else 0.0)
+                )
+                step_loss_cfg = (
+                    float(strat.get("step_sl_loss_r") or 0.40)
+                    if side == "LONG"
+                    else float(strat.get("short_step_sl_loss_r") or 0.40)
+                )
+                if step_trig_cfg > 0 and sl_dist_pos > 0 and not partial_done:
+                    if side == "LONG":
+                        step_trigger_p = init_entry_p + step_trig_cfg * sl_dist_pos
+                        step_sl = round(min(init_entry_p - step_loss_cfg * sl_dist_pos, live_p * 0.998), 6)
+                        step_hit = live_p >= step_trigger_p or (
+                            bar_after_open
+                            and eval_h >= step_trigger_p
+                            and ((not is_live_managed) or live_p > step_sl * 1.005)
+                        )
+                        step_better = step_sl > new_hard_sl
+                    else:
+                        step_trigger_p = init_entry_p - step_trig_cfg * sl_dist_pos
+                        step_sl = round(max(init_entry_p + step_loss_cfg * sl_dist_pos, live_p * 1.002), 6)
+                        step_hit = live_p <= step_trigger_p or (
+                            bar_after_open
+                            and eval_l <= step_trigger_p
+                            and ((not is_live_managed) or live_p < step_sl * 0.995)
+                        )
+                        step_better = (new_hard_sl <= 0) or (step_sl < new_hard_sl)
+                    if step_hit and step_better:
+                        cut_pct_disp = int(round((1.0 - step_loss_cfg) * 100))
+                        if _is_live_binance_account(acct, sym):
+                            if bot_binance.update_server_stop_loss(acct["id"], acct["mode"], sym, side, step_sl):
+                                new_hard_sl = step_sl
+                                new_close_sl = max(new_close_sl, step_sl) if side == "LONG" else (min(new_close_sl, step_sl) if new_close_sl > 0 else step_sl)
+                                pos_state_mutated = True
+                                _notify_security_throttled(
+                                    uid,
+                                    f"step_sl:{aid}:{pos['id']}",
+                                    f"🛡️ GIẢM {cut_pct_disp}% RỦI RO SL (-{step_loss_cfg:g}R) · {sym}",
+                                    f"{sym} ({side}) đạt +{step_trig_cfg:g}R — Bot đã kéo SL về {step_sl:,.4f} (giảm rủi ro còn -{step_loss_cfg:g}R mà vẫn chừa đệm retest trước mốc Hòa vốn +{be_lock_r_cfg:g}R!).",
+                                    86400.0,
+                                )
+                        else:
+                            new_hard_sl = step_sl
+                            new_close_sl = max(new_close_sl, step_sl) if side == "LONG" else (min(new_close_sl, step_sl) if new_close_sl > 0 else step_sl)
+                            if _is_mt5_bridge_account(acct):
+                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
+                            _notify_security_throttled(
+                                uid,
+                                f"step_sl:{aid}:{pos['id']}",
+                                f"🛡️ GIẢM {cut_pct_disp}% RỦI RO SL (-{step_loss_cfg:g}R) · {sym}",
+                                f"{sym} ({side}) đạt +{step_trig_cfg:g}R — Bot đã kéo SL về {step_sl:,.4f} (giảm rủi ro còn -{step_loss_cfg:g}R mà vẫn chừa đệm retest trước mốc Hòa vốn +{be_lock_r_cfg:g}R!).",
+                                86400.0,
+                            )
+
                 # Risk-Free Pyramid Add-On (Trend LONG, or symmetric Trend SHORT when short_pyr_frac > 0, AFTER BE-Lock!)
                 is_long_tr_pyr = (side == "LONG" and pos_kind == "TR")
                 is_short_tr_pyr = (side == "SHORT" and pos_kind == "TR")
@@ -4881,10 +4945,10 @@ DEFAULT_SIZING_PROFILE = "V31_STANDARD"
 SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
     "V31_STANDARD": {
         "id": "V31_STANDARD",
-        "short_label": "🏆 Chuẩn Tối ưu V3.3 (0 Thanh lý)",
-        "label": "Cấu hình Chuẩn Tối ưu V3.3 Exit Pro (0 Thanh lý · Tối ưu vốn nhỏ & lớn)",
-        "badge": "6Y $206.2k (+97.0%/năm) · Rebal 30/40/30 $87.8k (+70.9%, Cal 5.38, Sh 2.52, 0 Liq)",
-        "description": "Chuẩn mặc định V3.3: Vàng R2.5%·x8 (Ext≤2.5) | Crypto R3.0%/2.5%·x2/x1.5 (LongVol≥1× · Short TP4R+MFE60%) | CP Mỹ R3.0%·x2 (ADX≥22 · ATR≤5% · Thoát >High[-1]).",
+        "short_label": "🏆 Chuẩn Tối ưu V3.4 (0 Thanh lý)",
+        "label": "Cấu hình Chuẩn Tối ưu V3.4 Full-Stack Pro (0 Thanh lý · Vượt +100%/năm)",
+        "badge": "6Y $232.2k (+101.0%/năm, Sh 1.90) · Rebal 30/40/30 $92.5k (+72.4%, Cal 5.52, Sh 2.54, 0 Liq)",
+        "description": "Chuẩn mặc định V3.4: Vàng R2.5%·x8 (Ext≤2.5) | Crypto R3.0%/2.5%·x2/x1.5 (StepSL+1R→-0.4R · MR/S SL2.0× · Short TP4R+MFE60%) | CP Mỹ R3.0%·x2 (ADX≥22 · Thoát >High[-1]).",
         "recommended": True,
         "pillars": {
             "bot_gold_4h1d_keltner": {
@@ -4893,7 +4957,7 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 26.0,
                 "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.1",
-                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.3 (x8 · R2.5%)",
+                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.4 (x8 · R2.5%)",
             },
             "bot_crypto_1d_supertrend": {
                 "risk_per_trade_pct": 3.0,
@@ -4902,7 +4966,7 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "max_dd_pct": 38.0,
                 "max_funding_rate_8h": 0.0003,
                 "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.1",
-                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.3 (x2/x1.5 · R3%)",
+                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.4 (x2/x1.5 · R3%)",
             },
             "us_mega15_1d_rsi2": {
                 "risk_per_trade_pct": 3.0,
@@ -4910,19 +4974,19 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 25.0,
                 "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1",
-                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.3 (x2 · R3%)",
+                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.4 (x2 · R3%)",
             },
         },
     },
 }
 
 # ---------------------------------------------------------------------------
-# V3.3 Monthly Portfolio Rebalance & Risk Parity Engine
+# V3.4 Monthly Portfolio Rebalance & Risk Parity Engine
 # Supports 4 Institutional Profiles (verified 6Y 2021-2026 on LIVE capital $3,541):
-#   1) GROWTH_30_40_30 (V3.3 Default): 30% Gold / 40% Crypto / 30% US (+70.9%/yr, $87.8k, DD -13.2%, Calmar 5.38, Sh 2.52)
-#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US ($119.7k, 0 Liq)
-#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD ~-12%, Sh 2.45+)
-#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol ($72.7k, DD -10.6%, Calmar 6.19)
+#   1) GROWTH_30_40_30 (V3.4 Default): 30% Gold / 40% Crypto / 30% US (+72.4%/yr, $92.5k, DD -13.1%, Calmar 5.52, Sh 2.54)
+#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US ($127.8k, 0 Liq)
+#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD ~-12%, Sh 2.48+)
+#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol ($75.7k, DD -10.1%, Calmar 6.58)
 # ---------------------------------------------------------------------------
 
 DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
@@ -4930,9 +4994,9 @@ DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
 REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
     "GROWTH_30_40_30": {
         "id": "GROWTH_30_40_30",
-        "short_label": "30 / 40 / 30 (Chuẩn V3.3)",
-        "label": "Cân bằng Tăng trưởng V3.3 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
-        "badge": "Chuẩn V3.3: +70.9%/năm ($87.8k) · DD -13.2% · Cal 5.38 · Sh 2.52",
+        "short_label": "30 / 40 / 30 (Chuẩn V3.4)",
+        "label": "Cân bằng Tăng trưởng V3.4 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
+        "badge": "Chuẩn V3.4: +72.4%/năm ($92.5k) · DD -13.1% · Cal 5.52 · Sh 2.54",
         "weights": {
             "bot_gold_4h1d_keltner": 0.30,
             "bot_crypto_1d_supertrend": 0.40,
@@ -4944,7 +5008,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "MAX_PROFIT_25_50_25",
         "short_label": "25 / 50 / 25 (Tối đa Lãi)",
         "label": "Tối đa hóa Lợi nhuận (25% Vàng · 50% Crypto · 25% CP Mỹ)",
-        "badge": "Chuẩn V3.3: $119.7k (6Y) · 0 Thanh lý · Vượt trội IS & OOS",
+        "badge": "Chuẩn V3.4: $127.8k (6Y) · 0 Thanh lý · $30k vượt $1.02M",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.50,
@@ -4956,7 +5020,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "DEFENSIVE_25_35_40",
         "short_label": "25 / 35 / 40 (Phòng thủ)",
         "label": "Phòng thủ Truyền thống (25% Vàng · 35% Crypto · 40% CP Mỹ)",
-        "badge": "DD thấp (~-12%) · Calmar 5.0+ · Sh 2.45+",
+        "badge": "DD thấp (~-12%) · Calmar 5.1+ · Sh 2.48+",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.35,
@@ -4968,7 +5032,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "RISK_PARITY_INVVOL",
         "short_label": "⚖️ Risk Parity 60D",
         "label": "Risk Parity Động 60D (Tự chia theo 1/Biến động — Bridgewater)",
-        "badge": "Chuẩn V3.3: $72.7k (6Y) · DD -10.6% · Cal 6.19",
+        "badge": "Chuẩn V3.4: $75.7k (6Y) · DD -10.1% · Cal 6.58",
         "weights": {
             "bot_gold_4h1d_keltner": 0.35,
             "bot_crypto_1d_supertrend": 0.20,

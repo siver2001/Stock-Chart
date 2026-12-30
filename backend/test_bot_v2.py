@@ -424,13 +424,13 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 2.5) < 1e-6
-    assert "V3.3" in accts_after["bot_gold_4h1d_keltner"]["name"]
+    assert "V3.4" in accts_after["bot_gold_4h1d_keltner"]["name"]
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.3" in accts_after["bot_crypto_1d_supertrend"]["name"]
+    assert "V3.4" in accts_after["bot_crypto_1d_supertrend"]["name"]
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.3" in accts_after["us_mega15_1d_rsi2"]["name"]
+    assert "V3.4" in accts_after["us_mega15_1d_rsi2"]["name"]
     # Legacy alias P6_GOLDEN_0LIQ still resolves cleanly with 0 changes
     res_alias = bot_router.bot_apply_sizing_profile(
         bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST", rename_to_standard=True),
@@ -589,6 +589,50 @@ def test_v33_exit_pro_short_tp_mfe_and_us_prev_high() -> None:
     print("[PASS] V3.3 Exit Pro: Crypto Short TP 4.0R + Backfill + MFE 60%@2.5R + US Larry Williams Close>High[-1]")
 
 
+def test_v34_stop_loss_pro_step_sl_and_crypto_mr_sl() -> None:
+    # 1. Verify V3.4 Stop-Loss Pro constants in STRATEGY_CATALOG
+    c_cat = bot_engine.STRATEGY_CATALOG["bot_crypto_1d_supertrend"]
+    assert abs(float(c_cat["mr_long_sl_atr_mult"]) - 2.0) < 1e-9
+    assert abs(float(c_cat["step_sl_trigger_r"]) - 1.0) < 1e-9
+    assert abs(float(c_cat["step_sl_loss_r"]) - 0.40) < 1e-9
+    assert abs(float(c_cat["short_step_sl_trigger_r"]) - 1.0) < 1e-9
+    assert abs(float(c_cat["short_step_sl_loss_r"]) - 0.40) < 1e-9
+
+    # 2. Verify Crypto LONG TR Stepping-Stone SL (+1.0R -> -0.40R), then seamless BE-Lock (+1.5R -> +0.12R)!
+    uid = "u_v34_sl"
+    acct = _create_test_account(uid, "Crypto V3.4 StepSL", "bot_crypto_1d_supertrend", "BOTH", 5000.0, 2.0, 3.0, 5, custom_symbols=["SOLUSDT", "SUIUSDT"])
+    t0 = 1_970_000_000_000
+    # LONG Entry = 100.0, SL = 90.0 (sd = 10.0, ATR = 4.0)
+    ev_l0 = _make_ev("SOLUSDT", 100.0, 4.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=90.0, hard_stop=90.0, signal_score=130.0)
+    # SHORT Entry = 10.0, SL = 11.0 (sd = 1.0, ATR = 0.5)
+    ev_s0 = _make_ev("SUIUSDT", 10.0, 0.5, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="SHORT", entry_kind="TR", stop_loss=11.0, hard_stop=11.0, take_profit=6.0, signal_score=125.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct["id"], inject_evaluations={"SOLUSDT": ev_l0, "SUIUSDT": ev_s0})["opened"] == 2
+
+    # Bar 2: Both move exactly +1.05R (below +1.5R BE-Lock!) with wide ATR so Chandelier doesn't override!
+    # LONG: 110.5 -> Step-SL MUST slide from 90.0 to 100.0 - 0.40*10.0 = 96.0!
+    # SHORT: 8.95 -> Step-SL MUST slide from 11.0 to 10.0 + 0.40*1.0 = 10.40!
+    t1 = t0 + 86_400_000
+    ev_l1 = _make_ev("SOLUSDT", 110.5, 6.0, t1, eval_bar_close_ms=t1 + 86_400_000, eval_high=110.5, eval_low=101.0)
+    ev_s1 = _make_ev("SUIUSDT", 8.95, 0.8, t1, eval_bar_close_ms=t1 + 86_400_000, eval_high=9.8, eval_low=8.95)
+    bot_engine.run_bot_cycle(user_id=uid, account_id=acct["id"], inject_evaluations={"SOLUSDT": ev_l1, "SUIUSDT": ev_s1})
+    with bot_storage.db_conn() as conn:
+        pl1 = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'SOLUSDT' AND status = 'OPEN'", (acct["id"],)).fetchone())
+        ps1 = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'SUIUSDT' AND status = 'OPEN'", (acct["id"],)).fetchone())
+    assert abs(float(pl1["hard_stop_price"]) - 96.0) < 0.05, f"LONG Step-SL @ +1.05R must be 96.0 (-0.40R), got {pl1['hard_stop_price']}"
+    assert abs(float(ps1["hard_stop_price"]) - 10.40) < 0.02, f"SHORT Step-SL @ +1.05R must be 10.40 (-0.40R), got {ps1['hard_stop_price']}"
+
+    # Bar 3: LONG advances to +1.6R (116.0) -> BE-Lock MUST seamlessly advance SL from 96.0 -> 101.2 (+0.12R)!
+    t2 = t1 + 86_400_000
+    ev_l2 = _make_ev("SOLUSDT", 116.0, 6.0, t2, eval_bar_close_ms=t2 + 86_400_000, eval_high=116.0, eval_low=109.0)
+    ev_s2 = _make_ev("SUIUSDT", 9.0, 0.8, t2, eval_bar_close_ms=t2 + 86_400_000, eval_high=9.4, eval_low=8.95)
+    bot_engine.run_bot_cycle(user_id=uid, account_id=acct["id"], inject_evaluations={"SOLUSDT": ev_l2, "SUIUSDT": ev_s2})
+    with bot_storage.db_conn() as conn:
+        pl2 = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'SOLUSDT' AND status = 'OPEN'", (acct["id"],)).fetchone())
+    assert abs(float(pl2["hard_stop_price"]) - 101.2) < 0.05, f"BE-Lock @ +1.6R must advance LONG SL from 96.0 -> 101.2, got {pl2['hard_stop_price']}"
+
+    print("[PASS] V3.4 Stop-Loss Pro: Crypto MR SL 2.0x + LONG/SHORT Stepping-Stone SL (+1.0R->-0.40R) -> BE-Lock")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -599,5 +643,6 @@ if __name__ == "__main__":
     test_v31_golden_zero_liq_upgrades()
     test_v32_entry_pro_filters_and_wilder_adx_parity()
     test_v33_exit_pro_short_tp_mfe_and_us_prev_high()
+    test_v34_stop_loss_pro_step_sl_and_crypto_mr_sl()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 BOT ENGINE TESTS PASSED!")
