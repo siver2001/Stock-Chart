@@ -405,29 +405,40 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     assert abs(float(ap["leverage"]) - 1.5) < 0.05, f"Altcoin leverage must stay strictly <= 1.5x (0 Liq)! Got {ap['leverage']}"
     assert float(ap["qty"]) > 2.95 and float(ap["qty"]) < 3.08, f"Expected AAVE V3.1 Short qty ~3.02 (2.5% risk / 2.0x ATR SL), got {ap['qty']}"
 
-    # 5. Verify SIZING_PROFILES & /accounts/apply-sizing-profile endpoint logic
+    # 5. Verify unified V31_STANDARD profile + rename_to_standard + legacy alias P6_GOLDEN_0LIQ
     import bot_router
     from fastapi import Request as _Req
+    assert list(bot_engine.SIZING_PROFILES.keys()) == ["V31_STANDARD"]
     uid_sp = "u_sizing_prof"
-    _create_test_account(uid_sp, "TEST Gold", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 6.0, 2.0, 2)
-    _create_test_account(uid_sp, "TEST Crypto", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 2.5, 5)
-    _create_test_account(uid_sp, "TEST US", "us_mega15_1d_rsi2", "LONG", 770.98, 2.0, 2.5, 5)
+    _create_test_account(uid_sp, "TEST Gold Old", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 6.0, 2.0, 2)
+    _create_test_account(uid_sp, "TEST Crypto Old", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 2.5, 5)
+    _create_test_account(uid_sp, "TEST US Old", "us_mega15_1d_rsi2", "LONG", 770.98, 2.0, 2.5, 5)
     dummy_req = _Req({"type": "http", "headers": [], "client": ("127.0.0.1", 0)})
     dummy_ctx = {"user": {"id": uid_sp, "email": "sp@test.local", "totp_enabled": 0, "pin_hash": ""}}
-    res_p6 = bot_router.bot_apply_sizing_profile(
-        bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST"),
+    res_std = bot_router.bot_apply_sizing_profile(
+        bot_router.ApplySizingProfileRequest(profile="V31_STANDARD", zone="TEST", rename_to_standard=True),
         dummy_req,
         dummy_ctx,
     )
-    assert res_p6["ok"] is True and res_p6["updated_count"] == 3
+    assert res_std["ok"] is True and res_std["updated_count"] == 3 and res_std["profile"] == "V31_STANDARD"
     accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 2.5) < 1e-6
+    assert "V3.1" in accts_after["bot_gold_4h1d_keltner"]["name"]
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
+    assert "V3.1" in accts_after["bot_crypto_1d_supertrend"]["name"]
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
-    print("[PASS] V3.1 Golden Zero-Liq: Gold x8/R2.5 + Crypto SL2.0S/R3.0-2.5/Cap10%/Alt1.5x + US R3.0/x2 + 1-Click Sizing Profile API")
+    assert "V3.1" in accts_after["us_mega15_1d_rsi2"]["name"]
+    # Legacy alias P6_GOLDEN_0LIQ still resolves cleanly with 0 changes
+    res_alias = bot_router.bot_apply_sizing_profile(
+        bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST", rename_to_standard=True),
+        dummy_req,
+        dummy_ctx,
+    )
+    assert res_alias["ok"] is True and res_alias["profile"] == "V31_STANDARD" and res_alias["updated_count"] == 0
+    print("[PASS] V3.1 Standard Default: Gold x8/R2.5 + Crypto SL2.0S/R3.0-2.5/Cap10%/Alt1.5x + US R3.0/x2 + Clean Rename API")
 
 
 if __name__ == "__main__":

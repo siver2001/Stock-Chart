@@ -281,8 +281,9 @@ class RebalanceProfileRequest(BaseModel):
 
 
 class ApplySizingProfileRequest(BaseModel):
-    profile: str = Field(..., min_length=3, max_length=40)
+    profile: str = Field(default="V31_STANDARD", min_length=3, max_length=40)
     zone: str = Field(default="LIVE", description="LIVE | TEST | ALL")
+    rename_to_standard: bool = Field(default=True, description="Rename wallets to clean V3.1 standard titles")
     confirm_code: Optional[str] = Field(default=None, description="PIN or TOTP required when updating LIVE accounts")
 
 
@@ -1846,39 +1847,39 @@ def bot_adjust_balance(
 _ALLOC_PILLARS = [
     {
         "strategy": "bot_gold_4h1d_keltner",
-        "rank": "🏆 TOP 1 V3.1",
-        "title": "Vàng & Bạc V3.1 Golden (DUAL88 + BullMR + Trail5@4R + PYR1× + DXY/TNX Shield · x8 · R2.5% · 0 Liq)",
+        "rank": "🏆 TOP 1",
+        "title": "Vàng & Bạc V3.1 (DUAL88 + BullMR + Trail5@4R + DXY/TNX Shield · x8 · R2.5% · 0 Liq)",
         "exchange": "EXNESS_CFD",
         "market": "GOLD",
         "weight_global": 0.30,
-        "default_name_test": "🏆 TOP 1 V3.1 · Vàng & Bạc Golden (Auto Split · x8)",
-        "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.1 Golden (x8)",
+        "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.1 (x8 · R2.5%)",
+        "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.1",
         "default_leverage": 8.0,
         "default_risk_pct": 2.5,
         "default_direction": "BOTH",
     },
     {
         "strategy": "bot_crypto_1d_supertrend",
-        "rank": "🥈 TOP 2 V3.1",
-        "title": "Crypto Top-50 V3.1 Golden (DUAL12 + BearEMA20 SL2.0× + ShPYR + OpenRisk≤10% + Fund3D≤0.03% · x2/x1.5 · R3% · 0 Liq)",
+        "rank": "🥈 TOP 2",
+        "title": "Crypto Top-50 V3.1 (2 Chiều · SL Short 2.0× · OpenRisk≤10% · Fund3D≤0.03% · x2/x1.5 · R3% · 0 Liq)",
         "exchange": "BINANCE_FUTURES",
         "market": "CRYPTO",
         "weight_global": 0.40,
-        "default_name_test": "🥈 TOP 2 V3.1 · Crypto Top-50 Golden (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.1 Golden (x2)",
+        "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.1 (x2/x1.5 · R3%)",
+        "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.1",
         "default_leverage": 2.0,
         "default_risk_pct": 3.0,
         "default_direction": "BOTH",
     },
     {
         "strategy": "us_mega15_1d_rsi2",
-        "rank": "🥉 TOP 3 V3.1",
-        "title": "Cổ phiếu Mỹ Top-120 V3.1 Golden (>EMA50 + SPY Vol16% + RSI2<20/CRSI<18 · Exness ETF Filter · x2 · R3%)",
+        "rank": "🥉 TOP 3",
+        "title": "Cổ phiếu Mỹ Top-120 V3.1 (>EMA50 + SPY Vol16% + Lọc ETF Exness · x2 · R3%)",
         "exchange": "EXNESS_CFD",
         "market": "US_STOCK",
         "weight_global": 0.30,
-        "default_name_test": "🥉 TOP 3 V3.1 · Cổ phiếu Mỹ Top-120 Golden (Auto Split · x2)",
-        "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1 Golden (x2)",
+        "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.1 (x2 · R3%)",
+        "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1",
         "default_leverage": 2.0,
         "default_risk_pct": 3.0,
         "default_direction": "LONG",
@@ -1893,16 +1894,17 @@ def bot_apply_sizing_profile(
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
     """
-    Atomically applies a verified Zero-Liquidation Risk/Leverage profile (P1_SAFE | P6_GOLDEN_0LIQ | P7_TURBO_0LIQ)
+    Atomically applies the unified V3.1 Zero-Liquidation default parameters (and optional clean V3.1 wallet titles)
     across all matching 3-pillar accounts in the requested zone (LIVE | TEST | ALL).
     Enforces PIN/2FA Zero-Trust confirmation whenever any target account is in LIVE mode.
     Never modifies open positions, API keys, MT5 bridge tokens, or trading mode/direction.
     """
-    prof_id = str(req.profile or "").upper().strip()
+    raw_pid = str(req.profile or "V31_STANDARD").upper().strip()
+    prof_id = "V31_STANDARD" if raw_pid in ("V31_STANDARD", "P6_GOLDEN_0LIQ", "DEFAULT") else raw_pid
     if prof_id not in SIZING_PROFILES:
         raise HTTPException(
             status_code=400,
-            detail=f"Hồ sơ Risk/Đòn bẩy không hợp lệ ({', '.join(SIZING_PROFILES.keys())}).",
+            detail=f"Hồ sơ cấu hình không hợp lệ ({', '.join(SIZING_PROFILES.keys())}).",
         )
     prof = SIZING_PROFILES[prof_id]
     zone = str(req.zone or "LIVE").upper().strip()
@@ -1933,10 +1935,11 @@ def bot_apply_sizing_profile(
             ctx["user"],
             req.confirm_code,
             ip_address=ip,
-            action_label=f"áp dụng hồ sơ {prof['short_label']} cho ví LIVE",
+            action_label=f"đồng bộ {prof['short_label']} cho ví LIVE",
         )
 
     changes: List[Dict[str, Any]] = []
+    _NUMERIC_KEYS = ("risk_per_trade_pct", "leverage", "daily_max_loss_pct", "max_dd_pct", "max_funding_rate_8h")
 
     def _apply_all() -> List[Dict[str, Any]]:
         updated_accts: List[Dict[str, Any]] = []
@@ -1944,17 +1947,25 @@ def bot_apply_sizing_profile(
             sid = str(a["strategy"])
             p_cfg = dict(prof["pillars"][sid])
             _validate_strategy_leverage(sid, float(p_cfg["leverage"]))
-            diff_fields = {}
-            for k, v in p_cfg.items():
+            diff_fields: Dict[str, Any] = {}
+            for k in _NUMERIC_KEYS:
+                if k not in p_cfg:
+                    continue
+                v = p_cfg[k]
                 cur_v = a.get(k)
                 if cur_v is None or abs(float(cur_v) - float(v)) > 1e-6:
                     diff_fields[k] = v
+            if bool(req.rename_to_standard):
+                std_name = str(p_cfg.get("default_name_live" if _is_live_zone_acct(a) else "default_name_test") or "").strip()
+                if std_name and str(a.get("name") or "").strip() != std_name:
+                    diff_fields["name"] = std_name
             if diff_fields:
                 upd = update_account(a["id"], uid, diff_fields)
                 updated_accts.append(upd)
                 changes.append({
                     "account_id": a["id"],
-                    "account_name": a["name"],
+                    "account_name": upd["name"],
+                    "old_name": a["name"],
                     "strategy": sid,
                     "before": {k: a.get(k) for k in diff_fields},
                     "after": diff_fields,
@@ -1963,7 +1974,7 @@ def bot_apply_sizing_profile(
                 updated_accts.append(a)
         if changes:
             summary_str = "; ".join(
-                f"{c['account_name']}: R{c['after'].get('risk_per_trade_pct', '?')}% / x{c['after'].get('leverage', '?')}"
+                f"{c['account_name']}: R{c['after'].get('risk_per_trade_pct', c['before'].get('risk_per_trade_pct', '?'))}% / x{c['after'].get('leverage', c['before'].get('leverage', '?'))}"
                 for c in changes
             )
             append_audit_log(
@@ -1972,7 +1983,7 @@ def bot_apply_sizing_profile(
                 event_type="ACCOUNT_SIZING_PROFILE_APPLIED",
                 severity="WARN" if touches_live else "INFO",
                 ip_address=ip,
-                summary=f"Áp dụng hồ sơ {prof['short_label']} ({zone}) cho {len(changes)} ví: {summary_str}.",
+                summary=f"Đồng bộ {prof['short_label']} ({zone}) cho {len(changes)} ví: {summary_str}.",
                 detail={"profile": prof_id, "zone": zone, "changes": changes},
             )
         return updated_accts
@@ -1980,8 +1991,8 @@ def bot_apply_sizing_profile(
     updated_list = run_vault_atomic(_apply_all, max_retries=3)
     if touches_live and changes:
         lines = [
-            f"Hồ sơ mới: {prof['label']}",
-            f"Khu vực: {zone} ({len(changes)} ví đã cập nhật):",
+            f"Cấu hình mới: {prof['label']}",
+            f"Khu vực: {zone} ({len(changes)} ví đã đồng bộ):",
         ]
         for c in changes:
             b_r = c["before"].get("risk_per_trade_pct")
@@ -1995,9 +2006,11 @@ def bot_apply_sizing_profile(
                 parts.append(f"Đòn bẩy x{b_l} → x{a_l}")
             if "max_dd_pct" in c["after"]:
                 parts.append(f"MaxDD -{c['before'].get('max_dd_pct')}% → -{c['after']['max_dd_pct']}%")
+            if "name" in c["after"]:
+                parts.append(f"Đổi tên → {c['after']['name']}")
             lines.append(f"• {c['account_name']}: {', '.join(parts)}")
         lines.append("Các vị thế đang mở được giữ nguyên an toàn; các lệnh mới sẽ tự dùng cấu hình mới.")
-        notify_security_event(uid, f"⚡ ĐÃ ÁP DỤNG HỒ SƠ {prof['short_label']} (LIVE)", "\n".join(lines), ip_address=ip)
+        notify_security_event(uid, f"⚡ ĐÃ ĐỒNG BỘ {prof['short_label']} (LIVE)", "\n".join(lines), ip_address=ip)
 
     return {
         "ok": True,
@@ -2008,9 +2021,9 @@ def bot_apply_sizing_profile(
         "changes": changes,
         "accounts": updated_list,
         "message": (
-            f"Đã áp dụng {prof['short_label']} cho {len(changes)}/{len(targets)} ví ({zone})!"
+            f"Đã đồng bộ {prof['short_label']} cho {len(changes)}/{len(targets)} ví ({zone})!"
             if changes
-            else f"Tất cả {len(targets)} ví ({zone}) đã đang ở đúng thông số {prof['short_label']}!"
+            else f"Tất cả {len(targets)} ví ({zone}) đã đang chạy đúng {prof['short_label']}!"
         ),
     }
 
