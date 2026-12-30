@@ -75,6 +75,7 @@ from bot_storage import (
     append_audit_log,
     attach_saved_key_to_account,
     cancel_rejected_mt5_open_position,
+    rollback_rejected_mt5_partial_close,
     rollback_rejected_mt5_pyramid,
     count_users,
     create_account,
@@ -98,6 +99,7 @@ from bot_storage import (
     get_user_telegram_credentials,
     get_user_totp_secret,
     init_bot_db,
+    is_transient_mt5_market_error,
     list_accounts,
     list_audit_logs,
     list_mt5_bar_counts,
@@ -108,6 +110,7 @@ from bot_storage import (
     list_signals,
     record_auto_scan_run,
     record_password_reset_attempt,
+    release_bar_lock_for_retry,
     revoke_all_sessions,
     revoke_mt5_bridge_token,
     revoke_other_sessions,
@@ -125,8 +128,9 @@ from bot_storage import (
     upsert_mt5_bars,
     upsert_mt5_quotes,
     validate_session,
+    vault_batch,
 )
-from bot_telegram import notify_security_event, send_telegram_raw, send_test_telegram
+from bot_telegram import defer_telegram_notifications, notify_security_event, send_telegram_raw, send_test_telegram
 
 register_rate_limit_store(get_runtime_setting, set_runtime_setting)
 
@@ -1886,10 +1890,10 @@ def bot_auto_allocate(
     Reads real synced balances from Binance & Exness MT5 (or custom total capital)
     and calculates / applies the optimal 3-pillar profit split:
       - 25% TOP 1 Gold & Silver (Exness)
-      - 40% TOP 2 Crypto Top-50 (Binance Futures · NO_SG)
-      - 35% TOP 3 US Stocks Top-120 (Exness · GapUp Cap +1%)
+      - 35% TOP 2 Crypto Top-50 (Binance Futures · DUAL12+BearST)
+      - 40% TOP 3 US Stocks Top-120 (Exness · Đỉnh 52W + EMA4 · Gap -5%..+1%)
     Within each exchange (SYNCED_PER_EXCHANGE), allocates 100% Binance -> Crypto
-    and splits Exness 41.7% Gold/Silver + 58.3% US Stocks cleanly (Exness 60% / Binance 40%).
+    and splits Exness 38.5% Gold/Silver + 61.5% US Stocks cleanly (Exness 65% / Binance 35%).
     """
     uid = ctx["user"]["id"]
     zone = "LIVE" if str(req.zone or "").upper() == "LIVE" else "TEST"
@@ -2092,7 +2096,7 @@ def bot_rebalance_plan(
     zone: str = Query("TEST"),
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    """Return monthly rebalance transfer plan against target 25% Gold / 40% Crypto / 35% US Stocks."""
+    """Return monthly rebalance transfer plan against target 25% Gold / 35% Crypto / 40% US Stocks."""
     return compute_rebalance_plan(ctx["user"]["id"], zone=zone)
 
 
@@ -2362,14 +2366,19 @@ def bot_mt5_ack(
         if not req.ok:
             if act_u == "OPEN" and cmd.get("position_id"):
                 cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
+                if is_transient_mt5_market_error(req.error):
+                    release_bar_lock_for_retry(acct["id"], str(cmd.get("symbol") or ""))
             elif act_u == "PYRAMID_ADD" and cmd.get("position_id"):
                 rollback_rejected_mt5_pyramid(acct["id"], str(cmd["position_id"]))
-            msg_mf = f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}"
+            elif act_u == "PARTIAL_CLOSE" and cmd.get("position_id"):
+                rollback_rejected_mt5_partial_close(acct["id"], str(cmd["position_id"]))
+            requeued_note = " (tự xếp hàng thử lại mỗi 120s cho tới khi mở phiên)" if cmd.get("requeued") else ""
+            msg_mf = f"Lỗi thực thi MT5 EA ({cmd['action']} {cmd['symbol']}): {req.error}{requeued_note}"
             append_audit_log(
                 user_id=acct["user_id"],
                 account_id=acct["id"],
-                event_type="MT5_ORDER_FAILED",
-                severity="CRITICAL",
+                event_type="MT5_ORDER_REQUEUED" if cmd.get("requeued") else "MT5_ORDER_FAILED",
+                severity="WARN" if cmd.get("requeued") else "CRITICAL",
                 summary=msg_mf,
             )
             m_key = f"{acct['id']}:{cmd['action']}:{cmd['symbol']}"
@@ -2512,30 +2521,33 @@ def bot_cron_tick(
             "scheduler": get_scheduler_status(),
             "storage": get_storage_status(),
         }
-    record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
-    try:
-        check_and_alert_cron_gap(prev_last_run_at)
-    except Exception:
-        pass
-    has_err = int(res.get("errors_count") or 0) > 0
-    if (
-        has_err
-        or int(res.get("signals_found") or 0) > 0
-        or int(res.get("opened") or 0) > 0
-        or int(res.get("closed") or 0) > 0
-        or should_log_auto_cron_audit(3300)
-    ):
-        tgt_cron = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
-        append_audit_log(
-            user_id="",
-            event_type="BOT_AUTO_CRON_TICK",
-            severity="CRITICAL" if has_err else "INFO",
-            summary=(
-                f"Auto Cron 24/7 quét {res['scanned_symbols']}/{tgt_cron} mã: "
-                f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh"
-                + (f" · ⚠️ {res['errors_count']} lỗi ví!" if has_err else ".")
-            ),
-            detail=res,
-        )
-    push_vault_snapshot(get_db_path())
+    def _finalize_cron_records() -> None:
+        record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
+        try:
+            check_and_alert_cron_gap(prev_last_run_at)
+        except Exception:
+            pass
+        has_err = int(res.get("errors_count") or 0) > 0
+        if (
+            has_err
+            or int(res.get("signals_found") or 0) > 0
+            or int(res.get("opened") or 0) > 0
+            or int(res.get("closed") or 0) > 0
+            or should_log_auto_cron_audit(3300)
+        ):
+            tgt_cron = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
+            append_audit_log(
+                user_id="",
+                event_type="BOT_AUTO_CRON_TICK",
+                severity="CRITICAL" if has_err else "INFO",
+                summary=(
+                    f"Auto Cron 24/7 quét {res['scanned_symbols']}/{tgt_cron} mã: "
+                    f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh"
+                    + (f" · ⚠️ {res['errors_count']} lỗi ví!" if has_err else ".")
+                ),
+                detail=res,
+            )
+
+    with defer_telegram_notifications():
+        run_vault_atomic(_finalize_cron_records, max_retries=2)
     return {"ok": True, **res, "scheduler": get_scheduler_status(), "storage": get_storage_status()}

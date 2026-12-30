@@ -1964,11 +1964,12 @@ def fetch_pending_mt5_commands(
         # 1. Expire stale OPEN & PYRAMID_ADD commands (clean phantom OPEN rows & rollback stale optimistic PYRAMID_ADD!)
         exp_open_rows = conn.execute(
             """
-            SELECT id, position_id FROM bot_mt5_commands
+            SELECT id, position_id, symbol FROM bot_mt5_commands
             WHERE account_id = ? AND action = 'OPEN' AND status = 'PENDING' AND created_at < ?
             """,
             (account_id, open_cutoff),
         ).fetchall()
+        expired_open_syms: List[str] = []
         for er in exp_open_rows:
             conn.execute(
                 "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL (MT5 offline > 15p)', updated_at = ? WHERE id = ?",
@@ -1979,6 +1980,8 @@ def fetch_pending_mt5_commands(
                     "UPDATE bot_positions SET status = 'CLOSED', closed_at = ?, exit_reason = 'MT5_OPEN_EXPIRED_TTL', realized_pnl_usd = 0.0, realized_pnl_pct = 0.0 WHERE id = ? AND account_id = ? AND status = 'OPEN'",
                     (now_iso, er["position_id"], account_id),
                 )
+            if er["symbol"]:
+                expired_open_syms.append(str(er["symbol"]).upper())
         exp_pyr_rows = conn.execute(
             """
             SELECT id, position_id FROM bot_mt5_commands
@@ -1995,16 +1998,23 @@ def fetch_pending_mt5_commands(
             if er["position_id"]:
                 expired_pyr_pos_ids.append(str(er["position_id"]))
 
-        # Expire unacked PARTIAL_CLOSE (>30m) and ancient safety commands (>24h) so dead queues never spin forever
-        conn.execute(
+        # Expire unacked PARTIAL_CLOSE (>30m) and rollback optimistic DB partial-close state!
+        exp_part_rows = conn.execute(
             """
-            UPDATE bot_mt5_commands
-            SET status = 'EXPIRED', error_msg = 'Hết hạn unacked PARTIAL_CLOSE (>30p)', updated_at = ?
+            SELECT id, position_id FROM bot_mt5_commands
             WHERE account_id = ? AND action = 'PARTIAL_CLOSE' AND status = 'DISPATCHED'
               AND dispatched_at != '' AND dispatched_at < ?
             """,
-            (now_iso, account_id, stale_partial_cutoff),
-        )
+            (account_id, stale_partial_cutoff),
+        ).fetchall()
+        expired_part_pos_ids: List[str] = []
+        for er in exp_part_rows:
+            conn.execute(
+                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn unacked PARTIAL_CLOSE (>30p)', updated_at = ? WHERE id = ?",
+                (now_iso, er["id"]),
+            )
+            if er["position_id"]:
+                expired_part_pos_ids.append(str(er["position_id"]))
         conn.execute(
             """
             UPDATE bot_mt5_commands
@@ -2037,9 +2047,61 @@ def fetch_pending_mt5_commands(
                 f"UPDATE bot_mt5_commands SET status = 'DISPATCHED', dispatched_at = ?, updated_at = ? WHERE id IN ({placeholders})",
                 [now_iso, now_iso, *ids],
             )
+    for sym_exp in expired_open_syms:
+        release_bar_lock_for_retry(account_id, sym_exp)
     for pid in expired_pyr_pos_ids:
         rollback_rejected_mt5_pyramid(account_id, pid)
+    for pid in expired_part_pos_ids:
+        rollback_rejected_mt5_partial_close(account_id, pid)
     return out
+
+
+def is_transient_mt5_market_error(err_msg: str) -> bool:
+    """True when MT5 EA rejected a command due to closed market / off-quotes / connection blip (retryable)."""
+    low = str(err_msg or "").lower()
+    return any(
+        tok in low
+        for tok in (
+            "market closed",
+            "market is closed",
+            "10018",
+            "off quotes",
+            "no prices",
+            "10021",
+            "trade disabled",
+            "10017",
+            "connection",
+            "10031",
+            "timeout",
+            "10012",
+            "requote",
+            "10004",
+        )
+    )
+
+
+def release_bar_lock_for_retry(account_id: str, symbol: str) -> bool:
+    """
+    Clears last_bar_ts (while keeping cooldown_until_ts intact!) when an MT5 OPEN failed
+    due to Market Closed / Off-Quotes / TTL expiry so the trade retries cleanly at session open.
+    Refuses to unlock if an OPEN position already exists on (account_id, symbol).
+    """
+    sym_u = str(symbol or "").upper().strip()
+    if not account_id or not sym_u:
+        return False
+    init_bot_db()
+    with db_conn() as conn:
+        has_open = conn.execute(
+            "SELECT 1 FROM bot_positions WHERE account_id = ? AND symbol = ? AND status = 'OPEN' LIMIT 1",
+            (account_id, sym_u),
+        ).fetchone()
+        if has_open:
+            return False
+        cur = conn.execute(
+            "UPDATE bot_bar_locks SET last_bar_ts = 0, updated_at = ? WHERE account_id = ? AND symbol = ? AND last_bar_ts > 0",
+            (_utc_iso(), account_id, sym_u),
+        )
+    return int(cur.rowcount or 0) > 0
 
 
 def cancel_pending_mt5_commands_for_position(account_id: str, position_id: str) -> int:
@@ -2274,6 +2336,95 @@ def rollback_rejected_mt5_pyramid(account_id: str, position_id: str) -> bool:
             conn.execute(
                 "UPDATE bot_orders SET reason = ? WHERE id = ?",
                 (f"{ord_row['reason']} [REJECTED_ROLLED_BACK]", ord_row["id"]),
+            )
+    return True
+
+
+def rollback_rejected_mt5_partial_close(account_id: str, position_id: str) -> bool:
+    """
+    Rolls back an optimistic MT5 PARTIAL_CLOSE if the EA rejects it or it expires unacked,
+    restoring exact pre-partial qty, margin, notional, partial_tp flag, realized_partial_usd,
+    and reversing the optimistically booked partial PnL on bot_accounts.equity_usd (idempotent!).
+    """
+    if not position_id:
+        return False
+    init_bot_db()
+    now_iso = _utc_iso()
+    with db_conn() as conn:
+        pos = conn.execute(
+            "SELECT * FROM bot_positions WHERE id = ? AND account_id = ? AND status = 'OPEN'",
+            (position_id, account_id),
+        ).fetchone()
+        if not pos:
+            return False
+        ord_row = conn.execute(
+            """
+            SELECT id, price, qty, fee_usd, reason FROM bot_orders
+            WHERE account_id = ? AND position_id = ? AND action LIKE 'PARTIAL_TP_%'
+              AND reason NOT LIKE '%[REJECTED_ROLLED_BACK]%'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (account_id, position_id),
+        ).fetchone()
+        if not ord_row:
+            return False
+        part_qty = max(0.0, float(ord_row["qty"] or 0.0))
+        part_px = float(ord_row["price"] or 0.0)
+        part_fee = max(0.0, float(ord_row["fee_usd"] or 0.0))
+        if part_qty <= 0:
+            return False
+
+        side = str(pos["side"]).upper()
+        entry_p = float(pos["entry_price"] or 0.0)
+        cur_px = float(pos["current_price"] or entry_p)
+        lev = max(1.0, float(pos["leverage"] or 1.0))
+        new_qty = float(pos["qty"] or 0.0) + part_qty
+        # Never exceed original init_qty if position was not pyramided
+        init_qty = float(pos["init_qty"] or 0.0)
+        if init_qty > 0 and not int(pos["pyr_done"] or 0) and new_qty > init_qty * 1.001:
+            new_qty = init_qty
+        orig_notional = abs(new_qty * cur_px)
+        orig_margin = abs(new_qty * entry_p) / lev
+
+        gross_part = ((part_px - entry_p) * part_qty) if side == "LONG" else ((entry_p - part_px) * part_qty)
+        net_part = gross_part - part_fee
+        new_realized_part = float(pos["realized_partial_usd"] or 0.0) - net_part
+        if abs(new_realized_part) < 0.02:
+            new_realized_part = 0.0
+
+        p1_done = int(pos["partial_tp_done"] or 0)
+        p2_done = int(pos["partial_tp2_done"] or 0)
+        if p2_done == 1:
+            p2_done = 0
+        else:
+            p1_done = 0
+
+        conn.execute(
+            """
+            UPDATE bot_positions
+            SET qty = ?, notional_usd = ?, margin_usd = ?,
+                partial_tp_done = ?, partial_tp2_done = ?, realized_partial_usd = ?
+            WHERE id = ? AND account_id = ?
+            """,
+            (
+                round(new_qty, 6), round(orig_notional, 2), round(orig_margin, 2),
+                p1_done, p2_done, round(new_realized_part, 2),
+                position_id, account_id,
+            ),
+        )
+        conn.execute(
+            "UPDATE bot_orders SET reason = ? WHERE id = ?",
+            (f"{ord_row['reason']} [REJECTED_ROLLED_BACK]", ord_row["id"]),
+        )
+        acct_row = conn.execute(
+            "SELECT equity_usd FROM bot_accounts WHERE id = ?",
+            (account_id,),
+        ).fetchone()
+        if acct_row:
+            eq_reverted = max(0.0, round(float(acct_row["equity_usd"] or 0.0) - net_part, 2))
+            conn.execute(
+                "UPDATE bot_accounts SET equity_usd = ?, updated_at = ? WHERE id = ?",
+                (eq_reverted, now_iso, account_id),
             )
     return True
 
@@ -2527,7 +2678,6 @@ def ack_mt5_command(
 ) -> Optional[Dict[str, Any]]:
     init_bot_db()
     now = _utc_iso()
-    status = "EXECUTED" if ok else "FAILED"
     with db_conn() as conn:
         row = conn.execute(
             "SELECT * FROM bot_mt5_commands WHERE id = ? AND account_id = ?",
@@ -2539,16 +2689,39 @@ def ack_mt5_command(
             dup = dict(row)
             dup["already_acked"] = True
             return dup
-        conn.execute(
-            """
-            UPDATE bot_mt5_commands
-            SET status = ?, fill_price = ?, fill_lots = ?, error_msg = ?, updated_at = ?
-            WHERE id = ? AND account_id = ?
-            """,
-            (status, float(fill_price or 0.0), float(fill_lots or 0.0), str(error_msg or "")[:240], now, command_id, account_id),
-        )
+        act_u = str(row["action"] or "").upper()
+        requeued = False
+        if ok:
+            status = "EXECUTED"
+        elif act_u in ("CLOSE", "UPDATE_SL", "PANIC_CLOSE_ALL") and is_transient_mt5_market_error(error_msg):
+            # Never permanently drop a safety CLOSE / UPDATE_SL / PANIC_CLOSE_ALL due to Market Closed:
+            # keep status='DISPATCHED' with refreshed dispatched_at so fetch_pending_mt5_commands retries every 120s
+            # until Exness session opens (up to 24h) without hammering MT5 every 10s!
+            status = "DISPATCHED"
+            requeued = True
+        else:
+            status = "FAILED"
+        if requeued:
+            conn.execute(
+                """
+                UPDATE bot_mt5_commands
+                SET status = 'DISPATCHED', dispatched_at = ?, error_msg = ?, updated_at = ?
+                WHERE id = ? AND account_id = ?
+                """,
+                (now, str(error_msg or "")[:240], now, command_id, account_id),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE bot_mt5_commands
+                SET status = ?, fill_price = ?, fill_lots = ?, error_msg = ?, updated_at = ?
+                WHERE id = ? AND account_id = ?
+                """,
+                (status, float(fill_price or 0.0), float(fill_lots or 0.0), str(error_msg or "")[:240], now, command_id, account_id),
+            )
     out = dict(row)
     out["status"] = status
+    out["requeued"] = requeued
     out["fill_price"] = float(fill_price or 0.0)
     out["fill_lots"] = float(fill_lots or 0.0)
     out["error_msg"] = str(error_msg or "")

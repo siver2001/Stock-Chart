@@ -25,6 +25,7 @@ _SCHED_STATE: Dict[str, Any] = {
     "runs_count": 0,
     "last_4h_bucket": -1,
     "last_1h_bucket": -1,
+    "last_us_open_date": "",
     "last_pos_check_ts": 0.0,
 }
 
@@ -91,6 +92,7 @@ def set_scheduler_enabled(enabled: bool) -> Dict[str, Any]:
 
 
 def _scheduler_loop() -> None:
+    import bot_mt5_bridge
     from bot_engine import run_bot_cycle
     from bot_storage import count_users, db_conn, get_auto_scan_config, init_bot_db, record_auto_scan_run
 
@@ -106,14 +108,17 @@ def _scheduler_loop() -> None:
                 _SCHED_STATE["enabled"] = is_enabled
                 last_4h_bucket = int(_SCHED_STATE["last_4h_bucket"])
                 last_1h_bucket = int(_SCHED_STATE.get("last_1h_bucket", -1))
+                last_us_open_date = str(_SCHED_STATE.get("last_us_open_date", ""))
                 last_pos_ts = float(_SCHED_STATE["last_pos_check_ts"])
 
             if is_enabled and count_users() > 0:
                 now_ts = time.time()
+                today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
                 # Current 4h / 1h candle bucket (wait 60s past boundary so exchange candles finalize!)
                 bucket_4h = int((now_ts - 60) // (4 * 3600))
                 bucket_1h = int((now_ts - 60) // 3600)
                 reason = ""
+                us_open_fired = False
                 if bucket_4h > last_4h_bucket:
                     reason = "4h/1D Candle Close Auto-Scan"
                 elif bucket_1h > last_1h_bucket:
@@ -122,6 +127,13 @@ def _scheduler_loop() -> None:
                         h1_cnt = int(h1_row["cnt"]) if h1_row else 0
                     if h1_cnt > 0:
                         reason = f"1h Candle Close Auto-Scan ({h1_cnt} acct)"
+                if not reason and last_us_open_date != today_utc and bot_mt5_bridge.check_market_session_open("US_STOCK")[0]:
+                    with db_conn() as conn:
+                        us_row = conn.execute("SELECT COUNT(*) AS cnt FROM bot_accounts WHERE market = 'US_STOCK' AND is_paused = 0 AND is_locked = 0").fetchone()
+                        us_cnt = int(us_row["cnt"]) if us_row else 0
+                    if us_cnt > 0:
+                        reason = f"US Market Open Auto-Scan ({us_cnt} acct)"
+                        us_open_fired = True
                 if not reason and (now_ts - last_pos_ts) >= 300.0:
                     with db_conn() as conn:
                         row = conn.execute("SELECT COUNT(*) AS cnt FROM bot_positions WHERE status = 'OPEN'").fetchone()
@@ -142,6 +154,8 @@ def _scheduler_loop() -> None:
                                 _SCHED_STATE["last_4h_bucket"] = bucket_4h
                             if bucket_1h > last_1h_bucket:
                                 _SCHED_STATE["last_1h_bucket"] = bucket_1h
+                            if us_open_fired or bot_mt5_bridge.check_market_session_open("US_STOCK")[0]:
+                                _SCHED_STATE["last_us_open_date"] = today_utc
                             _SCHED_STATE["last_pos_check_ts"] = now_ts
         except Exception:
             # Never crash daemon loop

@@ -268,9 +268,9 @@ function getMinCapitalGuidance(strategy, exchange) {
     return 'Gợi ý vốn Binance Futures: từ ~$50–$100 đánh tốt các Altcoin (min $5/lệnh); ~$250+ để vào được cả BTC/ETH (BTC min $100). Nếu ví chưa đủ min 1 mã, Bot tự bỏ qua an toàn theo đúng % rủi ro và chọn mã khác phù hợp.'
   }
   if (s.includes('us_') || s.includes('stock')) {
-    return 'Gợi ý vốn Cổ phiếu Mỹ (Exness MT5): tối thiểu 0.01 cổ phiếu (~$2–$5/lệnh), nên vốn từ $50–$100+ đã chạy chuẩn chiến lược và tự lãi kép.'
+    return 'Gợi ý vốn Cổ phiếu Mỹ (Exness MT5): 0.01 Lot = 1 cổ phiếu (~$100–$400/lệnh, khớp đúng phiên Mỹ 20:42–02:42 / 21:42–03:42 VN). Vốn từ ~$750+ vào mượt ~85% rổ 120 mã; từ ~$1,200–$1,500+ phủ gần như toàn bộ rổ.'
   }
-  return 'Lưu ý Vàng & Bạc (Exness MT5 tối thiểu 0.01 Lot = 1 oz Vàng): để SL chuẩn 2% rủi ro/lệnh trên LIVE, ví nên có từ ~$1,200+ (nếu ví nhỏ hơn, Bot tự kiểm tra rủi ro trước khi vào lệnh để tránh cháy).'
+  return 'Lưu ý Vàng & Bạc (Exness MT5 tối thiểu 0.01 Lot = 1 oz Vàng / 50 oz Bạc): vốn từ ~$1,250+ đã có bộ đệm rủi ro danh mục (giữ tổng rủi ro mở ≤ 4%, đòn bẩy ≤ x6 và mở khóa nhồi Pyramid khi còn slot trống); từ ~$2,000+ chạy mượt cả 2 slot đồng thời ở đúng Risk 2%.'
 }
 
 function fmtUsd(val, showSign = false) {
@@ -1546,7 +1546,7 @@ export default function BotWorkspace({
                 <p className="tv-bot-auth-sub">
                   Tạo tài khoản riêng để bảo vệ ví Bot &amp; API Key bằng mã hóa <strong>AES-256-GCM</strong> +{' '}
                   <strong>2FA Google Authenticator</strong>. Hệ thống sẽ tạo sẵn 2 ví <strong>Paper-Trade chuẩn</strong>{' '}
-                  (Crypto Top-15 x2 &amp; Vàng XAUUSD x5) để bạn chạy thử ngay lập tức.
+                  (Vàng &amp; Bạc x6 &amp; Crypto Top-50 x2) để bạn chạy thử ngay lập tức.
                 </p>
 
                 <label className="tv-bot-field">
@@ -3322,6 +3322,8 @@ export default function BotWorkspace({
                                 ? (pos.entry_kind === 'MR' || pos.side === 'SHORT' ? 'MR: EMA4 / RSI2<25' : (pos.pyr_done ? 'Đã nhồi PYR +1.0×' : 'BE+0.15R@1.5R · PYR@+2R'))
                                 : pos.strategy === 'bot_crypto_1d_supertrend'
                                 ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : pos.side === 'SHORT' ? 'Bear ST↓ · Tr3.5× · EMA50' : (pos.pyr_done ? 'PYR +0.5× · Bảo toàn EMA50' : 'BE+0.12R · PYR@+1.8R · EMA50'))
+                                : pos.strategy === 'us_mega15_1d_rsi2'
+                                ? 'Thoát: EMA4 / RSI2>75 / 12D'
                                 : pos.strategy === 'vn_sniper_1d'
                                 ? 'Bảo toàn lãi (T+2.5)'
                                 : pos.strategy?.startsWith('bot_gold_')
@@ -3337,6 +3339,8 @@ export default function BotWorkspace({
                                 ? fmtUsd(pos.realized_partial_usd, true)
                                 : pos.partial_tp_price > 0
                                 ? fmtPrice(pos.partial_tp_price)
+                                : pos.strategy === 'us_mega15_1d_rsi2'
+                                ? 'Sz 2.5× / HardSL 4.5×'
                                 : pos.strategy === 'vn_sniper_1d'
                                 ? 'EMA20 / MACD+OBV'
                                 : '—'}
@@ -3561,7 +3565,7 @@ export default function BotWorkspace({
             {signals.length === 0 ? (
               <div className="tv-bot-empty">
                 <Radio size={26} />
-                <p>Chưa ghi nhận tín hiệu nào. Bấm "Quét &amp; Khớp ngay" để quét toàn bộ 120 Cổ phiếu Mỹ, Top-30 Crypto &amp; Vàng/Bạc.</p>
+                <p>Chưa ghi nhận tín hiệu nào. Bấm "Quét &amp; Khớp ngay" để quét toàn bộ 120 Cổ phiếu Mỹ, Top-50 Crypto &amp; Vàng/Bạc.</p>
               </div>
             ) : (
               <div className="tv-bot-pos-list tv-bot-scroll-panel">
@@ -3576,7 +3580,7 @@ export default function BotWorkspace({
                         <span className="tv-bot-pill muted">{s.timeframe}{s.htf_timeframe ? ` + ${s.htf_timeframe}` : ''}</span>
                         <span className="tv-bot-muted">{s.account_name}</span>
                       </div>
-                      <span className={`tv-bot-pill ${s.status === 'EXECUTED_PAPER' ? 'green' : 'amber'}`}>
+                      <span className={`tv-bot-pill ${String(s.status || '').startsWith('EXECUTED_') ? 'green' : 'amber'}`}>
                         {s.status}
                       </span>
                     </div>
@@ -3584,7 +3588,7 @@ export default function BotWorkspace({
                       <div><span>Giá tín hiệu</span><b>{fmtPrice(s.price)}</b></div>
                       <div><span>Close SL</span><b>{fmtPrice(s.stop_loss)}</b></div>
                       <div><span>Hard SL</span><b>{fmtPrice(s.hard_stop)}</b></div>
-                      <div><span>TP</span><b>{s.take_profit > 0 ? fmtPrice(s.take_profit) : 'Z-Score'}</b></div>
+                      <div><span>TP</span><b>{s.take_profit > 0 ? fmtPrice(s.take_profit) : 'Trail / Tín hiệu'}</b></div>
                     </div>
                     <div className="tv-bot-pos-foot">
                       <span className="tv-bot-muted">
@@ -3941,7 +3945,7 @@ export default function BotWorkspace({
                     <strong>Tuần 1 · Chạy Demo ($0)</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    Bật <strong>Binance Demo (TESTNET)</strong> cho TOP 2 Crypto + <strong>Paper Telegram</strong> (hoặc Exness Demo MT5 EA) cho Vàng/Bạc &amp; Cổ phiếu Mỹ. Kiểm tra Bot quét <strong>5 phút/lần</strong>, gắn SL và chốt 50% chuẩn 100%.
+                    Bật <strong>Binance Demo (TESTNET)</strong> cho TOP 2 Crypto + <strong>Paper Telegram</strong> (hoặc Exness Demo MT5 EA) cho Vàng/Bạc &amp; Cổ phiếu Mỹ. Kiểm tra Bot quét <strong>5 phút/lần</strong>, gắn SL, khóa lãi BE-Lock và đối soát sàn chuẩn 100%.
                   </p>
                 </div>
                 <div className="tv-bot-setup-step">
@@ -3959,7 +3963,7 @@ export default function BotWorkspace({
                     <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>35% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+BearST · LOW_ATR · MR Top-15 · R2% Short`) + <strong>40% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Sz 2.5×/HardSL 4.5× · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
+                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>35% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+BearST · LOW_ATR · MR Top-17 · R2% Short`) + <strong>40% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Sz 2.5×/HardSL 4.5× · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
                   </p>
                 </div>
               </div>
@@ -3970,7 +3974,7 @@ export default function BotWorkspace({
               {/* Binance DEMO */}
               <div className="tv-bot-panel-card">
                 <div className="tv-bot-panel-head">
-                  <h3>🧪 2. Kết nối Binance DEMO / Testnet (Crypto Top-30)</h3>
+                  <h3>🧪 2. Kết nối Binance DEMO / Testnet (Crypto Top-50)</h3>
                   <span className="tv-bot-pill blue">Miễn phí · Không cần IP tĩnh</span>
                 </div>
                 <ol className="tv-bot-guide-list" style={{ marginTop: 6 }}>
@@ -4032,7 +4036,7 @@ export default function BotWorkspace({
                     <code>Restrict access to trusted IPs only</code> (vừa né chặn vùng 451, vừa khóa chống trộm Key 100%).
                   </li>
                   <li>
-                    Tạo API Key <code>System generated (HMAC)</code> → chỉ tích <code>✅ Enable Reading</code> +{' '}
+                    Tạo API Key <code>Self-generated (Ed25519)</code> <em>(khuyên dùng — bấm nút tạo cặp khóa sẵn trong form gắn Key để không bị khóa IP tĩnh)</em> hoặc <code>HMAC</code> → chỉ tích <code>✅ Enable Reading</code> +{' '}
                     <code>✅ Enable Futures</code> → <strong>TUYỆT ĐỐI TẮT <code>Enable Withdrawals</code></strong>.
                   </li>
                   <li>
@@ -4059,7 +4063,7 @@ export default function BotWorkspace({
             {/* 4. Exness LIVE (Gold & Silver) */}
             <div className="tv-bot-panel-card">
               <div className="tv-bot-panel-head">
-                <h3>🏆 4. Hướng dẫn mở ví &amp; chạy Exness THẬT (Vàng XAUUSD &amp; Bạc XAGUSD · +80.8%/năm)</h3>
+                <h3>🏆 4. Hướng dẫn mở ví &amp; chạy Exness THẬT (Vàng/Bạc DUAL88+PYR1.0 &amp; Cổ phiếu Mỹ Top-120)</h3>
                 <span className="tv-bot-pill green">Raw Spread + Swap-Free Việt Nam</span>
               </div>
               <ol className="tv-bot-guide-list" style={{ marginTop: 6 }}>
@@ -4068,16 +4072,16 @@ export default function BotWorkspace({
                   <a href="https://www.exness.com" target="_blank" rel="noreferrer">
                     <strong>exness.com ↗</strong>
                   </a>{' '}
-                  (hoàn tất KYC) → mở tài khoản <strong>MT5 loại <code>Raw Spread</code> (hoặc <code>Zero</code>)</strong> để spread Vàng chỉ ~0.0–0.3 pip (tránh loại Standard).
+                  (hoàn tất KYC) → mở 2 tài khoản <strong>MT5 loại <code>Raw Spread</code> (hoặc <code>Zero</code>)</strong> tách riêng cho Vàng/Bạc và Cổ phiếu Mỹ để spread thấp nhất &amp; dễ kiểm soát vốn từng ví.
                 </li>
                 <li>
-                  <strong>Lợi thế cực lớn ở VN:</strong> Exness mặc định bật <strong><code>Extended Swap-Free</code> (Miễn phí qua đêm Vàng)</strong> — giúp lãi thực tế còn cao hơn cả Backtest!
+                  <strong>Lợi thế cực lớn ở VN:</strong> Exness mặc định bật <strong><code>Extended Swap-Free</code> (Miễn phí qua đêm Vàng &amp; Cổ phiếu Mỹ)</strong> — giúp lãi thực tế sát và thậm chí cao hơn Backtest!
                 </li>
                 <li>
-                  <strong>Nạp tiền:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí, vào trong 1 phút). Đòn bẩy tài khoản để <code>1:100</code> hoặc <code>1:200</code>, nhưng vào khối lượng đúng theo <strong>Risk 5% (hiệu dụng ≤ x8)</strong> Bot tính sẵn.
+                  <strong>Nạp tiền &amp; thông số chuẩn:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí). Đòn bẩy tài khoản MT5 để <code>1:100</code>–<code>1:200</code> cho thoải mái ký quỹ, còn Bot sẽ tự tính Lot chuẩn theo <strong>Risk 2% · trần x6</strong> (Vàng/Bạc) và <strong>Risk 2.5% · trần x2</strong> (Cổ phiếu Mỹ).
                 </li>
                 <li>
-                  <strong>Cách vào lệnh siêu nhàn:</strong> Giữ ví <strong>🏆 TOP 1 Vàng &amp; Bạc</strong> ở chế độ <code>PAPER</code> + bật <strong>Telegram 24/7</strong>. Cả tuần chỉ nổ ~1–2 kèo 4h+1D+1W chất lượng (lúc đóng nến <code>03h, 07h, 11h, 15h, 19h, 23h</code> giờ VN) → mở app <strong>Exness Trade</strong> bấm khớp đúng Entry / SL / TP1 (+1.5R) trong 10 giây; khi Telegram báo <code>PARTIAL_TP50</code> thì chốt 50% khối lượng &amp; kéo SL hòa vốn! *(Nếu muốn tự động 100% trên Exness, có thể gắn file EA <code>.mq5</code> lên VPS Windows miễn phí do Exness tặng cho tài khoản từ $500).*
+                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.08):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư mỗi 10s, tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
                 </li>
               </ol>
             </div>
@@ -4100,7 +4104,7 @@ export default function BotWorkspace({
               <div className="tv-bot-guide-box" style={{ marginTop: 4 }}>
                 <ul className="tv-bot-guide-list">
                   <li><strong>Chống mở trùng lệnh trên sàn:</strong> Hỏi trực tiếp Binance trước mỗi lần mở lệnh — không bao giờ vào đúp 2 lệnh.</li>
-                  <li><strong>Khóa cứng ISOLATED + Trần đòn bẩy:</strong> Hủy lệnh ngay nếu không khóa được Isolated (0% rủi ro Cross Margin) &amp; khóa cứng trần x8 Vàng / x3 Crypto.</li>
+                  <li><strong>Khóa cứng ISOLATED + Trần đòn bẩy:</strong> Hủy lệnh ngay nếu không khóa được Isolated (0% rủi ro Cross Margin) &amp; khóa cứng trần x6 Vàng / x3 Crypto (Altcoin x1.5) / x2 Cổ phiếu Mỹ.</li>
                   <li><strong>Tự đóng khẩn cấp nếu lỗi SL:</strong> Luôn gắn <code>STOP_MARKET</code> trên server Binance ngay khi khớp; nếu lỗi SL sẽ tự đóng lệnh ngay để không bao giờ chạy trần.</li>
                   <li><strong>Dời SL không hở 1 mili-giây (Place-Before-Cancel):</strong> Đặt SL mới thành công xong mới hủy SL cũ.</li>
                   <li><strong>Chặn bật LIVE khi thiếu an toàn:</strong> Tự động từ chối bật LIVE nếu chưa bật 2FA/PIN, gắn nhầm Key Testnet, đang bật Hedge Mode, hoặc API Key lỡ bật quyền Rút tiền!</li>
@@ -5276,7 +5280,7 @@ export default function BotWorkspace({
               <ShieldCheck size={17} color="#10b981" style={{ flexShrink: 0 }} />
               <span>
                 <strong>Zero-Trust 100% — KHÔNG cần đưa mật khẩu Exness lên web!</strong> File EA (<code>.mq5</code>) chạy trực tiếp trong{' '}
-                <strong>MetaTrader 5</strong> (PC hoặc VPS Windows miễn phí của Exness) — tự động đồng bộ số dư nạp/rút mỗi 10 giây, tự khớp lệnh, chốt 50% + dời SL hòa vốn, tự đối soát khi bạn đóng tay trên app Exness Trade, và hỗ trợ <strong>mọi sàn MT5</strong> (Exness, ICMarkets, XM, Tickmill...).
+                <strong>MetaTrader 5</strong> (PC hoặc VPS Windows miễn phí của Exness) — tự động đồng bộ số dư nạp/rút mỗi 10 giây, tự khớp lệnh, khóa lãi BE-Lock + nhồi Pyramid, tự đối soát khi bạn đóng tay trên app Exness Trade, và hỗ trợ <strong>mọi sàn MT5</strong> (Exness, ICMarkets, XM, Tickmill...).
               </span>
             </div>
 
@@ -5394,7 +5398,7 @@ export default function BotWorkspace({
             <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 12.5 }}>
                 Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng tối ưu lợi nhuận / rủi ro:
-                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>35% 🥈 Crypto Top-50 (Binance · 2 Chiều Bear ST↓ · LOW_ATR · MR Top-15)</strong> · <strong>40% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Sz 2.5×/HardSL 4.5×)</strong> (Exness 65% / Binance 35%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
+                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>35% 🥈 Crypto Top-50 (Binance · 2 Chiều Bear ST↓ · LOW_ATR · MR Top-17)</strong> · <strong>40% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Sz 2.5×/HardSL 4.5×)</strong> (Exness 65% / Binance 35%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
               </div>
             </div>
 

@@ -12,15 +12,49 @@ from __future__ import annotations
 import html
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Dict, List, Optional, Tuple
 
 from bot_storage import get_user_telegram_credentials
 
 
 _TG_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,100}$")
 _TG_CHAT_RE = re.compile(r"^(-?\d{4,20}|@[A-Za-z0-9_]{4,64})$")
+_DEFER_TLS = threading.local()
+
+
+@contextmanager
+def defer_telegram_notifications():
+    """
+    Buffers outgoing Telegram notifications on the current thread until the outer context
+    exits cleanly (NO network wait inside a SQLite / Cloud Vault batch!).
+    If an exception is raised (e.g. VaultOccConflictError), buffered alerts are discarded
+    so retried transactions NEVER send duplicate Telegram messages.
+    """
+    depth = int(getattr(_DEFER_TLS, "depth", 0))
+    if depth == 0:
+        _DEFER_TLS.queue = []
+    _DEFER_TLS.depth = depth + 1
+    raised = False
+    try:
+        yield
+    except Exception:
+        raised = True
+        raise
+    finally:
+        _DEFER_TLS.depth = max(0, int(getattr(_DEFER_TLS, "depth", 1)) - 1)
+        if _DEFER_TLS.depth == 0:
+            queued: List[Tuple[str, str, str, str]] = list(getattr(_DEFER_TLS, "queue", []) or [])
+            _DEFER_TLS.queue = []
+            if not raised and queued:
+                for tok, cid, body_txt, pm in queued:
+                    try:
+                        send_telegram_raw(tok, cid, body_txt, parse_mode=pm)
+                    except Exception:
+                        pass
 
 
 def _scrub_tg_secret(text: str, tok: str = "") -> str:
@@ -39,6 +73,12 @@ def send_telegram_raw(bot_token: str, chat_id: str, text: str, parse_mode: str =
         return False, "Định dạng Telegram Bot Token không hợp lệ (phải có dạng 123456789:ABCdef...)."
     if not _TG_CHAT_RE.fullmatch(cid):
         return False, "Định dạng Telegram Chat ID không hợp lệ (chỉ gồm số nguyên hoặc @channel)."
+
+    if int(getattr(_DEFER_TLS, "depth", 0)) > 0:
+        q = getattr(_DEFER_TLS, "queue", None)
+        if isinstance(q, list):
+            q.append((tok, cid, text, parse_mode))
+            return True, "deferred"
 
     url = f"https://api.telegram.org/bot{tok}/sendMessage"
 
@@ -124,7 +164,7 @@ def notify_signal(
     if not creds["notify_signals"] or not creds["bot_token"] or not creds["chat_id"]:
         return False, "skipped"
     arrow = "🟢 LONG ↑" if side.upper() == "LONG" else "🔴 SHORT ↓"
-    tp_line = f"\n🎯 TP1: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Chốt lời từng phần (2–3 bậc) + Dời SL Hòa vốn + Gồng Chandelier Trail</i>"
+    tp_line = f"\n🎯 TP1: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Dời SL Hòa vốn (BE-Lock) + Nhồi Pyramid / Gồng Chandelier Trail / Tín hiệu thoát</i>"
     lot_line = f"\n📦 Khối lượng chuẩn: <b>{_esc(lot_hint)}</b>" if lot_hint else ""
     note_line = f"\n📝 {_esc(note)}" if note else ""
     msg = (

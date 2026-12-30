@@ -79,6 +79,23 @@ def get_mt5_contract_spec(symbol: str, market: str = "") -> Dict[str, Any]:
     }
 
 
+def get_mt5_conservative_leverage(market: str, strategy_leverage: float = 1.0) -> float:
+    """
+    Conservative broker margin leverage used ONLY for checking Exness real Free Margin
+    (never alters strategy leverage cap or position sizing!):
+    - Exness Gold/Silver real leverage is 1:200..1:2000 -> use conservative 1:20 (5% margin)
+    - Exness US Stock CFD real leverage is 1:20 (5% margin) -> use conservative 1:5 (20% margin)
+    Prevents artificial 50% margin choke when opening Slots #3-#5 on US Stocks or Pyramid on Gold!
+    """
+    m = str(market or "").upper().strip()
+    base = max(1.0, float(strategy_leverage or 1.0))
+    if m in ("GOLD", "FOREX", "FOREX_CFD", "EXNESS_CFD"):
+        return max(base, 20.0)
+    if m in ("US_STOCK", "US_STOCKS"):
+        return max(base, 5.0)
+    return base
+
+
 def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any]:
     """
     Converts strategy unit qty (ounces for Gold/Silver, shares for US Stocks) into exact
@@ -194,9 +211,16 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
     if m in ("US_STOCK", "US_STOCKS"):
         if wd in (5, 6):
             return False, "Thị trường Cổ phiếu Mỹ đóng cửa cuối tuần (Thứ 7 / Chủ Nhật)."
-        # Covers both EDT (13:30-20:00) and EST (14:30-21:00) + post-close buffer
-        if mins < (13 * 60 + 30) or mins > (22 * 60 + 15):
-            return False, "Ngoài khung giờ giao dịch phiên Mỹ (20:30–05:15 giờ VN) — đợi phiên mở để tránh trượt giá."
+        # DST-exact Exness MT5 US Stock CFD trading window (2–3 min safety buffer inside Exness hours):
+        # Summer EDT: Exness 13:40–19:45 UTC -> allow 13:42–19:42 UTC (20:42–02:42 giờ VN)
+        # Winter EST: Exness 14:40–20:45 UTC -> allow 14:42–20:42 UTC (21:42–03:42 giờ VN)
+        # Prevents firing NEXT_OPEN_MARKET orders at 20:30/21:30 UTC after Exness has already closed!
+        is_dst = _is_us_dst(dt)
+        open_min = (13 * 60 + 42) if is_dst else (14 * 60 + 42)
+        close_min = (19 * 60 + 42) if is_dst else (20 * 60 + 42)
+        vn_window = "20:42–02:42" if is_dst else "21:42–03:42"
+        if mins < open_min or mins > close_min:
+            return False, f"Ngoài khung giờ khớp lệnh Exness CP Mỹ ({vn_window} giờ VN) — đợi phiên mở để khớp chuẩn NEXT_OPEN_MARKET."
         return True, ""
 
     if m == "VN_STOCK":
@@ -237,7 +261,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.07"
+#property version   "2.08"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -684,7 +708,7 @@ void ExecuteCommandObject(string cmdObj) {{
       if(ok && fillLots <= 0.0) fillLots = vol;
       outSl = slPrice;
       outTp = tpPrice;
-      if(!ok) err = g_trade.ResultRetcodeDescription();
+      if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
       // For PYRAMID_ADD, unify protective SL across ALL bot tickets on this symbol (NEVER lower an existing SL!)
       if(ok && action == "PYRAMID_ADD" && slPrice > 0) {{
          for(int j = PositionsTotal() - 1; j >= 0; j--) {{
@@ -705,10 +729,12 @@ void ExecuteCommandObject(string cmdObj) {{
       }}
    }}
    else if(action == "PARTIAL_CLOSE") {{
+      bool found = false;
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+            found = true;
             double curVol = PositionGetDouble(POSITION_VOLUME);
             double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
             double closeVol = NormalizeLot(sym, lots);
@@ -721,12 +747,13 @@ void ExecuteCommandObject(string cmdObj) {{
                if(slPrice > 0) {{
                   for(int ptTry = 0; ptTry < 3; ptTry++) {{
                      ok = g_trade.PositionModify(tk, slPrice, 0.0);
-                     if(ok || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                     if(ok || g_trade.ResultRetcode() == 10025) {{ ok = true; break; }}
+                     if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                      Sleep(300);
                   }}
                }} else ok = true;
                outSl = slPrice;
-               if(!ok) err = g_trade.ResultRetcodeDescription();
+               if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
             }} else {{
                for(int pcTry = 0; pcTry < 3; pcTry++) {{
                   ok = g_trade.PositionClosePartial(tk, closeVol);
@@ -737,16 +764,17 @@ void ExecuteCommandObject(string cmdObj) {{
                fillLots = closeVol;
                if(ok && slPrice > 0) {{
                   for(int pmTry = 0; pmTry < 3; pmTry++) {{
-                     if(g_trade.PositionModify(tk, slPrice, 0.0) || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                     if(g_trade.PositionModify(tk, slPrice, 0.0) || g_trade.ResultRetcode() == 10025 || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                      Sleep(300);
                   }}
                   outSl = slPrice;
                }}
-               if(!ok) err = g_trade.ResultRetcodeDescription();
+               if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
             }}
             break;
          }}
       }}
+      if(!found) {{ ok = false; err = "Position not found for PARTIAL_CLOSE"; }}
    }}
    else if(action == "UPDATE_SL") {{
       // Update SL across ALL bot tickets on this symbol (supports risk-free Pyramiding!)
@@ -781,7 +809,7 @@ void ExecuteCommandObject(string cmdObj) {{
                Sleep(300);
             }}
             if(modOk) {{ ok = true; outSl = tkSl; outTp = curTp; }}
-            else if(StringLen(err) == 0) err = g_trade.ResultRetcodeDescription();
+            else if(StringLen(err) == 0) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
          }}
       }}
       if(!anyFound) {{ ok = true; err = "Already closed on MT5"; }}
@@ -801,7 +829,7 @@ void ExecuteCommandObject(string cmdObj) {{
                if(clsOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                Sleep(350);
             }}
-            if(!clsOk) {{ allOk = false; err = g_trade.ResultRetcodeDescription(); }}
+            if(!clsOk) {{ allOk = false; err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode()); }}
             else fillPx = g_trade.ResultPrice();
          }}
       }}
@@ -820,7 +848,7 @@ void ExecuteCommandObject(string cmdObj) {{
                if(pOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                Sleep(350);
             }}
-            if(!pOk) ok = false;
+            if(!pOk) {{ ok = false; if(StringLen(err) == 0) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode()); }}
          }}
       }}
    }}
