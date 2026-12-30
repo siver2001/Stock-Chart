@@ -424,13 +424,13 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 2.5) < 1e-6
-    assert "V3.1" in accts_after["bot_gold_4h1d_keltner"]["name"]
+    assert "V3.2" in accts_after["bot_gold_4h1d_keltner"]["name"]
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.1" in accts_after["bot_crypto_1d_supertrend"]["name"]
+    assert "V3.2" in accts_after["bot_crypto_1d_supertrend"]["name"]
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.1" in accts_after["us_mega15_1d_rsi2"]["name"]
+    assert "V3.2" in accts_after["us_mega15_1d_rsi2"]["name"]
     # Legacy alias P6_GOLDEN_0LIQ still resolves cleanly with 0 changes
     res_alias = bot_router.bot_apply_sizing_profile(
         bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST", rename_to_standard=True),
@@ -441,6 +441,52 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     print("[PASS] V3.1 Standard Default: Gold x8/R2.5 + Crypto SL2.0S/R3.0-2.5/Cap10%/Alt1.5x + US R3.0/x2 + Clean Rename API")
 
 
+def test_v32_entry_pro_filters_and_wilder_adx_parity() -> None:
+    import numpy as np
+    import pandas as pd
+
+    # 1. Verify 0.0-diff mathematical parity of _calc_wilder_adx_at vs vectorized Wilder EWM ADX (study_entry_points)
+    rng = np.random.default_rng(123)
+    c = 100.0 * np.exp(np.cumsum(rng.normal(0.001, 0.018, size=240)))
+    h = c * (1.0 + rng.uniform(0.003, 0.022, size=240))
+    l = c * (1.0 - rng.uniform(0.003, 0.022, size=240))
+    tr = np.maximum(h - l, np.maximum(np.abs(h - np.roll(c, 1)), np.abs(l - np.roll(c, 1))))
+    tr[0] = h[0] - l[0]
+    up_m = np.diff(h, prepend=h[0])
+    dn_m = -np.diff(l, prepend=l[0])
+    pdm = np.where((up_m > dn_m) & (up_m > 0), up_m, 0.0)
+    mdm = np.where((dn_m > up_m) & (dn_m > 0), dn_m, 0.0)
+    p = 14.0
+    atr_w = pd.Series(tr).ewm(alpha=1.0 / p, adjust=False).mean().to_numpy(dtype=float)
+    pdi = 100.0 * pd.Series(pdm).ewm(alpha=1.0 / p, adjust=False).mean().to_numpy(dtype=float) / np.maximum(atr_w, 1e-9)
+    mdi = 100.0 * pd.Series(mdm).ewm(alpha=1.0 / p, adjust=False).mean().to_numpy(dtype=float) / np.maximum(atr_w, 1e-9)
+    dx = 100.0 * np.abs(pdi - mdi) / np.maximum(pdi + mdi, 1e-9)
+    adx_vec = pd.Series(dx).ewm(alpha=1.0 / p, adjust=False).mean().to_numpy(dtype=float)
+    for idx in (30, 100, 180, 239):
+        got = bot_engine._calc_wilder_adx_at(h, l, c, idx, period=14)
+        assert abs(got - float(adx_vec[idx])) < 1e-9, f"Wilder ADX parity mismatch at {idx}: {got} vs {adx_vec[idx]}"
+
+    # 2. Verify V3.2 Entry Pro config constants in STRATEGY_CATALOG
+    g_cat = bot_engine.STRATEGY_CATALOG["bot_gold_4h1d_keltner"]
+    c_cat = bot_engine.STRATEGY_CATALOG["bot_crypto_1d_supertrend"]
+    u_cat = bot_engine.STRATEGY_CATALOG["us_mega15_1d_rsi2"]
+    assert abs(float(g_cat["max_tr_ext_e20_atr"]) - 2.5) < 1e-9
+    assert abs(float(c_cat["long_tr_min_vol_ratio"]) - 1.0) < 1e-9
+    assert abs(float(u_cat["long_min_wilder_adx"]) - 22.0) < 1e-9
+    assert abs(float(u_cat["long_max_atr_pct"]) - 0.05) < 1e-9
+
+    # 3. Verify strong-trend synthetic series gets Wilder ADX >> 22 while flat chop gets ADX < 22
+    c_trend = np.linspace(100.0, 180.0, 80)
+    h_trend = c_trend + 1.5
+    l_trend = c_trend - 1.0
+    assert bot_engine._calc_wilder_adx_at(h_trend, l_trend, c_trend, 79, 14) > 50.0
+    c_flat = 100.0 + np.sin(np.arange(80) * 1.2) * 1.0
+    h_flat = c_flat + 1.2
+    l_flat = c_flat - 1.2
+    assert bot_engine._calc_wilder_adx_at(h_flat, l_flat, c_flat, 79, 14) < 22.0
+    print("[PASS] V3.2 Entry Pro: Wilder ADX 0.0-diff parity + Gold ExtE20<=2.5 + Crypto LongVol>=1.0 + US ADX>=22 & ATR<=5%")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -449,5 +495,6 @@ if __name__ == "__main__":
     test_us_v2_vol_target_and_death_cross_short()
     test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles()
     test_v31_golden_zero_liq_upgrades()
+    test_v32_entry_pro_filters_and_wilder_adx_parity()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 BOT ENGINE TESTS PASSED!")

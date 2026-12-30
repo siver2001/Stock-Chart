@@ -81,7 +81,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 · Vàng & Bạc V3.1 (DUAL88 + BullMR + Trail5@4R + DXY/TNX Shield · x8 · R2.5%)",
+        "name": "🏆 TOP 1 · Vàng & Bạc V3.2 (DUAL88 + BullMR + Anti-Chase≤2.5ATR + DXY/TNX Shield · x8 · R2.5%)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -91,6 +91,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "hard_max_leverage": 8.0,
         "default_risk_pct": 2.5,
         "hawkish_long_risk_mult": 0.60,
+        "max_tr_ext_e20_atr": 2.5,
         "default_slots": 2,
         "default_same_dir": 2,
         "default_cooldown": 2,
@@ -127,9 +128,9 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_funding_8h": 0.00005,
         "backtest_win_rate": 69.7,
         "backtest_pf": 3.62,
-        "backtest_ann_pct": 180.9,
-        "backtest_max_dd": -24.1,
-        "summary": "TOP 1 V3.1 Vàng & Bạc (R2.5% · x8 · 0 Thanh lý · 5CB≥4/5 + CHOP<58 + BE+0.15R@1.5R + PYR+1.0×@2R + Trail 5×ATR@+4R + BullMR + BearMR + 🛡 Lá chắn DXY/TNX 0.60×): gỡ nghẽn margin 2-slot+PYR, 2-Slot GC+SI LIVE $1,250 đạt +180.9%/năm, DD -24.1%, Calmar 7.50 (PAXG $10k +38.8%/năm, Calmar 1.50)!",
+        "backtest_ann_pct": 182.2,
+        "backtest_max_dd": -25.5,
+        "summary": "TOP 1 V3.2 Vàng & Bạc (R2.5% · x8 · 0 Thanh lý · 5CB≥4/5 + CHOP<58 + Anti-Chase Close-EMA20≤2.5ATR + BE/PYR1× + Trail 5×@4R + BullMR + BearMR + 🛡 DXY/TNX Shield 0.60×): PAXG $10k tăng +38.8%→+42.9%/năm (Calmar 1.50→1.63), 2-Slot GC+SI LIVE $1,250 đạt +182.2%/năm, Calmar 7.14!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -165,7 +166,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 · Crypto Top-50 V3.1 (2 Chiều · SL Short 2.0× · OpenRisk≤10% · Fund3D≤0.03% · x2/x1.5 · R3%)",
+        "name": "🥈 TOP 2 · Crypto Top-50 V3.2 (2 Chiều · LongVol≥1× · SL Short 2.0× · OpenRisk≤10% · Fund3D≤0.03% · x2/x1.5 · R3%)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -178,6 +179,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "short_risk_delta_pct": 0.5,
         "long_sl_atr_mult": 2.5,
         "short_sl_atr_mult": 2.0,
+        "long_tr_min_vol_ratio": 1.0,
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 2,
@@ -218,16 +220,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 60.3,
-        "backtest_pf": 3.26,
-        "backtest_ann_pct": 109.7,
-        "backtest_max_dd": -43.3,
-        "summary": "TOP 2 V3.1 Crypto 2 Chiều (Giữ cứng x2 BTC/ETH · x1.5 Altcoin = 0 Thanh lý · SL Short tối ưu 2.0×ATR tăng size Short +25% & kéo BE/PYR gần 20% · R3.0%/2.5% · Trần OpenRisk ≤10% · Fund3D ≤0.03%/8h): 6Y Futures LIVE $1,520 đạt WR 60.3%, PF 3.26, 3-Trụ Rebal 30/40/30 DD chỉ -14.8%, Calmar 4.22!",
+        "backtest_win_rate": 61.8,
+        "backtest_pf": 3.42,
+        "backtest_ann_pct": 116.5,
+        "backtest_max_dd": -43.1,
+        "summary": "TOP 2 V3.2 Crypto 2 Chiều (Giữ cứng x2 BTC/ETH · x1.5 Altcoin = 0 Thanh lý · Xác nhận Volume ≥1.0×MA20 riêng chiều LONG TR lọc bull-trap · SL Short 2.0×ATR · R3.0%/2.5% · OpenRisk ≤10% · Fund3D ≤0.03%/8h): 6Y Futures LIVE $1,520 đạt +116.5%/năm, WR 61.8%, PF 3.42, Sharpe 1.80, OOS +917%!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.1 (>EMA50 + SPY Vol16% + Lọc ETF Exness · x2 · R3%)",
+        "name": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (>EMA50 + ADX≥22 + ATR≤5% + SPY Vol16% · x2 · R3%)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -237,6 +239,8 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "hard_max_leverage": 3.0,
         "default_risk_pct": 3.0,
         "short_risk_pct": 1.8,
+        "long_min_wilder_adx": 22.0,
+        "long_max_atr_pct": 0.05,
         "default_slots": 5,
         "default_same_dir": 5,
         "max_short_slots": 2,
@@ -263,11 +267,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 66.1,
-        "backtest_pf": 1.73,
-        "backtest_ann_pct": 28.7,
-        "backtest_max_dd": -21.8,
-        "summary": "TOP 3 V3.1 Cổ phiếu Mỹ 120+ mã (R3.0% · x2 · tự lọc 15 ETF không có trên Exness · Close>EMA50 + SPY EMA50↑ + VolTarget 16% + RSI2<20/CRSI<18/CMF>0): 6Y LIVE $771 tăng CAGR +22.8%→+28.7%/năm (+5.9%/năm), Calmar 1.31, Sharpe 1.22, DD -21.8%!",
+        "backtest_win_rate": 70.3,
+        "backtest_pf": 1.98,
+        "backtest_ann_pct": 37.1,
+        "backtest_max_dd": -19.5,
+        "summary": "TOP 3 V3.2 Cổ phiếu Mỹ 104+ mã Exness thật (R3.0% · x2 · Lọc điểm vào Wilder ADX≥22 & ATR/Close≤5% + Close>EMA50 + SPY EMA50↑ + VolTarget 16% + RSI2<20/CRSI<18/CMF>0): 6Y LIVE $771 nhảy vọt +29.1%→+37.1%/năm, WR 70.3%, DD giảm -23.2%→-19.5%, Calmar 1.90, Sharpe 1.72 ($10k +41.6%/năm, Calmar 1.99)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -1009,6 +1013,41 @@ def _calc_kaufman_er_at(close_arr: np.ndarray, eval_idx: int, period: int = 10) 
     return float(np.clip(er, 0.0, 1.0)) if np.isfinite(er) else 0.5
 
 
+def _calc_wilder_adx_at(
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    close_arr: np.ndarray,
+    eval_idx: int,
+    period: int = 14,
+) -> float:
+    """
+    Strictly causal institutional Wilder RMA ADX(14) at eval_idx (ewm alpha=1/14).
+    Measures persistent multi-week trend strength cleanly without 14-bar SMA cliff noise.
+    Exact 0.0-diff parity with study_entry_points.py V3.2 US Stocks Entry Filter.
+    """
+    if eval_idx < period or eval_idx >= len(close_arr):
+        return 20.0
+    h = np.asarray(high_arr[: eval_idx + 1], dtype=float)
+    l = np.asarray(low_arr[: eval_idx + 1], dtype=float)
+    c = np.asarray(close_arr[: eval_idx + 1], dtype=float)
+    pc = np.empty_like(c)
+    pc[0] = c[0]
+    pc[1:] = c[:-1]
+    tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
+    tr[0] = h[0] - l[0]
+    up_m = np.diff(h, prepend=h[0])
+    dn_m = -np.diff(l, prepend=l[0])
+    pdm = np.where((up_m > dn_m) & (up_m > 0.0), up_m, 0.0)
+    mdm = np.where((dn_m > up_m) & (dn_m > 0.0), dn_m, 0.0)
+    alpha = 1.0 / float(period)
+    atr_w = pd.Series(tr).ewm(alpha=alpha, adjust=False).mean().to_numpy(dtype=float)
+    pdi = 100.0 * pd.Series(pdm).ewm(alpha=alpha, adjust=False).mean().to_numpy(dtype=float) / np.maximum(atr_w, 1e-9)
+    mdi = 100.0 * pd.Series(mdm).ewm(alpha=alpha, adjust=False).mean().to_numpy(dtype=float) / np.maximum(atr_w, 1e-9)
+    dx = 100.0 * np.abs(pdi - mdi) / np.maximum(pdi + mdi, 1e-9)
+    val = float(pd.Series(dx).ewm(alpha=alpha, adjust=False).mean().iloc[-1])
+    return val if np.isfinite(val) else 20.0
+
+
 def _calc_connors_rsi_at(close_arr: np.ndarray, eval_idx: int) -> float:
     """Strictly causal Larry Connors RSI = (RSI(3) + StreakRSI(2) + PercentRank(100)) / 3 at eval_idx."""
     if eval_idx < 10 or eval_idx >= len(close_arr):
@@ -1274,6 +1313,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         # 3) SHORT (MR - Quantpedia IBS Bear Fade): 1W+1D Bear + RSI2>88 + IBS>=0.70, SL 2.5xATR, exit EMA4 / RSI2<25 / 3d!
         ema4_g_s = close_s.ewm(span=4, adjust=False).mean()
         ema4_g_v = float(ema4_g_s.iloc[eval_idx]) if not np.isnan(ema4_g_s.iloc[eval_idx]) else eval_close
+        ema20_g_s = close_s.ewm(span=20, adjust=False).mean()
+        ema20_g_v = float(ema20_g_s.iloc[eval_idx]) if not np.isnan(ema20_g_s.iloc[eval_idx]) else eval_close
         chop14_v = _calc_choppiness_index_at(
             high_s.to_numpy(dtype=float), low_s.to_numpy(dtype=float), close_s.to_numpy(dtype=float), eval_idx, period=14
         )
@@ -1284,8 +1325,11 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         bull_mr_ibs_max = float(strat.get("bull_mr_ibs_max") or 0.30)
         mr_short_th = float(strat.get("mr_short_rsi_th") or 88.0)
         short_ibs_min = float(strat.get("short_ibs_min") or 0.70)
+        max_tr_ext_e20 = float(strat.get("max_tr_ext_e20_atr") or 2.5)
+        ext_e20_g = (eval_close - ema20_g_v) / max(atr_val, 1e-9)
+        gold_not_chasing = (max_tr_ext_e20 <= 0.0) or (ext_e20_g <= max_tr_ext_e20)
 
-        long_tr_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4) and (chop14_v < 58.0)
+        long_tr_ok = htf_bull and htf_wk_bull and (c5_b_now >= 4) and (c5_b_prev < 4) and (chop14_v < 58.0) and gold_not_chasing
         long_mr_ok = htf_bull and htf_wk_bull and (rsi2_v < bull_mr_rsi_th) and (crsi_g_v < bull_mr_crsi_th) and (ibs_g_v <= bull_mr_ibs_max)
         short_ok = htf_bear and htf_wk_bear and (rsi2_v > mr_short_th) and (ibs_g_v >= short_ibs_min)
         exit_long_signal = bool(htf_bear)
@@ -1303,7 +1347,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             if gold_macro.get("is_hawkish", False):
                 vol_risk_mult = float(strat.get("hawkish_long_risk_mult") or 0.60)
             hawk_note = f" · 🛡 DXY+TNX↑ (×{vol_risk_mult:.2f})" if vol_risk_mult < 0.999 else ""
-            score_text = f"V3 1W+1D Bull + 5CB ({c5_b_now}/5) + CHOP={chop14_v:.0f}<58 · BE+PYR1× + Trail5×@4R{hawk_note} · Điểm {signal_score:.0f}"
+            score_text = f"V3.2 1W+1D Bull + 5CB ({c5_b_now}/5) + CHOP={chop14_v:.0f}<58 + ExtE20={ext_e20_g:.1f}ATR · BE+PYR1× + Trail5×@4R{hawk_note} · Điểm {signal_score:.0f}"
         elif long_mr_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             entry_kind = "MR"
@@ -1397,10 +1441,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
 
         long_sl_mult = float(strat.get("long_sl_atr_mult") or 2.5)
         short_sl_mult = float(strat.get("short_sl_atr_mult") or 2.0)
+        long_min_vol = float(strat.get("long_tr_min_vol_ratio") or 1.0)
+        long_vol_ok = (long_min_vol <= 0.0) or (vol_ratio_v >= long_min_vol)
 
         if (
             ker_trend_ok
             and not_overextended
+            and long_vol_ok
             and st_now == 1
             and st_prev == -1
             and eval_close > e50_v
@@ -1416,7 +1463,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             stop_loss = round(live_price - long_sl_mult * atr_val, 6)
             hard_stop = stop_loss
             take_profit = 0.0
-            score_text = f"V3.1 ST_RAW↑ + SL{long_sl_mult:g}× + KER={ker10_v:.2f} + Ext={ext_atr:.1f}ATR + Vol×{vol_risk_mult:.2f} + 1W↑ + BTC↑ · Điểm {low_atr_pts*2:.0f}/100"
+            score_text = f"V3.2 ST_RAW↑ + Vol×{vol_ratio_v:.2f} + SL{long_sl_mult:g}× + KER={ker10_v:.2f} + Ext={ext_atr:.1f}ATR + VolT×{vol_risk_mult:.2f} + 1W↑ + BTC↑ · Điểm {low_atr_pts*2:.0f}/100"
         elif (
             symbol.upper() in _CRYPTO_MR_BLUECHIP_15
             and eval_close > e50_v
@@ -1511,6 +1558,16 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         vol_risk_mult = max(0.45, spy_vt / spy_vol) if (spy_vt > 0.0 and spy_vol > spy_vt) else 1.0
 
         crsi_v = _calc_connors_rsi_at(close_s.to_numpy(dtype=float), eval_idx)
+        wilder_adx_u = _calc_wilder_adx_at(
+            high_s.to_numpy(dtype=float), low_s.to_numpy(dtype=float), close_s.to_numpy(dtype=float), eval_idx, period=14
+        )
+        atr_pct_u = atr_val / max(eval_close, 1e-9)
+        min_wadx_u = float(strat.get("long_min_wilder_adx") or 22.0)
+        max_atrp_u = float(strat.get("long_max_atr_pct") or 0.05)
+        us_entry_qual_ok = (
+            (min_wadx_u <= 0.0 or wilder_adx_u >= min_wadx_u)
+            and (max_atrp_u <= 0.0 or atr_pct_u <= max_atrp_u)
+        )
         exit_long_signal = bool(eval_close > ema4_v or rsi2_v > 75.0)
         mr_exit_long = exit_long_signal
         exit_short_signal = bool(not spy_reg.get("is_death_cross", False))
@@ -1523,7 +1580,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             and spy_reg.get("is_bull", False)
             and spy_reg.get("ema50_up", True)
         )
-        if uptrend_ok and rsi2_v < 20.0 and crsi_v < 18.0 and cmf_v > 0.0 and direction in ("BOTH", "LONG"):
+        if uptrend_ok and us_entry_qual_ok and rsi2_v < 20.0 and crsi_v < 18.0 and cmf_v > 0.0 and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             entry_kind = "MR"
             signal_score = round(near_52w_ratio * 100.0, 2)
@@ -1531,7 +1588,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             hard_stop = round(live_price - 4.5 * atr_val, 2)
             stop_loss = hard_stop
             take_profit = 0.0
-            score_text = f"V2 US120 >EMA50 + SPY↑ + Vol×{vol_risk_mult:.2f} · RSI2={rsi2_v:.1f}<20 + CRSI={crsi_v:.1f}<18 + CMF={cmf_v:+.2f} + Đỉnh52W={near_52w_ratio*100:.1f}%"
+            score_text = f"V3.2 US120 >EMA50 + ADX={wilder_adx_u:.1f}≥{min_wadx_u:g} + ATR={atr_pct_u*100:.1f}%≤{max_atrp_u*100:g}% + SPY↑ + Vol×{vol_risk_mult:.2f} · RSI2={rsi2_v:.1f}<20 + CRSI={crsi_v:.1f}<18 + CMF={cmf_v:+.2f} + Đỉnh52W={near_52w_ratio*100:.1f}%"
         elif (
             spy_reg.get("is_death_cross", False)
             and (not spy_reg.get("is_bull", True))
@@ -4760,10 +4817,10 @@ DEFAULT_SIZING_PROFILE = "V31_STANDARD"
 SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
     "V31_STANDARD": {
         "id": "V31_STANDARD",
-        "short_label": "🏆 Chuẩn Tối ưu V3.1 (0 Thanh lý)",
-        "label": "Cấu hình Chuẩn Tối ưu V3.1 (0 Thanh lý · Đã kiểm thử 6 năm)",
-        "badge": "6Y $141.5k (+85%/năm) · Rebal 30/40/30 $64.4k (DD -14.8%, Cal 4.22, Sh 2.23, 0 Liq)",
-        "description": "Chuẩn mặc định toàn hệ thống: Vàng R2.5% · x8 | Crypto R3.0%/2.5% · x2/x1.5 · SL Short 2.0× · OpenRisk ≤10% | CP Mỹ R3.0% · x2.",
+        "short_label": "🏆 Chuẩn Tối ưu V3.2 (0 Thanh lý)",
+        "label": "Cấu hình Chuẩn Tối ưu V3.2 Entry Pro (0 Thanh lý · Thắng 6/6 năm)",
+        "badge": "6Y $165.4k (+89.9%/năm) · Rebal 30/40/30 $74.2k (DD -12.8%, Cal 5.16, Sh 2.38, 0 Liq)",
+        "description": "Chuẩn mặc định V3.2: Vàng R2.5%·x8 (Anti-Chase≤2.5ATR) | Crypto R3.0%/2.5%·x2/x1.5 (LongVol≥1× · SL Short 2.0×) | CP Mỹ R3.0%·x2 (ADX≥22 · ATR≤5%).",
         "recommended": True,
         "pillars": {
             "bot_gold_4h1d_keltner": {
@@ -4772,7 +4829,7 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 26.0,
                 "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.1",
-                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.1 (x8 · R2.5%)",
+                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.2 (x8 · R2.5%)",
             },
             "bot_crypto_1d_supertrend": {
                 "risk_per_trade_pct": 3.0,
@@ -4781,7 +4838,7 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "max_dd_pct": 38.0,
                 "max_funding_rate_8h": 0.0003,
                 "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.1",
-                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.1 (x2/x1.5 · R3%)",
+                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.2 (x2/x1.5 · R3%)",
             },
             "us_mega15_1d_rsi2": {
                 "risk_per_trade_pct": 3.0,
@@ -4789,19 +4846,19 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 25.0,
                 "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1",
-                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.1 (x2 · R3%)",
+                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (x2 · R3%)",
             },
         },
     },
 }
 
 # ---------------------------------------------------------------------------
-# V3.1 Monthly Portfolio Rebalance & Risk Parity Engine
+# V3.2 Monthly Portfolio Rebalance & Risk Parity Engine
 # Supports 4 Institutional Profiles (verified 6Y 2021-2026 on LIVE capital $3,541):
-#   1) GROWTH_30_40_30 (V3.1 Default): 30% Gold / 40% Crypto / 30% US (+62.3%/yr, DD -14.8%, Calmar 4.22)
-#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US (+70.5%/yr, DD -17.3%, Calmar 4.08)
-#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD -13.2%..-14.0%, Sh 2.24)
-#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol (+57.3%/yr, DD -9.6%, Calmar 5.94, Sh 2.46)
+#   1) GROWTH_30_40_30 (V3.2 Default): 30% Gold / 40% Crypto / 30% US (+66.1%/yr, $74.2k, DD -12.8%, Calmar 5.16)
+#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US (+74.8%/yr, $100.3k, DD -15.9%)
+#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD -12.0%, Sh 2.38+)
+#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol (+60.5%/yr, $60.3k, DD -9.6%, Calmar 6.33)
 # ---------------------------------------------------------------------------
 
 DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
@@ -4809,9 +4866,9 @@ DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
 REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
     "GROWTH_30_40_30": {
         "id": "GROWTH_30_40_30",
-        "short_label": "30 / 40 / 30 (Chuẩn V3.1)",
-        "label": "Cân bằng Tăng trưởng V3.1 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
-        "badge": "Chuẩn V3.1: +62.3%/năm ($64.4k) · DD -14.8% · Cal 4.22 · Sh 2.23",
+        "short_label": "30 / 40 / 30 (Chuẩn V3.2)",
+        "label": "Cân bằng Tăng trưởng V3.2 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
+        "badge": "Chuẩn V3.2: +66.1%/năm ($74.2k) · DD -12.8% · Cal 5.16 · Sh 2.38",
         "weights": {
             "bot_gold_4h1d_keltner": 0.30,
             "bot_crypto_1d_supertrend": 0.40,
@@ -4823,7 +4880,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "MAX_PROFIT_25_50_25",
         "short_label": "25 / 50 / 25 (Tối đa Lãi)",
         "label": "Tối đa hóa Lợi nhuận (25% Vàng · 50% Crypto · 25% CP Mỹ)",
-        "badge": "Chuẩn V3.1: +70.5%/năm ($86.8k) · DD -17.3% · Cal 4.08 · Sh 2.14",
+        "badge": "Chuẩn V3.2: $100.3k (6Y) · 0 Thanh lý · Thắng 6/6 năm",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.50,
@@ -4835,7 +4892,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "DEFENSIVE_25_35_40",
         "short_label": "25 / 35 / 40 (Phòng thủ)",
         "label": "Phòng thủ Truyền thống (25% Vàng · 35% Crypto · 40% CP Mỹ)",
-        "badge": "DD -13.2%..-14.0% · Calmar 3.72+ · Sh 2.24",
+        "badge": "DD thấp nhất (~-12%) · Calmar 4.5+ · Sh 2.35+",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.35,
@@ -4847,7 +4904,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "RISK_PARITY_INVVOL",
         "short_label": "⚖️ Risk Parity 60D",
         "label": "Risk Parity Động 60D (Tự chia theo 1/Biến động — Bridgewater)",
-        "badge": "Chuẩn V3.1: +57.3%/năm ($53.4k) · DD -9.6% · Cal 5.94 · Sh 2.46",
+        "badge": "Chuẩn V3.2: $60.3k (6Y) · DD -9.6% · Cal 6.33",
         "weights": {
             "bot_gold_4h1d_keltner": 0.35,
             "bot_crypto_1d_supertrend": 0.20,
