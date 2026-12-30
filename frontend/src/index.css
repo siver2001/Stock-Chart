@@ -2202,9 +2202,31 @@ body.theme-light .tv-wl-group-header:hover {
   background-color: rgba(14, 165, 233, 0.18);
   color: #38bdf8;
 }
-.tv-wl-origin-badge.origin-coin {
+.tv-wl-origin-badge.origin-coin,
+.tv-wl-origin-badge.origin-bn,
+.tv-wl-origin-badge.origin-bf {
   background-color: rgba(243, 186, 47, 0.18);
   color: #f5b942;
+}
+.tv-wl-origin-badge.origin-bf {
+  background-color: rgba(234, 179, 8, 0.22);
+  color: #facc15;
+}
+.tv-wl-origin-badge.origin-ex {
+  background-color: rgba(250, 204, 21, 0.2);
+  color: #fde047;
+}
+.tv-wl-origin-badge.origin-cb {
+  background-color: rgba(0, 82, 255, 0.22);
+  color: #60a5fa;
+}
+.tv-wl-origin-badge.origin-bb {
+  background-color: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+.tv-wl-origin-badge.origin-ok {
+  background-color: rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
 }
 .tv-wl-origin-badge.origin-fx {
   background-color: rgba(16, 185, 129, 0.16);
@@ -2748,12 +2770,19 @@ body.theme-light .tv-wl-row.active {
   background-color: #ffffff;
   padding: 1.5px;
 }
+.tv-wl-logo-avatar.has-img.full-bleed {
+  background-color: transparent;
+  padding: 0;
+}
 .tv-wl-logo-avatar .tv-wl-logo-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   border-radius: 50%;
   display: block;
+}
+.tv-wl-logo-avatar.full-bleed .tv-wl-logo-img {
+  object-fit: cover;
 }
 .tv-wl-logo-avatar.mini {
   width: 17px;
@@ -2763,6 +2792,9 @@ body.theme-light .tv-wl-row.active {
 .tv-wl-logo-avatar.mini.has-img {
   padding: 1px;
 }
+.tv-wl-logo-avatar.mini.has-img.full-bleed {
+  padding: 0;
+}
 .tv-wl-logo-avatar.card {
   width: 26px;
   height: 26px;
@@ -2770,6 +2802,9 @@ body.theme-light .tv-wl-row.active {
 }
 .tv-wl-logo-avatar.card.has-img {
   padding: 2px;
+}
+.tv-wl-logo-avatar.card.has-img.full-bleed {
+  padding: 0;
 }
 .tv-wl-logo-avatar.modal {
   width: 30px;
@@ -2780,8 +2815,116 @@ body.theme-light .tv-wl-row.active {
 .tv-wl-logo-avatar.modal.has-img {
   padding: 2px;
 }
+.tv-wl-logo-avatar.modal.has-img.full-bleed {
+  padding: 0;
+}
 .tv-wl-logo-avatar.crypto-logo {
-  padding: 2px;
+  padding: 0;
+}
+
+/* TradingView-style Dual Overlapping Pair Emblem (Crypto Pairs & Forex / Precious Metals) */
+.tv-wl-logo-pair {
+  position: relative;
+  width: 23px;
+  height: 20px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+.tv-wl-logo-pair-base,
+.tv-wl-logo-pair-quote {
+  position: absolute;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: -0.3px;
+}
+.tv-wl-logo-pair-quote {
+  width: 13px;
+  height: 13px;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  font-size: 5.5px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.tv-wl-logo-pair-base {
+  width: 16px;
+  height: 16px;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  font-size: 6.5px;
+  border: 1.5px solid #131722;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.tv-wl-row:hover .tv-wl-logo-pair-base,
+.tv-wl-row.active .tv-wl-logo-pair-base {
+  border-color: #1e222d;
+}
+body.theme-light .tv-wl-logo-pair-base {
+  border-color: #ffffff;
+}
+body.theme-light .tv-wl-row:hover .tv-wl-logo-pair-base,
+body.theme-light .tv-wl-row.active .tv-wl-logo-pair-base {
+  border-color: #f0f3fa;
+}
+.tv-wl-logo-pair-base .tv-wl-logo-img,
+.tv-wl-logo-pair-quote .tv-wl-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+.tv-wl-logo-pair.mini {
+  width: 20px;
+  height: 17px;
+}
+.tv-wl-logo-pair.mini .tv-wl-logo-pair-quote {
+  width: 11px;
+  height: 11px;
+  font-size: 5px;
+}
+.tv-wl-logo-pair.mini .tv-wl-logo-pair-base {
+  width: 14px;
+  height: 14px;
+  font-size: 5.5px;
+  border-width: 1.25px;
+}
+.tv-wl-logo-pair.card {
+  width: 31px;
+  height: 26px;
+}
+.tv-wl-logo-pair.card .tv-wl-logo-pair-quote {
+  width: 17px;
+  height: 17px;
+  font-size: 7px;
+}
+.tv-wl-logo-pair.card .tv-wl-logo-pair-base {
+  width: 21px;
+  height: 21px;
+  font-size: 8px;
+  border-width: 1.75px;
+}
+.tv-wl-logo-pair.modal {
+  width: 34px;
+  height: 30px;
+}
+.tv-wl-logo-pair.modal .tv-wl-logo-pair-quote {
+  width: 19px;
+  height: 19px;
+  font-size: 7.5px;
+}
+.tv-wl-logo-pair.modal .tv-wl-logo-pair-base {
+  width: 23px;
+  height: 23px;
+  font-size: 8.5px;
+  border-width: 2px;
 }
 
 .tv-wl-ticker-name {
@@ -2789,6 +2932,10 @@ body.theme-light .tv-wl-row.active {
   font-weight: 700;
   color: #f0f3fa;
   letter-spacing: 0.1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 body.theme-light .tv-wl-ticker-name {
   color: #131722;

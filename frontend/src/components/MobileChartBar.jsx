@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { ALL_TIMEFRAME_GROUPS } from './TradingViewHeader'
 import { StockLogo } from './TradingViewWatchlist'
-import { formatMarketPrice, getSymbolMeta } from '../utils/marketMeta'
+import { formatDisplaySymbol, formatMarketPrice, getSymbolMeta } from '../utils/marketMeta'
 import MobileBottomSheet from './MobileBottomSheet'
 
 const CHART_TYPES = [
@@ -67,7 +67,9 @@ export function MobileChartTopBar({
       >
         <StockLogo symbol={activeSymbol} size={22} />
         <div className="tv-mob-sym-meta">
-          <span className="tv-mob-sym-code">{activeSymbol}</span>
+          <span className="tv-mob-sym-code" title={activeSymbol}>
+            {formatDisplaySymbol(activeSymbol)}
+          </span>
           <span className="tv-mob-sym-ex">{meta?.exchange || 'HOSE'}</span>
         </div>
         <ChevronDown size={14} className="tv-mob-sym-chev" />

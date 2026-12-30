@@ -13,6 +13,287 @@ const FX_CCY_CODES = new Set([
   'PLN', 'CZK', 'HUF', 'DKK', 'TWD', 'MYR', 'IDR', 'PHP', 'BRL',
 ])
 
+const CCY_TO_COUNTRY = {
+  USD: 'US', EUR: 'EU', GBP: 'GB', JPY: 'JP', AUD: 'AU', NZD: 'NZ',
+  CAD: 'CA', CHF: 'CH', CNY: 'CN', CNH: 'CN', HKD: 'HK', SGD: 'SG',
+  KRW: 'KR', VND: 'VN', THB: 'TH', TRY: 'TR', INR: 'IN', MXN: 'MX',
+  ZAR: 'ZA', SEK: 'SE', NOK: 'NO', PLN: 'PL', CZK: 'CZ', HUF: 'HU',
+  DKK: 'DK', TWD: 'TW', MYR: 'MY', IDR: 'ID', PHP: 'PH', BRL: 'BR',
+}
+
+const CRYPTO_QUOTE_SUFFIXES = ['USDT', 'USDC', 'BUSD', 'FDUSD', 'TUSD', 'USD', 'EUR', 'BTC', 'ETH', 'BNB']
+
+const TV_CRYPTO_SLUG_ALIASES = {
+  RENDER: 'RNDR',
+  MATIC: 'MATIC',
+  POL: 'POL',
+  LUNA2: 'LUNA',
+  BEAMX: 'BEAM',
+  RONIN: 'RON',
+  XBT: 'BTC',
+}
+
+const TV_INDEX_SVG_MAP = {
+  SPX: 'indices/s-and-p-500.svg',
+  '^GSPC': 'indices/s-and-p-500.svg',
+  NDX: 'indices/nasdaq-100.svg',
+  '^NDX': 'indices/nasdaq-100.svg',
+  DJI: 'indices/dow-30.svg',
+  '^DJI': 'indices/dow-30.svg',
+  DXY: 'indices/u-s-dollar-index.svg',
+  'DX-Y.NYB': 'indices/u-s-dollar-index.svg',
+  DAX: 'indices/dax.svg',
+  '^GDAXI': 'indices/dax.svg',
+  N225: 'indices/nikkei-225.svg',
+  '^N225': 'indices/nikkei-225.svg',
+  HSI: 'indices/hang-seng.svg',
+  '^HSI': 'indices/hang-seng.svg',
+  FTSE: 'indices/uk-100.svg',
+  '^FTSE': 'indices/uk-100.svg',
+  KOSPI: 'country/KR.svg',
+  '^KS11': 'country/KR.svg',
+  VNINDEX: 'country/VN.svg',
+  VN30: 'country/VN.svg',
+  HNXINDEX: 'country/VN.svg',
+  HNX30: 'country/VN.svg',
+  UPCOMINDEX: 'country/VN.svg',
+}
+
+const TV_FUTURES_SVG_MAP = {
+  'GC=F': 'metal/gold.svg',
+  'SI=F': 'metal/silver.svg',
+  'HG=F': 'metal/copper.svg',
+  'PL=F': 'metal/platinum.svg',
+  'PA=F': 'metal/palladium.svg',
+  'CL=F': 'crude-oil.svg',
+  'BZ=F': 'crude-oil.svg',
+  'NG=F': 'natural-gas.svg',
+  'ES=F': 'indices/s-and-p-500.svg',
+  'NQ=F': 'indices/nasdaq-100.svg',
+  'YM=F': 'indices/dow-30.svg',
+  'RTY=F': 'indices/russell-2000.svg',
+}
+
+const TV_LOGO_BASE = 'https://s3-symbol-logo.tradingview.com'
+
+const CRYPTO_EXCHANGE_PREFIXES = new Set([
+  'BINANCE', 'BINANCEF', 'BINANCE_FUTURES', 'BINANCEPERP',
+  'CRYPTO', 'COINBASE', 'CB', 'BYBIT', 'OKX', 'MEXC', 'BITGET', 'KRAKEN',
+])
+
+const PERP_EXCHANGE_PREFIXES = new Set(['BINANCEF', 'BINANCE_FUTURES', 'BINANCEPERP'])
+
+export function parseSymbolParts(symbol = '') {
+  const raw = String(symbol || '').trim().toUpperCase()
+  if (!raw) {
+    return { raw: '', exchangePrefix: '', body: '', isPerp: false }
+  }
+  let exchangePrefix = ''
+  let body = raw
+  if (raw.includes(':')) {
+    const idx = raw.indexOf(':')
+    exchangePrefix = raw.slice(0, idx)
+    body = raw.slice(idx + 1)
+  }
+  const isPerp = PERP_EXCHANGE_PREFIXES.has(exchangePrefix) || body.endsWith('.P') || body.endsWith('-PERP')
+  const cleanBody = body.replace(/(\.P|-PERP)$/, '')
+  return { raw, exchangePrefix, body: cleanBody, isPerp }
+}
+
+export function extractCryptoPair(symbol = '') {
+  const { exchangePrefix, body } = parseSymbolParts(symbol)
+  if (!body) return null
+  const normalized = body.replace(/[-/_]/g, '')
+  let base = ''
+  let quote = ''
+
+  if (body.includes('/') || body.includes('-')) {
+    const parts = body.split(/[/-]/).filter(Boolean)
+    if (parts.length === 2) {
+      base = parts[0]
+      quote = parts[1]
+    }
+  }
+  if (!base) {
+    for (const q of CRYPTO_QUOTE_SUFFIXES) {
+      if (normalized.length > q.length && normalized.endsWith(q)) {
+        base = normalized.slice(0, -q.length)
+        quote = q
+        break
+      }
+    }
+  }
+  if (!base && CRYPTO_EXCHANGE_PREFIXES.has(exchangePrefix)) {
+    base = normalized
+    quote = exchangePrefix === 'COINBASE' || exchangePrefix === 'CB' ? 'USD' : 'USDT'
+  }
+  if (!base) return null
+
+  // Binance Futures 1000PEPE / 1000SHIB / 1000000MOG multiplier prefix normalization for icon lookup
+  const iconCoin = base.replace(/^(1000000|10000|1000)(?=[A-Z]{2,})/, '')
+  return { base, iconCoin: iconCoin || base, quote: quote || 'USDT' }
+}
+
+export function extractForexPair(symbol = '') {
+  const { body } = parseSymbolParts(symbol)
+  if (!body) return null
+  const clean = body.replace(/=X$/, '').replace(/[/-]/g, '')
+  if (clean.length === 6) {
+    const b = clean.slice(0, 3)
+    const q = clean.slice(3, 6)
+    const bValid = b === 'XAU' || b === 'XAG' || FX_CCY_CODES.has(b)
+    const qValid = FX_CCY_CODES.has(q)
+    if (bValid && qValid) return { base: b, quote: q }
+  }
+  return null
+}
+
+// TradingView-style clean display ticker (keeps canonical symbol intact for APIs & state)
+export function formatDisplaySymbol(symbol = '') {
+  const { raw, exchangePrefix, body, isPerp } = parseSymbolParts(symbol)
+  if (!raw) return ''
+  if (!exchangePrefix) return raw
+  if (isPerp) return `${body}.P`
+  return body
+}
+
+function buildCryptoIconUrls(coin = '') {
+  const upper = String(coin || '').trim().toUpperCase()
+  if (!upper) return []
+  const lower = upper.toLowerCase()
+  const tvSlug = TV_CRYPTO_SLUG_ALIASES[upper] || upper
+  const urls = [
+    `${TV_LOGO_BASE}/crypto/XTVC${tvSlug}.svg`,
+    `https://static.okx.com/cdn/oksupport/asset/currency/icon/${lower}.png`,
+    `https://assets.coincap.io/assets/icons/${lower}@2x.png`,
+    `https://cdn.jsdelivr.net/gh/VadimMalykhin/binance-icons@main/crypto/${lower}.svg`,
+  ]
+  if (tvSlug !== upper) {
+    urls.splice(1, 0, `${TV_LOGO_BASE}/crypto/XTVC${upper}.svg`)
+  }
+  return urls
+}
+
+function buildFiatOrMetalIconUrls(ccy = '') {
+  const upper = String(ccy || '').trim().toUpperCase()
+  if (upper === 'XAU') return [`${TV_LOGO_BASE}/metal/gold.svg`]
+  if (upper === 'XAG') return [`${TV_LOGO_BASE}/metal/silver.svg`]
+  const country = CCY_TO_COUNTRY[upper]
+  if (country) return [`${TV_LOGO_BASE}/country/${country}.svg`]
+  return buildCryptoIconUrls(upper)
+}
+
+export function getSymbolLogoSpec(symbol = '') {
+  const cleanSym = String(symbol || '').trim().toUpperCase()
+  if (!cleanSym) return null
+
+  const { body } = parseSymbolParts(cleanSym)
+  const meta = getSymbolMeta(cleanSym)
+
+  // 1. Crypto pairs -> TradingView dual overlapping icons (Base front, Quote back)
+  if (meta.category === 'crypto') {
+    const pair = extractCryptoPair(cleanSym)
+    const baseCoin = pair?.iconCoin || meta.coin?.toUpperCase() || body.replace(/(USDT|USDC|BUSD|USD)$/, '')
+    const quoteCoin = pair?.quote || meta.currency || 'USDT'
+    const baseUrls = buildCryptoIconUrls(baseCoin)
+    const quoteUrls = quoteCoin && CCY_TO_COUNTRY[quoteCoin]
+      ? buildFiatOrMetalIconUrls(quoteCoin)
+      : buildCryptoIconUrls(quoteCoin)
+
+    return {
+      kind: quoteUrls.length > 0 && quoteCoin !== baseCoin ? 'pair' : 'single',
+      fullBleed: true,
+      baseUrls,
+      quoteUrls,
+      baseLabel: (baseCoin || cleanSym).slice(0, 4),
+      quoteLabel: (quoteCoin || '').slice(0, 3),
+      bg: meta.bg || '#1e222d',
+      text: meta.text || '#ffffff',
+      exchange: meta.exchange || 'BINANCE',
+    }
+  }
+
+  // 2. Forex & Spot Precious Metals (XAUUSD, XAGUSD, EURUSD, EXNESS:XAUUSD...) -> TradingView dual icons
+  if (meta.category === 'forex') {
+    const pair = extractForexPair(cleanSym)
+    if (pair) {
+      return {
+        kind: 'pair',
+        fullBleed: true,
+        baseUrls: buildFiatOrMetalIconUrls(pair.base),
+        quoteUrls: buildFiatOrMetalIconUrls(pair.quote),
+        baseLabel: pair.base === 'XAU' ? 'Au' : pair.base === 'XAG' ? 'Ag' : pair.base.slice(0, 2),
+        quoteLabel: pair.quote.slice(0, 2),
+        bg: meta.bg || '#1d4ed8',
+        text: meta.text || '#ffffff',
+        exchange: meta.exchange || 'FX',
+      }
+    }
+  }
+
+  // 3. Global & VN Indices -> TradingView SVG
+  if (meta.category === 'index') {
+    const tvPath = TV_INDEX_SVG_MAP[body] || TV_INDEX_SVG_MAP[cleanSym]
+    return {
+      kind: 'single',
+      fullBleed: true,
+      baseUrls: tvPath ? [`${TV_LOGO_BASE}/${tvPath}`] : [],
+      baseLabel: meta.label || body.slice(0, 3),
+      bg: meta.bg || '#2962ff',
+      text: meta.text || '#ffffff',
+      exchange: meta.exchange || 'INDEX',
+    }
+  }
+
+  // 4. Commodities & Futures -> TradingView SVG
+  if (meta.category === 'futures') {
+    const tvPath = TV_FUTURES_SVG_MAP[body] || TV_FUTURES_SVG_MAP[cleanSym]
+    return {
+      kind: 'single',
+      fullBleed: true,
+      baseUrls: tvPath ? [`${TV_LOGO_BASE}/${tvPath}`] : [],
+      baseLabel: meta.label || body.slice(0, 3),
+      bg: meta.bg || '#d97706',
+      text: meta.text || '#ffffff',
+      exchange: meta.exchange || 'FUTURES',
+    }
+  }
+
+  // 5. US / International Stocks & ETFs (including EXNESS:NVDA, NASDAQ:AAPL, BRK-B, 0700.HK, SAP.DE)
+  if (meta.category === 'global_stock' || meta.category === 'etf') {
+    const tk = encodeURIComponent(body)
+    const fmpTk = encodeURIComponent(body.replace('-', '.'))
+    const urls = [
+      `https://assets.parqet.com/logos/symbol/${tk}?format=svg`,
+      `https://cdn.jsdelivr.net/gh/nvstly/icons@main/ticker_icons/${tk}.png`,
+      `https://financialmodelingprep.com/image-stock/${fmpTk}.png`,
+    ]
+    return {
+      kind: 'single',
+      fullBleed: false,
+      baseUrls: urls,
+      baseLabel: meta.label || body.slice(0, 4),
+      bg: meta.bg || '#2563eb',
+      text: meta.text || '#ffffff',
+      exchange: meta.exchange || 'US',
+    }
+  }
+
+  // 6. Vietnam Stocks (HOSE / HNX / UPCOM)
+  return {
+    kind: 'single',
+    fullBleed: false,
+    baseUrls: [
+      `https://cdn.simplize.vn/simplizevn/logo/${body}.jpeg`,
+      `https://cdn.simplize.vn/simplizevn/logo/${body}.png`,
+    ],
+    baseLabel: body.slice(0, 3),
+    bg: meta.bg || '',
+    text: meta.text || '#ffffff',
+    exchange: meta.exchange || 'HOSE',
+  }
+}
+
 export const GLOBAL_META_MAP = {
   // Crypto
   BTCUSDT: { exchange: 'BINANCE', category: 'crypto', type: 'SPOT CRYPTO', currency: 'USDT', bg: '#f7931a', label: 'BTC', coin: 'btc' },
@@ -195,19 +476,14 @@ export const GLOBAL_META_MAP = {
 export function isCryptoSymbol(symbol = '') {
   const s = String(symbol || '').trim().toUpperCase()
   if (!s) return false
-  if (
-    s.startsWith('BINANCE:') ||
-    s.startsWith('BINANCEF:') ||
-    s.startsWith('BINANCE_FUTURES:') ||
-    s.startsWith('BINANCEPERP:') ||
-    s.startsWith('CRYPTO:') ||
-    s.startsWith('COINBASE:') ||
-    s.startsWith('CB:') ||
-    s.startsWith('BYBIT:') ||
-    s.startsWith('OKX:')
-  ) return true
-  if (GLOBAL_META_MAP[s]?.category === 'crypto') return true
-  return s.length >= 5 && (s.endsWith('USDT') || s.endsWith('USDC') || s.endsWith('BUSD')) && /^[A-Z0-9]+$/.test(s)
+  const { exchangePrefix, body } = parseSymbolParts(s)
+  if (CRYPTO_EXCHANGE_PREFIXES.has(exchangePrefix)) return true
+  if (GLOBAL_META_MAP[s]?.category === 'crypto' || GLOBAL_META_MAP[body]?.category === 'crypto') return true
+  return (
+    body.length >= 5 &&
+    (body.endsWith('USDT') || body.endsWith('USDC') || body.endsWith('BUSD') || body.endsWith('FDUSD')) &&
+    /^[A-Z0-9]+$/.test(body)
+  )
 }
 
 export function isForexSymbol(symbol = '') {
@@ -247,19 +523,58 @@ export function getSymbolMeta(symbol = '') {
   }
   if (GLOBAL_META_MAP[s]) return GLOBAL_META_MAP[s]
   if (s.includes(':')) {
-    const [ex, base] = s.split(':', 2)
-    const isCbUsd = ex === 'COINBASE' && !base.includes('USDT')
+    const { exchangePrefix: ex, body, isPerp } = parseSymbolParts(s)
+    if (ex === 'HOSE' || ex === 'HNX' || ex === 'UPCOM' || ex === 'VN') {
+      return { exchange: ex === 'VN' ? 'HOSE' : ex, category: 'vn_stock', type: 'STOCK', currency: 'VND', label: body.slice(0, 3) }
+    }
+    const baseMeta = GLOBAL_META_MAP[body]
+    const isCrypto = isCryptoSymbol(s) || baseMeta?.category === 'crypto'
+    const isFx = !isCrypto && (isForexSymbol(s) || baseMeta?.category === 'forex')
+    const cryptoPair = isCrypto ? extractCryptoPair(s) : null
+    const isCbUsd = (ex === 'COINBASE' || ex === 'CB') && !body.includes('USDT')
+    const resolvedCategory = isCrypto
+      ? 'crypto'
+      : isFx
+      ? 'forex'
+      : baseMeta?.category || 'global_stock'
+    const resolvedType = isCrypto
+      ? isPerp
+        ? 'PERP FUTURES'
+        : 'SPOT CRYPTO'
+      : ex === 'EXNESS'
+      ? 'EXNESS CFD'
+      : isFx
+      ? 'FOREX'
+      : baseMeta?.type || 'STOCK'
+    const resolvedCurrency = isCbUsd
+      ? 'USD'
+      : isCrypto
+      ? cryptoPair?.quote || baseMeta?.currency || 'USDT'
+      : baseMeta?.currency || 'USD'
+
     return {
+      ...(baseMeta || {}),
       exchange: ex,
-      category: isCryptoSymbol(s) ? 'crypto' : isForexSymbol(s) ? 'forex' : 'global_stock',
-      type: isCryptoSymbol(s) ? 'SPOT CRYPTO' : isForexSymbol(s) ? 'FOREX' : 'STOCK',
-      currency: isCbUsd ? 'USD' : (isCryptoSymbol(s) ? 'USDT' : 'USD'),
-      label: base.slice(0, 4),
+      category: resolvedCategory,
+      type: resolvedType,
+      currency: resolvedCurrency,
+      coin: cryptoPair?.iconCoin?.toLowerCase() || baseMeta?.coin,
+      label: baseMeta?.label || (cryptoPair?.iconCoin || body).slice(0, 4),
     }
   }
   if (isCryptoSymbol(s)) {
-    const base = s.replace(/(USDT|USDC|BUSD)$/, '')
-    return { exchange: 'BINANCE', category: 'crypto', type: 'SPOT CRYPTO', currency: 'USDT', coin: base.toLowerCase(), label: base.slice(0, 4), bg: '#f3ba2f', text: '#0b0e14' }
+    const pair = extractCryptoPair(s)
+    const base = pair?.iconCoin || s.replace(/(USDT|USDC|BUSD|FDUSD)$/, '')
+    return {
+      exchange: 'BINANCE',
+      category: 'crypto',
+      type: s.endsWith('.P') ? 'PERP FUTURES' : 'SPOT CRYPTO',
+      currency: pair?.quote || 'USDT',
+      coin: base.toLowerCase(),
+      label: base.slice(0, 4),
+      bg: '#f3ba2f',
+      text: '#0b0e14',
+    }
   }
   if (isForexSymbol(s)) {
     return { exchange: 'FX', category: 'forex', type: 'FOREX', currency: 'USD', label: s.slice(0, 2), bg: '#1d4ed8' }

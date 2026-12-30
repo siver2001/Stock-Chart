@@ -33,6 +33,8 @@ import {
   getSymbolMeta,
   getPricePrecision,
   formatMarketPrice,
+  formatDisplaySymbol,
+  getSymbolLogoSpec,
   WATCHLIST_MARKET_FILTERS,
   getSymbolMarketGroup,
   getSymbolCountryTag,
@@ -167,67 +169,139 @@ export function getStockBrand(sym = '') {
   }
 }
 
-// Real Company Logo Component with high-fidelity fallback to brand circle
-const INDEX_LOGO_SET = new Set(['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'])
+// Module-level failed URL memory so fallback CDNs resolve instantly without re-fetching 404s
+const FAILED_LOGO_URLS = new Set()
 
-export const StockLogo = React.memo(function StockLogo({ symbol = '', size = 'normal', className = '' }) {
-  const [loadFailed, setLoadFailed] = useState(false)
-  const cleanSym = (symbol || '').trim().toUpperCase()
-  const brand = getStockBrand(cleanSym)
-  const isGlobal = isGlobalSymbol(cleanSym)
-  const meta = isGlobal ? getSymbolMeta(cleanSym) : null
+function pickNextValidUrlIndex(urls = [], startIdx = 0) {
+  for (let i = startIdx; i < urls.length; i++) {
+    if (urls[i] && !FAILED_LOGO_URLS.has(urls[i])) return i
+  }
+  return -1
+}
+
+function LogoCircle({
+  urls = [],
+  label = '',
+  bg = '#1e222d',
+  fg = '#ffffff',
+  fullBleed = false,
+  className = '',
+  style = undefined,
+  title = '',
+}) {
+  const urlsKey = urls.join('|')
+  const [urlIdx, setUrlIdx] = useState(() => pickNextValidUrlIndex(urls, 0))
 
   useEffect(() => {
-    setLoadFailed(false)
-  }, [cleanSym])
+    setUrlIdx(pickNextValidUrlIndex(urls, 0))
+  }, [urlsKey])
 
-  if (!cleanSym) return null
+  const activeUrl = urlIdx >= 0 && urlIdx < urls.length ? urls[urlIdx] : ''
 
-  // Crypto: high-res coin icon from CoinCap CDN with clean color badge fallback
-  if (isGlobal && meta?.coin && !loadFailed) {
+  if (activeUrl) {
     return (
       <div
-        className={`tv-wl-logo-avatar ${size} ${className} has-img crypto-logo`}
-        style={{ backgroundColor: meta.bg || '#1e222d' }}
-        title={cleanSym}
+        className={`${className} has-img ${fullBleed ? 'full-bleed' : ''}`}
+        style={style}
+        title={title}
       >
         <img
-          src={`https://assets.coincap.io/assets/icons/${meta.coin}@2x.png`}
-          alt={cleanSym}
+          src={activeUrl}
+          alt={label}
           className="tv-wl-logo-img"
           loading="lazy"
-          onError={() => setLoadFailed(true)}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onError={() => {
+            FAILED_LOGO_URLS.add(activeUrl)
+            setUrlIdx(pickNextValidUrlIndex(urls, urlIdx + 1))
+          }}
         />
       </div>
     )
   }
 
-  // Other Global assets (US/EU/Asia stocks, Forex, Global Indices, Futures, ETFs) or fallback
-  if (isGlobal || loadFailed || INDEX_LOGO_SET.has(cleanSym)) {
-    const bg = meta?.bg || brand.bg || brand.bgColor || '#1e222d'
-    const fg = meta?.text || brand.text || brand.color || '#ffffff'
-    const label = meta?.label || brand.label || brand.initials || cleanSym.slice(0, 3)
+  return (
+    <div
+      className={className}
+      style={{ ...(style || {}), backgroundColor: bg, color: fg }}
+      title={title}
+    >
+      <span>{label}</span>
+    </div>
+  )
+}
+
+// TradingView-grade Multi-Market Symbol Logo (Crypto Pairs, Forex Flags, Metals, US/Global/VN Stocks, Indices)
+export const StockLogo = React.memo(function StockLogo({ symbol = '', size = 'normal', className = '' }) {
+  const cleanSym = (symbol || '').trim().toUpperCase()
+  if (!cleanSym) return null
+
+  const spec = getSymbolLogoSpec(cleanSym)
+  const brand = getStockBrand(spec?.baseLabel || cleanSym)
+  const isNumericSize = typeof size === 'number' && Number.isFinite(size) && size > 0
+  const sizeClass = isNumericSize ? '' : size
+  const fallbackBg = spec?.bg || brand.bg || '#1e222d'
+  const fallbackFg = spec?.text || brand.text || '#ffffff'
+  const label = spec?.baseLabel || brand.label || cleanSym.slice(0, 3)
+  const tooltip = `${cleanSym} · ${spec?.exchange || 'HOSE'}`
+
+  // Dual overlapping TradingView pair emblem (Crypto pairs like AAVE/USDT, BTC/USD & Forex/Gold like XAU/USD, EUR/USD)
+  if (spec?.kind === 'pair') {
+    const pairStyle = isNumericSize
+      ? { width: `${Math.round(size * 1.18)}px`, height: `${size}px` }
+      : undefined
+    const baseStyle = isNumericSize
+      ? { width: `${Math.round(size * 0.78)}px`, height: `${Math.round(size * 0.78)}px`, fontSize: `${Math.max(6, Math.round(size * 0.3))}px` }
+      : undefined
+    const quoteStyle = isNumericSize
+      ? { width: `${Math.round(size * 0.64)}px`, height: `${Math.round(size * 0.64)}px`, fontSize: `${Math.max(5, Math.round(size * 0.24))}px` }
+      : undefined
+
     return (
       <div
-        className={`tv-wl-logo-avatar ${size} ${className}`}
-        style={{ backgroundColor: bg, color: fg }}
-        title={`${cleanSym} · ${meta?.exchange || 'HOSE'}`}
+        className={`tv-wl-logo-pair ${sizeClass} ${className}`}
+        style={pairStyle}
+        title={tooltip}
       >
-        <span>{label}</span>
+        <LogoCircle
+          urls={spec.quoteUrls}
+          label={spec.quoteLabel}
+          bg="#26a17b"
+          fg="#ffffff"
+          fullBleed
+          className="tv-wl-logo-pair-quote"
+          style={quoteStyle}
+        />
+        <LogoCircle
+          urls={spec.baseUrls}
+          label={label}
+          bg={fallbackBg}
+          fg={fallbackFg}
+          fullBleed
+          className="tv-wl-logo-pair-base"
+          style={baseStyle}
+        />
       </div>
     )
   }
 
+  const singleStyle = isNumericSize
+    ? { width: `${size}px`, height: `${size}px`, fontSize: `${Math.max(7, Math.round(size * 0.36))}px` }
+    : undefined
+
   return (
-    <div className={`tv-wl-logo-avatar ${size} ${className} has-img`} title={cleanSym}>
-      <img
-        src={`https://cdn.simplize.vn/simplizevn/logo/${cleanSym}.jpeg`}
-        alt={cleanSym}
-        className="tv-wl-logo-img"
-        loading="lazy"
-        onError={() => setLoadFailed(true)}
-      />
-    </div>
+    <LogoCircle
+      urls={spec?.baseUrls || []}
+      label={label}
+      bg={fallbackBg}
+      fg={fallbackFg}
+      fullBleed={Boolean(spec?.fullBleed)}
+      className={`tv-wl-logo-avatar ${sizeClass} ${className}`}
+      style={singleStyle}
+      title={tooltip}
+    />
   )
 })
 
@@ -305,7 +379,9 @@ const WatchlistRow = React.memo(function WatchlistRow({
 
         {showLogo && <StockLogo symbol={sym} />}
 
-        <span className="tv-wl-ticker-name">{sym}</span>
+        <span className="tv-wl-ticker-name" title={sym}>
+          {formatDisplaySymbol(sym)}
+        </span>
 
         {showOriginBadge && (
           <span
@@ -1874,7 +1950,9 @@ export default function TradingViewWatchlist({
                   >
                     <div className="tv-wl-sug-left">
                       <StockLogo symbol={itemTicker} size="mini" />
-                      <span className="tv-wl-sug-ticker">{itemTicker}</span>
+                      <span className="tv-wl-sug-ticker" title={itemTicker}>
+                        {formatDisplaySymbol(itemTicker)}
+                      </span>
                       <span className="tv-wl-sug-name">{item.name}</span>
                     </div>
 
@@ -2064,7 +2142,9 @@ export default function TradingViewWatchlist({
             <div className="tv-detail-ticker-group">
               <StockLogo symbol={activeSymbol} size="card" />
               <div className="tv-detail-ticker-sub">
-                <span className="tv-detail-ticker">{activeSymbol}</span>
+                <span className="tv-detail-ticker" title={activeSymbol}>
+                  {formatDisplaySymbol(activeSymbol)}
+                </span>
                 <span className="tv-detail-tf">1D · {getSymbolMeta(activeSymbol).exchange}</span>
               </div>
             </div>

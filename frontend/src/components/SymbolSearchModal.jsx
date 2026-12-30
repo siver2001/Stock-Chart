@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Search, X, Plus, Check, Globe, Sparkles } from 'lucide-react'
 import { searchSymbols } from '../api/stockApi'
 import { StockLogo } from './TradingViewWatchlist'
+import { formatDisplaySymbol } from '../utils/marketMeta'
 import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 const PRIMARY_TABS = [
@@ -298,7 +299,10 @@ export default function SymbolSearchModal({
               const isSelected = ticker === currentSymbol
               const inWatchlist = watchlistSet.has(ticker.toUpperCase())
               const isHighlighted = idx === highlightIdx
-              const displayCode = item.shortName && item.category === 'forex' ? item.shortName : ticker
+              const displayCode =
+                item.shortName && item.category === 'forex'
+                  ? item.shortName
+                  : formatDisplaySymbol(ticker)
 
               return (
                 <div
@@ -311,7 +315,9 @@ export default function SymbolSearchModal({
                     <StockLogo symbol={ticker} size="modal" />
                     <div className="tv-gs-info">
                       <div className="tv-gs-ticker-line">
-                        <span className="tv-gs-ticker">{displayCode}</span>
+                        <span className="tv-gs-ticker" title={ticker}>
+                          {displayCode}
+                        </span>
                         {isSelected && <span className="tv-gs-active-dot" title="Đang xem" />}
                       </div>
                       <div className="tv-gs-desc">
