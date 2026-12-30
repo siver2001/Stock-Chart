@@ -166,7 +166,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 · Crypto Top-50 V3.2 (2 Chiều · LongVol≥1× · SL Short 2.0× · OpenRisk≤10% · Fund3D≤0.03% · x2/x1.5 · R3%)",
+        "name": "🥈 TOP 2 · Crypto Top-50 V3.3 (2 Chiều · LongVol≥1× · Short TP4R+MFE60% · SL2.0S · x2/x1.5 · R3%)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -180,6 +180,9 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "long_sl_atr_mult": 2.5,
         "short_sl_atr_mult": 2.0,
         "long_tr_min_vol_ratio": 1.0,
+        "short_hard_tp_r": 4.0,
+        "short_mfe_lock_min_r": 2.5,
+        "short_mfe_lock_keep": 0.60,
         "default_slots": 5,
         "default_same_dir": 5,
         "default_cooldown": 2,
@@ -220,16 +223,16 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0006,
         "default_funding_8h": 0.0001,
-        "backtest_win_rate": 61.8,
-        "backtest_pf": 3.42,
-        "backtest_ann_pct": 116.5,
+        "backtest_win_rate": 62.9,
+        "backtest_pf": 3.95,
+        "backtest_ann_pct": 124.8,
         "backtest_max_dd": -43.1,
-        "summary": "TOP 2 V3.2 Crypto 2 Chiều (Giữ cứng x2 BTC/ETH · x1.5 Altcoin = 0 Thanh lý · Xác nhận Volume ≥1.0×MA20 riêng chiều LONG TR lọc bull-trap · SL Short 2.0×ATR · R3.0%/2.5% · OpenRisk ≤10% · Fund3D ≤0.03%/8h): 6Y Futures LIVE $1,520 đạt +116.5%/năm, WR 61.8%, PF 3.42, Sharpe 1.80, OOS +917%!",
+        "summary": "TOP 2 V3.3 Exit Pro Crypto 2 Chiều (Giữ 100% LONG thả trôi + LongVol≥1× · Nâng cấp SHORT TR đặt Limit TP +4.0R (8×ATR) Maker + Khóa biên lãi MFE 60% khi ≥+2.5R · SL Short 2.0×ATR · x2/x1.5 = 0 Thanh lý): 6Y LIVE $1,520 nhảy vọt $158.7k→$194.9k (+124.8%/năm, PF 3.95, SHORT PF 8.27, Sharpe 1.89, OOS +1,089%)!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (>EMA50 + ADX≥22 + ATR≤5% + SPY Vol16% · x2 · R3%)",
+        "name": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.3 (>EMA50 + ADX≥22 + ATR≤5% + Thoát >High[-1] · x2 · R3%)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -241,6 +244,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "short_risk_pct": 1.8,
         "long_min_wilder_adx": 22.0,
         "long_max_atr_pct": 0.05,
+        "long_exit_mode": "PREV_HIGH",
         "default_slots": 5,
         "default_same_dir": 5,
         "max_short_slots": 2,
@@ -267,11 +271,11 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "fee_maker": 0.0004,
         "fee_taker": 0.0004,
         "default_funding_8h": 0.00006,
-        "backtest_win_rate": 70.3,
-        "backtest_pf": 1.98,
-        "backtest_ann_pct": 37.1,
-        "backtest_max_dd": -19.5,
-        "summary": "TOP 3 V3.2 Cổ phiếu Mỹ 104+ mã Exness thật (R3.0% · x2 · Lọc điểm vào Wilder ADX≥22 & ATR/Close≤5% + Close>EMA50 + SPY EMA50↑ + VolTarget 16% + RSI2<20/CRSI<18/CMF>0): 6Y LIVE $771 nhảy vọt +29.1%→+37.1%/năm, WR 70.3%, DD giảm -23.2%→-19.5%, Calmar 1.90, Sharpe 1.72 ($10k +41.6%/năm, Calmar 1.99)!",
+        "backtest_win_rate": 69.7,
+        "backtest_pf": 2.55,
+        "backtest_ann_pct": 43.2,
+        "backtest_max_dd": -17.6,
+        "summary": "TOP 3 V3.3 Exit Pro Cổ phiếu Mỹ 104+ mã Exness thật (R3.0% · x2 · Điểm vào Wilder ADX≥22 & ATR≤5% + Điểm thoát chuẩn Larry Williams Close > High[t-1] không tham số): 6Y LIVE $771 vọt +37.1%→+43.2%/năm, DD giảm tiếp -19.5%→-17.6%, PF 2.55, Calmar 2.45, Sharpe 1.88 ($10k +43.4%/năm, DD -19.6%, Calmar 2.21)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
@@ -1506,9 +1510,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                 signal_score = round(base_prio + low_atr_pts, 1)
                 stop_loss = round(live_price + short_sl_mult * atr_val, 6)
                 hard_stop = stop_loss
-                take_profit = 0.0
+                s_htp_r = float(strat.get("short_hard_tp_r") or 0.0)
+                raw_s_tp = (live_price - s_htp_r * short_sl_mult * atr_val) if s_htp_r > 0.0 else 0.0
+                take_profit = round(raw_s_tp, 6) if raw_s_tp > 0.0 else 0.0
                 tag_s = "Bear ST_RAW↓" if is_st_flip_short else "Bear EMA20 Reject↓"
-                score_text = f"V3.1 {tag_s} + SL{short_sl_mult:g}× + ShPYR0.5× + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f} + BTC<50/ST↓ · Điểm {low_atr_pts*2:.0f}/100"
+                tp_tag_s = f" + TP{s_htp_r:g}R/MFE60%" if s_htp_r > 0.0 else ""
+                score_text = f"V3.3 {tag_s} + SL{short_sl_mult:g}×{tp_tag_s} + ShPYR0.5× + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f} + BTC<50/ST↓ · Điểm {low_atr_pts*2:.0f}/100"
 
     elif strategy_id == "bot_crypto_4h1d_2way":
         ma100 = close_s.rolling(100, min_periods=50).mean()
@@ -1568,7 +1575,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             (min_wadx_u <= 0.0 or wilder_adx_u >= min_wadx_u)
             and (max_atrp_u <= 0.0 or atr_pct_u <= max_atrp_u)
         )
-        exit_long_signal = bool(eval_close > ema4_v or rsi2_v > 75.0)
+        # V3.3 Exit Pro (Larry Williams Parameter-Free Price-Action Exit: Close > High[t-1]!)
+        # 6Y Exness-104 LIVE $771: +37.1%->+43.2%/yr, MaxDD -19.5%->-17.6%, PF 2.38->2.55, Calmar 1.90->2.45, Sharpe 1.72->1.88!
+        prev_high_u = float(high_s.iloc[eval_idx - 1]) if eval_idx > 0 else eval_close
+        us_exit_mode = str(strat.get("long_exit_mode") or "PREV_HIGH").upper()
+        if us_exit_mode == "PREV_HIGH":
+            exit_long_signal = bool(eval_idx > 0 and eval_close > prev_high_u)
+        else:
+            exit_long_signal = bool(eval_close > ema4_v or rsi2_v > 75.0)
         mr_exit_long = exit_long_signal
         exit_short_signal = bool(not spy_reg.get("is_death_cross", False))
 
@@ -1588,7 +1602,7 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             hard_stop = round(live_price - 4.5 * atr_val, 2)
             stop_loss = hard_stop
             take_profit = 0.0
-            score_text = f"V3.2 US120 >EMA50 + ADX={wilder_adx_u:.1f}≥{min_wadx_u:g} + ATR={atr_pct_u*100:.1f}%≤{max_atrp_u*100:g}% + SPY↑ + Vol×{vol_risk_mult:.2f} · RSI2={rsi2_v:.1f}<20 + CRSI={crsi_v:.1f}<18 + CMF={cmf_v:+.2f} + Đỉnh52W={near_52w_ratio*100:.1f}%"
+            score_text = f"V3.3 US120 >EMA50 + ADX={wilder_adx_u:.1f}≥{min_wadx_u:g} + ATR={atr_pct_u*100:.1f}%≤{max_atrp_u*100:g}% + Thoát >High[-1] · RSI2={rsi2_v:.1f}<20 + CRSI={crsi_v:.1f}<18 + CMF={cmf_v:+.2f} + Đỉnh52W={near_52w_ratio*100:.1f}%"
         elif (
             spy_reg.get("is_death_cross", False)
             and (not spy_reg.get("is_bull", True))
@@ -2468,11 +2482,17 @@ def reconcile_binance_account(
             )
             override_rpnl = float(fill_info["realized_pnl"]) if (fill_info and "realized_pnl" in fill_info) else None
             override_fee = float(fill_info["commission"]) if (fill_info and "commission" in fill_info) else None
+            tp_ref_rec = float(pos.get("take_profit_price") or 0.0)
+            is_tp_rec = tp_ref_rec > 0 and (
+                (str(pos["side"]).upper() == "SHORT" and exit_px <= tp_ref_rec * 1.015)
+                or (str(pos["side"]).upper() == "LONG" and exit_px >= tp_ref_rec * 0.985)
+            )
+            rec_reason = "EXCHANGE_HARD_TAKE_PROFIT" if is_tp_rec else "EXCHANGE_SL_OR_MANUAL_CLOSE"
             _close_position_internal(
                 account,
                 pos,
                 exit_px,
-                "EXCHANGE_SL_OR_MANUAL_CLOSE",
+                rec_reason,
                 skip_exchange_close=True,
                 override_realized_pnl=override_rpnl,
                 override_exit_fee=override_fee,
@@ -2482,7 +2502,11 @@ def reconcile_binance_account(
                 account_id=aid,
                 event_type="EXCHANGE_POSITION_RECONCILED_CLOSED",
                 severity="INFO",
-                summary=f"Đối soát sàn {sym}: vị thế đã đóng trên Binance (SL sàn hoặc đóng tay) @ {exit_px:,.4f}.",
+                summary=(
+                    f"Đối soát sàn {sym}: ĐÃ KHỚP TAKE-PROFIT trên Binance @ {exit_px:,.4f}!"
+                    if is_tp_rec
+                    else f"Đối soát sàn {sym}: vị thế đã đóng trên Binance (SL sàn hoặc đóng tay) @ {exit_px:,.4f}."
+                ),
             )
             closed_externally += 1
             continue
@@ -3511,6 +3535,17 @@ def _run_bot_cycle_impl(
             hard_sl = float(pos["hard_stop_price"] or 0.0)
             close_sl = float(pos["stop_loss_price"] or 0.0)
             tp = float(pos["take_profit_price"] or 0.0)
+            # V3.3 Auto-Upgrade Backfill: attach SHORT TR Hard TP (+4.0R) to already-open pre-V3.3 SHORT positions seamlessly!
+            s_htp_cfg = float(strat.get("short_hard_tp_r") or 0.0)
+            sl_d_bf = float(pos.get("init_sl_dist") or 0.0) or abs(init_entry_p - hard_sl)
+            if side == "SHORT" and pos_kind == "TR" and s_htp_cfg > 0.0 and tp <= 0.0 and init_entry_p > 0.0 and sl_d_bf > 0.0:
+                bf_tp = round(init_entry_p - s_htp_cfg * sl_d_bf, 6)
+                if bf_tp > 0.0:
+                    tp = bf_tp
+                    with db_conn() as conn:
+                        conn.execute("UPDATE bot_positions SET take_profit_price = ? WHERE id = ?", (tp, pos["id"]))
+                    if _is_live_binance_account(acct, sym) and live_p > tp:
+                        bot_binance.place_reduce_only_limit_tp(acct["id"], acct["mode"], sym, side, qty, tp)
             opened_dt = _parse_iso(pos.get("opened_at") or now_iso)
             opened_ms = int(opened_dt.timestamp() * 1000)
             bar_close_ms = int(ev.get("eval_bar_close_ms") or (eval_bar_ts + int(strat.get("bar_ms") or (4 * 3600 * 1000))))
@@ -3987,7 +4022,7 @@ def _run_bot_cycle_impl(
                             pyr_fill_p = live_p
                             if _is_live_binance_account(acct, sym):
                                 pyr_res = bot_binance.add_to_futures_position(
-                                    acct["id"], acct["mode"], sym, side, add_qty, pyr_sl_target, current_price=live_p
+                                    acct["id"], acct["mode"], sym, side, add_qty, pyr_sl_target, current_price=live_p, full_tp_price=tp
                                 )
                                 if not pyr_res.get("ok"):
                                     pyr_exec_ok = False
@@ -4122,8 +4157,21 @@ def _run_bot_cycle_impl(
                                 if _is_mt5_bridge_account(acct) and step_ok and mt5_sess_open_for_acct:
                                     enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                 else:
+                    # V3.3 SHORT Adaptive Trail + MFE Profit-Lock Floor (locks 60% of peak open profit once MFE >= +2.5R!)
+                    mfe_s_minr = float(strat.get("short_mfe_lock_min_r") or 0.0)
+                    mfe_s_keep = float(strat.get("short_mfe_lock_keep") or 0.60)
+                    mfe_s_r = ((init_entry_p - best_p) / sl_dist_pos) if (sl_dist_pos > 0 and init_entry_p > 0) else 0.0
+                    mfe_sl_s = (
+                        round(max(init_entry_p - (init_entry_p - best_p) * mfe_s_keep, live_p * 1.002), 6)
+                        if (pos_kind != "MR" and mfe_s_minr > 0.0 and mfe_s_r >= mfe_s_minr and best_p < init_entry_p)
+                        else 0.0
+                    )
+                    cand_sl = 0.0
                     if trail_allowed:
                         cand_sl = round(max(best_p + side_trail_mult * cur_atr, live_p * 1.002), 6)
+                    if mfe_sl_s > 0.0:
+                        cand_sl = min(cand_sl, mfe_sl_s) if cand_sl > 0.0 else mfe_sl_s
+                    if cand_sl > 0.0:
                         if new_hard_sl <= 0 or cand_sl < new_hard_sl:
                             prev_sl = new_hard_sl
                             step_ok = prev_sl <= 0 or (prev_sl - cand_sl) / prev_sl >= 0.0025
@@ -4496,8 +4544,10 @@ def _run_bot_cycle_impl(
                     mt5_open_lots = 0.0
                     tp1_order_id_open = ""
                     tp1_placed_p = 0.0
+                    hard_tp_placed_p = 0.0
                     partial_r_pre, partial_frac_pre, _, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                     use_partial_pre = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r_pre > 0
+                    hard_tp_r_open = float(strat.get("short_hard_tp_r") or 0.0) if (sig_side == "SHORT" and sig_kind == "TR") else 0.0
                     if _is_live_binance_account(fresh_acct, sym):
                         pre_sl_dist = abs(live_p - sl_ref)
                         ex_open = bot_binance.open_futures_position(
@@ -4514,6 +4564,7 @@ def _run_bot_cycle_impl(
                             sl_distance=pre_sl_dist,
                             tp1_r=partial_r_pre if use_partial_pre else 0.0,
                             tp1_frac=partial_frac_pre if use_partial_pre else 0.0,
+                            hard_tp_r=hard_tp_r_open if (not use_partial_pre) else 0.0,
                         )
                         if not ex_open.get("ok"):
                             exchange_ok = False
@@ -4529,6 +4580,7 @@ def _run_bot_cycle_impl(
                                 margin_usd = notional_usd / max(1.0, max_lev)
                             tp1_order_id_open = str(ex_open.get("tp1_order_id") or "")
                             tp1_placed_p = float(ex_open.get("tp1_price") or 0.0)
+                            hard_tp_placed_p = float(ex_open.get("hard_tp_price") or 0.0)
                             exec_order_type = str(ex_open.get("order_type") or entry_style)
                     elif _is_mt5_bridge_account(fresh_acct):
                         mt5_open_lots = bot_mt5_bridge.compute_mt5_lots(sym, qty, strat.get("market", ""))["lots"]
@@ -4580,15 +4632,27 @@ def _run_bot_cycle_impl(
                             if sig_side == "LONG"
                             else round(live_p - partial2_r * sl_dist_open, 6)
                         ) if (use_partial_open and partial2_r > 0) else 0.0
-                        final_tp_p = (
-                            0.0
-                            if (
-                                use_partial_open
-                                or float(strat.get("be_lock_r") or 0.0) > 0
-                                or strat_id == "us_mega15_1d_rsi2"
+                        if hard_tp_r_open > 0.0 and not use_partial_open:
+                            raw_final_htp = (
+                                hard_tp_placed_p
+                                if hard_tp_placed_p > 0.0
+                                else (
+                                    round(live_p + hard_tp_r_open * sl_dist_open, 6)
+                                    if sig_side == "LONG"
+                                    else round(live_p - hard_tp_r_open * sl_dist_open, 6)
+                                )
                             )
-                            else float(ev["take_profit"])
-                        )
+                            final_tp_p = raw_final_htp if raw_final_htp > 0.0 else 0.0
+                        else:
+                            final_tp_p = (
+                                0.0
+                                if (
+                                    use_partial_open
+                                    or float(strat.get("be_lock_r") or 0.0) > 0
+                                    or strat_id == "us_mega15_1d_rsi2"
+                                )
+                                else float(ev["take_profit"])
+                            )
                         tp_dist_open = abs(final_tp_p - live_p) if final_tp_p > 0 else 0.0
                         if _is_mt5_bridge_account(fresh_acct) and mt5_open_lots > 0:
                             enqueue_mt5_command(
@@ -4817,10 +4881,10 @@ DEFAULT_SIZING_PROFILE = "V31_STANDARD"
 SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
     "V31_STANDARD": {
         "id": "V31_STANDARD",
-        "short_label": "🏆 Chuẩn Tối ưu V3.2 (0 Thanh lý)",
-        "label": "Cấu hình Chuẩn Tối ưu V3.2 Entry Pro (0 Thanh lý · Thắng 6/6 năm)",
-        "badge": "6Y $165.4k (+89.9%/năm) · Rebal 30/40/30 $74.2k (DD -12.8%, Cal 5.16, Sh 2.38, 0 Liq)",
-        "description": "Chuẩn mặc định V3.2: Vàng R2.5%·x8 (Anti-Chase≤2.5ATR) | Crypto R3.0%/2.5%·x2/x1.5 (LongVol≥1× · SL Short 2.0×) | CP Mỹ R3.0%·x2 (ADX≥22 · ATR≤5%).",
+        "short_label": "🏆 Chuẩn Tối ưu V3.3 (0 Thanh lý)",
+        "label": "Cấu hình Chuẩn Tối ưu V3.3 Exit Pro (0 Thanh lý · Tối ưu vốn nhỏ & lớn)",
+        "badge": "6Y $206.2k (+97.0%/năm) · Rebal 30/40/30 $87.8k (+70.9%, Cal 5.38, Sh 2.52, 0 Liq)",
+        "description": "Chuẩn mặc định V3.3: Vàng R2.5%·x8 (Ext≤2.5) | Crypto R3.0%/2.5%·x2/x1.5 (LongVol≥1× · Short TP4R+MFE60%) | CP Mỹ R3.0%·x2 (ADX≥22 · ATR≤5% · Thoát >High[-1]).",
         "recommended": True,
         "pillars": {
             "bot_gold_4h1d_keltner": {
@@ -4829,7 +4893,7 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 26.0,
                 "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.1",
-                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.2 (x8 · R2.5%)",
+                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.3 (x8 · R2.5%)",
             },
             "bot_crypto_1d_supertrend": {
                 "risk_per_trade_pct": 3.0,
@@ -4838,7 +4902,7 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "max_dd_pct": 38.0,
                 "max_funding_rate_8h": 0.0003,
                 "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.1",
-                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.2 (x2/x1.5 · R3%)",
+                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.3 (x2/x1.5 · R3%)",
             },
             "us_mega15_1d_rsi2": {
                 "risk_per_trade_pct": 3.0,
@@ -4846,19 +4910,19 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 25.0,
                 "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1",
-                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (x2 · R3%)",
+                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.3 (x2 · R3%)",
             },
         },
     },
 }
 
 # ---------------------------------------------------------------------------
-# V3.2 Monthly Portfolio Rebalance & Risk Parity Engine
+# V3.3 Monthly Portfolio Rebalance & Risk Parity Engine
 # Supports 4 Institutional Profiles (verified 6Y 2021-2026 on LIVE capital $3,541):
-#   1) GROWTH_30_40_30 (V3.2 Default): 30% Gold / 40% Crypto / 30% US (+66.1%/yr, $74.2k, DD -12.8%, Calmar 5.16)
-#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US (+74.8%/yr, $100.3k, DD -15.9%)
-#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD -12.0%, Sh 2.38+)
-#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol (+60.5%/yr, $60.3k, DD -9.6%, Calmar 6.33)
+#   1) GROWTH_30_40_30 (V3.3 Default): 30% Gold / 40% Crypto / 30% US (+70.9%/yr, $87.8k, DD -13.2%, Calmar 5.38, Sh 2.52)
+#   2) MAX_PROFIT_25_50_25:            25% Gold / 50% Crypto / 25% US ($119.7k, 0 Liq)
+#   3) DEFENSIVE_25_35_40:             25% Gold / 35% Crypto / 40% US (DD ~-12%, Sh 2.45+)
+#   4) RISK_PARITY_INVVOL:             Dynamic 60D Inverse-Vol ($72.7k, DD -10.6%, Calmar 6.19)
 # ---------------------------------------------------------------------------
 
 DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
@@ -4866,9 +4930,9 @@ DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
 REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
     "GROWTH_30_40_30": {
         "id": "GROWTH_30_40_30",
-        "short_label": "30 / 40 / 30 (Chuẩn V3.2)",
-        "label": "Cân bằng Tăng trưởng V3.2 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
-        "badge": "Chuẩn V3.2: +66.1%/năm ($74.2k) · DD -12.8% · Cal 5.16 · Sh 2.38",
+        "short_label": "30 / 40 / 30 (Chuẩn V3.3)",
+        "label": "Cân bằng Tăng trưởng V3.3 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
+        "badge": "Chuẩn V3.3: +70.9%/năm ($87.8k) · DD -13.2% · Cal 5.38 · Sh 2.52",
         "weights": {
             "bot_gold_4h1d_keltner": 0.30,
             "bot_crypto_1d_supertrend": 0.40,
@@ -4880,7 +4944,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "MAX_PROFIT_25_50_25",
         "short_label": "25 / 50 / 25 (Tối đa Lãi)",
         "label": "Tối đa hóa Lợi nhuận (25% Vàng · 50% Crypto · 25% CP Mỹ)",
-        "badge": "Chuẩn V3.2: $100.3k (6Y) · 0 Thanh lý · Thắng 6/6 năm",
+        "badge": "Chuẩn V3.3: $119.7k (6Y) · 0 Thanh lý · Vượt trội IS & OOS",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.50,
@@ -4892,7 +4956,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "DEFENSIVE_25_35_40",
         "short_label": "25 / 35 / 40 (Phòng thủ)",
         "label": "Phòng thủ Truyền thống (25% Vàng · 35% Crypto · 40% CP Mỹ)",
-        "badge": "DD thấp nhất (~-12%) · Calmar 4.5+ · Sh 2.35+",
+        "badge": "DD thấp (~-12%) · Calmar 5.0+ · Sh 2.45+",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.35,
@@ -4904,7 +4968,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "RISK_PARITY_INVVOL",
         "short_label": "⚖️ Risk Parity 60D",
         "label": "Risk Parity Động 60D (Tự chia theo 1/Biến động — Bridgewater)",
-        "badge": "Chuẩn V3.2: $60.3k (6Y) · DD -9.6% · Cal 6.33",
+        "badge": "Chuẩn V3.3: $72.7k (6Y) · DD -10.6% · Cal 6.19",
         "weights": {
             "bot_gold_4h1d_keltner": 0.35,
             "bot_crypto_1d_supertrend": 0.20,

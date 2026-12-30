@@ -862,6 +862,7 @@ def open_futures_position(
     sl_distance: float = 0.0,
     tp1_r: float = 0.0,
     tp1_frac: float = 0.0,
+    hard_tp_r: float = 0.0,
 ) -> Dict[str, Any]:
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym):
@@ -1111,10 +1112,12 @@ def open_futures_position(
                 "error": f"Không gắn được lệnh STOP_MARKET bảo vệ cho {sym} ({sl_msg}) — ĐÃ TỰ ĐỘNG ĐÓNG KHẨN CẤP để bảo vệ vốn!",
             }
 
-    # Optional Profit Enhancement: place resting LIMIT reduceOnly TP1 directly on Binance (Maker 0.02%, catches spikes!)
-    # NEVER emergency-close if optional resting TP1 fails (software TP1 remains active as fallback).
+    # Optional Profit Enhancement: place resting LIMIT reduceOnly TP1 (partial) OR full Hard TP directly on Binance
+    # (Maker 0.02%, catches intra-bar panic/climax wicks!). NEVER emergency-close if optional resting TP fails.
     tp1_order_id = ""
     tp1_placed_price = 0.0
+    hard_tp_order_id = ""
+    hard_tp_placed_price = 0.0
     if tp1_r > 0 and tp1_frac > 0 and effective_sl > 0 and fill_price > 0:
         actual_sl_dist = abs(fill_price - effective_sl)
         if actual_sl_dist > 0:
@@ -1128,6 +1131,17 @@ def open_futures_position(
                 if tp1_ok:
                     tp1_order_id = tp1_oid
                     tp1_placed_price = tp1_rp
+    elif hard_tp_r > 0 and effective_sl > 0 and fill_price > 0:
+        actual_sl_dist = abs(fill_price - effective_sl)
+        if actual_sl_dist > 0:
+            raw_htp_p = (fill_price + hard_tp_r * actual_sl_dist) if side.upper() == "LONG" else (fill_price - hard_tp_r * actual_sl_dist)
+            if raw_htp_p > 0:
+                htp_ok, htp_oid, htp_rp, _ = place_reduce_only_limit_tp(
+                    account_id, mode, sym, side, exec_qty, raw_htp_p
+                )
+                if htp_ok:
+                    hard_tp_order_id = htp_oid
+                    hard_tp_placed_price = htp_rp
 
     return {
         "ok": True,
@@ -1140,6 +1154,8 @@ def open_futures_position(
         "server_sl_order_id": str(sl_res.get("orderId", "")) if sl_ok and isinstance(sl_res, dict) else "",
         "tp1_order_id": tp1_order_id,
         "tp1_price": tp1_placed_price,
+        "hard_tp_order_id": hard_tp_order_id,
+        "hard_tp_price": hard_tp_placed_price,
     }
 
 
@@ -1151,6 +1167,7 @@ def add_to_futures_position(
     add_qty: float,
     new_sl_price: float,
     current_price: float = 0.0,
+    full_tp_price: float = 0.0,
 ) -> Dict[str, Any]:
     """
     Risk-Free Pyramid Add-On (One-Way Mode merges automatically into existing Binance position):
@@ -1216,6 +1233,13 @@ def add_to_futures_position(
     fill_px = float(res.get("avgPrice") or current_price or 0.0)
     exec_qty = exec_qty if exec_qty > 0 else q_val
     sl_ok = update_server_stop_loss(account_id, mode, sym, side_u, new_sl_price) if new_sl_price > 0 else True
+    if full_tp_price > 0:
+        # Refresh resting LIMIT reduceOnly full-position TP to cover the expanded pyramided size (keeps STOP_MARKET alive!)
+        _cancel_non_stop_reduce_only_orders(account_id, mode, sym)
+        p_after_ok, amt_after = _get_exchange_position_amt(account_id, mode, sym)
+        tot_tp_qty = abs(amt_after) if (p_after_ok and abs(amt_after) > 0) else (abs(live_amt) + exec_qty)
+        if tot_tp_qty > 0:
+            place_reduce_only_limit_tp(account_id, mode, sym, side_u, tot_tp_qty, full_tp_price)
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),

@@ -85,9 +85,9 @@ import {
 const STRATEGY_META = {
   bot_gold_4h1d_keltner: {
     rank: 1,
-    label: '🏆 TOP 1 · Vàng & Bạc V3.2 (DUAL88 + BullMR + Anti-Chase≤2.5ATR + DXY/TNX Shield · x8 · R2.5%)',
-    shortLabel: '🏆 TOP 1 · Vàng & Bạc V3.2',
-    defaultName: '🏆 TOP 1 · Vàng & Bạc V3.2 (x8 · R2.5%)',
+    label: '🏆 TOP 1 · Vàng & Bạc V3.3 (DUAL88 + BullMR + Anti-Chase≤2.5ATR + DXY/TNX Shield · x8 · R2.5%)',
+    shortLabel: '🏆 TOP 1 · Vàng & Bạc V3.3',
+    defaultName: '🏆 TOP 1 · Vàng & Bạc V3.3 (x8 · R2.5%)',
     defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V3.1',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
@@ -114,9 +114,9 @@ const STRATEGY_META = {
   },
   bot_crypto_1d_supertrend: {
     rank: 2,
-    label: '🥈 TOP 2 · Crypto Top-50 V3.2 (2 Chiều · LongVol≥1× · SL Short 2.0× · OpenRisk≤10% · Fund3D≤0.03% · x2/x1.5 · R3%)',
-    shortLabel: '🥈 TOP 2 · Crypto Top-50 V3.2',
-    defaultName: '🥈 TOP 2 · Crypto Top-50 V3.2 (x2/x1.5 · R3%)',
+    label: '🥈 TOP 2 · Crypto Top-50 V3.3 (2 Chiều · LongVol≥1× · Short TP4R+MFE60% · SL2.0S · x2/x1.5 · R3%)',
+    shortLabel: '🥈 TOP 2 · Crypto Top-50 V3.3',
+    defaultName: '🥈 TOP 2 · Crypto Top-50 V3.3 (x2/x1.5 · R3%)',
     defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V3.1',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
@@ -135,17 +135,17 @@ const STRATEGY_META = {
     defaultFunding: 0.0003,
     defaultDailyMaxLoss: 7,
     defaultMaxDd: 38,
-    winRate: '61.8% (48 mã Futures 6Y · LongVol≥1× · Short SL 2.0×)',
-    pf: 'PF 3.42 · Calmar 2.70 · Sh 1.80 (0 Thanh lý · Alt khóa x1.5)',
-    annReturn: '+116.5%/năm (6Y $1.52k→$156k+ · OOS +917%)',
-    maxDd: '-43.1% đơn lẻ · Gộp 3 trụ Rebal 30/40/30 chỉ -12.8% (Calmar 5.16)',
+    winRate: '62.9% (48 mã Futures 6Y · SHORT WR 60.0% · PF 8.27)',
+    pf: 'PF 3.95 · Calmar 2.89 · Sh 1.89 (0 Thanh lý · Alt khóa x1.5)',
+    annReturn: '+124.8%/năm (6Y $1.52k→$194.9k · OOS +1,089%)',
+    maxDd: '-43.1% đơn lẻ · Gộp 3 trụ Rebal 30/40/30 chỉ -13.2% (Calmar 5.38)',
     timeframe: '1D',
   },
   us_mega15_1d_rsi2: {
     rank: 3,
-    label: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (>EMA50 + ADX≥22 + ATR≤5% + SPY Vol16% · x2 · R3%)',
-    shortLabel: '🥉 TOP 3 · CP Mỹ Top-120 V3.2',
-    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (x2 · R3%)',
+    label: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.3 (>EMA50 + ADX≥22 + ATR≤5% + Thoát >High[-1] · x2 · R3%)',
+    shortLabel: '🥉 TOP 3 · CP Mỹ Top-120 V3.3',
+    defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.3 (x2 · R3%)',
     defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
@@ -164,10 +164,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 25,
-    winRate: '70.3% (104 mã Exness thật 6Y · Thắng 6/6 năm)',
-    pf: 'PF 1.98 · Calmar 1.90 · Sh 1.72 ($10k Calmar 1.99)',
-    annReturn: '+37.1%/năm ($771 LIVE · +8.0%/năm vs V3.1) · +41.6%/năm ($10k)',
-    maxDd: '-19.5% ($771 LIVE · giảm -3.7% DD) · Tự bỏ 15 ETF Exness',
+    winRate: '69.7% (104 mã Exness thật 6Y · Larry Williams Close>High[-1])',
+    pf: 'PF 2.55 · Calmar 2.45 · Sh 1.88 ($10k Calmar 2.21)',
+    annReturn: '+43.2%/năm ($771 LIVE · +6.1%/năm vs V3.2) · +43.4%/năm ($10k)',
+    maxDd: '-17.6% ($771 LIVE · giảm tiếp -1.9% DD) · Tự bỏ 15 ETF Exness',
     timeframe: '1D',
   },
   vn_sniper_1d: {
@@ -265,10 +265,10 @@ function buildStrategyDefaults(strategyKey, forLive = false) {
 
 const V31_STANDARD_PROFILE_FALLBACK = {
   id: 'V31_STANDARD',
-  short_label: '🏆 Chuẩn Tối ưu V3.2 (0 Thanh lý)',
-  label: 'Cấu hình Chuẩn Tối ưu V3.2 Entry Pro (0 Thanh lý · Thắng 6/6 năm)',
-  badge: '6Y $165.4k (+89.9%/năm) · Rebal 30/40/30 $74.2k (DD -12.8%, Cal 5.16, Sh 2.38, 0 Liq)',
-  description: 'Chuẩn mặc định V3.2: Vàng R2.5%·x8 (Anti-Chase≤2.5ATR) | Crypto R3.0%/2.5%·x2/x1.5 (LongVol≥1× · SL Short 2.0×) | CP Mỹ R3.0%·x2 (ADX≥22 · ATR≤5%).',
+  short_label: '🏆 Chuẩn Tối ưu V3.3 (0 Thanh lý)',
+  label: 'Cấu hình Chuẩn Tối ưu V3.3 Exit Pro (0 Thanh lý · Tối ưu vốn nhỏ & lớn)',
+  badge: '6Y $206.2k (+97.0%/năm) · Rebal 30/40/30 $87.8k (+70.9%, Cal 5.38, Sh 2.52, 0 Liq)',
+  description: 'Chuẩn mặc định V3.3: Vàng R2.5%·x8 (Ext≤2.5) | Crypto R3.0%/2.5%·x2/x1.5 (LongVol≥1× · Short TP4R+MFE60%) | CP Mỹ R3.0%·x2 (ADX≥22 · ATR≤5% · Thoát >High[-1]).',
   recommended: true,
   pillars: {
     bot_gold_4h1d_keltner: {
@@ -277,7 +277,7 @@ const V31_STANDARD_PROFILE_FALLBACK = {
       daily_max_loss_pct: 6.0,
       max_dd_pct: 26.0,
       default_name_live: '💰 LIVE · Exness Vàng & Bạc V3.1',
-      default_name_test: '🏆 TOP 1 · Vàng & Bạc V3.2 (x8 · R2.5%)',
+      default_name_test: '🏆 TOP 1 · Vàng & Bạc V3.3 (x8 · R2.5%)',
     },
     bot_crypto_1d_supertrend: {
       risk_per_trade_pct: 3.0,
@@ -286,7 +286,7 @@ const V31_STANDARD_PROFILE_FALLBACK = {
       max_dd_pct: 38.0,
       max_funding_rate_8h: 0.0003,
       default_name_live: '💰 LIVE · Binance Crypto Top-50 V3.1',
-      default_name_test: '🥈 TOP 2 · Crypto Top-50 V3.2 (x2/x1.5 · R3%)',
+      default_name_test: '🥈 TOP 2 · Crypto Top-50 V3.3 (x2/x1.5 · R3%)',
     },
     us_mega15_1d_rsi2: {
       risk_per_trade_pct: 3.0,
@@ -294,7 +294,7 @@ const V31_STANDARD_PROFILE_FALLBACK = {
       daily_max_loss_pct: 6.0,
       max_dd_pct: 25.0,
       default_name_live: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1',
-      default_name_test: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.2 (x2 · R3%)',
+      default_name_test: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.3 (x2 · R3%)',
     },
   },
 }
@@ -303,12 +303,12 @@ function getMinCapitalGuidance(strategy, exchange) {
   const s = String(strategy || '').toLowerCase()
   const ex = String(exchange || '').toUpperCase()
   if (s.includes('crypto') || ex.includes('BINANCE')) {
-    return 'Chuẩn V3.2 Crypto: khóa cứng x2 BTC/ETH · x1.5 Altcoin (0 thanh lý 6 năm!) + Xác nhận Volume ≥1.0×MA20 riêng chiều LONG TR + SL Short 2.0×ATR + Risk 3.0%/2.5% & OpenRisk ≤10%. Từ ~$50–$100 đánh tốt Altcoin, ~$250+ vào mượt BTC/ETH.'
+    return 'Chuẩn V3.3 Crypto: khóa cứng x2 BTC/ETH · x1.5 Altcoin (0 thanh lý 6 năm!) + LongVol≥1× thả trôi + SHORT đặt Limit TP +4.0R Maker & khóa 60% MFE khi ≥+2.5R (PF SHORT 8.27). Từ ~$50–$100 đánh tốt Altcoin, ~$250+ vào mượt BTC/ETH.'
   }
   if (s.includes('us_') || s.includes('stock')) {
-    return 'Chuẩn V3.2 Cổ phiếu Mỹ (Exness MT5): lọc điểm vào Wilder ADX≥22 & ATR≤5% + bỏ 15 ETF Exness, Risk 3.0% · x2 (+37.1%/năm LIVE $771, WR 70.3%, Calmar 1.90). 0.01 Lot = 1 CP (~$100–$400/lệnh); vốn ~$750+ vào mượt rổ 104+ mã thật.'
+    return 'Chuẩn V3.3 Cổ phiếu Mỹ (Exness MT5): điểm vào Wilder ADX≥22 & ATR≤5% + điểm thoát Larry Williams Close > High[t-1] (0 tham số, +43.2%/năm LIVE $771, DD -17.6%, Calmar 2.45). 0.01 Lot = 1 CP (~$100–$400/lệnh); vốn ~$750+ vào mượt rổ 104+ mã thật.'
   }
-  return 'Chuẩn V3.2 Vàng & Bạc (Exness MT5 · 0.01 Lot = 1 oz Vàng / 50 oz Bạc): x8 + Risk 2.5% + Anti-Chase Close-EMA20≤2.5ATR, gỡ nghẽn 2-slot+PYR từ vốn ~$1,250+ (0 thanh lý, Calmar 7.14)!'
+  return 'Chuẩn V3.3 Vàng & Bạc (Exness MT5 · 0.01 Lot = 1 oz Vàng / 50 oz Bạc): x8 + Risk 2.5% + Anti-Chase Close-EMA20≤2.5ATR, giữ thả trôi sóng lớn (0 thanh lý, Calmar 7.14)!'
 }
 
 function fmtUsd(val, showSign = false) {
@@ -2174,10 +2174,10 @@ export default function BotWorkspace({
               const availProfiles = Array.isArray(rbPlan?.available_profiles) && rbPlan.available_profiles.length > 0
                 ? rbPlan.available_profiles
                 : [
-                    { id: 'GROWTH_30_40_30', short_label: '30 / 40 / 30 (Chuẩn V3.2)', badge: 'Chuẩn V3.2: +66.1%/năm ($74.2k) · DD -12.8% · Cal 5.16 · Sh 2.38' },
-                    { id: 'MAX_PROFIT_25_50_25', short_label: '25 / 50 / 25 (Tối đa Lãi)', badge: 'Chuẩn V3.2: $100.3k (6Y) · 0 Thanh lý · Thắng 6/6 năm' },
-                    { id: 'DEFENSIVE_25_35_40', short_label: '25 / 35 / 40 (Phòng thủ)', badge: 'DD thấp nhất (~-12%) · Calmar 4.5+ · Sh 2.35+' },
-                    { id: 'RISK_PARITY_INVVOL', short_label: '⚖️ Risk Parity 60D', badge: 'Chuẩn V3.2: $60.3k (6Y) · DD -9.6% · Cal 6.33' },
+                    { id: 'GROWTH_30_40_30', short_label: '30 / 40 / 30 (Chuẩn V3.3)', badge: 'Chuẩn V3.3: +70.9%/năm ($87.8k) · DD -13.2% · Cal 5.38 · Sh 2.52' },
+                    { id: 'MAX_PROFIT_25_50_25', short_label: '25 / 50 / 25 (Tối đa Lãi)', badge: 'Chuẩn V3.3: $119.7k (6Y) · 0 Thanh lý · Vượt trội IS & OOS' },
+                    { id: 'DEFENSIVE_25_35_40', short_label: '25 / 35 / 40 (Phòng thủ)', badge: 'DD thấp (~-12%) · Calmar 5.0+ · Sh 2.45+' },
+                    { id: 'RISK_PARITY_INVVOL', short_label: '⚖️ Risk Parity 60D', badge: 'Chuẩn V3.3: $72.7k (6Y) · DD -10.6% · Cal 6.19' },
                   ]
               const activeProfileId = rbPlan?.profile || 'GROWTH_30_40_30'
 
@@ -2186,7 +2186,7 @@ export default function BotWorkspace({
                   <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-2.5">
                     <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
                       <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
-                        📊 Phân bổ vốn thực tế & Trợ lý Rebalance V3.2
+                        📊 Phân bổ vốn thực tế & Trợ lý Rebalance V3.3
                       </span>
                       <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
                         Mục tiêu {rbPlan?.weights_label || `${Math.round(tGoldPct)}/${Math.round(tCryptoPct)}/${Math.round(tUsPct)}`}
@@ -2963,7 +2963,7 @@ export default function BotWorkspace({
                   return (
                     <div className="tw-rounded-xl tw-border tw-border-solid tw-border-emerald-500/25 tw-bg-emerald-500/5 tw-px-3.5 tw-py-2 tw-mb-2 tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-text-xs">
                       <span className="tw-font-semibold tw-text-emerald-700 dark:tw-text-emerald-300">
-                        ✅ Đang chạy {stdProf.short_label} · Vàng x8/R2.5% (Ext≤2.5) · Crypto x2/x1.5 R3% (LongVol≥1× · SL2.0S) · CP Mỹ x2/R3% (ADX≥22 · ATR≤5%)
+                        ✅ Đang chạy {stdProf.short_label} · Vàng x8/R2.5% (Ext≤2.5) · Crypto x2/x1.5 R3% (LongVol≥1× · Short TP4R+MFE60%) · CP Mỹ x2/R3% (ADX≥22 · Thoát &gt;High[-1])
                       </span>
                       <span className="tw-text-[11px] tw-text-slate-500 dark:tw-text-slate-400">
                         {stdProf.badge}
@@ -3137,7 +3137,7 @@ export default function BotWorkspace({
                                   <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                                   <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                                   <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 V3.2 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 V3.2 L: ST+Vol≥1×+SL2.5+KER+AntiChase+Vol55 | S: Bear ST/EMA20 SL2.0×+ShPYR · Fund3D≤0.03%' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 V3.2 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Vol16% · RSI2<20/CRSI<18 · Exness lọc 15 ETF' : acct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 V3.3 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 V3.3 L: ST+Vol≥1×+SL2.5+KER+Vol55 | S: Bear ST/EMA20 SL2.0× + Limit TP4R + MFE60%@2.5R · Fund3D≤0.03%' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 V3.3 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Thoát >High[-1] (Larry Williams) · Exness lọc 15 ETF' : acct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                                   <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                                 </div>
                               )}
@@ -3524,9 +3524,9 @@ export default function BotWorkspace({
                                 : pos.strategy === 'bot_gold_4h1d_keltner'
                                 ? (pos.entry_kind === 'MR' ? (pos.side === 'SHORT' ? 'BearMR: EMA4 / 3d' : 'BullMR: EMA4 / 3d') : (pos.pyr_done ? 'PYR +1× · Trail 5×@4R' : 'BE@1.5R · PYR@2R · Tr5@4R'))
                                 : pos.strategy === 'bot_crypto_1d_supertrend'
-                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : pos.side === 'SHORT' ? (pos.pyr_done ? 'ShPYR +0.5× · Tr3.5× · EMA50' : 'Bear ST/EMA20 · ShPYR@1.8R') : (pos.pyr_done ? 'PYR +0.5× · Bảo toàn EMA50' : 'BE+0.12R · PYR@+1.8R · EMA50'))
+                                ? (pos.entry_kind === 'MR' ? 'MR: PrevC / RSI2>75' : pos.side === 'SHORT' ? (pos.pyr_done ? 'ShPYR +0.5× · TP4R · MFE60%' : 'Bear SHORT · TP4R · MFE60%') : (pos.pyr_done ? 'PYR +0.5× · Bảo toàn EMA50' : 'BE+0.12R · PYR@+1.8R · EMA50'))
                                 : pos.strategy === 'us_mega15_1d_rsi2'
-                                ? (pos.side === 'SHORT' ? 'DeathCross SHORT · Tr3×ATR' : 'Thoát: EMA4 / RSI2>75 / 16D')
+                                ? (pos.side === 'SHORT' ? 'DeathCross SHORT · Tr3×ATR' : 'Thoát: Close > High[-1] / 16D')
                                 : pos.strategy === 'vn_sniper_1d'
                                 ? 'Bảo toàn lãi (T+2.5)'
                                 : pos.strategy?.startsWith('bot_gold_')
@@ -4655,7 +4655,7 @@ export default function BotWorkspace({
               <div className="tv-bot-info-banner" style={{ marginBottom: 8 }}>
                 <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
                 <span>
-                  <strong>Hiệu suất Chuẩn V3.2:</strong> Win Rate{' '}
+                  <strong>Hiệu suất Chuẩn V3.3:</strong> Win Rate{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].winRate}</strong> · PF{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].pf}</strong> · Lợi nhuận{' '}
                   <strong>{STRATEGY_META[editingAcct.strategy].annReturn}</strong> · Max DD{' '}

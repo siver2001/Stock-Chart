@@ -424,13 +424,13 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 2.5) < 1e-6
-    assert "V3.2" in accts_after["bot_gold_4h1d_keltner"]["name"]
+    assert "V3.3" in accts_after["bot_gold_4h1d_keltner"]["name"]
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.2" in accts_after["bot_crypto_1d_supertrend"]["name"]
+    assert "V3.3" in accts_after["bot_crypto_1d_supertrend"]["name"]
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.2" in accts_after["us_mega15_1d_rsi2"]["name"]
+    assert "V3.3" in accts_after["us_mega15_1d_rsi2"]["name"]
     # Legacy alias P6_GOLDEN_0LIQ still resolves cleanly with 0 changes
     res_alias = bot_router.bot_apply_sizing_profile(
         bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST", rename_to_standard=True),
@@ -487,6 +487,108 @@ def test_v32_entry_pro_filters_and_wilder_adx_parity() -> None:
     print("[PASS] V3.2 Entry Pro: Wilder ADX 0.0-diff parity + Gold ExtE20<=2.5 + Crypto LongVol>=1.0 + US ADX>=22 & ATR<=5%")
 
 
+def test_v33_exit_pro_short_tp_mfe_and_us_prev_high() -> None:
+    import inspect
+    import bot_binance
+
+    # 1. Verify V3.3 Exit Pro constants in STRATEGY_CATALOG & bot_binance signatures
+    c_cat = bot_engine.STRATEGY_CATALOG["bot_crypto_1d_supertrend"]
+    u_cat = bot_engine.STRATEGY_CATALOG["us_mega15_1d_rsi2"]
+    assert abs(float(c_cat["short_hard_tp_r"]) - 4.0) < 1e-9
+    assert abs(float(c_cat["short_mfe_lock_min_r"]) - 2.5) < 1e-9
+    assert abs(float(c_cat["short_mfe_lock_keep"]) - 0.60) < 1e-9
+    assert str(u_cat["long_exit_mode"]).upper() == "PREV_HIGH"
+    assert "hard_tp_r" in inspect.signature(bot_binance.open_futures_position).parameters
+    assert "full_tp_price" in inspect.signature(bot_binance.add_to_futures_position).parameters
+
+    # 2. Verify Crypto SHORT TR opens with Hard TP = entry - 4.0*sd, locks MFE 60% at >= +2.5R, and closes at HARD_TAKE_PROFIT!
+    uid = "u_v33_exit"
+    acct_c = _create_test_account(uid, "Crypto V3.3 Exit", "bot_crypto_1d_supertrend", "BOTH", 5000.0, 2.0, 3.0, 5, custom_symbols=["LINKUSDT"])
+    t0 = 1_960_000_000_000
+    # Entry = 100, SL = 110 (sd = 10 -> 2.0x ATR = 10 -> ATR = 5) => Hard TP = 100 - 4*10 = 60.0!
+    ev_open = _make_ev("LINKUSDT", 100.0, 5.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="SHORT", entry_kind="TR", stop_loss=110.0, hard_stop=110.0, take_profit=60.0, signal_score=130.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c["id"], inject_evaluations={"LINKUSDT": ev_open})["opened"] == 1
+    with bot_storage.db_conn() as conn:
+        p0 = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'LINKUSDT' AND status = 'OPEN'", (acct_c["id"],)).fetchone())
+    assert abs(float(p0["take_profit_price"]) - 60.0) < 1e-4, f"Expected SHORT Hard TP 60.0 (+4.0R), got {p0['take_profit_price']}"
+
+    # Bar 2: Price drops to 70.0 (+3.0R >= +2.5R) with wide ATR = 10.0 (so Chandelier 3.5xATR = 105.0 is LOOSE!).
+    # MFE Lock 60% MUST tighten SL to 100 - 0.60*(100 - 70) = 82.0!!
+    t1 = t0 + 86_400_000
+    ev_mfe = _make_ev("LINKUSDT", 72.0, 10.0, t1, eval_bar_close_ms=t1 + 86_400_000, eval_high=75.0, eval_low=70.0)
+    bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c["id"], inject_evaluations={"LINKUSDT": ev_mfe})
+    with bot_storage.db_conn() as conn:
+        p1 = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'LINKUSDT' AND status = 'OPEN'", (acct_c["id"],)).fetchone())
+    assert abs(float(p1["hard_stop_price"]) - 82.0) < 0.05, f"MFE 60% Lock at +3.0R must tighten SHORT SL to 82.0 (beating loose 3.5xATR=105), got {p1['hard_stop_price']}"
+
+    # Bar 3: Price crashes to 58.0 (<= Hard TP 60.0) -> MUST close as HARD_TAKE_PROFIT!
+    t2 = t1 + 86_400_000
+    ev_tp = _make_ev("LINKUSDT", 58.0, 10.0, t2, eval_bar_close_ms=t2 + 86_400_000, eval_high=72.0, eval_low=58.0)
+    r_tp = bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c["id"], inject_evaluations={"LINKUSDT": ev_tp})
+    assert r_tp["closed"] == 1
+    with bot_storage.db_conn() as conn:
+        p2 = dict(conn.execute("SELECT * FROM bot_positions WHERE id = ?", (p0["id"],)).fetchone())
+    assert p2["status"] == "CLOSED" and p2["exit_reason"] == "HARD_TAKE_PROFIT", f"Expected HARD_TAKE_PROFIT, got {p2}"
+
+    # 3. Verify pre-V3.3 open SHORT TR (take_profit_price == 0) automatically backfills +4.0R Hard TP on next cycle!
+    acct_bf = _create_test_account(uid, "Crypto V3.3 Backfill", "bot_crypto_1d_supertrend", "BOTH", 5000.0, 2.0, 3.0, 5, custom_symbols=["AVAXUSDT"])
+    ev_bf0 = _make_ev("AVAXUSDT", 100.0, 5.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="SHORT", entry_kind="TR", stop_loss=110.0, hard_stop=110.0, take_profit=0.0, signal_score=125.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_bf["id"], inject_evaluations={"AVAXUSDT": ev_bf0})["opened"] == 1
+    with bot_storage.db_conn() as conn:
+        # Simulate pre-V3.3 DB row with take_profit_price = 0
+        conn.execute("UPDATE bot_positions SET take_profit_price = 0.0 WHERE account_id = ? AND symbol = 'AVAXUSDT'", (acct_bf["id"],))
+    ev_bf1 = _make_ev("AVAXUSDT", 96.0, 5.0, t1, eval_bar_close_ms=t1 + 86_400_000, eval_high=99.0, eval_low=95.0)
+    bot_engine.run_bot_cycle(user_id=uid, account_id=acct_bf["id"], inject_evaluations={"AVAXUSDT": ev_bf1})
+    with bot_storage.db_conn() as conn:
+        pbf = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'AVAXUSDT' AND status = 'OPEN'", (acct_bf["id"],)).fetchone())
+    assert abs(float(pbf["take_profit_price"]) - 60.0) < 1e-4, f"Pre-V3.3 open SHORT must backfill +4.0R TP=60.0, got {pbf['take_profit_price']}"
+
+    # 4. Verify US Stocks V3.3 Larry Williams Exit (Close > High[t-1]) directly inside _evaluate_symbol_live!
+    import numpy as np
+    import pandas as pd
+    orig_fetch = bot_engine.fetch_ohlcv
+    orig_spy = bot_engine._get_spy_regime_data
+    try:
+        n = 260
+        ts = np.arange(n, dtype=np.int64) * 86_400_000 + 1_700_000_000_000
+        base = np.linspace(100.0, 150.0, n)
+        df_s = pd.DataFrame({
+            "timestamp": ts,
+            "open": base - 0.5,
+            "high": base + 1.5,
+            "low": base - 1.5,
+            "close": base,
+            "volume": np.full(n, 1_000_000.0),
+        })
+        # ts[-1] is safely in the past so is_last_bar_closed=True -> eval_idx = n - 1!
+        # Case A: close (155) > EMA4 (~149.5), BUT close <= High[eval_idx - 1] (160) => exit_long_signal MUST be False!
+        df_a = df_s.copy()
+        df_a.loc[n - 2, "high"] = 160.0
+        df_a.loc[n - 1, "close"] = 155.0
+        df_a.loc[n - 1, "high"] = 156.0
+        bot_engine.fetch_ohlcv = lambda *args, **kwargs: (df_a.copy(), "MOCK")
+        bot_engine._get_spy_regime_data = lambda: {"is_bull": True, "ema50_up": True, "ann_vol_20": 0.14, "is_death_cross": False}
+        ev_a = bot_engine._evaluate_symbol_live("AAPL", "us_mega15_1d_rsi2", "LONG")
+        assert ev_a is not None and ev_a["exit_long_signal"] is False and ev_a["mr_exit_long"] is False, (
+            f"US V3.3 Larry Williams exit must stay False when Close(155) <= PrevHigh(160)! Got {ev_a}"
+        )
+
+        # Case B: eval_close = 161.0 > PrevHigh(160.0) => exit_long_signal MUST be True!
+        df_b = df_a.copy()
+        df_b.loc[n - 1, "close"] = 161.0
+        df_b.loc[n - 1, "high"] = 162.0
+        bot_engine.fetch_ohlcv = lambda *args, **kwargs: (df_b.copy(), "MOCK")
+        ev_b = bot_engine._evaluate_symbol_live("AAPL", "us_mega15_1d_rsi2", "LONG")
+        assert ev_b is not None and ev_b["exit_long_signal"] is True and ev_b["mr_exit_long"] is True, (
+            f"US V3.3 Larry Williams exit must fire True when Close(161) > PrevHigh(160)! Got {ev_b}"
+        )
+    finally:
+        bot_engine.fetch_ohlcv = orig_fetch
+        bot_engine._get_spy_regime_data = orig_spy
+
+    print("[PASS] V3.3 Exit Pro: Crypto Short TP 4.0R + Backfill + MFE 60%@2.5R + US Larry Williams Close>High[-1]")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -496,5 +598,6 @@ if __name__ == "__main__":
     test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles()
     test_v31_golden_zero_liq_upgrades()
     test_v32_entry_pro_filters_and_wilder_adx_parity()
+    test_v33_exit_pro_short_tp_mfe_and_us_prev_high()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 BOT ENGINE TESTS PASSED!")
