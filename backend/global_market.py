@@ -427,10 +427,13 @@ def resolve_exchange_route(symbol: str, vn_known_tickers: Optional[set] = None) 
         if prefix in ("HOSE", "HNX", "UPCOM", "VN"):
             return "vn", "VN", base
         if prefix in ("BINANCE", "CRYPTO"):
-            b, q = _normalize_crypto_base_quote(base, "USDT")
-            return "crypto", "BINANCE", f"{b}{q}"
+            is_perp = bool(re.search(r"(\.P|-?PERP)$", base))
+            clean_base = re.sub(r"(\.P|-?PERP)$", "", base)
+            b, q = _normalize_crypto_base_quote(clean_base, "USDT")
+            return "crypto", ("BINANCEF" if is_perp else "BINANCE"), f"{b}{q}"
         if prefix in ("BINANCEF", "BINANCE_FUTURES", "BINANCEPERP"):
-            b, q = _normalize_crypto_base_quote(base, "USDT")
+            clean_base = re.sub(r"(\.P|-?PERP)$", "", base)
+            b, q = _normalize_crypto_base_quote(clean_base, "USDT")
             return "crypto", "BINANCEF", f"{b}{q}"
         if prefix in ("COINBASE", "CB"):
             b, q = _normalize_crypto_base_quote(base, "USD")
@@ -482,6 +485,11 @@ def resolve_exchange_route(symbol: str, vn_known_tickers: Optional[set] = None) 
         if compact.endswith(("USDT", "USDC")):
             return "crypto", "BINANCE", compact
         return "yahoo", "YAHOO", f"{compact}=X"
+
+    if re.search(r"(\.P|-?PERP)$", raw):
+        stripped = re.sub(r"(\.P|-?PERP)$", "", raw)
+        if len(stripped) >= 5 and stripped.endswith(("USDT", "USDC", "BUSD")) and stripped.isalnum():
+            return "crypto", "BINANCEF", stripped
 
     if len(raw) >= 5 and raw.endswith(("USDT", "USDC", "BUSD")) and raw.isalnum():
         return "crypto", "BINANCE", raw

@@ -390,7 +390,7 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
             "entryPrice": entry_px,
             "unrealizedProfit": float(p.get("unrealizedProfit") or 0.0),
             "notional": round(notional_val, 4),
-            "isolatedMargin": float(p.get("isolatedWallet") or p.get("initialMargin") or 0.0),
+            "isolatedMargin": _first_pos_float(p.get("isolatedWallet"), p.get("initialMargin")),
             "leverage": float(p.get("leverage") or 1.0),
             "isolated": bool(p.get("isolated", True)),
         }
@@ -426,7 +426,7 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
                         "orderId": str(a.get("algoId") or a.get("orderId") or ""),
                         "type": str(a.get("orderType") or a.get("type") or "").upper(),
                         "side": str(a.get("side", "")).upper(),
-                        "stopPrice": float(a.get("triggerPrice") or a.get("stopPrice") or 0.0),
+                        "stopPrice": _first_pos_float(a.get("triggerPrice"), a.get("stopPrice")),
                         "price": float(a.get("price") or 0.0),
                         "reduceOnly": _as_bool(a.get("reduceOnly", False)),
                         "closePosition": _as_bool(a.get("closePosition", False)),

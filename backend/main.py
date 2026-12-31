@@ -8,10 +8,13 @@ import re
 from typing import Optional, List
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, ConfigDict, Field
+import math
 
 from data_provider import search_symbols, fetch_ohlcv, fetch_live_quotes
 from backtester import BacktestConfig, run_backtest
@@ -94,6 +97,23 @@ async def _vault_occ_conflict_handler(request: Request, exc: VaultOccConflictErr
             "retryable": True,
         },
     )
+
+
+def _sanitize_json_value(obj):
+    if isinstance(obj, float):
+        return str(obj) if not math.isfinite(obj) else obj
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_value(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_value(v) for v in obj]
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def _safe_validation_exception_handler(request: Request, exc: RequestValidationError):
+    # Prevent FastAPI's default handler from crashing with HTTP 500 when echoing Infinity/NaN inputs!
+    safe_errors = _sanitize_json_value(jsonable_encoder(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": safe_errors})
 
 
 router = APIRouter()
