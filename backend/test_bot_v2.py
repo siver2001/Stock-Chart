@@ -425,13 +425,13 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 3.0) < 1e-6
-    assert "V3.5" in accts_after["bot_gold_4h1d_keltner"]["name"]
+    assert "Vàng & Bạc" in accts_after["bot_gold_4h1d_keltner"]["name"]
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.5" in accts_after["bot_crypto_1d_supertrend"]["name"]
+    assert "Crypto Top-50" in accts_after["bot_crypto_1d_supertrend"]["name"]
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.5" in accts_after["us_mega15_1d_rsi2"]["name"]
+    assert "Cổ phiếu Mỹ Top-120" in accts_after["us_mega15_1d_rsi2"]["name"]
     # Legacy alias P6_GOLDEN_0LIQ still resolves cleanly with 0 changes
     res_alias = bot_router.bot_apply_sizing_profile(
         bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST", rename_to_standard=True),

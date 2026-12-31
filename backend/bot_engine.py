@@ -89,7 +89,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_gold_4h1d_keltner": {
         "id": "bot_gold_4h1d_keltner",
         "rank": 1,
-        "name": "🏆 TOP 1 · Vàng & Bạc V3.5 (DUAL88 + BullMR + DXY/TNX 0.40× + Carver VolFloor · x8 · R3%)",
+        "name": "🏆 TOP 1 · Vàng & Bạc (DUAL88 + BullMR + DXY/TNX 0.40× + Carver VolFloor · x8 · R3%)",
         "market": "GOLD",
         "timeframe": "4h",
         "htf_timeframe": "1D",
@@ -140,7 +140,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 3.74,
         "backtest_ann_pct": 178.0,
         "backtest_max_dd": -25.2,
-        "summary": "TOP 1 V3.5 Institutional Sizing Vàng & Bạc (R3.0% · x8 · 0 Thanh lý · 5CB≥4/5 + CHOP<58 + Anti-Chase≤2.5ATR + BE/PYR1× + Trail 5×@4R + BullMR + BearMR + 🛡 Khiên DXY/TNX 0.40× + Rob Carver ATR50 Floor): PAXG LIVE $1,250 vọt +24.9%→+33.2%/năm ($10k +44.5%/năm, DD giảm -26.3%→-25.2%, Calmar 1.77), 2-Slot GC+SI đạt +178%/năm!",
+        "summary": "TOP 1 Vàng & Bạc (R3.0% · x8 · 0 Thanh lý · 5CB≥4/5 + CHOP<58 + Anti-Chase≤2.5ATR + BE/PYR1× + Trail 5×@4R + BullMR + BearMR + 🛡 Khiên DXY/TNX 0.40× + Rob Carver ATR50 Floor): PAXG LIVE $1,250 vọt +24.9%→+33.2%/năm ($10k +44.5%/năm, DD giảm -26.3%→-25.2%, Calmar 1.77), 2-Slot GC+SI đạt +178%/năm!",
     },
     "bot_gold_1h_supertrend_tsi": {
         "id": "bot_gold_1h_supertrend_tsi",
@@ -176,7 +176,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "bot_crypto_1d_supertrend": {
         "id": "bot_crypto_1d_supertrend",
         "rank": 2,
-        "name": "🥈 TOP 2 · Crypto Top-50 V3.5 (2 Chiều · Beta60 + Yang-Zhang + HouseMoney · S3% · StepSL · TP4R)",
+        "name": "🥈 TOP 2 · Crypto Top-50 (2 Chiều · Beta60 + Yang-Zhang + HouseMoney · S3% · StepSL · TP4R)",
         "market": "CRYPTO",
         "timeframe": "1D",
         "htf_timeframe": "1W",
@@ -246,12 +246,12 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 4.29,
         "backtest_ann_pct": 142.3,
         "backtest_max_dd": -43.7,
-        "summary": "TOP 2 V3.5 Institutional Sizing Crypto 2 Chiều (Giữ x2/x1.5 = 0 Thanh lý · Cân bằng SHORT=LONG 3.0% · 60D Beta-Norm vs BTC [0.70×..1.25×] · Yang-Zhang Vol Floor · Van Tharp House-Money Equity · StepSL +1R→-0.4R · Short TP4R+MFE60%): 6Y LIVE $1,520 tăng vọt +129.5%→+142.3%/năm, Calmar 3.08→3.26, Sharpe 1.91→1.96, Worst 1-lệnh giảm -3.4%→-3.3%!",
+        "summary": "TOP 2 Crypto 2 Chiều (Giữ x2/x1.5 = 0 Thanh lý · Cân bằng SHORT=LONG 3.0% · 60D Beta-Norm vs BTC [0.70×..1.25×] · Yang-Zhang Vol Floor · Van Tharp House-Money Equity · StepSL +1R→-0.4R · Short TP4R+MFE60%): 6Y LIVE $1,520 tăng vọt +129.5%→+142.3%/năm, Calmar 3.08→3.26, Sharpe 1.91→1.96, Worst 1-lệnh giảm -3.4%→-3.3%!",
     },
     "us_mega15_1d_rsi2": {
         "id": "us_mega15_1d_rsi2",
         "rank": 3,
-        "name": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.5 (Slot2× + Prado Meta + Breadth + YZ Blend + Thoát >High[-1] · x2 · R3%)",
+        "name": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 (Slot2× + Prado Meta + Breadth + YZ Blend + Thoát >High[-1] · x2 · R3%)",
         "market": "US_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -298,12 +298,12 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 2.43,
         "backtest_ann_pct": 49.5,
         "backtest_max_dd": -19.5,
-        "summary": "TOP 3 V3.5 Institutional Sizing Cổ phiếu Mỹ 104+ mã Exness thật (KHÔNG tăng đòn bẩy, giữ x2 · R3.0% · Mở trần Blue-chip SlotCap 2.0× + López de Prado Meta-Bet-Sizing ±30% + Market Breadth >65% EMA50 + Yang-Zhang 50/50 Gap-Vol Blend + Thoát >High[-1]): $10k vọt +43.4%→+49.5%/năm, DD giảm -19.6%→-19.5%, Calmar 2.21→2.54, Sharpe 1.76→1.81 (LIVE $771 +37.6%→+47.1%/năm, PF 2.48, DD -19.2%)!",
+        "summary": "TOP 3 Cổ phiếu Mỹ 104+ mã Exness thật (KHÔNG tăng đòn bẩy, giữ x2 · R3.0% · Mở trần Blue-chip SlotCap 2.0× + López de Prado Meta-Bet-Sizing ±30% + Market Breadth >65% EMA50 + Yang-Zhang 50/50 Gap-Vol Blend + Thoát >High[-1]): $10k vọt +43.4%→+49.5%/năm, DD giảm -19.6%→-19.5%, Calmar 2.21→2.54, Sharpe 1.76→1.81 (LIVE $771 +37.6%→+47.1%/năm, PF 2.48, DD -19.2%)!",
     },
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
         "rank": 4,
-        "name": "🏅 TOP 4 V3.6 (PF 3.68) · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chandelier 2.0×ATR)",
+        "name": "🏅 TOP 4 (PF 3.68) · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chandelier 2.0×ATR)",
         "market": "VN_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -332,7 +332,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "backtest_pf": 3.68,
         "backtest_ann_pct": 13.1,
         "backtest_max_dd": -11.0,
-        "summary": "TOP 4 V3.6 Cổ phiếu VN (49 mã 6Y · Tiền mặt 0% Margin · T+2.5): Vào VNI>MA50 + 5CB(20p)≥3 + MA100 + OBV + Z≤-1.5 · Thoát Hòa vốn @+5% (+0.5%) + Chandelier Trail 2.0×ATR (bỏ trần TP +20%, SL đóng cửa -7%) → +13.1%/năm, PF 3.68 (IS 3.68 / OOS 3.67), DD -11.0%, tương quan ~0 với Vàng/Crypto/Mỹ!",
+        "summary": "TOP 4 Cổ phiếu VN (49 mã 6Y · Tiền mặt 0% Margin · T+2.5): Vào VNI>MA50 + 5CB(20p)≥3 + MA100 + OBV + Z≤-1.5 · Thoát Hòa vốn @+5% (+0.5%) + Chandelier Trail 2.0×ATR (bỏ trần TP +20%, SL đóng cửa -7%) → +13.1%/năm, PF 3.68 (IS 3.68 / OOS 3.67), DD -11.0%, tương quan ~0 với Vàng/Crypto/Mỹ!",
     },
     "bot_crypto_4h1d_2way": {
         "id": "bot_crypto_4h1d_2way",
@@ -5580,10 +5580,10 @@ DEFAULT_SIZING_PROFILE = "V31_STANDARD"
 SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
     "V31_STANDARD": {
         "id": "V31_STANDARD",
-        "short_label": "🏆 Chuẩn Tối ưu V3.5 (0 Thanh lý)",
-        "label": "Cấu hình Chuẩn Tối ưu V3.5 Institutional Sizing Pro (DREAM X2 · 0 Thanh lý)",
-        "badge": "6Y LIVE $3.54k→$179.5k (+92.5%/năm, PF 4.29) · Sortino Parity DD -10.8% (Cal 8.16, Sh 2.82, So 4.80) · No-Rebal $320.2k",
-        "description": "Chuẩn mặc định V3.5 (KHÔNG tăng đòn bẩy rủi ro): Vàng R3.0%·x8 (Khiên DXY/TNX 0.40× + Carver VolFloor) | Crypto R3.0%/S3.0%·x2/x1.5 (Beta60 + Yang-Zhang Floor + Van Tharp HouseMoney) | CP Mỹ R3.0%·x2 (SlotCap 2.0× + López de Prado Meta ±30% + Market Breadth + YZ Blend).",
+        "short_label": "🏆 Chuẩn Tối ưu (0 Thanh lý)",
+        "label": "Cấu hình Chuẩn Tối ưu (0 Thanh lý)",
+        "badge": "6Y LIVE $3.54k→$179.5k (+92.5%/năm, DD -14.6%, Cal 6.35, PF 4.29) · No-Rebal $320.2k",
+        "description": "Chuẩn mặc định tối ưu (KHÔNG tăng đòn bẩy rủi ro): Vàng R3.0%·x8 (Khiên DXY/TNX 0.40× + Carver VolFloor) | Crypto R3.0%/S3.0%·x2/x1.5 (Beta60 + Yang-Zhang Floor + Van Tharp HouseMoney) | CP Mỹ R3.0%·x2 (SlotCap 2.0× + López de Prado Meta ±30% + Market Breadth + YZ Blend).",
         "recommended": True,
         "pillars": {
             "bot_gold_4h1d_keltner": {
@@ -5591,8 +5591,8 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "leverage": 8.0,
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 26.0,
-                "default_name_live": "💰 LIVE · Exness Vàng & Bạc V3.5",
-                "default_name_test": "🏆 TOP 1 · Vàng & Bạc V3.5 (x8 · R3%)",
+                "default_name_live": "💰 LIVE · Exness Vàng & Bạc",
+                "default_name_test": "🏆 TOP 1 · Vàng & Bạc (x8 · R3%)",
             },
             "bot_crypto_1d_supertrend": {
                 "risk_per_trade_pct": 3.0,
@@ -5600,16 +5600,16 @@ SIZING_PROFILES: Dict[str, Dict[str, Any]] = {
                 "daily_max_loss_pct": 7.0,
                 "max_dd_pct": 38.0,
                 "max_funding_rate_8h": 0.0003,
-                "default_name_live": "💰 LIVE · Binance Crypto Top-50 V3.5",
-                "default_name_test": "🥈 TOP 2 · Crypto Top-50 V3.5 (x2/x1.5 · R3%)",
+                "default_name_live": "💰 LIVE · Binance Crypto Top-50",
+                "default_name_test": "🥈 TOP 2 · Crypto Top-50 (x2/x1.5 · R3%)",
             },
             "us_mega15_1d_rsi2": {
                 "risk_per_trade_pct": 3.0,
                 "leverage": 2.0,
                 "daily_max_loss_pct": 6.0,
                 "max_dd_pct": 25.0,
-                "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.5",
-                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.5 (x2 · R3%)",
+                "default_name_live": "💰 LIVE · Exness Cổ phiếu Mỹ Top-120",
+                "default_name_test": "🥉 TOP 3 · Cổ phiếu Mỹ Top-120 (x2 · R3%)",
             },
         },
     },
@@ -5630,9 +5630,9 @@ DEFAULT_REBALANCE_PROFILE = "GROWTH_30_40_30"
 REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
     "GROWTH_30_40_30": {
         "id": "GROWTH_30_40_30",
-        "short_label": "30 / 40 / 30 (Chuẩn V3.5)",
-        "label": "Cân bằng Tăng trưởng V3.5 (30% Vàng · 40% Crypto · 30% CP Mỹ)",
-        "badge": "V3.5: +92.5%/năm ($179.5k) · DD -14.6% · Cal 6.35 · PF 4.29",
+        "short_label": "30 / 40 / 30",
+        "label": "Cân bằng Tăng trưởng (30% Vàng · 40% Crypto · 30% CP Mỹ)",
+        "badge": "+92.5%/năm ($179.5k) · DD -14.6% · Cal 6.35 · PF 4.29",
         "weights": {
             "bot_gold_4h1d_keltner": 0.30,
             "bot_crypto_1d_supertrend": 0.40,
@@ -5643,8 +5643,8 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
     "SORTINO_PARITY_60D": {
         "id": "SORTINO_PARITY_60D",
         "short_label": "🏆 Sortino Parity 60D",
-        "label": "Sortino Risk Parity 60D V3.5 (Chỉ đo Biến động Âm — Riskfolio · Calmar 8.16)",
-        "badge": "V3.5 Đỉnh Lãi/DD: +88.4%/năm ($157.5k) · DD -10.8% · Cal 8.16 · Sh 2.82 · So 4.80",
+        "label": "Sortino Risk Parity 60D (Chỉ đo Biến động Âm — Riskfolio · Calmar 8.16)",
+        "badge": "Đỉnh Lãi/DD: +88.4%/năm ($157.5k) · DD -10.8% · Cal 8.16 · Sh 2.82 · So 4.80",
         "weights": {
             "bot_gold_4h1d_keltner": 0.35,
             "bot_crypto_1d_supertrend": 0.25,
@@ -5657,7 +5657,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "MAX_PROFIT_25_50_25",
         "short_label": "25 / 50 / 25 (Tối đa Lãi)",
         "label": "Tối đa hóa Lợi nhuận (25% Vàng · 50% Crypto · 25% CP Mỹ)",
-        "badge": "V3.5: Tăng tốc lãi kép tối đa · 0 Thanh lý",
+        "badge": "Tăng tốc lãi kép tối đa · 0 Thanh lý",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.50,
@@ -5669,7 +5669,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "DEFENSIVE_25_35_40",
         "short_label": "25 / 35 / 40 (Phòng thủ)",
         "label": "Phòng thủ Truyền thống (25% Vàng · 35% Crypto · 40% CP Mỹ)",
-        "badge": "V3.5: +88.0%/năm ($155.7k) · DD -13.3% · Cal 6.63 · Sh 2.61",
+        "badge": "+88.0%/năm ($155.7k) · DD -13.3% · Cal 6.63 · Sh 2.61",
         "weights": {
             "bot_gold_4h1d_keltner": 0.25,
             "bot_crypto_1d_supertrend": 0.35,
@@ -5681,7 +5681,7 @@ REBALANCE_PROFILES: Dict[str, Dict[str, Any]] = {
         "id": "RISK_PARITY_INVVOL",
         "short_label": "⚖️ Risk Parity 60D",
         "label": "Risk Parity Động 60D (Tự chia theo 1/Biến động — Bridgewater)",
-        "badge": "V3.5: DD thấp (~-11.5%) · Calmar 6.8+ · Sh 2.64+",
+        "badge": "DD thấp (~-11.5%) · Calmar 6.8+ · Sh 2.64+",
         "weights": {
             "bot_gold_4h1d_keltner": 0.35,
             "bot_crypto_1d_supertrend": 0.20,
