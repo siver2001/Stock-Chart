@@ -1127,6 +1127,290 @@ def test_v35_institutional_sizing_pro() -> None:
     print("[PASS] V3.5 Institutional Sizing Pro: Carver ATR50 + Yang-Zhang Parity + 60D Beta + House Money + Slot2x + US Breadth + Sortino Parity 60D")
 
 
+def test_live_trade_critical_bugfixes():
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+    import uuid
+    import pandas as pd
+    import bot_binance
+    import bot_mt5_bridge
+    import data_provider
+
+    # 1. _get_active_stop_price() must NOT return None & update_server_stop_loss must succeed without TypeError
+    def _mock_fapi_stops(aid, mode, method, path, params=None):
+        if method == "GET" and path == "/fapi/v1/openAlgoOrders":
+            return True, [{"algoId": "a1", "symbol": "BTCUSDT", "orderType": "STOP_MARKET", "triggerPrice": "95000.0"}]
+        if method == "GET" and path == "/fapi/v1/openOrders":
+            return True, []
+        if method == "DELETE":
+            return True, {"ok": True}
+        if method == "POST" and path == "/fapi/v1/algoOrder":
+            return True, {"algoId": "a2", "triggerPrice": params.get("triggerPrice")}
+        return True, {}
+
+    with patch.object(bot_binance, "_signed_fapi", side_effect=_mock_fapi_stops), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "tickSize": "0.1", "minQty": "0.001", "minNotional": "5.0"}), \
+         patch.object(bot_binance, "_http_request", return_value=(True, {"markPrice": "100000.0"})):
+        assert abs(bot_binance._get_active_stop_price("a1", "LIVE", "BTCUSDT") - 95000.0) < 1e-6
+        assert bot_binance.update_server_stop_loss("a1", "LIVE", "BTCUSDT", "LONG", 96000.0) is True
+
+    # 2. get_recent_close_fill(): limit=500 without startTime, None on empty/non-closing, omit commission on BNB
+    seen_params = []
+
+    def _mock_user_trades_empty(aid, mode, method, path, params=None):
+        seen_params.append(dict(params or {}))
+        return True, [{"symbol": "BTCUSDT", "price": "100.0", "qty": "1.0", "realizedPnl": "0.0", "commission": "0.01", "commissionAsset": "USDT", "time": 2000}]
+
+    with patch.object(bot_binance, "_signed_fapi", side_effect=_mock_user_trades_empty):
+        assert bot_binance.get_recent_close_fill("a1", "LIVE", "BTCUSDT", since_ms=1000) is None
+        assert seen_params[-1].get("limit") == 500 and "startTime" not in seen_params[-1]
+
+    def _mock_user_trades_bnb(aid, mode, method, path, params=None):
+        return True, [{"symbol": "BTCUSDT", "price": "105.0", "qty": "2.0", "realizedPnl": "10.0", "commission": "0.002", "commissionAsset": "BNB", "time": 5000}]
+
+    with patch.object(bot_binance, "_signed_fapi", side_effect=_mock_user_trades_bnb):
+        f_bnb = bot_binance.get_recent_close_fill("a1", "LIVE", "BTCUSDT", since_ms=1000)
+        assert f_bnb is not None and abs(f_bnb["realized_pnl"] - 10.0) < 1e-6 and "commission" not in f_bnb
+
+    # 3. _get_symbol_filters marks _fallback=True when exchangeInfo fails and open_futures_position aborts
+    with patch.object(bot_binance, "_EXCHANGE_INFO_CACHE", {}), \
+         patch.object(bot_binance, "_http_request", return_value=(False, {"code": -1, "msg": "down"})):
+        fb_flt = bot_binance._get_symbol_filters("LIVE", "BTCUSDT")
+        assert fb_flt.get("_fallback") is True
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.0)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "tickSize": "0.01", "minQty": "0.001", "minNotional": "5.0", "_fallback": True}):
+        r_fb = bot_binance.open_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.1, 2.0, current_price=100000.0)
+        assert r_fb["ok"] is False and "exchangeInfo" in r_fb["error"]
+
+    # 4. GTX POST sends newClientOrderId + aborts on timeout with unverified poll + no MARKET top-up on non-terminal partial
+    gtx_calls = []
+
+    def _mock_gtx_timeout(aid, mode, method, path, params=None):
+        if method == "POST" and path == "/fapi/v1/marginType":
+            return True, {}
+        if method == "POST" and path == "/fapi/v1/leverage":
+            return True, {}
+        if method == "POST" and path == "/fapi/v1/order":
+            gtx_calls.append(dict(params or {}))
+            return False, {"code": -1001, "msg": "Request timed out"}
+        if method == "GET" and path == "/fapi/v1/order":
+            return False, {"code": -2013, "msg": "Order does not exist"}
+        return True, {}
+
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.0)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "tickSize": "0.1", "minQty": "0.001", "minNotional": "5.0", "marketStepSize": "0.001", "marketMinQty": "0.001", "marketMaxQty": "100.0"}), \
+         patch.object(bot_binance, "_http_request", return_value=(True, {"bidPrice": "100000.0", "askPrice": "100001.0"})), \
+         patch.object(bot_binance, "_signed_fapi", side_effect=_mock_gtx_timeout), \
+         patch("bot_binance.time.sleep", return_value=None):
+        r_to = bot_binance.open_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.01, 2.0, entry_style="LIMIT_RETEST_CLOSE", limit_price=100000.0, current_price=100000.0)
+        assert r_to["ok"] is False and len(gtx_calls) == 1 and str(gtx_calls[0].get("newClientOrderId", "")).startswith("vnsg_")
+
+    mkt_calls = []
+
+    def _mock_gtx_partial_stuck(aid, mode, method, path, params=None):
+        if method == "POST" and path == "/fapi/v1/marginType":
+            return True, {}
+        if method == "POST" and path == "/fapi/v1/leverage":
+            return True, {}
+        if method == "POST" and path == "/fapi/v1/order":
+            if params.get("type") == "MARKET":
+                mkt_calls.append(dict(params))
+                return True, {"orderId": "m1", "executedQty": "0.09", "avgPrice": "100000.0"}
+            return True, {"orderId": "g1", "status": "PARTIALLY_FILLED", "executedQty": "0.01", "avgPrice": "100000.0"}
+        if method == "GET" and path == "/fapi/v1/order":
+            return True, {"orderId": "g1", "status": "PARTIALLY_FILLED", "executedQty": "0.01", "avgPrice": "100000.0"}
+        if method == "DELETE" and path == "/fapi/v1/order":
+            return False, {"code": -1, "msg": "cancel fail"}
+        if method == "POST" and path == "/fapi/v1/algoOrder":
+            return True, {"algoId": "sl1"}
+        return True, {}
+
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.0)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "tickSize": "0.1", "minQty": "0.001", "minNotional": "5.0", "marketStepSize": "0.001", "marketMinQty": "0.001", "marketMaxQty": "100.0"}), \
+         patch.object(bot_binance, "_http_request", return_value=(True, {"bidPrice": "100000.0", "askPrice": "100001.0", "markPrice": "100000.0"})), \
+         patch.object(bot_binance, "_signed_fapi", side_effect=_mock_gtx_partial_stuck), \
+         patch("bot_binance.time.sleep", return_value=None):
+        r_ps = bot_binance.open_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.1, 2.0, entry_style="LIMIT_RETEST_CLOSE", limit_price=100000.0, stop_loss_price=95000.0, current_price=100000.0)
+        assert r_ps["ok"] is True and len(mkt_calls) == 0, f"Must NOT fire MARKET top-up when partial GTX is still live! mkt={mkt_calls}"
+
+    # 5. emergency_close_failed returned when both SL attachment and emergency close fail
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.0)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "tickSize": "0.1", "minQty": "0.001", "minNotional": "5.0", "marketStepSize": "0.001", "marketMinQty": "0.001", "marketMaxQty": "100.0"}), \
+         patch.object(bot_binance, "_http_request", return_value=(True, {"markPrice": "100000.0"})), \
+         patch.object(bot_binance, "_signed_fapi", side_effect=lambda aid, mode, m, p, pr=None: (True, {"orderId": "o1", "executedQty": "0.01", "avgPrice": "100000.0"}) if p == "/fapi/v1/order" else (True, {})), \
+         patch.object(bot_binance, "_place_server_stop_loss", return_value=(False, {"code": -2021, "msg": "Immediate trigger"})), \
+         patch.object(bot_binance, "close_futures_position", return_value={"ok": False, "error": "net error"}), \
+         patch("bot_binance.time.sleep", return_value=None):
+        r_em = bot_binance.open_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.01, 2.0, entry_style="MARKET", stop_loss_price=95000.0, current_price=100000.0)
+        assert r_em["ok"] is False and r_em.get("emergency_close_failed") is True and abs(r_em["qty"] - 0.01) < 1e-9
+
+    # 6. close_futures_position refuses deleting SL on stepSize dust or 0 executedQty
+    cancels = []
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.0004)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "marketStepSize": "0.001", "marketMaxQty": "100.0"}), \
+         patch.object(bot_binance, "_cancel_symbol_orders", side_effect=lambda *a, **kw: cancels.append(1)):
+        r_dust = bot_binance.close_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.0004)
+        assert r_dust["ok"] is False and len(cancels) == 0
+
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.01)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "marketStepSize": "0.001", "marketMaxQty": "100.0"}), \
+         patch.object(bot_binance, "_signed_fapi", return_value=(True, {"orderId": "c1", "executedQty": "0", "avgPrice": "0"})), \
+         patch.object(bot_binance, "_poll_order_fill", return_value=(False, {})), \
+         patch.object(bot_binance, "_cancel_symbol_orders", side_effect=lambda *a, **kw: cancels.append(1)):
+        r_zero = bot_binance.close_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.01)
+        assert r_zero["ok"] is False and len(cancels) == 0
+
+    # 7. get_exchange_snapshot exposes open_orders_ok / open_algo_orders_ok flags + add_to_futures_position reports tp_updated
+    def _mock_snap_fail(aid, mode, method, path, params=None):
+        if path == "/fapi/v2/account":
+            return True, {"canTrade": True, "assets": [{"asset": "USDT", "walletBalance": "1000", "availableBalance": "900", "unrealizedProfit": "0"}], "positions": []}
+        return False, {"code": -1, "msg": "timeout"}
+
+    with patch.object(bot_binance, "_signed_fapi", side_effect=_mock_snap_fail):
+        sn = bot_binance.get_exchange_snapshot("a1", "LIVE", include_open_orders=True)
+        assert sn["ok"] is True and sn["open_orders_ok"] is False and sn["open_algo_orders_ok"] is False
+
+    with patch.object(bot_binance, "_get_exchange_position_amt", return_value=(True, 0.1)), \
+         patch.object(bot_binance, "_get_symbol_filters", return_value={"stepSize": "0.001", "tickSize": "0.1", "minQty": "0.001", "minNotional": "5.0", "marketStepSize": "0.001", "marketMinQty": "0.001", "marketMaxQty": "100.0"}), \
+         patch.object(bot_binance, "_signed_fapi", return_value=(True, {"orderId": "p1", "executedQty": "0.05", "avgPrice": "100000.0"})), \
+         patch.object(bot_binance, "update_server_stop_loss", return_value=True), \
+         patch.object(bot_binance, "_cancel_non_stop_reduce_only_orders", return_value=0), \
+         patch.object(bot_binance, "place_reduce_only_limit_tp", return_value=(False, "", 0.0, 0.0)):
+        r_pyr = bot_binance.add_to_futures_position("a1", "LIVE", "BTCUSDT", "LONG", 0.05, 98000.0, current_price=100000.0, full_tp_price=110000.0)
+        assert r_pyr["ok"] is True and r_pyr["tp_updated"] is False
+
+    # 8. MT5 Gold 1h break (EDT 21:30 UTC & EST 22:30 UTC), max_lot clamp, EA hardening guards
+    assert bot_mt5_bridge.check_market_session_open("GOLD", datetime(2026, 7, 15, 21, 30, tzinfo=timezone.utc))[0] is False
+    assert bot_mt5_bridge.check_market_session_open("GOLD", datetime(2026, 1, 15, 22, 30, tzinfo=timezone.utc))[0] is False
+    lot_cl = bot_mt5_bridge.compute_mt5_lots("XAUUSD", 999999.0, "GOLD")
+    assert lot_cl["rounded_lots"] <= 200.0
+    ea_src = bot_mt5_bridge.generate_mt5_ea_source("https://example.com", "Exness Test")
+    assert "TRADE_RETCODE_CONNECTION" not in ea_src and "TRADE_RETCODE_TIMEOUT" not in ea_src
+    assert 'Refused UPDATE_SL with slPrice <= 0' in ea_src
+    assert 'Missing/invalid live Bid/Ask quote' in ea_src
+    assert 'else if(side == "SHORT")' in ea_src
+    assert 'PositionModify(tk, slPrice, curTp)' in ea_src
+
+    # 9. data_provider.fetch_ohlcv never returns exness:mt5_stale
+    fake_rows = [{"timestamp": 1700000000000 + i * 86400000, "open": 2000.0, "high": 2010.0, "low": 1990.0, "close": 2005.0, "volume": 100.0} for i in range(10)]
+    fake_yh = pd.DataFrame(fake_rows)
+    with patch("bot_storage.load_mt5_bars", return_value=(fake_rows, 99999.0, False)), \
+         patch("data_provider.fetch_yahoo_ohlcv", return_value=fake_yh):
+        _, orig = data_provider.fetch_ohlcv("XAUUSD", start_date="2026-01-01", end_date="2026-02-01", interval="1D", bypass_cache=True)
+        assert orig != "exness:mt5_stale"
+
+    # 10. bot_engine: _round_px sub-$0.001, House Money 10% cap, US hard_stop risk, partial executed_qty, Yahoo GC=F guard, emergency_close_failed tracking
+    assert bot_engine._round_px(0.00001234) == 0.00001234
+
+    def _insert_pos(aid_p, sym_p, side_p, entry_p, qty_p, margin_p, close_sl_p, hard_sl_p, best_p, opened_at="2024-10-20T00:00:00Z", strategy="bot_crypto_1d_supertrend", partial_tp_price=0.0):
+        with bot_storage.db_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO bot_positions (
+                    id, account_id, symbol, side, strategy, status,
+                    entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
+                    stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
+                    init_sl_dist, partial_tp_price, partial_tp_done, partial_tp2_price, partial_tp2_done, realized_partial_usd,
+                    tp1_order_id, entry_kind, init_entry_price, init_qty, pyr_done,
+                    funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
+                    opened_at, last_funding_at
+                ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, 2.0, ?, ?, 0.0, 20.0, ?, ?, 0, 0.0, 0, 0.0, '', 'TR', ?, ?, 0, 0.0, 0.0, 0.0, 0.0, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()), aid_p, sym_p, side_p, strategy,
+                    entry_p, entry_p, best_p, qty_p, round(entry_p * qty_p, 2), margin_p,
+                    close_sl_p, hard_sl_p, abs(entry_p - hard_sl_p), partial_tp_price,
+                    entry_p, qty_p, opened_at, opened_at,
+                ),
+            )
+
+    uid_fx = "u_live_bugfix"
+    t0 = 1730000000000
+    t1 = t0 + 86_400_000
+    acct_hm_cap = _create_test_account(uid_fx, "HM Cap Crypto", "bot_crypto_1d_supertrend", "BOTH", 10000.0, 2.0, 3.0, 5, custom_symbols=["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+    # BTC locked +$7,000 -> sizing_eq = $17,000 -> new ETH 3% would be 5.1% of $10k; with SOL open risk 5.5% -> 10.6% > 10% cap!
+    _insert_pos(acct_hm_cap["id"], "BTCUSDT", "LONG", 50000.0, 0.2, 5000.0, 85000.0, 85000.0, 92000.0, opened_at="2024-10-20T00:00:00Z", strategy="bot_crypto_1d_supertrend")
+    _insert_pos(acct_hm_cap["id"], "SOLUSDT", "LONG", 100.0, 11.0, 550.0, 50.0, 50.0, 100.0, opened_at="2024-10-20T00:00:00Z", strategy="bot_crypto_1d_supertrend")
+    ev_btc_c = _make_ev("BTCUSDT", 92000.0, 2000.0, t1, eval_bar_close_ms=t1 + 86_400_000)
+    ev_sol_c = _make_ev("SOLUSDT", 100.0, 20.0, t1, eval_bar_close_ms=t1 + 86_400_000)
+    ev_eth_c = _make_ev("ETHUSDT", 3000.0, 120.0, t1, eval_bar_close_ms=t1 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=2700.0, hard_stop=2700.0, signal_score=135.0)
+    r_hmc = bot_engine.run_bot_cycle(user_id=uid_fx, account_id=acct_hm_cap["id"], inject_evaluations={"BTCUSDT": ev_btc_c, "SOLUSDT": ev_sol_c, "ETHUSDT": ev_eth_c})
+    assert r_hmc["opened"] == 0, f"House Money must obey 10% portfolio risk cap! got {r_hmc}"
+
+    # US Min-Lot Corridor uses actual hard_stop (4.5xATR = 82 -> 6.0% BLOCKED), NOT sizing_stop (2.5xATR = 90 -> 3.33% allowed)!
+    acct_us_sl = _create_test_account(uid_fx, "US Real SL", "us_mega15_1d_rsi2", "LONG", 300.0, 2.0, 3.0, 5, custom_symbols=["STK1"])
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mode = 'LIVE', mt5_token_hash = 'tok_h', mt5_token_mask = 'mt5_t', daily_max_loss_pct = 6.0, last_exchange_sync_at = '2026-01-01T00:00:00Z', exchange_wallet_usd = 300.0, exchange_available_usd = 300.0 WHERE id = ?", (acct_us_sl["id"],))
+    ev_s1 = {**_make_ev("STK1", 100.0, 4.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="MR", stop_loss=82.0, hard_stop=82.0, signal_score=95.0), "sizing_stop": 90.0, "sizing_mult": 1.0}
+    r_us = bot_engine.run_bot_cycle(user_id=uid_fx, account_id=acct_us_sl["id"], inject_evaluations={"STK1": ev_s1})
+    with bot_storage.db_conn() as conn:
+        us_sig = conn.execute("SELECT status FROM bot_signals WHERE account_id = ? AND symbol = 'STK1' ORDER BY created_at DESC LIMIT 1", (acct_us_sl["id"],)).fetchone()["status"]
+    assert r_us["opened"] == 0 and us_sig == "SKIPPED_BELOW_EXCHANGE_MIN", f"US Min-Lot Corridor must reject via real hard_stop! r={r_us}, sig={us_sig}"
+
+    # MT5 Yahoo GC=F fallback skips software SL trigger on XAUUSD
+    acct_gd_yh = _create_test_account(uid_fx, "MT5 Gold YH", "bot_gold_4h1d_keltner", "BOTH", 5000.0, 8.0, 3.0, 2, custom_symbols=["XAUUSD"])
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mode = 'LIVE', mt5_token_hash = 'tok_g', mt5_token_mask = 'mt5_g' WHERE id = ?", (acct_gd_yh["id"],))
+    _insert_pos(acct_gd_yh["id"], "XAUUSD", "LONG", 2500.0, 1.0, 312.5, 2450.0, 2450.0, 2500.0, opened_at="2024-10-20T00:00:00Z", strategy="bot_gold_4h1d_keltner")
+    ev_g_yh = {**_make_ev("XAUUSD", 2400.0, 20.0, t1, eval_bar_close_ms=t1 + 14_400_000), "origin": "exness_fallback:yahoo"}
+    assert bot_engine.run_bot_cycle(user_id=uid_fx, account_id=acct_gd_yh["id"], inject_evaluations={"XAUUSD": ev_g_yh})["closed"] == 0
+
+    def _mark_live_binance(aid_b, use_pt=0, avail=10000.0):
+        with bot_storage.db_conn() as conn:
+            conn.execute("UPDATE bot_accounts SET mode = 'LIVE', exchange = 'BINANCE_FUTURES', last_exchange_sync_at = '2026-01-01T00:00:00Z', exchange_wallet_usd = 10000.0, exchange_available_usd = ?, use_partial_tp_runner = ? WHERE id = ?", (avail, use_pt, aid_b))
+            conn.execute(
+                "INSERT OR REPLACE INTO bot_secrets (id, account_id, api_key_enc, api_secret_enc, updated_at) VALUES (?, ?, 'k', 's', '2026-01-01T00:00:00Z')",
+                (str(uuid.uuid4()), aid_b),
+            )
+
+    # _execute_partial_tier subtracts actual Binance executed_qty (0.4), NOT planned (0.5)
+    acct_pt = _create_test_account(uid_fx, "LIVE PT Qty", "bot_crypto_4h1d_2way", "BOTH", 10000.0, 2.0, 2.0, 3, custom_symbols=["ETHUSDT"])
+    _mark_live_binance(acct_pt["id"], use_pt=1, avail=10000.0)
+    _insert_pos(acct_pt["id"], "ETHUSDT", "LONG", 1000.0, 1.0, 500.0, 900.0, 900.0, 1000.0, partial_tp_price=1150.0, opened_at="2024-10-20T00:00:00Z", strategy="bot_crypto_4h1d_2way")
+    ev_eth_pt = _make_ev("ETHUSDT", 1200.0, 20.0, t1, eval_bar_close_ms=t1 + 14_400_000)
+    with patch.dict(bot_engine.STRATEGY_CATALOG["bot_crypto_4h1d_2way"], {"partial_tp_r": 1.5, "partial_frac": 0.5}), \
+         patch.object(bot_engine, "reconcile_binance_account", return_value={"ok": True, "closed_externally": 0, "external_positions": {}}), \
+         patch.object(bot_binance, "execute_partial_tp_and_breakeven", return_value={"ok": True, "fill_price": 1200.0, "executed_qty": 0.4, "server_be_sl_attached": True}):
+        bot_engine.run_bot_cycle(user_id=uid_fx, account_id=acct_pt["id"], inject_evaluations={"ETHUSDT": ev_eth_pt})
+    with bot_storage.db_conn() as conn:
+        rem_pt_q = float(conn.execute("SELECT qty FROM bot_positions WHERE account_id = ? AND symbol = 'ETHUSDT'", (acct_pt["id"],)).fetchone()["qty"])
+    assert abs(rem_pt_q - 0.6) < 1e-6, f"Expected remaining qty 0.6 (1.0 - 0.4 actual executed_qty), got {rem_pt_q}"
+
+    # reconcile_binance_account skips Case B TP1-absent & Case C missing-SL watchdog when open_orders_ok=False / open_algo_orders_ok=False
+    acct_rec_sk = _create_test_account(uid_fx, "LIVE Rec Skip", "bot_crypto_1d_supertrend", "BOTH", 10000.0, 2.0, 3.0, 3, custom_symbols=["LINKUSDT"])
+    _mark_live_binance(acct_rec_sk["id"], use_pt=0, avail=9900.0)
+    _insert_pos(acct_rec_sk["id"], "LINKUSDT", "LONG", 20.0, 10.0, 100.0, 18.0, 18.0, 20.0, opened_at="2024-10-20T00:00:00Z", strategy="bot_crypto_1d_supertrend")
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_positions SET tp1_order_id = 'tp1_xyz' WHERE account_id = ? AND symbol = 'LINKUSDT'", (acct_rec_sk["id"],))
+    bad_snap = {
+        "ok": True, "environment": "BINANCE FUTURES LIVE", "usdt_wallet_balance": 10000.0, "usdt_available_balance": 9900.0,
+        "positions": {"LINKUSDT": {"symbol": "LINKUSDT", "positionAmt": 10.0, "side": "LONG", "qty": 10.0, "entryPrice": 20.0, "unrealizedProfit": 0.0, "notional": 200.0, "isolatedMargin": 100.0, "leverage": 2.0}},
+        "open_orders": {}, "open_orders_ok": False, "open_algo_orders_ok": False,
+    }
+    sl_restore_calls = []
+    with patch.object(bot_binance, "_place_server_stop_loss", side_effect=lambda *a, **kw: sl_restore_calls.append(1) or (True, {})):
+        bot_engine.reconcile_binance_account(bot_storage.get_account(acct_rec_sk["id"], uid_fx), snapshot=bad_snap)
+    with bot_storage.db_conn() as conn:
+        tp1_after = str(conn.execute("SELECT tp1_order_id FROM bot_positions WHERE account_id = ? AND symbol = 'LINKUSDT'", (acct_rec_sk["id"],)).fetchone()["tp1_order_id"])
+    assert tp1_after == "tp1_xyz" and len(sl_restore_calls) == 0, f"Must NOT clear tp1 or restore SL when open_orders/open_algo failed! tp1={tp1_after}, calls={sl_restore_calls}"
+
+    # emergency_close_failed still records tracked bot_positions row with hard_stop_price
+    acct_em = _create_test_account(uid_fx, "LIVE EM Track", "bot_crypto_1d_supertrend", "BOTH", 10000.0, 2.0, 3.0, 3, custom_symbols=["AVAXUSDT"])
+    _mark_live_binance(acct_em["id"], use_pt=0, avail=10000.0)
+    ev_av = _make_ev("AVAXUSDT", 50.0, 2.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=45.0, hard_stop=45.0, signal_score=130.0)
+    with patch.object(bot_engine, "reconcile_binance_account", return_value={"ok": True, "closed_externally": 0, "external_positions": {}}), \
+         patch.object(bot_binance, "open_futures_position", return_value={"ok": False, "emergency_close_failed": True, "qty": 60.0, "fill_price": 50.0, "server_sl_price": 45.0, "error": "SL & close failed"}), \
+         patch.object(bot_engine, "notify_security_event", return_value=True):
+        bot_engine.run_bot_cycle(user_id=uid_fx, account_id=acct_em["id"], inject_evaluations={"AVAXUSDT": ev_av})
+    with bot_storage.db_conn() as conn:
+        em_pos = conn.execute("SELECT status, qty, hard_stop_price FROM bot_positions WHERE account_id = ? AND symbol = 'AVAXUSDT'", (acct_em["id"],)).fetchone()
+        em_sig = conn.execute("SELECT status FROM bot_signals WHERE account_id = ? AND symbol = 'AVAXUSDT' ORDER BY created_at DESC LIMIT 1", (acct_em["id"],)).fetchone()
+    assert em_pos is not None and em_pos["status"] == "OPEN" and abs(float(em_pos["qty"]) - 60.0) < 1e-6 and abs(float(em_pos["hard_stop_price"]) - 45.0) < 1e-6, f"em_pos={dict(em_pos) if em_pos else None}, em_sig={dict(em_sig) if em_sig else None}"
+    assert em_sig is not None and em_sig["status"] == "EXCHANGE_SL_MISSING_NAKED"
+
+    print("[PASS] Live Trade Critical Bugfixes: _get_active_stop_price + GTX + userTrades + MT5 + Yahoo + HouseMoney + US HardSL + PartialQty + EmergencyTrack")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -1142,5 +1426,6 @@ if __name__ == "__main__":
     test_v36_vn_sniper_and_exit_assistant()
     test_pass2_forensic_regression_guards()
     test_v35_institutional_sizing_pro()
+    test_live_trade_critical_bugfixes()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING AUDIT TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING + LIVE-FIXES AUDIT TESTS PASSED!")

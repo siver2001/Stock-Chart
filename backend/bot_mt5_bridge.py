@@ -119,7 +119,7 @@ def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any
         "mt5_symbol": spec["mt5_base"],
         "lots": lots,
         "raw_lots": round(raw_lots, 5),
-        "rounded_lots": round(rounded, 2),
+        "rounded_lots": round(min(float(spec["max_lot"]), rounded), 2),
         "min_lot": float(spec["min_lot"]),
         "contract_size": cs,
         "unit_label": spec["unit_label"],
@@ -207,12 +207,14 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
 
     if m in ("GOLD", "FOREX", "FOREX_CFD", "EXNESS_CFD"):
         ny_close_hour = 21 if _is_us_dst(dt) else 22
+        is_metal = m in ("GOLD", "EXNESS_CFD")
         fri_close_min = (ny_close_hour - 1) * 60 + 55
-        sun_open_min = ny_close_hour * 60 + 5
+        # Exness XAUUSD/XAGUSD daily maintenance break is ~1h (20:58-22:01 UTC EDT / 21:58-23:01 UTC EST)
+        sun_open_min = (ny_close_hour + (1 if is_metal else 0)) * 60 + 5
         roll_start = (ny_close_hour - 1) * 60 + 50
-        roll_end = ny_close_hour * 60 + 10
-        vn_open_str = "04:05" if ny_close_hour == 21 else "05:05"
-        vn_roll_str = "03:50–04:10" if ny_close_hour == 21 else "04:50–05:10"
+        roll_end = (ny_close_hour + (1 if is_metal else 0)) * 60 + (5 if is_metal else 10)
+        vn_open_str = ("05:05" if is_metal else "04:05") if ny_close_hour == 21 else ("06:05" if is_metal else "05:05")
+        vn_roll_str = ("03:50–05:05" if is_metal else "03:50–04:10") if ny_close_hour == 21 else ("04:50–06:05" if is_metal else "04:50–05:10")
         if wd == 5:
             return False, "Thị trường Vàng/Bạc CFD đóng cửa cuối tuần (Thứ 7)."
         if wd == 4 and mins >= fri_close_min:
@@ -220,7 +222,7 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
         if wd == 6 and mins < sun_open_min:
             return False, f"Thị trường Vàng/Bạc CFD chưa mở cửa đầu tuần (mở lúc {vn_open_str} Thứ 2 giờ VN)."
         if roll_start <= mins <= roll_end:
-            return False, f"Đang trong khung Rollover ngày ({vn_roll_str} VN) spread giãn rất rộng — tạm hoãn mở lệnh mới."
+            return False, f"Đang trong khung nghỉ ngày / Rollover Exness ({vn_roll_str} VN) — tạm hoãn mở lệnh mới."
         return True, ""
 
     if m in ("US_STOCK", "US_STOCKS"):
@@ -410,13 +412,12 @@ string StripBrokerSuffix(string brokerSym) {{
 }}
 
 bool IsTransientTradeRetcode(uint rc) {{
+   // NEVER retry Buy/Sell/PartialClose on CONNECTION/TIMEOUT (ambiguous server fill causes 2x-3x lot duplication!)
    return (
       rc == TRADE_RETCODE_REQUOTE
       || rc == TRADE_RETCODE_PRICE_CHANGED
       || rc == TRADE_RETCODE_PRICE_OFF
       || rc == TRADE_RETCODE_TOO_MANY_REQUESTS
-      || rc == TRADE_RETCODE_CONNECTION
-      || rc == TRADE_RETCODE_TIMEOUT
    );
 }}
 
@@ -667,6 +668,17 @@ void ExecuteCommandObject(string cmdObj) {{
    string err = "";
 
    if(action == "OPEN" || action == "PYRAMID_ADD") {{
+      // Abort safely if live Bid/Ask quote is missing (prevents bypassing Spread Guard & slDist anchoring!)
+      if(bid <= 0.0 || ask <= 0.0 || ask < bid) {{
+         Sleep(250);
+         bid = SymbolInfoDouble(sym, SYMBOL_BID);
+         ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+         minGap = GetMinStopDistance(sym, bid, ask);
+      }}
+      if(bid <= 0.0 || ask <= 0.0 || ask < bid) {{
+         SendAck(cmdId, false, 0.0, 0.0, 0.0, 0.0, "Missing/invalid live Bid/Ask quote for " + sym);
+         return;
+      }}
       // Real-time Spread-Spike Guard (blocks abnormal CPI/NFP/FOMC or thin-liquidity spreads!)
       if(bid > 0 && ask >= bid) {{
          double spread = ask - bid;
@@ -754,7 +766,8 @@ void ExecuteCommandObject(string cmdObj) {{
             }}
          }}
          if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, cmt);
-         else               ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, cmt);
+         else if(side == "SHORT") ok = g_trade.Sell(vol, sym, 0.0, slPrice, tpPrice, cmt);
+         else {{ err = "Invalid order side: " + side; ok = false; break; }}
          if(ok || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
       }}
       fillPx = g_trade.ResultPrice();
@@ -791,6 +804,8 @@ void ExecuteCommandObject(string cmdObj) {{
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
             found = true;
             double curVol = PositionGetDouble(POSITION_VOLUME);
+            double curSl = PositionGetDouble(POSITION_SL);
+            double curTp = PositionGetDouble(POSITION_TP);
             double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
             double closeVol = NormalizeLot(sym, lots);
             long ptype = PositionGetInteger(POSITION_TYPE);
@@ -798,16 +813,17 @@ void ExecuteCommandObject(string cmdObj) {{
                if(ptype == POSITION_TYPE_BUY && slPrice >= bid - minGap) slPrice = NormalizeDouble(bid - minGap, digits);
                if(ptype == POSITION_TYPE_SELL && slPrice <= ask + minGap) slPrice = NormalizeDouble(ask + minGap, digits);
             }}
+            bool slImproves = (slPrice > 0.0) && ((curSl <= 0.0) || (ptype == POSITION_TYPE_BUY && slPrice > curSl) || (ptype == POSITION_TYPE_SELL && slPrice < curSl));
             if(closeVol >= curVol - 0.0001 || (curVol - closeVol) < minLot - 0.0001) {{
-               if(slPrice > 0) {{
+               if(slImproves) {{
                   for(int ptTry = 0; ptTry < 3; ptTry++) {{
-                     ok = g_trade.PositionModify(tk, slPrice, 0.0);
+                     ok = g_trade.PositionModify(tk, slPrice, curTp);
                      if(ok || g_trade.ResultRetcode() == 10025) {{ ok = true; break; }}
                      if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                      Sleep(300);
                   }}
-               }} else ok = true;
-               outSl = slPrice;
+                  outSl = ok ? slPrice : curSl;
+               }} else {{ ok = true; outSl = curSl; }}
                if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
             }} else {{
                for(int pcTry = 0; pcTry < 3; pcTry++) {{
@@ -816,13 +832,19 @@ void ExecuteCommandObject(string cmdObj) {{
                   Sleep(350);
                }}
                fillPx = g_trade.ResultPrice();
-               fillLots = closeVol;
-               if(ok && slPrice > 0) {{
+               double rVol = g_trade.ResultVolume();
+               fillLots = (ok && rVol > 0.0) ? rVol : (ok ? closeVol : 0.0);
+               if(ok && slImproves) {{
+                  bool modOk = false;
                   for(int pmTry = 0; pmTry < 3; pmTry++) {{
-                     if(g_trade.PositionModify(tk, slPrice, 0.0) || g_trade.ResultRetcode() == 10025 || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                     modOk = g_trade.PositionModify(tk, slPrice, curTp);
+                     if(modOk || g_trade.ResultRetcode() == 10025) {{ modOk = true; break; }}
+                     if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                      Sleep(300);
                   }}
-                  outSl = slPrice;
+                  outSl = modOk ? slPrice : curSl;
+               }} else {{
+                  outSl = curSl;
                }}
                if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
             }}
@@ -832,6 +854,11 @@ void ExecuteCommandObject(string cmdObj) {{
       if(!found) {{ ok = false; err = "Position not found for PARTIAL_CLOSE"; }}
    }}
    else if(action == "UPDATE_SL") {{
+      // Never accept zero/negative SL (on SHORT positions, worse=false would strip existing SL!)
+      if(slPrice <= 0.0) {{
+         SendAck(cmdId, false, 0.0, 0.0, 0.0, 0.0, "Refused UPDATE_SL with slPrice <= 0");
+         return;
+      }}
       // Update SL across ALL bot tickets on this symbol (supports risk-free Pyramiding!)
       // Monotonic guard: NEVER loosen an existing protective SL & accept no-op retcode 10025!
       bool anyFound = false;

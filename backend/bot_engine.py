@@ -1279,6 +1279,18 @@ def _calc_connors_rsi_at(close_arr: np.ndarray, eval_idx: int) -> float:
     return float(np.clip(crsi, 0.0, 100.0)) if np.isfinite(crsi) else 50.0
 
 
+def _round_px(px: float) -> float:
+    """Precision-preserving price rounding so sub-$0.001 meme coins never quantize/zero out SL/TP."""
+    v = float(px or 0.0)
+    if v <= 0.0:
+        return 0.0
+    if v >= 0.01:
+        return round(v, 6)
+    if v >= 0.0001:
+        return round(v, 8)
+    return round(v, 10)
+
+
 def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH") -> Optional[Dict[str, Any]]:
     """
     Fetches live OHLCV + warmed-up 1D HTF dataframe and evaluates the latest CLOSED bar.
@@ -1315,6 +1327,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             )
         except Exception:
             return None
+    if str(origin or "").endswith("_stale"):
+        return None
     if df is None or len(df) < 65:
         return None
 
@@ -1685,9 +1699,9 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             atr_pct_c = atr_val / max(eval_close, 1e-9)
             low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
             signal_score = round(100.0 + low_atr_pts, 1)
-            stop_loss = round(live_price - long_sl_mult * atr_val, 6)
+            stop_loss = _round_px(live_price - long_sl_mult * atr_val)
             hard_stop = stop_loss
-            sizing_stop = round(live_price - long_sl_mult * sizing_atr_c, 6)
+            sizing_stop = _round_px(live_price - long_sl_mult * sizing_atr_c)
             take_profit = 0.0
             score_text = f"V3.5 ST_RAW↑ + Vol×{vol_ratio_v:.2f} + SL{long_sl_mult:g}× + KER={ker10_v:.2f} + Ext={ext_atr:.1f}ATR + VolT×{vol_risk_mult:.2f}{beta_tag}{yz_tag} + 1W↑ + BTC↑ · Điểm {low_atr_pts*2:.0f}/100"
         elif (
@@ -1704,9 +1718,9 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
             signal_score = round(min(99.9, 50.0 + low_atr_pts * 0.5 + max(0.0, mr_long_th - rsi2_v)), 1)
             mr_sl_mult = float(strat.get("mr_long_sl_atr_mult") or long_sl_mult)
-            stop_loss = round(live_price - mr_sl_mult * atr_val, 6)
+            stop_loss = _round_px(live_price - mr_sl_mult * atr_val)
             hard_stop = stop_loss
-            sizing_stop = round(live_price - mr_sl_mult * sizing_atr_c, 6)
+            sizing_stop = _round_px(live_price - mr_sl_mult * sizing_atr_c)
             take_profit = 0.0
             score_text = f"V3.5 Blue-Chip MR: SL{mr_sl_mult:g}× · RSI2={rsi2_v:.1f}<{mr_long_th:g} + Vol×{vol_risk_mult:.2f}{beta_tag}{yz_tag} + EMA50/140 + BTC↑ · Điểm {signal_score:.0f}/100"
         elif (
@@ -1732,12 +1746,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                 low_atr_pts = max(0.0, min(50.0, 50.0 - atr_pct_c * 500.0))
                 base_prio = 105.0 if is_st_flip_short else 102.0
                 signal_score = round(base_prio + low_atr_pts, 1)
-                stop_loss = round(live_price + short_sl_mult * atr_val, 6)
+                stop_loss = _round_px(live_price + short_sl_mult * atr_val)
                 hard_stop = stop_loss
-                sizing_stop = round(live_price + short_sl_mult * sizing_atr_c, 6)
+                sizing_stop = _round_px(live_price + short_sl_mult * sizing_atr_c)
                 s_htp_r = float(strat.get("short_hard_tp_r") or 0.0)
                 raw_s_tp = (live_price - s_htp_r * short_sl_mult * atr_val) if s_htp_r > 0.0 else 0.0
-                take_profit = round(raw_s_tp, 6) if raw_s_tp > 0.0 else 0.0
+                take_profit = _round_px(raw_s_tp) if raw_s_tp > 0.0 else 0.0
                 tag_s = "Bear ST_RAW↓" if is_st_flip_short else "Bear EMA20 Reject↓"
                 tp_tag_s = f" + TP{s_htp_r:g}R/MFE60%" if s_htp_r > 0.0 else ""
                 score_text = f"V3.5 {tag_s} + SL{short_sl_mult:g}×{tp_tag_s} + ShPYR0.5× + KER={ker10_v:.2f} + Vol×{vol_risk_mult:.2f}{beta_tag}{yz_tag} + BTC<50/ST↓ · Điểm {low_atr_pts*2:.0f}/100"
@@ -1758,14 +1772,14 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
 
         if long_ok and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
-            stop_loss = round(live_price - 2.5 * atr_val, 6)
-            hard_stop = round(live_price - 4.0 * atr_val, 6)
+            stop_loss = _round_px(live_price - 2.5 * atr_val)
+            hard_stop = _round_px(live_price - 4.0 * atr_val)
             take_profit = 0.0
             score_text = f"1D Bull + MA100↑ + OBV↑ + Z={z_val:.2f}"
         elif short_ok and direction in ("BOTH", "SHORT"):
             signal_side = "SHORT"
-            stop_loss = round(live_price + 2.5 * atr_val, 6)
-            hard_stop = round(live_price + 4.0 * atr_val, 6)
+            stop_loss = _round_px(live_price + 2.5 * atr_val)
+            hard_stop = _round_px(live_price + 4.0 * atr_val)
             take_profit = 0.0
             score_text = f"1D Bear + MA100↓ + OBV↓ + Z={z_val:.2f}"
 
@@ -2627,16 +2641,19 @@ def _notify_security_throttled(user_id: str, throttle_key: str, title: str, deta
         except Exception:
             pass
     if (now_t - last_t) >= cooldown_sec:
-        _LAST_EXCHANGE_ERR_ALERT_TS[throttle_key] = now_t
+        sent_ok = False
         try:
-            set_runtime_setting(db_key, f"{now_t:.0f}")
+            res = notify_security_event(user_id, title, detail)
+            sent_ok = (res is not False)
         except Exception:
-            pass
-        try:
-            notify_security_event(user_id, title, detail)
-        except Exception:
-            pass
-        return True
+            sent_ok = False
+        if sent_ok:
+            _LAST_EXCHANGE_ERR_ALERT_TS[throttle_key] = now_t
+            try:
+                set_runtime_setting(db_key, f"{now_t:.0f}")
+            except Exception:
+                pass
+        return sent_ok
     return False
 
 
@@ -2804,9 +2821,10 @@ def reconcile_binance_account(
         db_qty = float(pos["qty"] or 0.0)
 
         # Case B: Resting LIMIT reduceOnly TP1 filled mid-bar OR user manually partial-closed on Binance app
+        # ONLY interpret missing tp1_oid as filled/cancelled when openOrders endpoint actually succeeded!
         tp1_oid = str(pos.get("tp1_order_id") or "")
         sym_orders = ex_orders.get(sym, [])
-        if tp1_oid and not bool(pos.get("partial_tp_done")) and not any(str(o.get("orderId", "")) == tp1_oid for o in sym_orders):
+        if snap.get("open_orders_ok", True) and tp1_oid and not bool(pos.get("partial_tp_done")) and not any(str(o.get("orderId", "")) == tp1_oid for o in sym_orders):
             if db_qty > 0 and ex_qty > 0 and ex_qty < db_qty * 0.96:
                 # Resting LIMIT reduceOnly TP1 filled on Binance! Book real Maker profit + move remaining SL to Breakeven!
                 strat_r = STRATEGY_CATALOG.get(pos.get("strategy") or account["strategy"], STRATEGY_CATALOG["bot_crypto_1d_supertrend"])
@@ -2924,7 +2942,7 @@ def reconcile_binance_account(
         # Checks live markPrice first: if SL is already breached -> close immediately; otherwise clamp 0.2% from markPrice
         # so Binance never rejects restoration with -2021 ("Order would immediately trigger")!
         hard_sl = float(pos.get("hard_stop_price") or 0.0)
-        if hard_sl > 0:
+        if hard_sl > 0 and snap.get("open_orders_ok", True) and snap.get("open_algo_orders_ok", True):
             sym_orders = ex_orders.get(sym, [])
             has_sl = any(
                 str(o.get("type", "")).upper() in ("STOP_MARKET", "STOP")
@@ -2982,72 +3000,22 @@ def reconcile_binance_account(
     # STEP B: Auto-Sync Real USDT Wallet Balance & Detect Deposits / Withdrawals cleanly
     balance_delta = 0.0
     flow_event = ""
-    with defer_telegram_notifications():
-        with vault_batch():
-            fresh = get_account(aid, uid) or account
-            prev_sync_at = str(fresh.get("last_exchange_sync_at") or "").strip()
-            sync_balance_enabled = bool(fresh.get("sync_exchange_balance", True))
-            cur_capital = float(fresh["capital_usd"] if fresh.get("capital_usd") is not None else 0.0)
-            cur_equity = float(fresh["equity_usd"] if fresh.get("equity_usd") is not None else cur_capital)
-            cur_peak = float(fresh["peak_equity_usd"] if fresh.get("peak_equity_usd") is not None else cur_equity)
-            cur_day_start = float(fresh["daily_start_equity_usd"] if fresh.get("daily_start_equity_usd") is not None else cur_equity)
+    try:
+        with defer_telegram_notifications():
+            with vault_batch(raise_on_occ=True):
+                fresh = get_account(aid, uid) or account
+                prev_sync_at = str(fresh.get("last_exchange_sync_at") or "").strip()
+                sync_balance_enabled = bool(fresh.get("sync_exchange_balance", True))
+                cur_capital = float(fresh["capital_usd"] if fresh.get("capital_usd") is not None else 0.0)
+                cur_equity = float(fresh["equity_usd"] if fresh.get("equity_usd") is not None else cur_capital)
+                cur_peak = float(fresh["peak_equity_usd"] if fresh.get("peak_equity_usd") is not None else cur_equity)
+                cur_day_start = float(fresh["daily_start_equity_usd"] if fresh.get("daily_start_equity_usd") is not None else cur_equity)
 
-            with db_conn() as conn:
-                if sync_balance_enabled and wallet_bal >= 0:
-                    if not prev_sync_at:
-                        # First-ever real exchange sync: adopt real Binance Futures wallet as clean baseline!
-                        base_val = max(wallet_bal, 0.0)
-                        conn.execute(
-                            """
-                            UPDATE bot_accounts
-                            SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?,
-                                exchange_wallet_usd = ?, exchange_available_usd = ?,
-                                last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
-                            WHERE id = ?
-                            """,
-                            (
-                                round(base_val, 2),
-                                round(base_val, 2),
-                                round(base_val, 2),
-                                round(base_val, 2),
-                                round(wallet_bal, 2),
-                                round(avail_bal, 2),
-                                now_iso,
-                                now_iso,
-                                aid,
-                            ),
-                        )
-                        balance_delta = round(base_val - cur_equity, 2)
-                        flow_event = "INITIAL_EXCHANGE_SYNC"
-                    else:
-                        delta = round(wallet_bal - cur_equity, 2)
-                        # Treat >= $2 and >= 0.5% unexplained difference (after trade sync) as Deposit or Withdrawal!
-                        # Guard against mistaking residual SL/TP fill / funding / rebate for WITHDRAWAL (which would disable breakers!)
-                        flow_threshold = max(2.0, cur_equity * 0.005)
-                        recent_cutoff = (_utc_now() - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        rec_row = conn.execute(
-                            "SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS rpnl, COUNT(*) AS cnt FROM bot_positions WHERE account_id = ? AND status = 'CLOSED' AND closed_at >= ?",
-                            (aid, recent_cutoff),
-                        ).fetchone()
-                        recent_cnt = int(rec_row["cnt"] or 0) if rec_row else 0
-                        recent_rpnl = float(rec_row["rpnl"] or 0.0) if rec_row else 0.0
-                        likely_trading_pnl = (closed_externally > 0) or (
-                            recent_cnt > 0
-                            and (
-                                abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
-                                or abs(delta) <= max(flow_threshold * 3.0, abs(recent_rpnl) * 0.45)
-                            )
-                        )
-                        if abs(delta) >= flow_threshold and not likely_trading_pnl:
-                            balance_delta = delta
-                            realized_so_far = float(fresh.get("realized_pnl_usd") or 0.0)
-                            new_cap = max(0.0, round(wallet_bal - realized_so_far, 2))
-                            new_peak = max(wallet_bal, round(cur_peak + delta, 2))
-                            new_day_start = max(10.0, round(cur_day_start + delta, 2)) if delta > 0 else max(0.0, round(cur_day_start + delta, 2))
-                            clear_false_zero_pause = (
-                                delta > 0 and wallet_bal >= 10.0 and cur_equity < 10.0
-                                and "100.00%" in str(fresh.get("circuit_breaker_reason") or "")
-                            )
+                with db_conn() as conn:
+                    if sync_balance_enabled and wallet_bal >= 0:
+                        if not prev_sync_at:
+                            # First-ever real exchange sync: adopt real Binance Futures wallet as clean baseline!
+                            base_val = max(wallet_bal, 0.0)
                             conn.execute(
                                 """
                                 UPDATE bot_accounts
@@ -3057,10 +3025,10 @@ def reconcile_binance_account(
                                 WHERE id = ?
                                 """,
                                 (
-                                    new_cap,
-                                    round(wallet_bal, 2),
-                                    round(new_peak, 2),
-                                    round(new_day_start, 2),
+                                    round(base_val, 2),
+                                    round(base_val, 2),
+                                    round(base_val, 2),
+                                    round(base_val, 2),
                                     round(wallet_bal, 2),
                                     round(avail_bal, 2),
                                     now_iso,
@@ -3068,63 +3036,117 @@ def reconcile_binance_account(
                                     aid,
                                 ),
                             )
-                            if clear_false_zero_pause:
-                                conn.execute(
-                                    "UPDATE bot_accounts SET is_paused = 0, circuit_breaker_reason = '' WHERE id = ?",
-                                    (aid,),
-                                )
-                            flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
+                            balance_delta = round(base_val - cur_equity, 2)
+                            flow_event = "INITIAL_EXCHANGE_SYNC"
                         else:
-                            # Minor funding/fee drift: gently sync exact exchange wallet without touching capital_usd
-                            conn.execute(
-                                """
-                                UPDATE bot_accounts
-                                SET equity_usd = ?, peak_equity_usd = ?,
-                                    exchange_wallet_usd = ?, exchange_available_usd = ?,
-                                    last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
-                                WHERE id = ?
-                                """,
-                                (
-                                    round(wallet_bal, 2),
-                                    round(max(cur_peak, wallet_bal), 2),
-                                    round(wallet_bal, 2),
-                                    round(avail_bal, 2),
-                                    now_iso,
-                                    now_iso,
-                                    aid,
-                                ),
+                            delta = round(wallet_bal - cur_equity, 2)
+                            # Treat >= $2 and >= 0.5% unexplained difference (after trade sync) as Deposit or Withdrawal!
+                            # Guard against mistaking residual SL/TP fill / funding / rebate for WITHDRAWAL (which would disable breakers!)
+                            flow_threshold = max(2.0, cur_equity * 0.005)
+                            recent_cutoff = (_utc_now() - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            rec_row = conn.execute(
+                                "SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS rpnl, COUNT(*) AS cnt FROM bot_positions WHERE account_id = ? AND status = 'CLOSED' AND closed_at >= ?",
+                                (aid, recent_cutoff),
+                            ).fetchone()
+                            recent_cnt = int(rec_row["cnt"] or 0) if rec_row else 0
+                            recent_rpnl = float(rec_row["rpnl"] or 0.0) if rec_row else 0.0
+                            likely_trading_pnl = (closed_externally > 0) or (
+                                recent_cnt > 0
+                                and (
+                                    abs(delta - recent_rpnl) < max(flow_threshold, abs(recent_rpnl) * 0.35)
+                                    or abs(delta) <= max(flow_threshold * 3.0, abs(recent_rpnl) * 0.45)
+                                )
                             )
-                else:
-                    conn.execute(
-                        """
-                        UPDATE bot_accounts
-                        SET exchange_wallet_usd = ?, exchange_available_usd = ?,
-                            last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (round(wallet_bal, 2), round(avail_bal, 2), now_iso, now_iso, aid),
-                    )
+                            if abs(delta) >= flow_threshold and not likely_trading_pnl:
+                                balance_delta = delta
+                                realized_so_far = float(fresh.get("realized_pnl_usd") or 0.0)
+                                new_cap = max(0.0, round(wallet_bal - realized_so_far, 2))
+                                new_peak = max(wallet_bal, round(cur_peak + delta, 2))
+                                new_day_start = max(10.0, round(cur_day_start + delta, 2)) if delta > 0 else max(0.0, round(cur_day_start + delta, 2))
+                                clear_false_zero_pause = (
+                                    delta > 0 and wallet_bal >= 10.0 and cur_equity < 10.0
+                                    and "100.00%" in str(fresh.get("circuit_breaker_reason") or "")
+                                )
+                                conn.execute(
+                                    """
+                                    UPDATE bot_accounts
+                                    SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?,
+                                        exchange_wallet_usd = ?, exchange_available_usd = ?,
+                                        last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                                    WHERE id = ?
+                                    """,
+                                    (
+                                        new_cap,
+                                        round(wallet_bal, 2),
+                                        round(new_peak, 2),
+                                        round(new_day_start, 2),
+                                        round(wallet_bal, 2),
+                                        round(avail_bal, 2),
+                                        now_iso,
+                                        now_iso,
+                                        aid,
+                                    ),
+                                )
+                                if clear_false_zero_pause:
+                                    conn.execute(
+                                        "UPDATE bot_accounts SET is_paused = 0, circuit_breaker_reason = '' WHERE id = ?",
+                                        (aid,),
+                                    )
+                                flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
+                            else:
+                                # Minor funding/fee drift: gently sync exact exchange wallet without touching capital_usd
+                                conn.execute(
+                                    """
+                                    UPDATE bot_accounts
+                                    SET equity_usd = ?, peak_equity_usd = ?,
+                                        exchange_wallet_usd = ?, exchange_available_usd = ?,
+                                        last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                                    WHERE id = ?
+                                    """,
+                                    (
+                                        round(wallet_bal, 2),
+                                        round(max(cur_peak, wallet_bal), 2),
+                                        round(wallet_bal, 2),
+                                        round(avail_bal, 2),
+                                        now_iso,
+                                        now_iso,
+                                        aid,
+                                    ),
+                                )
+                    else:
+                        conn.execute(
+                            """
+                            UPDATE bot_accounts
+                            SET exchange_wallet_usd = ?, exchange_available_usd = ?,
+                                last_exchange_sync_at = ?, last_exchange_error = '', updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (round(wallet_bal, 2), round(avail_bal, 2), now_iso, now_iso, aid),
+                        )
 
-            if flow_event == "DEPOSIT":
-                msg = (
-                    f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} USDT vào ví Binance Futures ({fresh['name']})! "
-                    f"Số dư mới: ${wallet_bal:,.2f} USDT (Khả dụng: ${avail_bal:,.2f}) — Bot đã tự động nâng vốn tính khối lượng các lệnh tiếp theo."
-                )
-                append_audit_log(
-                    user_id=uid, account_id=aid, event_type="EXCHANGE_DEPOSIT_DETECTED", severity="INFO", summary=msg,
-                    detail={"delta_usd": round(float(balance_delta), 2)},
-                )
-                notify_security_event(uid, f"💰 ĐÃ ĐỒNG BỘ TIỀN NẠP · {fresh['name']}", msg)
-            elif flow_event == "WITHDRAWAL":
-                msg = (
-                    f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} USDT khỏi ví Binance Futures ({fresh['name']})! "
-                    f"Số dư mới: ${wallet_bal:,.2f} USDT — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
-                )
-                append_audit_log(
-                    user_id=uid, account_id=aid, event_type="EXCHANGE_WITHDRAWAL_DETECTED", severity="INFO", summary=msg,
-                    detail={"delta_usd": round(-abs(float(balance_delta)), 2)},
-                )
-                notify_security_event(uid, f"💸 ĐÃ ĐỒNG BỘ TIỀN RÚT · {fresh['name']}", msg)
+                if flow_event == "DEPOSIT":
+                    msg = (
+                        f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} USDT vào ví Binance Futures ({fresh['name']})! "
+                        f"Số dư mới: ${wallet_bal:,.2f} USDT (Khả dụng: ${avail_bal:,.2f}) — Bot đã tự động nâng vốn tính khối lượng các lệnh tiếp theo."
+                    )
+                    append_audit_log(
+                        user_id=uid, account_id=aid, event_type="EXCHANGE_DEPOSIT_DETECTED", severity="INFO", summary=msg,
+                        detail={"delta_usd": round(float(balance_delta), 2)},
+                    )
+                    notify_security_event(uid, f"💰 ĐÃ ĐỒNG BỘ TIỀN NẠP · {fresh['name']}", msg)
+                elif flow_event == "WITHDRAWAL":
+                    msg = (
+                        f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} USDT khỏi ví Binance Futures ({fresh['name']})! "
+                        f"Số dư mới: ${wallet_bal:,.2f} USDT — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
+                    )
+                    append_audit_log(
+                        user_id=uid, account_id=aid, event_type="EXCHANGE_WITHDRAWAL_DETECTED", severity="INFO", summary=msg,
+                        detail={"delta_usd": round(-abs(float(balance_delta)), 2)},
+                    )
+                    notify_security_event(uid, f"💸 ĐÃ ĐỒNG BỘ TIỀN RÚT · {fresh['name']}", msg)
+    except VaultOccConflictError:
+        balance_delta = 0.0
+        flow_event = ""
 
     # STEP C: Collect external manual positions on Binance that Bot doesn't own (so Bot never collides with them)
     external_positions = {
@@ -3628,6 +3650,7 @@ def run_bot_cycle(
     acquired_local = False
     lease_key = "bot_cycle_lease_until_ts"
     lease_acquired = False
+    my_lease_val = ""
     if inject_evaluations is None:
         acquired_local = _CYCLE_RUN_LOCK.acquire(blocking=False)
         if not acquired_local:
@@ -3637,25 +3660,36 @@ def run_bot_cycle(
                 "skipped": True, "reason": "cycle_already_running",
             }
         now_lease = time.time()
+        lease_reason = ""
         try:
-            existing_until = float(get_runtime_setting(lease_key, "0") or 0.0)
-        except Exception:
-            existing_until = 0.0
-        if existing_until > now_lease:
+            with vault_batch(force_pull=True, raise_on_occ=True):
+                try:
+                    raw_lease = str(get_runtime_setting(lease_key, "0") or "0")
+                    existing_until = float(raw_lease.split(":", 1)[0] or 0.0)
+                except Exception:
+                    existing_until = 0.0
+                if existing_until > now_lease:
+                    lease_reason = "cycle_lease_active"
+                else:
+                    my_lease_val = f"{int(now_lease + 180)}:{uuid.uuid4().hex[:8]}"
+                    set_runtime_setting(lease_key, my_lease_val)
+                    lease_acquired = True
+        except VaultOccConflictError:
+            lease_reason = "cycle_lease_conflict"
+        if not lease_acquired:
             _CYCLE_RUN_LOCK.release()
             return {
                 "scanned_symbols": 0, "target_symbols": 0, "signals_found": 0,
                 "opened": 0, "closed": 0, "accounts_processed": 0,
-                "skipped": True, "reason": "cycle_lease_active",
+                "skipped": True, "reason": lease_reason or "cycle_lease_active",
             }
-        set_runtime_setting(lease_key, str(int(now_lease + 50)))
-        lease_acquired = True
     try:
         return _run_bot_cycle_impl(user_id=user_id, account_id=account_id, inject_evaluations=inject_evaluations)
     finally:
         if lease_acquired:
             try:
-                set_runtime_setting(lease_key, "0")
+                if (not my_lease_val) or str(get_runtime_setting(lease_key, "") or "") == my_lease_val:
+                    set_runtime_setting(lease_key, "0")
             except Exception:
                 pass
         if acquired_local:
@@ -3805,29 +3839,74 @@ def _run_bot_cycle_impl(
                 continue
 
             live_p = float(ev["live_price"])
-            # Bad-Tick / Data-Glitch Circuit Breaker (>35% single-cycle price jump on unverified feed):
-            # Server-side STOP_MARKET / MT5 SL handles genuine crashes instantly; refuse false software SL/TP/Trail!
-            last_ref_p = float(pos.get("current_price") or pos.get("entry_price") or 0.0)
-            if last_ref_p > 0 and live_p > 0 and (abs(live_p - last_ref_p) / last_ref_p) > 0.35:
-                msg_bt = f"Bỏ qua giá bất thường {sym}: {last_ref_p:,.4f} → {live_p:,.4f} (>35% trong 1 chu kỳ) — chờ tick chuẩn tiếp theo."
-                append_audit_log(
-                    user_id=uid,
-                    account_id=aid,
-                    event_type="BAD_TICK_SKIPPED",
-                    severity="WARN",
-                    summary=msg_bt,
-                )
-                _notify_security_throttled(uid, f"bad_tick:{aid}:{sym}", f"⚠️ LỌC GIÁ BẤT THƯỜNG · {sym}", msg_bt, 1800.0)
-                pos_sd_bt = pos["side"].upper()
-                open_symbols[sym] = pos_sd_bt
+            # Cross-market Spot vs Futures Guard: Yahoo GC=F/SI=F futures often trade $20-$50 away from Exness Spot XAUUSD/XAGUSD!
+            # When MT5 EA bars are unavailable and Yahoo fallback kicked in, skip software price-level triggers (SL/BE/StepSL/Pyr/Trail)
+            # while server-side Exness Hard SL remains active 24/7!
+            if (
+                _is_mt5_bridge_account(acct)
+                and str(ev.get("origin") or "") == "exness_fallback:yahoo"
+                and str(sym).upper() in ("XAUUSD", "XAGUSD")
+            ):
+                pos_sd_yh = pos["side"].upper()
+                open_symbols[sym] = pos_sd_yh
                 open_kinds[sym] = pos_kind
                 existing_notional += float(pos.get("notional_usd") or 0.0)
-                r_bt = _calc_position_open_risk_usd(pos)
-                current_open_risk_usd += r_bt
+                r_yh = _calc_position_open_risk_usd(pos)
+                current_open_risk_usd += r_yh
                 current_locked_profit_usd += _calc_position_locked_profit_usd(pos)
-                same_side_open_risk_usd[pos_sd_bt] = same_side_open_risk_usd.get(pos_sd_bt, 0.0) + r_bt
+                same_side_open_risk_usd[pos_sd_yh] = same_side_open_risk_usd.get(pos_sd_yh, 0.0) + r_yh
                 total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
+                _notify_security_throttled(
+                    uid,
+                    f"mt5_yh_fb:{aid}:{sym}",
+                    f"⚠️ TẠM DÙNG NGUỒN GIÁ YAHOO CHO {sym}",
+                    f"Mất nến trực tiếp Exness MT5 cho {sym} (tạm fallback Futures Yahoo GC=F/SI=F chênh Spot). Bot tạm giữ nguyên SL gốc trên Exness và bỏ qua dời SL/BE phần mềm tới khi EA kết nối lại.",
+                    1800.0,
+                )
                 continue
+
+            # Bad-Tick / Data-Glitch Circuit Breaker (>35% single-cycle price jump on unverified feed):
+            # Confirm genuine crashes via independent Binance markPrice or a different closed bar before overriding!
+            last_ref_p = float(pos.get("current_price") or pos.get("entry_price") or 0.0)
+            if last_ref_p > 0 and live_p > 0 and (abs(live_p - last_ref_p) / last_ref_p) > 0.35:
+                move_confirmed = False
+                if _is_live_binance_account(acct, sym):
+                    mk_ok_bt, mk_data_bt = bot_binance._http_request(
+                        f"{bot_binance._base_url_for_mode(acct['mode'], aid)}/fapi/v1/premiumIndex?symbol={sym}",
+                        method="GET",
+                        timeout=4,
+                    )
+                    if mk_ok_bt and isinstance(mk_data_bt, dict):
+                        mk_px_bt = float(mk_data_bt.get("markPrice") or 0.0)
+                        if mk_px_bt > 0 and (abs(live_p - mk_px_bt) / mk_px_bt) <= 0.10:
+                            move_confirmed = True
+                else:
+                    ev_c_bt = float(ev.get("eval_close") or 0.0)
+                    ev_bt_ts = int(ev.get("eval_bar_ts") or 0)
+                    ev_lt_ts = int(ev.get("live_bar_ts") or 0)
+                    if ev_c_bt > 0 and ev_bt_ts > 0 and ev_lt_ts > 0 and ev_bt_ts != ev_lt_ts:
+                        if (abs(live_p - ev_c_bt) / max(ev_c_bt, 1e-9)) <= 0.15:
+                            move_confirmed = True
+                if not move_confirmed:
+                    msg_bt = f"Bỏ qua giá bất thường {sym}: {last_ref_p:,.4f} → {live_p:,.4f} (>35% trong 1 chu kỳ) — chờ tick chuẩn tiếp theo."
+                    append_audit_log(
+                        user_id=uid,
+                        account_id=aid,
+                        event_type="BAD_TICK_SKIPPED",
+                        severity="WARN",
+                        summary=msg_bt,
+                    )
+                    _notify_security_throttled(uid, f"bad_tick:{aid}:{sym}", f"⚠️ LỌC GIÁ BẤT THƯỜNG · {sym}", msg_bt, 1800.0)
+                    pos_sd_bt = pos["side"].upper()
+                    open_symbols[sym] = pos_sd_bt
+                    open_kinds[sym] = pos_kind
+                    existing_notional += float(pos.get("notional_usd") or 0.0)
+                    r_bt = _calc_position_open_risk_usd(pos)
+                    current_open_risk_usd += r_bt
+                    current_locked_profit_usd += _calc_position_locked_profit_usd(pos)
+                    same_side_open_risk_usd[pos_sd_bt] = same_side_open_risk_usd.get(pos_sd_bt, 0.0) + r_bt
+                    total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
+                    continue
             eval_c = float(ev["eval_close"])
             eval_h = float(ev["eval_high"])
             eval_l = float(ev["eval_low"])
@@ -4100,6 +4179,11 @@ def _run_bot_cycle_impl(
                             return False
                         if float(pt_res.get("fill_price") or 0.0) > 0:
                             tp_price_target = float(pt_res["fill_price"])
+                        if float(pt_res.get("executed_qty") or 0.0) > 0:
+                            exec_pt_q = min(qty, float(pt_res["executed_qty"]))
+                            part_qty = exec_pt_q
+                            slice_ratio_of_cur = part_qty / max(qty, 1e-12)
+                            part_margin = margin * slice_ratio_of_cur
                         if pt_res.get("server_be_sl_attached") is False:
                             be_sl_synced = False
                             msg_sl_fail = f"{sym}: Đã chốt {init_pct_display}% trên Binance nhưng CHƯA cập nhật được SL mới @ {sl_target:,.4f} — giữ mốc SL cũ trong DB để đồng bộ lại!"
@@ -4842,8 +4926,12 @@ def _run_bot_cycle_impl(
             except Exception:
                 ev_s_mult = 1.0
             eff_sizing_mult_chk = max(0.50, min(1.50, ev_s_mult * (us_breadth_mult if sig_side == "LONG" else 1.0)))
+            sizing_eq_for_rcap = eq_for_rcap
+            if bool(strat.get("use_locked_profit_equity", False)) and current_locked_profit_usd > 0.0:
+                sizing_eq_for_rcap = min(eq_for_rcap * 1.75, eq_for_rcap + current_locked_profit_usd)
+            hm_risk_scale = sizing_eq_for_rcap / max(eq_for_rcap, 1e-6)
             cur_side_risk_pct = (same_side_open_risk_usd.get(sig_side, 0.0) / max(eq_for_rcap, 1e-6)) * 100.0
-            new_side_risk_pct = eff_r_base_chk * vol_scale_chk * eff_sizing_mult_chk
+            new_side_risk_pct = eff_r_base_chk * vol_scale_chk * eff_sizing_mult_chk * hm_risk_scale
             port_risk_cap_blocked = (
                 max_same_side_risk_cap > 0.0
                 and eq_for_rcap >= 10.0
@@ -5018,7 +5106,7 @@ def _run_bot_cycle_impl(
                         sym,
                         str(strat.get("market") or ""),
                         live_p,
-                        sizing_sl_ref,
+                        sl_ref,
                         eq_now,
                         eff_risk_pct,
                         max_lev,
@@ -5056,6 +5144,7 @@ def _run_bot_cycle_impl(
                     partial_r_pre, partial_frac_pre, _, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                     use_partial_pre = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r_pre > 0
                     hard_tp_r_open = float(strat.get("short_hard_tp_r") or 0.0) if (sig_side == "SHORT" and sig_kind == "TR") else 0.0
+                    is_naked_emergency = False
                     if _is_live_binance_account(fresh_acct, sym):
                         pre_sl_dist = abs(live_p - sl_ref)
                         ex_open = bot_binance.open_futures_position(
@@ -5077,6 +5166,16 @@ def _run_bot_cycle_impl(
                         if not ex_open.get("ok"):
                             exchange_ok = False
                             exchange_err = str(ex_open.get("error") or "Binance execution error")
+                            if ex_open.get("emergency_close_failed"):
+                                is_naked_emergency = True
+                                if float(ex_open.get("fill_price") or 0.0) > 0:
+                                    live_p = float(ex_open["fill_price"])
+                                if float(ex_open.get("server_sl_price") or 0.0) > 0:
+                                    sl_ref = float(ex_open["server_sl_price"])
+                                if float(ex_open.get("qty") or 0.0) > 0:
+                                    qty = float(ex_open["qty"])
+                                    notional_usd = qty * live_p
+                                    margin_usd = notional_usd / max(1.0, max_lev)
                         else:
                             if float(ex_open.get("fill_price") or 0.0) > 0:
                                 live_p = float(ex_open["fill_price"])
@@ -5094,7 +5193,7 @@ def _run_bot_cycle_impl(
                         mt5_open_lots = bot_mt5_bridge.compute_mt5_lots(sym, qty, strat.get("market", ""))["lots"]
                         exec_order_type = "MT5_EA_BRIDGE"
 
-                    if not exchange_ok:
+                    if (not exchange_ok) and (not is_naked_emergency):
                         sig_status = "EXCHANGE_ORDER_FAILED"
                         note = f"Lỗi đặt lệnh {exec_mode}: {exchange_err}"
                         append_audit_log(
@@ -5112,13 +5211,36 @@ def _run_bot_cycle_impl(
                             900.0,
                         )
                     else:
+                        if is_naked_emergency:
+                            append_audit_log(
+                                user_id=uid,
+                                account_id=aid,
+                                event_type="EXCHANGE_EMERGENCY_CLOSE_FAILED",
+                                severity="CRITICAL",
+                                summary=exchange_err,
+                            )
+                            notify_security_event(
+                                uid,
+                                f"🚨 KHẨN CẤP: VỊ THẾ CHƯA CÓ SL · {sym}",
+                                f"Ví: {fresh_acct['name']}\n{exchange_err}\nBot đã ghi nhận vị thế để Watchdog tự gắn lại SL / đóng khẩn cấp — hãy kiểm tra app Binance NGAY!",
+                            )
                         fee_rate = strat["fee_maker"] if (entry_style == "LIMIT_RETEST_CLOSE" or fresh_acct["order_type"] == "LIMIT_MAKER") else strat["fee_taker"]
                         open_fee = notional_usd * fee_rate
                         pos_id = str(uuid.uuid4())
                         partial_r, _, partial2_r, _, _, _ = _strat_side_exit_cfg(strat, sig_side)
                         use_partial_open = bool(fresh_acct.get("use_partial_tp_runner", True)) and partial_r > 0
-                        db_close_sl = sl_ref if _is_live_binance_account(fresh_acct, sym) else float(ev["stop_loss"])
-                        db_hard_sl = sl_ref if _is_live_binance_account(fresh_acct, sym) else float(ev["hard_stop"])
+                        if _is_live_binance_account(fresh_acct, sym):
+                            ev_c_sl = float(ev["stop_loss"] or 0.0)
+                            ev_h_sl = float(ev["hard_stop"] or 0.0)
+                            if ev_c_sl > 0 and ev_h_sl > 0 and abs(ev_c_sl - ev_h_sl) > 1e-9:
+                                close_sl_dist = abs(expected_open_price - ev_c_sl)
+                                db_close_sl = _round_px(live_p - close_sl_dist) if sig_side == "LONG" else _round_px(live_p + close_sl_dist)
+                            else:
+                                db_close_sl = sl_ref
+                            db_hard_sl = sl_ref
+                        else:
+                            db_close_sl = float(ev["stop_loss"])
+                            db_hard_sl = float(ev["hard_stop"])
                         sl_dist_open = abs(live_p - sl_ref)
                         if (sig_side == "LONG" and sl_ref >= live_p) or (sig_side == "SHORT" and sl_ref <= live_p) or sl_dist_open <= 0:
                             atr_fb = max(float(ev.get("atr") or 0.0), live_p * 0.01)
@@ -5213,15 +5335,19 @@ def _run_bot_cycle_impl(
                         open_symbols[sym] = sig_side
                         open_kinds[sym] = sig_kind
                         existing_notional += notional_usd
-                        opened_r_usd = abs(live_p - sizing_sl_ref) * qty
+                        opened_r_usd = abs(live_p - sl_ref) * qty
                         current_open_risk_usd += opened_r_usd
                         same_side_open_risk_usd[sig_side] = same_side_open_risk_usd.get(sig_side, 0.0) + opened_r_usd
                         exec_broker_margin_deduct = (notional_usd / open_broker_lev) if is_mt5_open else margin_usd
                         avail_margin_remaining = max(0.0, avail_margin_remaining - exec_broker_margin_deduct)
                         total_opened += 1
                         opened_this_account += 1
-                        sig_status = f"EXECUTED_{exec_mode}"
-                        note = f"{rank_tag}Khớp {exec_mode} {sig_side} · Risk {eff_risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
+                        if is_naked_emergency:
+                            sig_status = "EXCHANGE_SL_MISSING_NAKED"
+                            note = f"{rank_tag}CẢNH BÁO: Khớp {exec_mode} {sig_side} nhưng thiếu SL & đóng khẩn cấp thất bại — Watchdog đang bám sát!"
+                        else:
+                            sig_status = f"EXECUTED_{exec_mode}"
+                            note = f"{rank_tag}Khớp {exec_mode} {sig_side} · Risk {eff_risk_pct:g}% · Notional ${notional_usd:,.0f} (Ký quỹ ${margin_usd:,.0f})"
                         sig_lot_hint = _format_lot_hint_for_market(sym, qty, strat.get("market", ""))
                         notify_trade_execution(
                             user_id=uid,

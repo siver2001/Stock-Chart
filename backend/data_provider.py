@@ -1409,15 +1409,14 @@ def fetch_ohlcv(
             mt5_tf = "1D" if norm_interval.upper() == "1D" else norm_interval.lower()
             if mt5_tf in ("1D", "4h", "1h"):
                 bars_mt5, _age, is_fresh = load_mt5_bars(provider_sym, mt5_tf, max_quote_age_sec=86400.0)
-                if bars_mt5 and len(bars_mt5) >= 5:
+                if is_fresh and bars_mt5 and len(bars_mt5) >= 5:
                     mt5_df = pd.DataFrame(bars_mt5)
-                    tag = "exness:mt5" if is_fresh else "exness:mt5_stale"
                     if not bypass_cache:
                         ttl = 15 if mt5_tf != "1D" else 30
                         with _CACHE_LOCK:
                             _CACHE[cache_key] = (now + ttl, mt5_df)
                         _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
-                    return mt5_df.copy(), tag
+                    return mt5_df.copy(), "exness:mt5"
         except Exception as e:
             logger.debug(f"Exness MT5 bar load fallback for {provider_sym}: {e}")
         y_sym = exness_to_yahoo_symbol(provider_sym)
