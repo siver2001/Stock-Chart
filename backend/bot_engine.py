@@ -2790,7 +2790,8 @@ def reconcile_binance_account(
                         )
                         if abs(delta) >= flow_threshold and not likely_trading_pnl:
                             balance_delta = delta
-                            new_cap = max(10.0, round(cur_capital + delta, 2)) if delta > 0 else max(0.0, round(cur_capital + delta, 2))
+                            realized_so_far = float(fresh.get("realized_pnl_usd") or 0.0)
+                            new_cap = max(0.0, round(wallet_bal - realized_so_far, 2))
                             new_peak = max(wallet_bal, round(cur_peak + delta, 2))
                             new_day_start = max(10.0, round(cur_day_start + delta, 2)) if delta > 0 else max(0.0, round(cur_day_start + delta, 2))
                             clear_false_zero_pause = (
@@ -3257,7 +3258,8 @@ def reconcile_mt5_heartbeat(
                 )
                 if abs(delta) >= flow_threshold and not likely_trading_pnl:
                     balance_delta = delta
-                    new_cap = max(10.0, round(cur_capital + delta, 2)) if delta > 0 else max(0.0, round(cur_capital + delta, 2))
+                    realized_so_far = float(fresh.get("realized_pnl_usd") or 0.0)
+                    new_cap = max(0.0, round(wallet_bal - realized_so_far, 2))
                     new_peak = max(wallet_bal, round(cur_peak + delta, 2))
                     new_day_start = max(10.0, round(cur_day_start + delta, 2)) if delta > 0 else max(0.0, round(cur_day_start + delta, 2))
                     clear_false_zero_pause = (

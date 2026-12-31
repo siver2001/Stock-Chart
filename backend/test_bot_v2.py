@@ -1003,7 +1003,25 @@ def test_pass2_forensic_regression_guards():
     import screener
     assert screener._round_px(0.00000912, True) == 0.00000912
 
-    print("[PASS] Pass-2 Full-Codebase Forensic Regression Guards (Binance/MT5/Vault/VN/Backtester/WASM/Precision)")
+    # 7. Cashflow-immune PnL Tổng: inter-account transfers & corrupted capital_usd MUST NOT create fake PnL when 0 trades!
+    a_gold = _create_test_account(uid, "LIVE Gold Cashflow", "bot_gold_4h1d_keltner", "BOTH", 873.45, 8.0, 2.5, 2)
+    a_us = _create_test_account(uid, "LIVE US Cashflow", "us_mega15_1d_rsi2", "LONG", 1000.0, 2.0, 3.0, 5)
+    with bot_storage.db_conn() as conn:
+        # Simulate historical capital_usd drift before $500 transfer (US $1270.98->770.98, Gold $750->1250)
+        conn.execute(
+            "UPDATE bot_accounts SET capital_usd = 1373.45, equity_usd = 1250.00, exchange_wallet_usd = 1250.00, last_exchange_sync_at = '2026-12-31T00:00:00Z', sync_exchange_balance = 1 WHERE id = ?",
+            (a_gold["id"],),
+        )
+        conn.execute(
+            "UPDATE bot_accounts SET capital_usd = 500.00, equity_usd = 770.98, exchange_wallet_usd = 770.98, last_exchange_sync_at = '2026-12-31T00:00:00Z', sync_exchange_balance = 1 WHERE id = ?",
+            (a_us["id"],),
+        )
+    fg = bot_storage.get_account(a_gold["id"], uid)
+    fu = bot_storage.get_account(a_us["id"], uid)
+    assert fg["total_pnl_usd"] == 0.0 and fg["total_pnl_pct"] == 0.0 and fg["capital_usd"] == 1250.0, f"Fake Gold PnL: {fg}"
+    assert fu["total_pnl_usd"] == 0.0 and fu["total_pnl_pct"] == 0.0 and fu["capital_usd"] == 770.98, f"Fake US PnL: {fu}"
+
+    print("[PASS] Pass-2 Full-Codebase Forensic Regression Guards (Binance/MT5/Vault/VN/Backtester/WASM/Precision/Cashflow-PnL)")
 
 
 if __name__ == "__main__":

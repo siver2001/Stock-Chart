@@ -1295,8 +1295,10 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
             and target_fixed >= 10.0
             and int(existing.get("open_positions_count") or 0) == 0
         )
-        # Prevent double-counting capital_usd: omit capital_usd from update_account when adjust_account_balance(SET_BALANCE) sets it!
-        upd_payload = {k: v for k, v in updates.items() if not (will_set_fixed_balance and k == "capital_usd")}
+        # Prevent corrupting capital_usd on live-synced full-wallet accounts when editing other settings,
+        # and prevent double-counting when adjust_account_balance(SET_BALANCE) sets fixed capital!
+        ignore_synced_cap = eff_sync_preview and bool(existing.get("last_exchange_sync_at"))
+        upd_payload = {k: v for k, v in updates.items() if not ((will_set_fixed_balance or ignore_synced_cap) and k == "capital_usd")}
         upd = update_account(account_id, ctx["user"]["id"], upd_payload) if upd_payload else existing
         eff_sync = bool(upd.get("sync_exchange_balance", True))
         if will_set_fixed_balance:
@@ -1571,13 +1573,21 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
         pass
     accounts = list_accounts(uid)
     open_positions = list_positions(uid, status="OPEN")
-    closed_positions = list_positions(uid, status="CLOSED")
+    raw_closed_positions = list_positions(uid, status="CLOSED")
+    closed_positions = [
+        p for p in raw_closed_positions
+        if str(p.get("exit_reason") or "") not in ("MT5_OPEN_REJECTED", "MT5_OPEN_EXPIRED_TTL", "MT5_OPEN_UNACKED_EXPIRED")
+    ]
     recent_signals = list_signals(uid, limit=25)
 
     total_capital = sum(float(a["capital_usd"]) for a in accounts)
     total_live_equity = sum(float(a["live_equity_usd"]) for a in accounts)
     total_unrealized = sum(float(a["unrealized_pnl_usd"]) for a in accounts)
-    total_realized = sum(float(p.get("realized_pnl_usd") or 0.0) for p in closed_positions)
+    total_realized = sum(float(a.get("realized_pnl_usd") or 0.0) for a in accounts)
+    total_trade_pnl = round(total_realized + total_unrealized, 2)
+    pnl_basis_total = sum(max(float(a["live_equity_usd"]) - float(a.get("total_pnl_usd") or 0.0), 0.0) for a in accounts)
+    if pnl_basis_total <= 0:
+        pnl_basis_total = total_capital
     wins = sum(1 for p in closed_positions if float(p.get("realized_pnl_usd") or 0.0) > 0)
     win_rate = round((wins / len(closed_positions)) * 100.0, 1) if closed_positions else 0.0
 
@@ -1591,8 +1601,8 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
             "locked_count": sum(1 for a in accounts if a["is_locked"]),
             "total_capital_usd": round(total_capital, 2),
             "total_live_equity_usd": round(total_live_equity, 2),
-            "total_pnl_usd": round(total_live_equity - total_capital, 2),
-            "total_pnl_pct": round(((total_live_equity - total_capital) / total_capital) * 100.0, 2) if total_capital > 0 else 0.0,
+            "total_pnl_usd": total_trade_pnl,
+            "total_pnl_pct": round((total_trade_pnl / pnl_basis_total) * 100.0, 2) if pnl_basis_total > 0 else 0.0,
             "total_unrealized_pnl_usd": round(total_unrealized, 2),
             "total_realized_pnl_usd": round(total_realized, 2),
             "open_positions_count": len(open_positions),

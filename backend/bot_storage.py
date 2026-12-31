@@ -963,7 +963,17 @@ def seed_default_accounts_for_user(user_id: str) -> None:
         create_account(user_id, cfg, daily_date=today)
 
 
-def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = None, open_positions_count: int = 0, unrealized_pnl: float = 0.0) -> Dict[str, Any]:
+_EXCLUDED_MT5_EXIT_REASONS = ("MT5_OPEN_REJECTED", "MT5_OPEN_EXPIRED_TTL", "MT5_OPEN_UNACKED_EXPIRED")
+
+
+def _format_account_row(
+    row: sqlite3.Row,
+    secret_row: Optional[sqlite3.Row] = None,
+    open_positions_count: int = 0,
+    unrealized_pnl: float = 0.0,
+    realized_pnl: float = 0.0,
+    closed_trades_count: int = 0,
+) -> Dict[str, Any]:
     d = dict(row)
     try:
         d["symbol_blacklist"] = json.loads(d.pop("symbol_blacklist_json", "[]") or "[]")
@@ -998,13 +1008,22 @@ def _format_account_row(row: sqlite3.Row, secret_row: Optional[sqlite3.Row] = No
         "broker_info": str(d.get("mt5_broker_info") or ""),
     }
     d["open_positions_count"] = int(open_positions_count)
+    d["closed_trades_count"] = int(closed_trades_count)
     d["unrealized_pnl_usd"] = round(float(unrealized_pnl), 2)
+    d["realized_pnl_usd"] = round(float(realized_pnl), 2)
     cap = float(d.get("capital_usd") if d.get("capital_usd") is not None else 0.0)
     raw_eq = d.get("equity_usd") if d.get("equity_usd") is not None else cap
     eq = float(raw_eq) + float(unrealized_pnl)
     d["live_equity_usd"] = round(eq, 2)
-    d["total_pnl_usd"] = round(eq - cap, 2)
-    d["total_pnl_pct"] = round(((eq - cap) / cap) * 100.0, 2) if cap > 0 else 0.0
+    # Pure real Bot trading PnL (closed realized + open partial realized + live unrealized),
+    # completely immune to deposits, withdrawals, inter-account transfers, or capital_usd form edits!
+    trade_pnl = round(float(realized_pnl) + float(unrealized_pnl), 2)
+    net_contributed_cap = round(max(float(raw_eq) - float(realized_pnl), 0.0), 2)
+    pnl_basis = net_contributed_cap if net_contributed_cap > 0 else cap
+    if bool(d.get("sync_exchange_balance", True)) and bool(d.get("last_exchange_sync_at")) and net_contributed_cap > 0:
+        d["capital_usd"] = net_contributed_cap
+    d["total_pnl_usd"] = trade_pnl
+    d["total_pnl_pct"] = round((trade_pnl / pnl_basis) * 100.0, 2) if pnl_basis > 0 else 0.0
     raw_peak = d.get("peak_equity_usd") if d.get("peak_equity_usd") is not None else cap
     peak = max(float(raw_peak), eq, 0.0)
     d["current_dd_pct"] = round(max(0.0, ((peak - eq) / peak) * 100.0), 2) if peak >= 10.0 else 0.0
@@ -1093,6 +1112,7 @@ def create_account(user_id: str, data: Dict[str, Any], daily_date: Optional[str]
 
 def list_accounts(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     init_bot_db()
+    ex_ph = ",".join("?" for _ in _EXCLUDED_MT5_EXIT_REASONS)
     with db_conn() as conn:
         if user_id:
             rows = conn.execute("SELECT * FROM bot_accounts WHERE user_id = ? ORDER BY created_at ASC", (user_id,)).fetchall()
@@ -1103,15 +1123,21 @@ def list_accounts(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
             aid = r["id"]
             sec = conn.execute("SELECT * FROM bot_secrets WHERE account_id = ?", (aid,)).fetchone()
             pos_agg = conn.execute(
-                "SELECT COUNT(*) AS cnt, COALESCE(SUM(unrealized_pnl_usd), 0.0) AS upnl FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+                "SELECT COUNT(*) AS cnt, COALESCE(SUM(unrealized_pnl_usd), 0.0) AS upnl, COALESCE(SUM(realized_partial_usd), 0.0) AS part_rpnl FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
                 (aid,),
             ).fetchone()
-            out.append(_format_account_row(r, sec, int(pos_agg["cnt"]), float(pos_agg["upnl"])))
+            cls_agg = conn.execute(
+                f"SELECT COUNT(*) AS cnt, COALESCE(SUM(realized_pnl_usd), 0.0) AS rpnl FROM bot_positions WHERE account_id = ? AND status = 'CLOSED' AND COALESCE(exit_reason, '') NOT IN ({ex_ph})",
+                (aid, *_EXCLUDED_MT5_EXIT_REASONS),
+            ).fetchone()
+            tot_realized = float(cls_agg["rpnl"]) + float(pos_agg["part_rpnl"])
+            out.append(_format_account_row(r, sec, int(pos_agg["cnt"]), float(pos_agg["upnl"]), tot_realized, int(cls_agg["cnt"])))
         return out
 
 
 def get_account(account_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     init_bot_db()
+    ex_ph = ",".join("?" for _ in _EXCLUDED_MT5_EXIT_REASONS)
     with db_conn() as conn:
         if user_id:
             r = conn.execute("SELECT * FROM bot_accounts WHERE id = ? AND user_id = ?", (account_id, user_id)).fetchone()
@@ -1121,10 +1147,15 @@ def get_account(account_id: str, user_id: Optional[str] = None) -> Optional[Dict
             return None
         sec = conn.execute("SELECT * FROM bot_secrets WHERE account_id = ?", (account_id,)).fetchone()
         pos_agg = conn.execute(
-            "SELECT COUNT(*) AS cnt, COALESCE(SUM(unrealized_pnl_usd), 0.0) AS upnl FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(unrealized_pnl_usd), 0.0) AS upnl, COALESCE(SUM(realized_partial_usd), 0.0) AS part_rpnl FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
             (account_id,),
         ).fetchone()
-        return _format_account_row(r, sec, int(pos_agg["cnt"]), float(pos_agg["upnl"]))
+        cls_agg = conn.execute(
+            f"SELECT COUNT(*) AS cnt, COALESCE(SUM(realized_pnl_usd), 0.0) AS rpnl FROM bot_positions WHERE account_id = ? AND status = 'CLOSED' AND COALESCE(exit_reason, '') NOT IN ({ex_ph})",
+            (account_id, *_EXCLUDED_MT5_EXIT_REASONS),
+        ).fetchone()
+        tot_realized = float(cls_agg["rpnl"]) + float(pos_agg["part_rpnl"])
+        return _format_account_row(r, sec, int(pos_agg["cnt"]), float(pos_agg["upnl"]), tot_realized, int(cls_agg["cnt"]))
 
 
 def update_account(account_id: str, user_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:

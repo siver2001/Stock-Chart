@@ -2355,8 +2355,8 @@ export default function BotWorkspace({
                 <div className={`tv-bot-kpi-val ${(summary.total_pnl_usd || 0) >= 0 ? 'pos' : 'neg'}`}>
                   {fmtUsd(summary.total_live_equity_usd)}
                 </div>
-                <div className="tv-bot-kpi-sub">
-                  PnL: {fmtUsd(summary.total_pnl_usd, true)} ({(summary.total_pnl_pct || 0) >= 0 ? '+' : ''}
+                <div className="tv-bot-kpi-sub" title="Tổng lãi/lỗ giao dịch thực tế của Bot (đã chốt + đang mở) toàn thời gian — đã tách hoàn toàn tiền nạp/rút/chuyển giữa các ví. Xem theo 7/30/90 ngày hoặc TWR% tại tab Phân tích.">
+                  PnL Bot (Toàn bộ): {fmtUsd(summary.total_pnl_usd, true)} ({(summary.total_pnl_pct || 0) >= 0 ? '+' : ''}
                   {Number(summary.total_pnl_pct || 0).toFixed(2)}%)
                 </div>
               </div>
@@ -3160,8 +3160,8 @@ export default function BotWorkspace({
                       <span>Tài sản Live</span>
                       <strong>{fmtUsd(acct.live_equity_usd)}</strong>
                     </div>
-                    <div>
-                      <span>PnL Tổng</span>
+                    <div title="Tổng lãi/lỗ giao dịch thực tế của Bot (đã chốt + đang mở) từ trước tới nay — không bị sai lệch bởi tiền nạp/rút hay chuyển ví.">
+                      <span>PnL Bot (Toàn bộ)</span>
                       <strong className={acct.total_pnl_usd >= 0 ? 'pos' : 'neg'}>
                         {fmtUsd(acct.total_pnl_usd, true)} ({acct.total_pnl_pct >= 0 ? '+' : ''}
                         {acct.total_pnl_pct}%)
@@ -5439,11 +5439,18 @@ export default function BotWorkspace({
                   max={10000000}
                   step="any"
                   value={editingAcct.capital_usd}
+                  readOnly={editingAcct.sync_exchange_balance !== false && Boolean(editingAcct.last_exchange_sync_at)}
+                  style={
+                    editingAcct.sync_exchange_balance !== false && editingAcct.last_exchange_sync_at
+                      ? { opacity: 0.72, cursor: 'not-allowed' }
+                      : undefined
+                  }
                   onChange={(e) => setEditingAcct((p) => ({ ...p, capital_usd: e.target.value }))}
                 />
                 {editingAcct.last_exchange_sync_at && (
                   <small className="tv-bot-muted" style={{ fontSize: 11, color: '#34d399', marginTop: 2 }}>
                     Số dư thật đọc từ sàn: {fmtUsd(editingAcct.exchange_wallet_usd)} (Khả dụng {fmtUsd(editingAcct.exchange_available_usd)})
+                    {editingAcct.sync_exchange_balance !== false ? ' · Tự động đồng bộ theo ví sàn (không tạo PnL giả)' : ''}
                   </small>
                 )}
               </label>
