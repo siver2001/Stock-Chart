@@ -464,6 +464,7 @@ class ScreenerRequest(BaseModel):
     profitable_only: bool = Field(default=False)
     fresh_only: bool = Field(default=False)
     sort_by: str = Field(default="score")
+    bot_strategy_id: Optional[str] = Field(default=None)
 
 
 class RankStrategiesRequest(BaseModel):
@@ -502,6 +503,7 @@ def post_screener(req: ScreenerRequest):
             profitable_only=req.profitable_only,
             fresh_only=req.fresh_only,
             sort_by=req.sort_by,
+            bot_strategy_id=req.bot_strategy_id or None,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

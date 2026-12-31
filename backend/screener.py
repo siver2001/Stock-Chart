@@ -170,6 +170,7 @@ US_ETF_UNIVERSE: List[str] = [
     "SPY", "QQQ", "VOO", "IWM", "DIA", "GLD", "SLV", "TLT",
     "SMH", "XLF", "XLK", "XLE", "XLV", "ARKK", "IBIT",
 ]
+US_EXNESS_UNIVERSE: List[str] = list(dict.fromkeys(US_TECH_UNIVERSE + US_BLUECHIP_UNIVERSE))
 US_ALL_UNIVERSE: List[str] = list(dict.fromkeys(US_TECH_UNIVERSE + US_BLUECHIP_UNIVERSE + US_ETF_UNIVERSE))
 
 COMMODITIES_METALS_ENERGY: List[str] = [
@@ -202,6 +203,7 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
     ],
     "US_STOCKS": US_ALL_UNIVERSE,
     "US_ALL": US_ALL_UNIVERSE,
+    "US_EXNESS_104": US_EXNESS_UNIVERSE,
     "US_TECH": US_TECH_UNIVERSE,
     "US_BLUECHIP": US_BLUECHIP_UNIVERSE,
     "US_ETF": US_ETF_UNIVERSE,
@@ -224,7 +226,7 @@ SCREENER_PRESET_UNIVERSES: Dict[str, List[str]] = {
 
 _GLOBAL_UNIVERSE_KEYS = {
     "CRYPTO", "CRYPTO_TOP15", "CRYPTO_TOP50", "CRYPTO_TOP100", "CRYPTO_ALL_LIQUID",
-    "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
+    "US_STOCKS", "US_ALL", "US_EXNESS_104", "US_TECH", "US_BLUECHIP", "US_ETF",
     "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS", "GOLD_METALS",
     "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
 }
@@ -276,46 +278,46 @@ def _resolve_universe_symbols(
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
         "id": "bot_gold_4h1d_keltner",
-        "name": "🏆 TOP 1 Bot · Vàng & Bạc DUAL88 + PYR 1.0× (4h+1D · 5CB≥4/5 + Bear RSI2>88)",
-        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI", "RSI2"],
+        "name": "🏆 TOP 1 Bot V3.4 · Vàng & Bạc (5CB≥4/5 + CHOP<58 + Anti-Chase≤2.5ATR + BullMR/BearMR · x8)",
+        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI", "CHOP", "RSI2", "CONNORS_RSI"],
         "use_ma100_filter": False,
         "trade_direction": "BOTH",
         "htf_trend_filter": "1D",
         "cfg": dict(
             use_macd=True, use_adx=False, use_weis_wave=True,
-            extra_indicators=["BOLL", "SAR", "TSI", "RSI2"],
+            extra_indicators=["BOLL", "SAR", "TSI", "CHOP", "RSI2", "CONNORS_RSI"],
             combine_mode="MAJORITY",
             use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1D",
             exit_mode="atr_only", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
-            atr_sl_mult=2.0, atr_tp_mult=0.0, leverage=6.0, sl_on_close=False,
+            atr_sl_mult=2.0, atr_tp_mult=0.0, leverage=8.0, sl_on_close=False,
         ),
     },
     {
         "id": "bot_crypto_1d_supertrend",
-        "name": "🥈 TOP 2 Bot · Crypto Top-50 DUAL12 + PYR 0.5× (ST_RAW + RSI2<12)",
+        "name": "🥈 TOP 2 Bot V3.4 · Crypto Top-50 2 Chiều (ST+Vol≥1× + BearEMA20↓ + StepSL + Short TP4R · x2)",
         "indicators": ["SUPERTREND", "RSI2"],
         "use_ma100_filter": False,
-        "trade_direction": "LONG",
+        "trade_direction": "BOTH",
         "htf_trend_filter": "1W",
         "cfg": dict(
             use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True,
             extra_indicators=["RSI2"],
             combine_mode="MAJORITY",
-            use_ma100_filter=False, trade_direction="LONG", htf_trend_filter="1W",
+            use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1W",
             exit_mode="supertrend", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
-            atr_sl_mult=2.5, atr_tp_mult=0.0, leverage=2.0, funding_rate_8h=0.0001, sl_on_close=False,
+            atr_sl_mult=2.0, atr_tp_mult=0.0, leverage=2.0, funding_rate_8h=0.0001, sl_on_close=False,
         ),
     },
     {
         "id": "us_mega15_1d_rsi2",
-        "name": "🥉 TOP 3 Bot · Cổ phiếu Mỹ Top-120 (GC + RSI2<20 + CMF>0 NO_TP)",
-        "indicators": ["CMF", "RSI2"],
+        "name": "🥉 TOP 3 Bot V3.4 · Cổ phiếu Mỹ 104 Exness (ADX≥22 + ATR≤5% + RSI2<20 + CRSI<18 + CMF>0 · Thoát >High[-1])",
+        "indicators": ["CMF", "RSI2", "CONNORS_RSI", "ADX_DI"],
         "use_ma100_filter": False,
         "use_golden_cross": True,
         "trade_direction": "LONG",
         "cfg": dict(
-            use_macd=False, use_adx=False, use_weis_wave=False,
-            extra_indicators=["CMF", "RSI2"],
+            use_macd=False, use_adx=True, adx_threshold=22.0, use_weis_wave=False,
+            extra_indicators=["CMF", "RSI2", "CONNORS_RSI"],
             use_golden_cross=True, trade_direction="LONG",
             exit_mode="sma5_rebound", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
             atr_sl_mult=2.5, atr_tp_mult=0.0, leverage=2.0, sl_on_close=False,
@@ -1123,6 +1125,344 @@ def _lookback_days_for_interval(interval: str) -> int:
     return 560
 
 
+_BOT_V34_SCREENER_STRATEGIES = {
+    "bot_gold_4h1d_keltner",
+    "bot_crypto_1d_supertrend",
+    "us_mega15_1d_rsi2",
+    "vn_sniper_1d",
+}
+
+
+def _strip_exchange_prefix_for_bot(sym: str) -> str:
+    s = str(sym or "").strip().upper()
+    if ":" in s:
+        s = s.split(":", 1)[1]
+    if s.endswith(".P"):
+        s = s[:-2]
+    return s
+
+
+def _build_bot_v34_trade_setup(sig: Dict[str, Any], is_global: bool) -> Dict[str, Any]:
+    """Build exact V3.4 Bot Entry / Stop Loss / TP1 / TP2 chart overlay payload from _evaluate_symbol_live output."""
+    side = str(sig.get("signal_side") or "LONG").upper()
+    is_short = side == "SHORT"
+    px = float(sig.get("live_price") or sig.get("eval_close") or 0.0)
+    atr = float(sig.get("atr") or max(px * 0.02, 1e-6))
+    hard_sl = float(sig.get("hard_stop") or sig.get("stop_loss") or 0.0)
+    hard_tp = float(sig.get("take_profit") or 0.0)
+    kind = str(sig.get("entry_kind") or "TR").upper()
+
+    e_low = _round_px(px * 0.997, is_global)
+    e_high = _round_px(px * 1.003, is_global)
+    if e_low > e_high:
+        e_low, e_high = e_high, e_low
+    mid = (e_low + e_high) / 2.0
+
+    if is_short:
+        sl_raw = hard_sl if hard_sl > mid else (mid + 2.0 * atr)
+        sl_r = _round_px(sl_raw, is_global)
+        risk = max(sl_r - mid, mid * 0.005)
+        tp1_raw = max(mid * 0.15, mid - (2.5 if kind == "TR" else 1.5) * risk)
+        tp2_raw = hard_tp if (0 < hard_tp < mid) else max(mid * 0.10, mid - 4.0 * risk)
+        if tp2_raw >= tp1_raw:
+            tp2_raw = max(mid * 0.10, tp1_raw - 0.8 * risk)
+        tp1_r = _round_px(tp1_raw, is_global)
+        tp2_r = _round_px(tp2_raw, is_global)
+        sl_pct = round((sl_r - mid) / mid * 100.0, 2) if mid > 0 else 3.0
+        tp1_pct = round((mid - tp1_r) / mid * 100.0, 2) if mid > 0 else 5.0
+        tp2_pct = round((mid - tp2_r) / mid * 100.0, 2) if mid > 0 else 8.0
+        status = "SHORT_ZONE"
+        status_label = f"Bot V3.4 SHORT ({kind})"
+    else:
+        sl_raw = hard_sl if (0 < hard_sl < mid) else max(mid * 0.5, mid - 2.0 * atr)
+        sl_r = _round_px(sl_raw, is_global)
+        risk = max(mid - sl_r, mid * 0.005)
+        tp1_raw = hard_tp if hard_tp > mid else (mid + 1.5 * risk)
+        tp2_raw = max(tp1_raw + 0.8 * risk, mid + 3.0 * risk)
+        tp1_r = _round_px(tp1_raw, is_global)
+        tp2_r = _round_px(tp2_raw, is_global)
+        sl_pct = round((mid - sl_r) / mid * 100.0, 2) if mid > 0 else 3.0
+        tp1_pct = round((tp1_r - mid) / mid * 100.0, 2) if mid > 0 else 5.0
+        tp2_pct = round((tp2_r - mid) / mid * 100.0, 2) if mid > 0 else 10.0
+        status = "BUY_ZONE"
+        status_label = f"Bot V3.4 LONG ({kind})"
+
+    rr_tp1 = round(tp1_pct / sl_pct, 2) if sl_pct > 0 else 1.5
+    rr_tp2 = round(tp2_pct / sl_pct, 2) if sl_pct > 0 else 3.0
+    return {
+        "side": side,
+        "status": status,
+        "status_label": status_label,
+        "style": "PULLBACK" if kind == "MR" else "TREND",
+        "entry_low": e_low,
+        "entry_high": e_high,
+        "stop_loss": sl_r,
+        "sl_pct": sl_pct,
+        "tp1": tp1_r,
+        "tp1_pct": tp1_pct,
+        "tp2": tp2_r,
+        "tp2_pct": tp2_pct,
+        "rr_tp1": rr_tp1,
+        "rr_tp2": rr_tp2,
+        "note": str(sig.get("score_text") or "Tín hiệu trực tiếp từ Động cơ Bot Trade V3.4 Full-Stack Pro."),
+    }
+
+
+def _run_bot_v34_screener(
+    bot_strategy_id: str,
+    symbols: Optional[List[str]],
+    u_key: str,
+    target_inds: List[str],
+    trade_direction: str,
+    min_liquidity_bn: float,
+    min_price_vnd: float,
+    quality_only: bool,
+    use_vni_regime: bool,
+    sort_by: str,
+) -> Dict[str, Any]:
+    """
+    Runs the EXACT deployed V3.4 Full-Stack Pro Bot Engine signal evaluator (`bot_engine._evaluate_symbol_live`)
+    directly inside the Screener so signals match LIVE Auto-Bot 1:1 (including Anti-Chase, CHOP<58, BullMR/BearMR,
+    DXY/TNX Shield, Crypto LongVol>=1x, Bear EMA20 Reject SHORT, StepSL, SHORT TP4R+MFE60%, US Wilder ADX>=22 & ATR<=5%).
+    """
+    import bot_engine  # Lazy import to avoid circular dependency at module load time
+
+    strat = bot_engine.STRATEGY_CATALOG.get(bot_strategy_id)
+    if not strat:
+        return {}
+
+    strat_tf = str(strat.get("timeframe") or "1D")
+    strat_htf = str(strat.get("htf_timeframe") or "") or None
+    mkt = str(strat.get("market") or "").upper()
+    is_vn = mkt == "VN_STOCK"
+    t_dir = str(trade_direction or strat.get("default_direction") or "BOTH").strip().upper()
+    if is_vn:
+        t_dir = "LONG"
+
+    # Pre-warm global regime caches ONCE before parallel worker fan-out
+    market_regime: Optional[Dict[str, Any]] = None
+    bot_regime_parts: List[str] = []
+    if is_vn:
+        _, market_regime = get_vni_regime_data()
+        if market_regime and market_regime.get("close") is not None:
+            vni_ok = bool(market_regime.get("is_bullish", True))
+            bot_regime_parts.append(
+                f"VN-Index {'🟢 Thuận pha >MA50' if vni_ok else '🔴 Phòng thủ <MA50'} ({market_regime['close']})"
+            )
+            if use_vni_regime and not vni_ok:
+                return {
+                    "universe": u_key,
+                    "universe_total": 0,
+                    "scanned_count": 0,
+                    "qualified_count": 0,
+                    "requested_count": 0,
+                    "pre_filtered_out": 0,
+                    "matched_count": 0,
+                    "quality_only": quality_only,
+                    "use_ma100_filter": True,
+                    "use_golden_cross": False,
+                    "use_vni_regime": True,
+                    "regime_blocked": True,
+                    "market_regime": market_regime,
+                    "core5_gate_window": 20,
+                    "trade_direction": "LONG",
+                    "htf_trend_filter": strat_htf,
+                    "exit_mode": "pullback_rebound",
+                    "min_win_rate_pct": 0.0,
+                    "profitable_only": False,
+                    "fresh_only": False,
+                    "sort_by": str(sort_by or "score").strip().lower(),
+                    "indicators": target_inds,
+                    "interval": strat_tf,
+                    "intervals": [strat_tf],
+                    "bot_strategy_id": bot_strategy_id,
+                    "bot_strategy_name": strat.get("name", bot_strategy_id),
+                    "bot_regime_summary": " · ".join(bot_regime_parts),
+                    "results": [],
+                }
+    elif mkt == "CRYPTO":
+        btc_r = bot_engine._get_btc_regime_data()
+        btc_bull = bool(btc_r.get("is_bull", True))
+        btc_st = int(btc_r.get("st_dir", 0))
+        btc_vol = float(btc_r.get("ann_vol_20", 0.50) or 0.50) * 100.0
+        if btc_bull:
+            bot_regime_parts.append(f"BTC 🟢 Bull >EMA50 (Vol {btc_vol:.0f}%) — Bật LONG Trend & Blue-Chip MR")
+        elif btc_st == -1:
+            bot_regime_parts.append(f"BTC 🔴 Bear <EMA50 & ST↓ (Vol {btc_vol:.0f}%) — Bật SHORT BearEMA20/ST↓")
+        else:
+            bot_regime_parts.append(f"BTC 🟡 Chuyển pha <EMA50 (Vol {btc_vol:.0f}%) — Đứng ngoài lọc nhiễu")
+    elif mkt == "US_STOCK":
+        spy_r = bot_engine._get_spy_regime_data()
+        spy_bull = bool(spy_r.get("is_bull", False))
+        spy_e50_up = bool(spy_r.get("ema50_up", True))
+        spy_dc = bool(spy_r.get("is_death_cross", False))
+        spy_vol = float(spy_r.get("ann_vol_20", 0.14) or 0.14) * 100.0
+        if spy_bull and spy_e50_up:
+            bot_regime_parts.append(f"SPY 🟢 Thuận pha >MA200 & EMA50↑ (Vol {spy_vol:.0f}%) — Mở LONG Top-104 Exness")
+        elif spy_dc:
+            bot_regime_parts.append(f"SPY 🔴 Death-Cross (Vol {spy_vol:.0f}%) — Khóa LONG, phòng thủ")
+        else:
+            bot_regime_parts.append(f"SPY 🟡 Chưa thuận pha (Vol {spy_vol:.0f}%) — Tạm ngưng mở LONG Mỹ")
+    elif mkt == "GOLD":
+        gm = bot_engine._get_gold_macro_regime_data()
+        if gm.get("is_hawkish"):
+            bot_regime_parts.append("Vĩ mô 🛡 DXY↑ + TNX↑ (Hawkish — Bot tự hạ Risk LONG còn 0.60×)")
+        else:
+            bot_regime_parts.append("Vĩ mô 🟢 DXY/TNX ổn định — Risk chuẩn 2.5% · x8 · Anti-Chase ≤2.5 ATR")
+
+    raw_syms, universe_total, pre_filtered_out, used_dyn_vn = _resolve_universe_symbols(
+        u_key, symbols or [], quality_only if is_vn else False, min_price_vnd if is_vn else 0.0
+    )
+
+    clean_syms: List[str] = []
+    seen = set()
+    for s in raw_syms:
+        su = _strip_exchange_prefix_for_bot(s)
+        if not su or su in seen or su in INDEX_SKIP:
+            continue
+        if mkt == "US_STOCK" and u_key == "US_EXNESS_104" and su in bot_engine._EXNESS_UNSUPPORTED_US_ETFS:
+            continue
+        seen.add(su)
+        clean_syms.append(su)
+    clean_syms = clean_syms[:160 if not is_vn else 220]
+
+    # Fast price pre-filter for VN stocks
+    if is_vn and not used_dyn_vn and quality_only and min_price_vnd > 0 and len(clean_syms) >= 20:
+        try:
+            live_q = fetch_live_quotes(clean_syms)
+            kept: List[str] = []
+            for s in clean_syms:
+                q = live_q.get(s)
+                if q and q.get("close") is not None:
+                    px = float(q["close"])
+                    px_vnd = px * 1000.0 if px < 500.0 else px
+                    if px_vnd < min_price_vnd:
+                        pre_filtered_out += 1
+                        continue
+                kept.append(s)
+            clean_syms = kept
+        except Exception:
+            pass
+
+    def _worker(sym: str):
+        try:
+            sig = bot_engine._evaluate_symbol_live(sym, bot_strategy_id, direction=t_dir)
+            return sym, sig
+        except Exception:
+            return sym, None
+
+    workers = 10 if mkt in ("US_STOCK", "GOLD") else 16
+    scanned_ok = 0
+    rows: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(_worker, s) for s in clean_syms]
+        for fut in as_completed(futs):
+            sym, sig = fut.result()
+            if not sig:
+                continue
+            scanned_ok += 1
+            side = sig.get("signal_side")
+            if side not in ("LONG", "SHORT"):
+                continue
+
+            route, _ = classify_symbol(sym, _VN_KNOWN_TICKERS)
+            is_global = route != "vn"
+            currency = "USDT" if route == "crypto" else ("USD" if is_global else "VND")
+            live_px = float(sig.get("live_price") or sig.get("eval_close") or 0.0)
+            eval_c = float(sig.get("eval_close") or live_px or 1.0)
+            pct_1d = round(((live_px - eval_c) / eval_c * 100.0), 2) if eval_c > 0 else 0.0
+            kind = str(sig.get("entry_kind") or "TR").upper()
+
+            if bot_strategy_id == "bot_gold_4h1d_keltner":
+                tags = (
+                    ["V3.4", "5CB≥4/5", "CHOP<58", "Anti-Chase"]
+                    if (side == "LONG" and kind == "TR")
+                    else (["V3.4", "BullMR", "RSI2<15", "IBS≤0.3"] if side == "LONG" else ["V3.4", "BearMR", "RSI2>88", "IBS≥0.7"])
+                )
+            elif bot_strategy_id == "bot_crypto_1d_supertrend":
+                tags = (
+                    ["V3.4", "ST_RAW↑", "Vol≥1×", "StepSL"]
+                    if (side == "LONG" and kind == "TR")
+                    else (["V3.4", "BlueChip MR", "RSI2<12", "SL2.0×"] if side == "LONG" else ["V3.4", "BearEMA20↓", "StepSL", "TP4R+MFE60%"])
+                )
+            elif bot_strategy_id == "us_mega15_1d_rsi2":
+                tags = ["V3.4", "ADX≥22", "ATR≤5%", "RSI2<20", "CRSI<18", ">High[-1]"]
+            else:
+                tags = ["BOT VN", "5CB", "VNI>50", "OBV", "Z-Score"]
+
+            htf_lbl = "UP" if sig.get("htf_bull") else ("DOWN" if sig.get("htf_bear") else None)
+            ts = _build_bot_v34_trade_setup(sig, is_global)
+            rows.append({
+                "symbol": sym,
+                "signal_side": side,
+                "htf_trend": htf_lbl,
+                "route": route,
+                "currency": currency,
+                "origin": str(sig.get("origin") or "bot_v34"),
+                "close": round(live_px, 4 if (is_global and live_px < 20) else (2 if is_global else 0)),
+                "pct_1d": pct_1d,
+                "pct_5d": 0.0,
+                "vol_ratio": 1.0,
+                "avg_vol20": 0,
+                "avg_val_bn": None,
+                "adx": 0.0,
+                "above_ma100": side == "LONG",
+                "below_ma100": side == "SHORT",
+                "golden_cross": bot_strategy_id == "us_mega15_1d_rsi2" and side == "LONG",
+                "death_cross": False,
+                "core5_gate_window": 20 if bot_strategy_id == "vn_sniper_1d" else 0,
+                "core5_recent_max": 4 if bot_strategy_id in ("bot_gold_4h1d_keltner", "vn_sniper_1d") else None,
+                "matched_count": len(tags),
+                "total_indicators": len(tags),
+                "match_pct": 100.0,
+                "matched_indicators": tags,
+                "fresh_indicators": tags[:2],
+                "fresh_count": 2,
+                "trade_setup": ts,
+                "bt_return_pct": float(strat.get("backtest_ann_pct") or 0.0),
+                "bt_win_rate_pct": float(strat.get("backtest_win_rate") or 0.0),
+                "bt_profit_factor": float(strat.get("backtest_pf") or 0.0),
+                "bt_trades": None,
+                "bt_max_dd_pct": float(strat.get("backtest_max_dd") or 0.0),
+                "bot_engine_v34": True,
+                "bot_entry_kind": kind,
+                "bot_score": float(sig.get("signal_score") or 50.0),
+                "bot_reason": str(sig.get("score_text") or ""),
+            })
+
+    rows.sort(key=lambda r: (r.get("bot_score", 0.0), r["symbol"]), reverse=True)
+    return {
+        "universe": u_key,
+        "universe_total": universe_total,
+        "scanned_count": scanned_ok + pre_filtered_out,
+        "qualified_count": scanned_ok,
+        "requested_count": len(clean_syms) + pre_filtered_out,
+        "pre_filtered_out": pre_filtered_out,
+        "matched_count": len(rows),
+        "quality_only": quality_only,
+        "use_ma100_filter": bot_strategy_id == "vn_sniper_1d",
+        "use_golden_cross": bot_strategy_id == "us_mega15_1d_rsi2",
+        "use_vni_regime": bot_strategy_id == "vn_sniper_1d",
+        "regime_blocked": False,
+        "market_regime": market_regime,
+        "core5_gate_window": 20 if bot_strategy_id == "vn_sniper_1d" else 0,
+        "trade_direction": t_dir,
+        "htf_trend_filter": strat_htf,
+        "exit_mode": "bot_v34",
+        "min_win_rate_pct": 0.0,
+        "profitable_only": False,
+        "fresh_only": False,
+        "sort_by": str(sort_by or "score").strip().lower(),
+        "indicators": target_inds,
+        "interval": strat_tf,
+        "intervals": [strat_tf],
+        "bot_strategy_id": bot_strategy_id,
+        "bot_strategy_name": strat.get("name", bot_strategy_id),
+        "bot_regime_summary": " · ".join(bot_regime_parts),
+        "results": rows[:80],
+    }
+
+
 def run_signal_screener(
     symbols: Optional[List[str]] = None,
     universe: str = "VN_ALL",
@@ -1148,6 +1488,7 @@ def run_signal_screener(
     profitable_only: bool = False,
     fresh_only: bool = False,
     sort_by: str = "score",
+    bot_strategy_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     raw_inds = [
         ("CM_MACD_MTF" if str(x).strip().upper() == "MACD" else str(x).strip().upper())
@@ -1157,6 +1498,23 @@ def run_signal_screener(
     target_inds = list(dict.fromkeys(raw_inds))
     if not target_inds:
         target_inds = ["OBV", "WR"]
+
+    # Direct 1:1 V3.4 Bot Engine scan when user selects one of the 4 live Bot Champions
+    bot_id_clean = str(bot_strategy_id or "").strip()
+    if bot_id_clean in _BOT_V34_SCREENER_STRATEGIES:
+        u_key_bot = str(universe or "VN_ALL").strip().upper()
+        return _run_bot_v34_screener(
+            bot_strategy_id=bot_id_clean,
+            symbols=symbols,
+            u_key=u_key_bot,
+            target_inds=target_inds,
+            trade_direction=trade_direction,
+            min_liquidity_bn=min_liquidity_bn,
+            min_price_vnd=min_price_vnd,
+            quality_only=quality_only,
+            use_vni_regime=use_vni_regime,
+            sort_by=sort_by,
+        )
 
     # Normalize primary + optional multi-timeframe confirmation intervals (up to 3 total)
     clean_intervals: List[str] = []

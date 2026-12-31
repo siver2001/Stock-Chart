@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { runSignalScreener, fetchMarketRegime } from '../api/stockApi'
 import { formatMarketPrice } from '../utils/marketMeta'
+import { StockLogo } from './TradingViewWatchlist'
 import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
 import { TvSelect, TvTimeframePicker } from './TvSelect'
 import { makeBackdropCloseProps } from '../utils/modalBackdrop'
@@ -101,7 +102,8 @@ const MARKET_SUB_UNIVERSES = {
   US_STOCKS: {
     prefix: 'Rổ Mỹ:',
     items: [
-      { id: 'US_ALL', label: 'Toàn bộ Top Mỹ (120 mã)' },
+      { id: 'US_EXNESS_104', label: 'Cổ phiếu Mỹ Exness (104 mã · Bot V3.4)' },
+      { id: 'US_ALL', label: 'Toàn bộ Top Mỹ (120 mã · gồm ETF)' },
       { id: 'US_TECH', label: 'Nasdaq & Công nghệ (50)' },
       { id: 'US_BLUECHIP', label: 'Blue-chip & Tài chính (55)' },
       { id: 'US_ETF', label: 'Quỹ ETF Mỹ (15)' },
@@ -160,17 +162,18 @@ function normalizeLegacyUniverse(u) {
   return u
 }
 
-// Clean, grouped presets featuring the live Bot Champions (TOP 1–3) right at the top
+// Clean, grouped presets featuring the live V3.4 Full-Stack Pro Bot Champions (TOP 1–4) right at the top
 const STRATEGY_PRESETS = [
-  // Group 0: Active Siêu Bộ Bot Champions (DUAL-ENGINE + RISK-FREE PYRAMIDING)
+  // Group 0: Active Siêu Bộ Bot V3.4 Full-Stack Pro Champions (1:1 live Bot Engine signal scan!)
   {
     id: 'bot_gold_4h1d_keltner',
+    botStrategyId: 'bot_gold_4h1d_keltner',
     group: 'BOT',
-    label: '🏆 TOP 1 Bot · Vàng & Bạc DUAL88 + PYR 1.0×',
-    tag: 'WR 65.2% · 5Y $53.2k',
-    desc: 'Siêu Bộ đang chạy Bot: 1W+1D Bull + 5CB (BB+SAR+MACD+WW+TSI ≥4/5) LONG · Bear 1W+1D + RSI(2)>88 SHORT · Khóa +0.15R@1.2R + Nhồi +1.0×@2.0R (SL +0.25R) · x6',
+    label: '🏆 TOP 1 Bot V3.4 · Vàng & Bạc (Anti-Chase + DXY Shield)',
+    tag: 'WR 67.7% · 2Y +673%',
+    desc: 'Khớp 1:1 Bot V3.4 LIVE: 1W+1D Bull + 5CB≥4/5 + CHOP<58 + Anti-Chase≤2.5ATR + BullMR (RSI2<15+CRSI<22+IBS≤0.3) · SHORT BearMR (RSI2>88+IBS≥0.7) · Khiên DXY/TNX 0.6× · BE+PYR1× + Trail 5×@4R · x8 · R2.5%',
     color: '#f59e0b',
-    indicators: ['BOLL', 'SAR', 'CM_MACD_MTF', 'WEIS_WAVE', 'TSI', 'RSI2'],
+    indicators: ['BOLL', 'SAR', 'CM_MACD_MTF', 'WEIS_WAVE', 'TSI', 'CHOP', 'RSI2', 'CONNORS_RSI'],
     defaultMa100: false,
     defaultGoldenCross: false,
     defaultVniRegime: false,
@@ -186,10 +189,11 @@ const STRATEGY_PRESETS = [
   },
   {
     id: 'bot_crypto_1d_supertrend',
+    botStrategyId: 'bot_crypto_1d_supertrend',
     group: 'BOT',
-    label: '🥈 TOP 2 Bot · Crypto DUAL12 + PYR 0.5×',
-    tag: 'WR 54.4% · 5Y $42.6k',
-    desc: 'Siêu Bộ đang chạy Bot: ST_RAW Trend (1D>EMA50/140 + BTC thuận) + Nhồi +0.5×@1.8R + Trail 4×ATR · Bắt đáy RSI(2)<12 (tối đa 2 slot) · Top-50 Dynamic · x2',
+    label: '🥈 TOP 2 Bot V3.4 · Crypto 2 Chiều (StepSL + Short TP4R)',
+    tag: 'WR 63.1% · PF 4.01 · +129%/n',
+    desc: 'Khớp 1:1 Bot V3.4 LIVE (6Y $1,520→$220.9k · 0 Liq): LONG ST+Vol≥1×+KER+Anti-Ext + Blue-Chip MR (RSI2<12, SL2.0×) · SHORT BearEMA20/ST↓ (SL2.0×, TP4R Maker + MFE60%@2.5R, PF 8.89) · Cắt lỗ bậc thang StepSL (+1R→-0.4R) · Fund3D≤0.03%',
     color: '#38bdf8',
     indicators: ['SUPERTREND', 'RSI2'],
     defaultMa100: false,
@@ -198,32 +202,55 @@ const STRATEGY_PRESETS = [
     core5GateWindow: 0,
     defaultInterval: '1D',
     defaultUniverse: 'CRYPTO_TOP50',
-    defaultDirection: 'LONG',
+    defaultDirection: 'BOTH',
     defaultHtfFilter: '1W',
-    defaultAtrSlMult: 2.5,
+    defaultAtrSlMult: 2.0,
     defaultAtrTpMult: 0,
     defaultMinMatchPct: 50,
     exitMode: 'supertrend',
   },
   {
     id: 'us_mega15_1d_rsi2',
+    botStrategyId: 'us_mega15_1d_rsi2',
     group: 'BOT',
-    label: '🥉 TOP 3 Bot · Cổ phiếu Mỹ RSI(2)<20 + CMF>0',
-    tag: 'WR 68.2% · 5Y $56.9k',
-    desc: 'Siêu Bộ đang chạy Bot: Top-120 Mỹ (Giá>MA200 & EMA50>MA200 + SPY thuận) + RSI(2)<20 + CMF(20)>0 · NO_TP (thoát EMA5 / RSI2>75 / 12d) · x2. (Trên Bộ lọc dùng tín hiệu RSI(2)<5 chặt hơn để chọn mã quá bán sâu nhất)',
+    label: '🥉 TOP 3 Bot V3.4 · Cổ phiếu Mỹ Exness (ADX≥22 · >High[-1])',
+    tag: 'WR 69.7% · PF 2.55 · +43%/n',
+    desc: 'Khớp 1:1 Bot V3.4 LIVE (6Y $771→$6.6k, DD -17.6%, lọc 15 ETF Exness): >EMA50 + GC + Đỉnh 52W + SPY↑ + Wilder ADX≥22 + ATR≤5% + RSI2<20 + CRSI<18 + CMF>0 · Thoát chuẩn Larry Williams Close > High[t-1] · x2 · R3%',
     color: '#10b981',
-    indicators: ['CMF', 'RSI2'],
+    indicators: ['CMF', 'RSI2', 'CONNORS_RSI', 'ADX_DI'],
     defaultMa100: false,
     defaultGoldenCross: true,
     defaultVniRegime: false,
     core5GateWindow: 0,
     defaultInterval: '1D',
-    defaultUniverse: 'US_ALL',
+    defaultUniverse: 'US_EXNESS_104',
     defaultDirection: 'LONG',
     defaultAtrSlMult: 2.5,
     defaultAtrTpMult: 0,
     defaultMinMatchPct: 100,
     exitMode: 'sma5_rebound',
+  },
+  {
+    id: 'vn_sniper_1d',
+    botStrategyId: 'vn_sniper_1d',
+    group: 'BOT',
+    label: '🏅 TOP 4 Bot · Cổ phiếu VN Bắn Tỉa 5CB (VNI>MA50 + OBV + Z)',
+    tag: 'WR 88% · DD 2% · VN Alert',
+    desc: 'Khớp 1:1 Bot TOP 4 VN: VN-Index > MA50 + 5 chỉ báo ≥3/5 (20 phiên) + MA100 + OBV + Z-Score quá bán · Chốt bảo toàn lãi EMA20 / MACD+OBV / Z≥1.5 · Báo Telegram 24/7',
+    color: '#22c55e',
+    indicators: ['OBV', 'ZSCORE'],
+    defaultMa100: true,
+    defaultGoldenCross: false,
+    defaultVniRegime: true,
+    core5GateWindow: 20,
+    defaultInterval: '1D',
+    defaultUniverse: 'VN_ALL',
+    defaultDirection: 'LONG',
+    defaultHtfFilter: '',
+    defaultAtrSlMult: 0,
+    defaultAtrTpMult: 0,
+    defaultMinMatchPct: 100,
+    exitMode: 'pullback_rebound',
   },
   // Group 1: High Win-Rate & Low Drawdown (Sniper VNI Regime, Golden Cross MA50>200, 2-Stage Core 5, Quant RSI2)
   {
@@ -328,9 +355,9 @@ const STRATEGY_PRESETS = [
   {
     id: 'bot_crypto_4h1d_2way',
     group: 'TREND',
-    label: 'Bot Crypto 2 chiều (4h+1D): OBV + Z-Score',
-    tag: '2 chiều L+S · Top-15',
-    desc: 'Long khi 1D tăng + Short khi 1D giảm trên khung 4h (OBV + Z-Score ±1.5, SL đóng nến 2.5×ATR). Tối ưu cho Top-15 Crypto!',
+    label: '⚠️ Crypto 4h+1D Mean-Rev (Tham khảo)',
+    tag: 'Biên mỏng · Kém TOP 2',
+    desc: 'Bản thử nghiệm khung 4h (OBV + Z-Score ±1.5, phí/nhiễu cao hơn nhiều so với TOP 2 Bot V3.4 1D). Chỉ dùng để đối chiếu.',
     color: '#a855f7',
     indicators: ['OBV', 'ZSCORE'],
     defaultMa100: true,
@@ -777,6 +804,12 @@ export default function ScreenerModal({
     const sBy = overrideCfg?.sortBy ?? sortBy
     const mLiq = overrideCfg?.minLiqBn ?? minLiqBn
     const qOnly = overrideCfg?.qualityOnly ?? qualityOnly
+    const effPresetId = overrideCfg?.selectedPresetId !== undefined ? overrideCfg.selectedPresetId : selectedPresetId
+    const effSavedId = overrideCfg?.activeSavedId !== undefined ? overrideCfg.activeSavedId : activeSavedId
+    const effPresetObj = !effSavedId ? STRATEGY_PRESETS.find((p) => p.id === effPresetId) : null
+    const botStratId = overrideCfg?.botStrategyId !== undefined
+      ? overrideCfg.botStrategyId
+      : (effPresetObj?.botStrategyId || null)
 
     const isGlob = GLOBAL_MARKET_GROUPS.has(UNIVERSE_TO_GROUP[uni] || 'VN')
     setLoading(true)
@@ -810,6 +843,7 @@ export default function ScreenerModal({
         profitable_only: Boolean(pOnly),
         fresh_only: Boolean(fOnly),
         sort_by: sBy,
+        bot_strategy_id: botStratId || null,
       })
       const now = Date.now()
       setData(res)
@@ -1529,7 +1563,7 @@ export default function ScreenerModal({
               <div className="tv-scr-preset-groups">
                 <div className="tv-scr-pg-col bot-featured">
                   <div className="tv-scr-pg-title bot">
-                    <Award size={12} /> Siêu Bộ Bot Đang Chạy (TOP 1–3 · Dual-Engine + Pyramid)
+                    <Award size={12} /> Siêu Bộ Bot V3.4 Full-Stack Pro (TOP 1–4 · Quét 1:1 Lõi Bot LIVE)
                   </div>
                   <div className="tv-scr-pg-list bot-grid">
                     {BOT_PRESETS.map((p) => {
@@ -1550,12 +1584,13 @@ export default function ScreenerModal({
                           <button
                             type="button"
                             className="tv-scr-pcard-run"
-                            title="Áp dụng & Quét ngay siêu bộ Bot này"
+                            title="Áp dụng & Quét trực tiếp bằng Động cơ Bot V3.4"
                             onClick={(e) => {
                               e.stopPropagation()
                               handleSelectPreset(p)
                               handleScan({
                                 selectedPresetId: p.id,
+                                botStrategyId: p.botStrategyId || p.id,
                                 activeSavedId: null,
                                 indicators: p.indicators,
                                 universe: p.defaultUniverse ?? universe,
@@ -1565,7 +1600,7 @@ export default function ScreenerModal({
                                 useGoldenCross: Boolean(p.defaultGoldenCross),
                                 useVniRegime: Boolean(p.defaultVniRegime),
                                 core5GateWindow: Number(p.core5GateWindow || 0),
-                                tradeDirection: p.defaultDirection || 'LONG',
+                                tradeDirection: p.defaultDirection || 'BOTH',
                                 htfTrendFilter: p.defaultHtfFilter || '',
                                 atrSlMult: Number(p.defaultAtrSlMult || 0),
                                 atrTpMult: Number(p.defaultAtrTpMult || 0),
@@ -1992,6 +2027,29 @@ export default function ScreenerModal({
                 </div>
               </div>
 
+              {data.bot_strategy_id && (
+                <div
+                  style={{
+                    margin: '0 0 8px',
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(245,158,11,0.35)',
+                    background: 'rgba(245,158,11,0.08)',
+                    fontSize: 11.5,
+                    color: '#fde68a',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <strong style={{ color: '#fbbf24' }}>⚡ Đang quét 1:1 bằng Lõi Bot Trade V3.4 Full-Stack Pro</strong>
+                  {data.bot_regime_summary && (
+                    <span style={{ color: '#e5e7eb' }}>· {data.bot_regime_summary}</span>
+                  )}
+                </div>
+              )}
+
               {data.results.length === 0 ? (
                 <div className="tv-scr-empty">
                   {data.regime_blocked ? (
@@ -2012,6 +2070,18 @@ export default function ScreenerModal({
                       >
                         Tắt khóa VN-Index &amp; Quét tiếp ngay
                       </button>
+                    </div>
+                  ) : data.bot_strategy_id ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, maxWidth: 520 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#fbbf24' }}>
+                        🛡️ Động cơ Bot V3.4 đã quét xong {data.scanned_count} mã — Hiện chưa có điểm vào chuẩn V3.4 trên nến đóng gần nhất
+                      </div>
+                      {data.bot_regime_summary && (
+                        <div style={{ fontSize: 12, color: '#d1d4dc' }}>{data.bot_regime_summary}</div>
+                      )}
+                      <div style={{ fontSize: 11.5, color: '#9ca3af', lineHeight: 1.5 }}>
+                        Bot V3.4 lọc cực kỳ khắt khe (Anti-Chase, Volume≥1×, ADX≥22, ATR≤5%, Khiên vĩ mô &amp; HTF) nên bình quân chỉ nổ ~1–3 tín hiệu/tuần để giữ Win Rate cao &amp; Drawdown thấp. Khi đứng ngoài tức là thị trường chưa đạt điểm vào chuẩn!
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -2175,6 +2245,7 @@ export default function ScreenerModal({
                           >
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                <StockLogo symbol={r.symbol} size="mini" />
                                 <strong style={{ color: '#f0f3fa' }}>{r.symbol}</strong>
                                 <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
                                 {r.signal_side === 'SHORT' ? (
@@ -2274,6 +2345,14 @@ export default function ScreenerModal({
                                     </span>
                                   )}
                                 </span>
+                                {r.bot_reason && (
+                                  <div
+                                    style={{ fontSize: 10.5, color: '#9ca3af', marginTop: 3, lineHeight: 1.35 }}
+                                    title={r.bot_reason}
+                                  >
+                                    {r.bot_reason}
+                                  </div>
+                                )}
                               </div>
                             </td>
                             <td>
