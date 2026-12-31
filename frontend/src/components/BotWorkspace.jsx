@@ -29,6 +29,7 @@ import {
   X,
   ExternalLink,
   BookOpen,
+  Zap,
 } from 'lucide-react'
 import {
   getBotToken,
@@ -82,6 +83,11 @@ import {
   botGetScheduler,
   botToggleScheduler,
   botGenerateEd25519Keypair,
+  botListVnHoldings,
+  botCreateVnHolding,
+  botUpdateVnHolding,
+  botDeleteVnHolding,
+  botSendVnHoldingsTelegram,
 } from '../api/botApi'
 
 const STRATEGY_META = {
@@ -174,10 +180,10 @@ const STRATEGY_META = {
   },
   vn_sniper_1d: {
     rank: 4,
-    label: '🏅 TOP 4 (Win 88%) · Cổ phiếu VN Bắn Tỉa 5CB (VNI>MA50 + 5CB 20p + OBV + Z-Score)',
-    shortLabel: 'VN Bắn Tỉa 5CB (Win 88%)',
-    defaultName: '🏅 TOP 4 · Cổ phiếu VN Bắn Tỉa 5CB (Win 88%)',
-    defaultLiveName: '💰 LIVE · Cổ phiếu VN Bắn Tỉa 5CB',
+    label: '🏅 TOP 4 V3.6 (PF 3.68) · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chandelier 2.0×ATR)',
+    shortLabel: 'VN Bắn Tỉa V3.6 (PF 3.68)',
+    defaultName: '🏅 TOP 4 V3.6 · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chand 2×ATR)',
+    defaultLiveName: '💰 LIVE · Cổ phiếu VN Bắn Tỉa V3.6',
     defaultCapital: 5000,
     defaultExchange: 'PAPER_ENGINE',
     defaultLeverage: 1,
@@ -195,10 +201,10 @@ const STRATEGY_META = {
     defaultFunding: 0.0,
     defaultDailyMaxLoss: 5,
     defaultMaxDd: 15,
-    winRate: '88.0%',
-    pf: '2.45',
-    annReturn: '+22.0%/năm (1 chiều LONG)',
-    maxDd: '-11.0%',
+    winRate: '48.0% (6Y · 49 mã VN · Tiền mặt 0% Margin)',
+    pf: 'PF 3.68 (IS 3.68 / OOS 3.67 · Cal 1.19 · Sh 1.53)',
+    annReturn: '+13.1%/năm (Gấp 5.2× bản cũ +2.5% · Tương quan ~0)',
+    maxDd: '-11.0% (2022 VNI -33% chỉ -5.0% · Khóa T+2.5)',
     timeframe: '1D',
   },
   bot_crypto_4h1d_2way: {
@@ -467,6 +473,26 @@ export default function BotWorkspace({
   const [equityCurve, setEquityCurve] = useState(null)
   const [liveAnalytics, setLiveAnalytics] = useState(null)
   const [tgWebhookBusy, setTgWebhookBusy] = useState(false)
+  const [vnHoldingsData, setVnHoldingsData] = useState(null)
+  const [vnLoading, setVnLoading] = useState(false)
+  const [vnFormOpen, setVnFormOpen] = useState(false)
+  const [vnSaving, setVnSaving] = useState(false)
+  const [vnTgBusy, setVnTgBusy] = useState(false)
+  const [vnForm, setVnForm] = useState(() => ({
+    symbol: '',
+    entry_price: '',
+    qty: '1000',
+    buy_date: new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10),
+    sl_pct: '7',
+    be_trigger_pct: '5',
+    be_lock_pct: '0.5',
+    trail_atr_mult: '2.0',
+    note: '',
+  }))
+  const [vnClosingItem, setVnClosingItem] = useState(null)
+  const [vnClosePrice, setVnClosePrice] = useState('')
+  const [vnCloseReason, setVnCloseReason] = useState('Chandelier 2.0×ATR')
+  const [vnShowHistory, setVnShowHistory] = useState(false)
   const [eqDays, setEqDays] = useState(90)
   const [eqZone, setEqZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST' | 'ALL'
   const [eqHoverIdx, setEqHoverIdx] = useState(null)
@@ -576,12 +602,14 @@ export default function BotWorkspace({
             ? 'TEST'
             : 'ALL'
           : curEqZone
-      const [eqRes, anRes] = await Promise.all([
+      const [eqRes, anRes, vnRes] = await Promise.all([
         botGetEquityCurve(curEqDays, resolvedZ).catch(() => null),
         botGetAnalytics(curEqDays, resolvedZ).catch(() => null),
+        botListVnHoldings().catch(() => null),
       ])
       if (eqRes) setEquityCurve(eqRes)
       if (anRes) setLiveAnalytics(anRes)
+      if (vnRes) setVnHoldingsData(vnRes)
       if (positionsTab !== 'ORDERS') {
         setPositions(posRes.positions || [])
       }
@@ -607,6 +635,14 @@ export default function BotWorkspace({
       } else if (tab === 'signals') {
         const sig = await botListSignals(80)
         setSignals(sig.signals || [])
+      } else if (tab === 'vn_holdings') {
+        setVnLoading(true)
+        try {
+          const vnRes = await botListVnHoldings()
+          setVnHoldingsData(vnRes)
+        } finally {
+          setVnLoading(false)
+        }
       } else if (tab === 'security') {
         const [sessRes, logRes] = await Promise.all([botListSessions(), botListAuditLogs(80)])
         setSessions(sessRes.sessions || [])
@@ -673,13 +709,13 @@ export default function BotWorkspace({
     if (!isOpen || !user) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState !== 'visible') return
-      if (showCreateAcct || editingAcct || vaultAcct || panicTarget || balanceModalAcct || mt5ModalAcct || allocModalOpen) {
+      if (showCreateAcct || editingAcct || vaultAcct || panicTarget || balanceModalAcct || mt5ModalAcct || allocModalOpen || vnClosingItem || vnFormOpen || sizingModal || unlockTarget) {
         return
       }
       loadAllData()
     }, 20000)
     return () => clearInterval(timer)
-  }, [isOpen, user, showCreateAcct, editingAcct, vaultAcct, panicTarget, balanceModalAcct, mt5ModalAcct, allocModalOpen, loadAllData])
+  }, [isOpen, user, showCreateAcct, editingAcct, vaultAcct, panicTarget, balanceModalAcct, mt5ModalAcct, allocModalOpen, vnClosingItem, vnFormOpen, sizingModal, unlockTarget, loadAllData])
 
   useEffect(() => {
     if (isOpen && user) {
@@ -1597,12 +1633,17 @@ export default function BotWorkspace({
     if (posObj && onApplyTradeSetup && Number(posObj.entry_price) > 0) {
       const side = String(posObj.side || 'LONG').toUpperCase()
       const ep = Number(posObj.entry_price)
-      const sl = Number(posObj.hard_stop_price || posObj.stop_loss_price || 0)
-      const risk = sl > 0 ? Math.abs(ep - sl) : ep * 0.03
-      const rawTp = Number(posObj.take_profit_price || 0)
+      const rawSl = Number(posObj.hard_stop_price || posObj.stop_loss_price || 0)
       const isLong = side === 'LONG'
+      const sl = rawSl > 0 ? rawSl : isLong ? ep * 0.97 : ep * 1.03
+      const risk = Math.max(Math.abs(ep - sl), ep * 0.005)
+      const rawTp = Number(posObj.take_profit_price || 0)
       const tp1 = rawTp > 0 ? rawTp : isLong ? ep + 1.5 * risk : Math.max(ep * 0.1, ep - 2.5 * risk)
       const tp2 = isLong ? ep + 3.0 * risk : Math.max(ep * 0.05, rawTp > 0 ? rawTp : ep - 4.0 * risk)
+      const slPct = Number(((Math.abs(ep - sl) / Math.max(ep, 1e-9)) * 100).toFixed(2))
+      const tp1Pct = Number(((Math.abs(tp1 - ep) / Math.max(ep, 1e-9)) * 100).toFixed(2))
+      const tp2Pct = Number(((Math.abs(tp2 - ep) / Math.max(ep, 1e-9)) * 100).toFixed(2))
+      const rrTp2 = Number((Math.abs(tp2 - ep) / Math.max(risk, 1e-9)).toFixed(2))
       onApplyTradeSetup({
         symbol,
         interval: timeframe,
@@ -1613,9 +1654,13 @@ export default function BotWorkspace({
           status_label: `Vị thế ${side} đang mở`,
           entry_low: ep,
           entry_high: ep,
-          stop_loss: sl > 0 ? sl : isLong ? ep - risk : ep + risk,
+          stop_loss: sl,
           tp1,
           tp2,
+          sl_pct: slPct,
+          tp1_pct: tp1Pct,
+          tp2_pct: tp2Pct,
+          rr_tp2: rrTp2,
           note: `Lệnh LIVE/Bot ${side} x${posObj.leverage || 1} · Vào ${ep} · SL ${sl || '—'} · uPnL ${fmtUsd(posObj.unrealized_pnl_usd, true)}`,
         },
       })
@@ -1676,6 +1721,140 @@ export default function BotWorkspace({
     } finally {
       setTgWebhookBusy(false)
     }
+  }
+
+  const fmtVndShort = (val) => {
+    const num = Number(val || 0)
+    const sign = num > 0 ? '+' : num < 0 ? '-' : ''
+    const av = Math.abs(num)
+    if (av >= 1e9) return `${sign}${(av / 1e9).toFixed(2)} tỷ`
+    if (av >= 1e6) return `${sign}${(av / 1e6).toFixed(2)} tr`
+    return `${sign}${Math.round(av).toLocaleString('vi-VN')}đ`
+  }
+
+  const handleRefreshVnHoldings = async () => {
+    setVnLoading(true)
+    try {
+      const res = await botListVnHoldings()
+      setVnHoldingsData(res)
+      notifyToast('success', `Đã cập nhật giá, ATR(14) & đường Chandelier cho ${res?.summary?.open_count || 0} mã VN!`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err, 'Không tải được dữ liệu Trợ lý VN.'))
+    } finally {
+      setVnLoading(false)
+    }
+  }
+
+  const handleCreateVnHolding = async (e) => {
+    e.preventDefault()
+    if (!vnForm.symbol.trim() || !vnForm.entry_price || !vnForm.qty) return
+    setVnSaving(true)
+    try {
+      const res = await botCreateVnHolding({
+        symbol: vnForm.symbol.trim().toUpperCase(),
+        entry_price: Number(vnForm.entry_price),
+        qty: Number(vnForm.qty),
+        buy_date: vnForm.buy_date || null,
+        sl_pct: Number(vnForm.sl_pct || 7),
+        be_trigger_pct: Number(vnForm.be_trigger_pct || 5),
+        be_lock_pct: Number(vnForm.be_lock_pct || 0.5),
+        trail_atr_mult: Number(vnForm.trail_atr_mult || 2.0),
+        note: vnForm.note || '',
+      })
+      if (res?.data) setVnHoldingsData(res.data)
+      setVnForm((p) => ({ ...p, symbol: '', entry_price: '', note: '' }))
+      setVnFormOpen(false)
+      notifyToast('success', `Đã thêm ${res?.holding?.symbol || vnForm.symbol.toUpperCase()} vào Trợ lý Thoát lệnh VN V3.6!`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err, 'Không thể thêm mã nắm giữ VN.'))
+    } finally {
+      setVnSaving(false)
+    }
+  }
+
+  const handleCloseVnHolding = async (e) => {
+    e.preventDefault()
+    if (!vnClosingItem) return
+    setVnSaving(true)
+    try {
+      const res = await botUpdateVnHolding(vnClosingItem.id, {
+        status: 'CLOSED',
+        exit_price: Number(vnClosePrice || vnClosingItem.current_price || vnClosingItem.entry_price),
+        exit_reason: vnCloseReason || 'Chốt tay',
+      })
+      if (res?.data) setVnHoldingsData(res.data)
+      setVnClosingItem(null)
+      notifyToast('success', `Đã chốt sổ vị thế VN ${vnClosingItem.symbol}!`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err, 'Không thể chốt vị thế VN.'))
+    } finally {
+      setVnSaving(false)
+    }
+  }
+
+  const handleDeleteVnHolding = async (item) => {
+    try {
+      const res = await botDeleteVnHolding(item.id)
+      if (res?.data) setVnHoldingsData(res.data)
+      notifyToast('info', `Đã xóa ${item.symbol} khỏi danh sách theo dõi VN.`)
+    } catch (err) {
+      notifyToast('error', extractApiError(err, 'Không thể xóa mã VN.'))
+    }
+  }
+
+  const handleSendVnTelegram = async () => {
+    setVnTgBusy(true)
+    try {
+      const res = await botSendVnHoldingsTelegram()
+      if (res?.data) setVnHoldingsData(res.data)
+      notifyToast('success', res?.message || 'Đã gửi báo cáo Trợ lý Cổ phiếu VN sang Telegram!')
+    } catch (err) {
+      notifyToast('error', extractApiError(err, 'Không thể gửi báo cáo VN sang Telegram.'))
+    } finally {
+      setVnTgBusy(false)
+    }
+  }
+
+  const handleJumpVnChart = (h) => {
+    if (onApplyTradeSetup && Number(h.entry_price) > 0) {
+      // KLineChart renders VN equities in full VND (e.g., 27,500), while vn_holdings stores thousands VND (27.50)
+      const toChartVnd = (v) => {
+        const n = Number(v || 0)
+        return n > 0 && n < 1000 ? Math.round(n * 1000) : n
+      }
+      const ep = toChartVnd(h.entry_price)
+      const effStop = toChartVnd(h.effective_stop || h.hard_close_sl || Number(h.entry_price) * 0.93)
+      const beTrig = toChartVnd(h.be_trigger_price || Number(h.entry_price) * 1.05)
+      const peakRef = Math.max(toChartVnd(h.peak_price || h.entry_price), Math.round(ep * 1.15))
+      const risk = Math.max(Math.abs(ep - effStop), ep * 0.01)
+      const slPct = Number((((ep - effStop) / Math.max(ep, 1)) * 100).toFixed(2))
+      const tp1Pct = Number((((beTrig - ep) / Math.max(ep, 1)) * 100).toFixed(2))
+      const tp2Pct = Number((((peakRef - ep) / Math.max(ep, 1)) * 100).toFixed(2))
+      const rrTp2 = Number(((peakRef - ep) / risk).toFixed(2))
+      onApplyTradeSetup({
+        symbol: h.symbol,
+        interval: '1D',
+        strategyLabel: 'Trợ lý VN V3.6 (Chandelier 2.0×ATR)',
+        trade_setup: {
+          side: 'LONG',
+          status: h.severity === 'danger' ? 'SELL_ZONE' : 'BUY_ZONE',
+          status_label: h.signal_label,
+          entry_low: ep,
+          entry_high: ep,
+          stop_loss: effStop,
+          tp1: beTrig,
+          tp2: peakRef,
+          sl_pct: slPct,
+          tp1_pct: tp1Pct,
+          tp2_pct: tp2Pct,
+          rr_tp2: rrTp2,
+          note: `${h.symbol} · Vốn ${Number(h.entry_price).toFixed(2)} · Chặn ${h.stop_source_label}: ${Number(h.effective_stop).toFixed(2)} · ${h.t25_label} · Ròng ${h.net_pnl_pct >= 0 ? '+' : ''}${h.net_pnl_pct}%`,
+        },
+      })
+    } else if (onOpenChartSymbol) {
+      onOpenChartSymbol(h.symbol, '1D')
+    }
+    onClose?.()
   }
 
   const accounts = overview?.accounts || []
@@ -1972,10 +2151,12 @@ export default function BotWorkspace({
   // -------------------------------------------------------------------------
   // RENDER: Main Full-Screen Dedicated Bot Workspace
   // -------------------------------------------------------------------------
+  const vnActionCount = Number(vnHoldingsData?.summary?.action_count || 0)
   const navItems = [
     { id: 'overview', label: 'Tổng quan', mobLabel: 'Tổng quan', icon: Activity },
     { id: 'accounts', label: 'Tài khoản', mobLabel: 'Ví', icon: Wallet },
     { id: 'positions', label: 'Vị thế', mobLabel: 'Vị thế', icon: TrendingUp },
+    { id: 'vn_holdings', label: vnActionCount > 0 ? `Trợ lý VN (${vnActionCount})` : 'Trợ lý VN', mobLabel: 'VN', icon: ShieldCheck },
     { id: 'signals', label: 'Tín hiệu & TG', mobLabel: 'Tín hiệu', icon: Radio },
     { id: 'security', label: 'Bảo mật', mobLabel: 'Bảo mật', icon: Shield },
     { id: 'guide', label: 'Hướng dẫn', mobLabel: 'Hướng dẫn', icon: BookOpen },
@@ -3349,7 +3530,7 @@ export default function BotWorkspace({
                                   <span>Cooldown SL: <b>{acct.cooldown_bars ?? 2} nến</b></span>
                                   <span>Spike Guard: <b>{Number(acct.spike_guard_atr || 0) > 0 ? `>${acct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
                                   <span>Điểm vào: <b>{acct.entry_style || 'LIMIT_RETEST_CLOSE'}</b></span>
-                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 V3.4 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 V3.4 L: ST+Vol≥1×+StepSL(-0.4R@+1R)+MR SL2.0× | S: Bear SL2.0×+StepSL+TP4R+MFE60%@2.5R · Fund3D≤0.03%' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 V3.4 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Thoát >High[-1] (Larry Williams) · Exness lọc 15 ETF' : acct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
+                                  <span>Ra lệnh: <b>{acct.strategy === 'bot_gold_4h1d_keltner' ? '🔥 V3.4 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : acct.strategy === 'bot_crypto_1d_supertrend' ? '🔥 V3.4 L: ST+Vol≥1×+StepSL(-0.4R@+1R)+MR SL2.0× | S: Bear SL2.0×+StepSL+TP4R+MFE60%@2.5R · Fund3D≤0.03%' : acct.strategy === 'us_mega15_1d_rsi2' ? '🎯 V3.4 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Thoát >High[-1] (Larry Williams) · Exness lọc 15 ETF' : acct.strategy === 'vn_sniper_1d' ? '🚀 V3.6 BE@+5% (+0.5%) + Chandelier 2.0×ATR (Bỏ trần TP) · SL -7% · T+2.5' : acct.use_partial_tp_runner !== false ? '🎯 Chốt 50%@1.5R + BE + Runner' : 'TP cố định'}</b></span>
                                   <span>Cắt lỗ ngày / DD: <b>-{acct.daily_max_loss_pct}% / -{acct.max_dd_pct}%</b></span>
                                 </div>
                               )}
@@ -3740,7 +3921,7 @@ export default function BotWorkspace({
                                 : pos.strategy === 'us_mega15_1d_rsi2'
                                 ? (pos.side === 'SHORT' ? 'DeathCross SHORT · Tr3×ATR' : 'Thoát: Close > High[-1] / 16D')
                                 : pos.strategy === 'vn_sniper_1d'
-                                ? 'Bảo toàn lãi (T+2.5)'
+                                ? 'V3.6 Gồng sóng VN (T+2.5)'
                                 : pos.strategy?.startsWith('bot_gold_')
                                 ? 'Chốt 50% (+1.5R)'
                                 : 'Chốt 50% (+2R)'}
@@ -3757,7 +3938,7 @@ export default function BotWorkspace({
                                 : pos.strategy === 'us_mega15_1d_rsi2'
                                 ? 'Sz 2.5× / HardSL 4.5×'
                                 : pos.strategy === 'vn_sniper_1d'
-                                ? 'EMA20 / MACD+OBV'
+                                ? 'BE@+5% + Chand 2×ATR'
                                 : '—'}
                             </b>
                           </div>
@@ -3997,6 +4178,7 @@ export default function BotWorkspace({
                   <code>/status</code> (Số dư LIVE + trạng thái VPS Exness) ·{' '}
                   <code>/pos</code> (Lệnh đang mở + PnL + SL/TP) ·{' '}
                   <code>/pnl</code> (Hiệu suất TWR + Win Rate + PF) ·{' '}
+                  <code>/vn</code> (Trợ lý Cổ phiếu VN: T+2.5, BE@+5%, Chandelier 2.0×ATR) ·{' '}
                   <code>/rebal</code> (Tính chuyển tiền cân bằng 3 ví) ·{' '}
                   <code>/pause</code> / <code>/resume</code> (Tạm dừng / Bật lại Auto 24/7)
                 </div>
@@ -4059,6 +4241,273 @@ export default function BotWorkspace({
             )}
           </div>
         )}
+
+        {/* ================= TAB VN: V3.6 VN STOCK HOLDING EXIT ASSISTANT ================= */}
+        {activeTab === 'vn_holdings' && (() => {
+          const vnSum = vnHoldingsData?.summary || {}
+          const vni = vnHoldingsData?.vni_regime || {}
+          const openList = Array.isArray(vnHoldingsData?.open_holdings) ? vnHoldingsData.open_holdings : []
+          const closedList = Array.isArray(vnHoldingsData?.closed_holdings) ? vnHoldingsData.closed_holdings : []
+          return (
+            <div className="tv-bot-section">
+              <div className="tv-bot-block-head" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>🇻🇳 Trợ lý Nắm giữ &amp; Thoát lệnh Cổ phiếu VN (V3.6)</h3>
+                  <div className="tv-bot-muted" style={{ fontSize: 12, marginTop: 3 }}>
+                    Chuẩn kiểm thử 6Y trên 49 mã VN (PF 3.68 · IS 3.68 / OOS 3.67 · DD -11%): <strong>Khóa T+2.5</strong> ·{' '}
+                    <strong>Hòa vốn @+5% (+0.5%)</strong> · <strong>Chandelier Trail 2.0×ATR</strong> (bỏ trần TP +20%) ·{' '}
+                    <strong>SL đóng cửa -7%</strong> · tự báo Telegram lúc <strong>14:40 VN</strong> &amp; lệnh <code>/vn</code>!
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <span className={`tv-bot-pill ${vni.is_bullish !== false ? 'green' : 'red'}`}>
+                    {vni.is_bullish !== false ? '🟢 VNI > MA50' : '🔴 VNI < MA50'}
+                    {Number(vni.close || 0) > 0 ? ` · ${Number(vni.close).toFixed(1)} (${Number(vni.diff_pct || 0) >= 0 ? '+' : ''}${Number(vni.diff_pct || 0).toFixed(1)}%)` : ''}
+                  </span>
+                  <button type="button" className="tv-bot-ghost-btn" disabled={vnLoading} onClick={handleRefreshVnHoldings}>
+                    <RefreshCw size={14} className={vnLoading ? 'tv-spin' : ''} />
+                    <span>{vnLoading ? 'Đang tính ATR...' : 'Cập nhật giá'}</span>
+                  </button>
+                  <button type="button" className="tv-bot-ghost-btn" disabled={vnTgBusy} onClick={handleSendVnTelegram}>
+                    <Send size={14} />
+                    <span>{vnTgBusy ? 'Đang gửi...' : 'Gửi Telegram'}</span>
+                  </button>
+                  <button type="button" className="tv-bot-primary-btn" style={{ padding: '7px 12px', fontSize: 12 }} onClick={() => setVnFormOpen((v) => !v)}>
+                    <Plus size={14} />
+                    <span>{vnFormOpen ? 'Đóng khung nhập' : 'Thêm mã đang cầm'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI Strip */}
+              <div className="tw-grid tw-grid-cols-2 sm:tw-grid-cols-4 tw-gap-2 tw-mb-3">
+                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                  <div className="tw-text-[11px] tw-text-slate-500">Đang nắm giữ</div>
+                  <div className="tw-text-base tw-font-bold tw-tabular-nums">{vnSum.open_count || 0} mã</div>
+                  <div className="tw-text-[10px] tw-text-slate-500">Đã chốt: {vnSum.closed_count || 0} mã</div>
+                </div>
+                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                  <div className="tw-text-[11px] tw-text-slate-500">Giá trị danh mục VN</div>
+                  <div className="tw-text-base tw-font-bold tw-tabular-nums">{fmtVndShort(vnSum.total_market_vnd || 0).replace(/^\+/, '')}</div>
+                  <div className="tw-text-[10px] tw-text-slate-500">Vốn (+0.15% phí): {fmtVndShort(vnSum.total_cost_vnd || 0).replace(/^\+/, '')}</div>
+                </div>
+                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                  <div className="tw-text-[11px] tw-text-slate-500">Lãi/Lỗ ròng (sau 0.40%)</div>
+                  <div className={`tw-text-base tw-font-bold tw-tabular-nums ${Number(vnSum.total_net_pnl_vnd || 0) >= 0 ? 'tw-text-emerald-600 dark:tw-text-emerald-400' : 'tw-text-rose-500'}`}>
+                    {fmtVndShort(vnSum.total_net_pnl_vnd || 0)} ({Number(vnSum.total_net_pnl_pct || 0) >= 0 ? '+' : ''}{Number(vnSum.total_net_pnl_pct || 0).toFixed(2)}%)
+                  </div>
+                  <div className="tw-text-[10px] tw-text-slate-500">Đã chốt: {fmtVndShort(vnSum.realized_pnl_vnd || 0)}</div>
+                </div>
+                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                  <div className="tw-text-[11px] tw-text-slate-500">Cảnh báo thoát lệnh</div>
+                  <div className={`tw-text-base tw-font-bold tw-tabular-nums ${(vnSum.sell_count || 0) > 0 ? 'tw-text-rose-500' : (vnSum.warn_count || 0) > 0 ? 'tw-text-amber-500' : 'tw-text-emerald-500'}`}>
+                    {(vnSum.sell_count || 0) > 0 ? `🚨 ${vnSum.sell_count} mã BÁN` : (vnSum.warn_count || 0) > 0 ? `⚠️ ${vnSum.warn_count} sát chặn` : '✅ An toàn'}
+                  </div>
+                  <div className="tw-text-[10px] tw-text-slate-500">Quét EOD tự động 14:40 VN</div>
+                </div>
+              </div>
+
+              {/* Add Holding Form */}
+              {vnFormOpen && (
+                <form className="tv-bot-card" style={{ marginBottom: 14, padding: 14 }} onSubmit={handleCreateVnHolding}>
+                  <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>➕ Thêm cổ phiếu VN đang nắm giữ (tự tính T+2.5, BE@+5% &amp; Chandelier 2.0×ATR)</div>
+                  <div className="tv-bot-form-grid">
+                    <label className="tv-bot-field">
+                      <span>Mã CP VN (VD: FPT, HPG, SSI)</span>
+                      <input required placeholder="FPT" value={vnForm.symbol} onChange={(e) => setVnForm((p) => ({ ...p, symbol: e.target.value.toUpperCase() }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>Giá vốn (nghìn đ hoặc VND)</span>
+                      <input required type="number" step="0.01" min="0.1" placeholder="VD: 27.5 hoặc 27500" value={vnForm.entry_price} onChange={(e) => setVnForm((p) => ({ ...p, entry_price: e.target.value }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>Khối lượng (cổ phiếu)</span>
+                      <input required type="number" step="100" min="1" placeholder="1000" value={vnForm.qty} onChange={(e) => setVnForm((p) => ({ ...p, qty: e.target.value }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>Ngày mua (đếm T+2.5 &amp; Đỉnh)</span>
+                      <input required type="date" value={vnForm.buy_date} onChange={(e) => setVnForm((p) => ({ ...p, buy_date: e.target.value }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>SL đóng cửa (%)</span>
+                      <input type="number" step="0.5" min="1" max="30" value={vnForm.sl_pct} onChange={(e) => setVnForm((p) => ({ ...p, sl_pct: e.target.value }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>Khóa Hòa vốn @ lãi (%)</span>
+                      <input type="number" step="0.5" min="1" max="30" value={vnForm.be_trigger_pct} onChange={(e) => setVnForm((p) => ({ ...p, be_trigger_pct: e.target.value }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>Chandelier Trail (×ATR14)</span>
+                      <input type="number" step="0.1" min="0.5" max="6" value={vnForm.trail_atr_mult} onChange={(e) => setVnForm((p) => ({ ...p, trail_atr_mult: e.target.value }))} />
+                    </label>
+                    <label className="tv-bot-field">
+                      <span>Ghi chú (tùy chọn)</span>
+                      <input placeholder="VD: Bắn tỉa 5CB · VPS" value={vnForm.note} onChange={(e) => setVnForm((p) => ({ ...p, note: e.target.value }))} />
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+                    <button type="button" className="tv-bot-ghost-btn" onClick={() => setVnFormOpen(false)}>Hủy</button>
+                    <button type="submit" className="tv-bot-primary-btn" disabled={vnSaving}>
+                      {vnSaving ? 'Đang lưu & tính ATR...' : 'Lưu & Bắt đầu giám sát'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Open Holdings List */}
+              {openList.length === 0 ? (
+                <div className="tv-bot-empty">
+                  <ShieldCheck size={28} />
+                  <p>Chưa có cổ phiếu VN nào đang theo dõi. Bấm <strong>"Thêm mã đang cầm"</strong> để Trợ lý V3.6 tự tính mốc cắt lỗ -7%, tự nâng Hòa vốn @+5%, và tự kéo đường Chandelier 2.0×ATR báo qua Telegram mỗi 14:40 VN!</p>
+                </div>
+              ) : (
+                <div className="tv-bot-pos-list">
+                  {openList.map((h) => {
+                    const pillCls =
+                      h.severity === 'danger' ? 'red' : h.severity === 'warn' ? 'amber' : h.severity === 'success' ? 'green' : 'blue'
+                    return (
+                      <div key={h.id} className="tv-bot-pos-card" style={h.severity === 'danger' ? { borderColor: 'rgba(244,63,94,0.65)' } : undefined}>
+                        <div className="tv-bot-pos-head">
+                          <div className="tv-bot-pos-title">
+                            <span className="tv-bot-side-tag long">VN · LONG</span>
+                            <strong style={{ fontSize: 15 }}>{h.symbol}</strong>
+                            <span className={`tv-bot-pill ${pillCls}`}>{h.signal_label}</span>
+                            <span className="tv-bot-pill muted">{h.t25_label}</span>
+                          </div>
+                          <div className={`tv-bot-pnl ${Number(h.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
+                            {fmtVndShort(h.net_pnl_vnd)} ({Number(h.net_pnl_pct) >= 0 ? '+' : ''}{Number(h.net_pnl_pct).toFixed(2)}%)
+                          </div>
+                        </div>
+
+                        <div className="tv-bot-pos-grid">
+                          <div><span>Giá vốn · KL</span><b>{Number(h.entry_price).toFixed(2)} · {Number(h.qty).toLocaleString('vi-VN')} cp</b></div>
+                          <div><span>Giá hiện tại ({h.last_bar_date})</span><b>{Number(h.current_price).toFixed(2)} ({Number(h.gross_pnl_pct) >= 0 ? '+' : ''}{Number(h.gross_pnl_pct).toFixed(2)}%)</b></div>
+                          <div><span>Đỉnh từ {h.buy_date}</span><b>{Number(h.peak_price).toFixed(2)} · ATR14: {Number(h.atr14).toFixed(2)}</b></div>
+                          <div>
+                            <span>Chặn hiệu lực ({h.stop_source_label})</span>
+                            <b style={{ color: h.severity === 'danger' ? '#f43f5e' : h.be_locked ? '#10b981' : '#f59e0b' }}>
+                              {Number(h.effective_stop).toFixed(2)} (cách {Number(h.dist_to_stop_pct) >= 0 ? '+' : ''}{Number(h.dist_to_stop_pct).toFixed(1)}%)
+                            </b>
+                          </div>
+                          <div>
+                            <span>Thang 3 mốc bảo vệ</span>
+                            <b>SL {Number(h.hard_close_sl).toFixed(2)} · {h.be_locked ? `🔒BE ${Number(h.be_sl_price).toFixed(2)}` : `Mở BE @${Number(h.be_trigger_price).toFixed(2)}`} · Chand {Number(h.chandelier_sl).toFixed(2)}</b>
+                          </div>
+                          <div><span>Giá trị ròng</span><b>{fmtVndShort(h.market_vnd).replace(/^\+/, '')}</b></div>
+                        </div>
+
+                        <div className="tv-bot-pos-foot" style={{ flexWrap: 'wrap', gap: 8 }}>
+                          <span className="tv-bot-muted" style={{ fontSize: 12 }}>
+                            👉 <strong>{h.signal_action}</strong>{h.note ? ` · ${h.note}` : ''}
+                          </span>
+                          <div className="tv-bot-acct-actions">
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn"
+                              onClick={() => handleJumpVnChart(h)}
+                              title="Mở biểu đồ & vẽ sẵn đường Giá vốn, Chặn hiệu lực (Chandelier/BE/SL) và Đỉnh"
+                            >
+                              <ExternalLink size={13} />
+                              <span>Xem Chart (SL/Trail)</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn"
+                              onClick={() => {
+                                setVnClosingItem(h)
+                                setVnClosePrice(String(h.current_price || h.entry_price))
+                                setVnCloseReason(h.stop_source_label || 'Chốt tay')
+                              }}
+                            >
+                              <CheckCircle2 size={13} />
+                              <span>Chốt bán</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tv-bot-mini-btn danger"
+                              onClick={() => handleDeleteVnHolding(h)}
+                              title="Xóa khỏi danh sách theo dõi"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Closed VN History */}
+              {closedList.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <button
+                    type="button"
+                    className="tv-bot-ghost-btn"
+                    onClick={() => setVnShowHistory((v) => !v)}
+                    style={{ marginBottom: 8 }}
+                  >
+                    <span>{vnShowHistory ? 'Ẩn' : 'Xem'} lịch sử đã chốt ({closedList.length} mã · Lãi ròng {fmtVndShort(vnSum.realized_pnl_vnd || 0)})</span>
+                  </button>
+                  {vnShowHistory && (
+                    <div className="tv-bot-pos-list">
+                      {closedList.map((c) => (
+                        <div key={c.id} className="tv-bot-pos-card" style={{ opacity: 0.88 }}>
+                          <div className="tv-bot-pos-head">
+                            <div className="tv-bot-pos-title">
+                              <strong>{c.symbol}</strong>
+                              <span className="tv-bot-pill muted">{c.buy_date} → {c.exit_date}</span>
+                              <span className="tv-bot-muted">{c.exit_reason}</span>
+                            </div>
+                            <div className={`tv-bot-pnl ${Number(c.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
+                              {fmtVndShort(c.net_pnl_vnd)} ({Number(c.net_pnl_pct) >= 0 ? '+' : ''}{Number(c.net_pnl_pct).toFixed(2)}%)
+                            </div>
+                          </div>
+                          <div className="tv-bot-pos-foot">
+                            <span className="tv-bot-muted">
+                              Mua {Number(c.entry_price).toFixed(2)} · Bán {Number(c.exit_price).toFixed(2)} · Đỉnh {Number(c.peak_price).toFixed(2)} · KL {Number(c.qty).toLocaleString('vi-VN')} cp
+                            </span>
+                            <button type="button" className="tv-bot-mini-btn danger" onClick={() => handleDeleteVnHolding(c)}>
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Close VN Holding Modal */}
+              {vnClosingItem && (
+                <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => setVnClosingItem(null))}>
+                  <form className="tv-bot-modal" style={{ maxWidth: 420 }} onSubmit={handleCloseVnHolding} onClick={(e) => e.stopPropagation()}>
+                    <div className="tv-bot-modal-head">
+                      <h3>✅ Chốt sổ vị thế VN · {vnClosingItem.symbol}</h3>
+                      <button type="button" onClick={() => setVnClosingItem(null)}><X size={16} /></button>
+                    </div>
+                    <div className="tv-bot-form-grid">
+                      <label className="tv-bot-field full">
+                        <span>Giá bán thực tế (nghìn đ hoặc VND)</span>
+                        <input required type="number" step="0.01" min="0.1" value={vnClosePrice} onChange={(e) => setVnClosePrice(e.target.value)} />
+                      </label>
+                      <label className="tv-bot-field full">
+                        <span>Lý do chốt</span>
+                        <input value={vnCloseReason} onChange={(e) => setVnCloseReason(e.target.value)} placeholder="VD: Chandelier 2.0×ATR / Hòa vốn BE / Chốt chủ động" />
+                      </label>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+                      <button type="button" className="tv-bot-ghost-btn" onClick={() => setVnClosingItem(null)}>Hủy</button>
+                      <button type="submit" className="tv-bot-primary-btn" disabled={vnSaving}>
+                        {vnSaving ? 'Đang lưu...' : 'Xác nhận chốt sổ'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </div>
+          )
+        })()}
 
         {/* ================= TAB 5: ZERO-TRUST SECURITY & AUDIT ================= */}
         {activeTab === 'security' && (
@@ -4621,7 +5070,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'V3.4 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'V3.4 L: ST+Vol≥1×+StepSL(-0.4R@+1R)+MR SL2.0× | S: Bear SL2.0×+StepSL+TP4R+MFE60%@2.5R' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'V3.4 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Thoát >High[-1] (Larry Williams)' : newAcct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'V3.4 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'V3.4 L: ST+Vol≥1×+StepSL(-0.4R@+1R)+MR SL2.0× | S: Bear SL2.0×+StepSL+TP4R+MFE60%@2.5R' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'V3.4 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Thoát >High[-1] (Larry Williams)' : newAcct.strategy === 'vn_sniper_1d' ? '🚀 V3.6 BE@+5% (+0.5%) + Chandelier 2.0×ATR (Bỏ trần TP) · SL -7% · T+2.5' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>

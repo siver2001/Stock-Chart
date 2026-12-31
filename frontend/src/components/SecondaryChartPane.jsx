@@ -73,7 +73,7 @@ export default function SecondaryChartPane({
     })
     chartRef.current = chart
     datafeedRef.current = new VNStockDatafeed()
-    chart.createIndicator('VOL', false, { height: 65 })
+    chart.createIndicator('VOL', true, { id: 'candle_pane' })
     chart.createIndicator('MA', true, { id: 'candle_pane' })
 
     const ro = new ResizeObserver(() => {

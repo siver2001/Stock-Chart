@@ -67,6 +67,7 @@ def get_storage_status() -> Dict[str, Any]:
             "persistent": True,
             "label": "☁️ Cloud Vault AES-256 ✓ (Bền vững 24/7)",
             "is_vercel": is_vercel,
+            "last_pull_failed": bool(_LAST_PULL_FAILED),
         }
     if is_vercel:
         return {
@@ -74,12 +75,14 @@ def get_storage_status() -> Dict[str, Any]:
             "persistent": False,
             "label": "⚠️ Thiếu biến Cloud Vault trên Vercel (sẽ mất khi restart)",
             "is_vercel": True,
+            "last_pull_failed": bool(_LAST_PULL_FAILED),
         }
     return {
         "mode": "local_sqlite",
         "persistent": True,
         "label": "💾 Local SQLite AES-256 ✓",
         "is_vercel": False,
+        "last_pull_failed": False,
     }
 
 
@@ -218,12 +221,22 @@ def check_cloud_vault_ready_for_register() -> tuple[bool, int, str]:
             )
 
 
+def invalidate_local_vault_cache() -> None:
+    """Forces the next pull_vault_if_needed() to refresh from Supabase (used after aborted local batches)."""
+    global _LAST_PULL_TS, _LOCAL_REVISION
+    with _SYNC_LOCK:
+        _LAST_PULL_TS = 0.0
+        _LOCAL_REVISION = 0
+
+
 def push_vault_snapshot(db_path: Path) -> bool:
     """
     Creates a consistent SQLite backup snapshot, compresses + AES-256-GCM encrypts it,
-    and upserts it to Supabase `public.bot_encrypted_vault`.
-    ALWAYS verifies remote revision (even when _LOCAL_REVISION == 0!) to guarantee an
-    unsynced cold-start Lambda can NEVER overwrite an existing production Cloud Vault!
+    and atomically updates Supabase `public.bot_encrypted_vault` with true Compare-And-Swap (CAS) OCC:
+    - When _LOCAL_REVISION > 0: uses conditional `PATCH ?vault_id=eq.{id}&revision=eq.{_LOCAL_REVISION}`
+      with `Prefer: return=representation`. If another Lambda updated first, PostgREST updates 0 rows
+      and returns `[]` -> true atomic `occ_conflict` (ZERO TOCTOU overwrite!).
+    - When _LOCAL_REVISION == 0: verifies remote is empty and inserts with `resolution=ignore-duplicates`.
     """
     global _LAST_PULL_TS, _LOCAL_REVISION, _LAST_PUSH_STATUS
     if not is_cloud_vault_configured() or not db_path.exists():
@@ -238,22 +251,23 @@ def push_vault_snapshot(db_path: Path) -> bool:
             return False
         snap_path = Path(tempfile.gettempdir()) / f"bot_snap_{os.getpid()}_{int(time.time()*1000)}.db"
         try:
-            # UNCONDITIONAL optimistic concurrency guard (including _LOCAL_REVISION == 0!)
-            chk_rows = _supabase_rest(
-                "GET",
-                f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
-            )
-            if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
-                remote_now = int(chk_rows[0].get("revision") or 0)
-                if remote_now > _LOCAL_REVISION:
-                    _LAST_PUSH_STATUS = "occ_conflict"
-                    _LAST_PULL_TS = 0.0
-                    import sys
-                    print(
-                        f"[CloudVault] OCC safety abort: skipped push (local={_LOCAL_REVISION} < remote={remote_now})",
-                        file=sys.stderr,
-                    )
-                    return False
+            expected_rev = int(_LOCAL_REVISION)
+            if expected_rev == 0:
+                chk_rows = _supabase_rest(
+                    "GET",
+                    f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&select=revision",
+                )
+                if chk_rows and isinstance(chk_rows, list) and len(chk_rows) > 0:
+                    remote_now = int(chk_rows[0].get("revision") or 0)
+                    if remote_now > 0:
+                        _LAST_PUSH_STATUS = "occ_conflict"
+                        _LAST_PULL_TS = 0.0
+                        import sys
+                        print(
+                            f"[CloudVault] OCC safety abort: skipped cold push (local=0 < remote={remote_now})",
+                            file=sys.stderr,
+                        )
+                        return False
 
             # Use SQLite online backup API to produce a 100% consistent single-file DB (flushes WAL!)
             src = sqlite3.connect(str(db_path), timeout=15.0)
@@ -267,22 +281,35 @@ def push_vault_snapshot(db_path: Path) -> bool:
             raw_bytes = snap_path.read_bytes()
             ct = encode_db_bytes(raw_bytes)
             # Monotonic millisecond revision so concurrent Vercel Lambdas NEVER regress revision numbers!
-            next_rev = max(_LOCAL_REVISION + 1, int(time.time() * 1000))
-            payload = {
-                "vault_id": _VAULT_ROW_ID,
-                "ciphertext": ct,
-                "revision": next_rev,
-                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            }
+            next_rev = max(expected_rev + 1, int(time.time() * 1000))
+            updated_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             last_exc: Optional[Exception] = None
+            cas_result: Any = None
             for attempt in range(3):
                 try:
-                    _supabase_rest(
-                        "POST",
-                        "bot_encrypted_vault?on_conflict=vault_id",
-                        payload=payload,
-                        extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
-                    )
+                    if expected_rev > 0:
+                        cas_result = _supabase_rest(
+                            "PATCH",
+                            f"bot_encrypted_vault?vault_id=eq.{_VAULT_ROW_ID}&revision=eq.{expected_rev}",
+                            payload={
+                                "ciphertext": ct,
+                                "revision": next_rev,
+                                "updated_at": updated_iso,
+                            },
+                            extra_headers={"Prefer": "return=representation"},
+                        )
+                    else:
+                        cas_result = _supabase_rest(
+                            "POST",
+                            "bot_encrypted_vault?on_conflict=vault_id",
+                            payload={
+                                "vault_id": _VAULT_ROW_ID,
+                                "ciphertext": ct,
+                                "revision": next_rev,
+                                "updated_at": updated_iso,
+                            },
+                            extra_headers={"Prefer": "resolution=ignore-duplicates,return=representation"},
+                        )
                     last_exc = None
                     break
                 except urllib.error.HTTPError as he:
@@ -298,6 +325,17 @@ def push_vault_snapshot(db_path: Path) -> bool:
                         continue
                     raise
             if last_exc is not None:
+                raise last_exc
+            if not (isinstance(cas_result, list) and len(cas_result) > 0):
+                # Atomic CAS updated/inserted 0 rows -> another Lambda committed first!
+                _LAST_PUSH_STATUS = "occ_conflict"
+                _LAST_PULL_TS = 0.0
+                import sys
+                print(
+                    f"[CloudVault] Atomic CAS OCC conflict (expected_rev={expected_rev}) — aborting overwrite cleanly.",
+                    file=sys.stderr,
+                )
+                return False
                 raise last_exc
             _LOCAL_REVISION = next_rev
             _LAST_PULL_TS = time.time()

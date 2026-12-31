@@ -333,7 +333,7 @@ export class VNStockDatafeed {
     const isBinanceFutures = isCryptoSymbol(ticker) && (tickerPrefix === 'BINANCEF' || tickerPrefix === 'BINANCE_FUTURES' || tickerPrefix === 'BINANCEPERP')
     const wsTf = (isBinanceSpot || isBinanceFutures) ? toBinanceWsInterval(interval) : null
     const wsBaseUrl = isBinanceFutures ? 'wss://fstream.binance.com/ws' : 'wss://stream.binance.com:9443/ws'
-    const cleanWsSym = rawTickerBase.replace(/[-/]/g, '')
+    const cleanWsSym = rawTickerBase.replace(/(\.P|-?PERP)$/i, '').replace(/[-/]/g, '')
     const isDailyBar = wsTf === '1d' || wsTf === '3d' || wsTf === '1w' || wsTf === '1M'
 
     const scheduleReconnect = () => {

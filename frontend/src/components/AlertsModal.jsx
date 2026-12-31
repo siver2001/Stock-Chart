@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { X, Bell, Plus, Trash2, Volume2, CheckCircle2, RotateCcw } from 'lucide-react'
 import { formatMarketPrice } from '../utils/marketMeta'
 import { playAlertChime } from '../utils/alertsEngine'
@@ -25,18 +25,24 @@ export default function AlertsModal({
   const [condition, setCondition] = useState('price_above')
   const [value, setValue] = useState('')
   const [note, setNote] = useState('')
+  const prevOpenRef = useRef(false)
+  const latestPriceRef = useRef(currentPrice)
+  latestPriceRef.current = currentPrice
 
   useEffect(() => {
-    if (isOpen) {
+    const justOpened = Boolean(isOpen) && !prevOpenRef.current
+    prevOpenRef.current = Boolean(isOpen)
+    if (justOpened) {
       setSymbol(activeSymbol || 'VNINDEX')
-      if (currentPrice && Number.isFinite(Number(currentPrice))) {
-        setValue(String(currentPrice))
+      const p = latestPriceRef.current
+      if (p != null && Number.isFinite(Number(p))) {
+        setValue(String(p))
       }
       if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
         Notification.requestPermission().catch(() => {})
       }
     }
-  }, [isOpen, activeSymbol, currentPrice])
+  }, [isOpen, activeSymbol])
 
   if (!isOpen) return null
 

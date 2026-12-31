@@ -142,12 +142,14 @@ const applyLiveBarToChart = (chart, bar, period, symbol = '') => {
         isClosedWeekend = refDate.getUTCDay() === 0 || refDate.getUTCDay() === 6
       }
       if (bucketTs <= lastTs || isClosedWeekend) {
+        const isMultiDayAgg = timespan === 'week' || timespan === 'month'
         nextBar = {
           ...bar,
           timestamp: lastBar.timestamp,
           open: lastBar.open ?? bar.open,
           high: Math.max(Number(lastBar.high || bar.close), Number(bar.high || bar.close)),
           low: Math.min(Number(lastBar.low || bar.close), Number(bar.low || bar.close)),
+          ...(isMultiDayAgg ? { volume: Math.max(Number(lastBar.volume || 0), Number(bar.volume || 0)) } : {}),
         }
       }
     } else if (bucketTs <= lastTs) {
@@ -346,7 +348,15 @@ export default function App() {
   // Modals & Drawers state
   const [isSymbolModalOpen, setIsSymbolModalOpen] = useState(false)
   const [symbolModalMode, setSymbolModalMode] = useState('chart')
-  const [watchlistSymbols, setWatchlistSymbols] = useState([])
+  const [watchlistSymbols, setWatchlistSymbols] = useState(() => {
+    try {
+      const raw = localStorage.getItem('vn_stock_watchlist')
+      const parsed = raw ? JSON.parse(raw) : []
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  })
   const watchlistToggleRef = useRef(null)
   const [isIndicatorsModalOpen, setIsIndicatorsModalOpen] = useState(false)
   const [isCloudSyncModalOpen, setIsCloudSyncModalOpen] = useState(false)
@@ -822,7 +832,7 @@ export default function App() {
         chart.scrollToRealTime?.()
         return
       }
-      const dom = chartContainerRef.current
+      const dom = chartElRef.current
       const cx = dom ? dom.clientWidth * 0.5 : 400
       const cy = dom ? dom.clientHeight * 0.5 : 250
       if (action === 'in') {
@@ -926,19 +936,40 @@ export default function App() {
     }
   }, [])
 
+  // Helper to remove ONLY user drawings while preserving alert_lines, screener_setup, and backtest_markers
+  const removeUserDrawingsOnly = useCallback((chart) => {
+    if (!chart) return
+    try {
+      const store = chart._chartStore?.getOverlayStore?.()
+      const protectedGroups = new Set(['alert_lines', 'screener_setup', 'backtest_markers'])
+      if (store && typeof store.getInstances === 'function') {
+        const insts = store.getInstances() || []
+        insts.forEach((inst) => {
+          if (inst && inst.id && !protectedGroups.has(inst.groupId)) {
+            try { chart.removeOverlay(inst.id) } catch {}
+          }
+        })
+      } else {
+        chart.removeOverlay({ groupId: 'user_drawings' })
+      }
+    } catch {
+      try { chart.removeOverlay({ groupId: 'user_drawings' }) } catch {}
+    }
+  }, [])
+
   // Shared helper to render a list of saved/remote overlays onto the active chart
   const renderOverlaysOnChart = useCallback(
     (overlayList, targetSym) => {
       if (!chartInstanceRef.current || !Array.isArray(overlayList)) return
       const sym = targetSym || activeSymbolRef.current
-      chartInstanceRef.current.removeOverlay()
+      removeUserDrawingsOnly(chartInstanceRef.current)
       overlayList.forEach((item) => {
         if (!item.name || !item.points || item.points.length === 0) return
         chartInstanceRef.current.createOverlay(
           {
             id: item.id,
             name: item.name,
-            groupId: item.groupId,
+            groupId: item.groupId || 'user_drawings',
             points: item.points,
             styles: item.styles,
             lock: item.lock,
@@ -2338,6 +2369,7 @@ export default function App() {
 
       const createdId = chartInstanceRef.current.createOverlay({
         name: overlayName,
+        groupId: 'user_drawings',
         mode: klineMode,
         modeSensitivity: 10,
         lock: isDrawingsLocked,
@@ -2448,7 +2480,7 @@ export default function App() {
   const handleClearOverlays = () => {
     if (chartInstanceRef.current) {
       const sym = activeSymbolRef.current.toUpperCase()
-      chartInstanceRef.current.removeOverlay()
+      removeUserDrawingsOnly(chartInstanceRef.current)
       setSelectedOverlay(null)
       localStorage.removeItem(`vn_drawings_${sym}`)
       deleteDrawingsCloud(sym)
@@ -2703,10 +2735,10 @@ export default function App() {
                 tp2Label: `🎯 TP2 SHORT ${formatMarketPrice(tp2V, sym)} (+${ts.tp2_pct}% · 1:${ts.rr_tp2})`,
               }
             : {
-                entryLabel: `▲ MUA ${formatMarketPrice(eLo, sym)}–${formatMarketPrice(eHi, sym)} (${ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'})`,
-                slLabel: `✕ SL ĐÓNG NẾN ${formatMarketPrice(slV, sym)} (-${ts.sl_pct}%)`,
-                tp1Label: `★ TP1 ${formatMarketPrice(tp1V, sym)} (+${ts.tp1_pct}%)`,
-                tp2Label: `🎯 TP2 ${formatMarketPrice(tp2V, sym)} (+${ts.tp2_pct}% · 1:${ts.rr_tp2})`,
+                entryLabel: `▲ MUA ${formatMarketPrice(eLo, sym)}–${formatMarketPrice(eHi, sym)} (${ts.status === 'BUY_ZONE' ? 'Vùng mua' : ts.status === 'SELL_ZONE' ? 'Cảnh báo Bán' : (ts.status_label || 'Chờ chỉnh')})`,
+                slLabel: `✕ SL / CHẶN ${formatMarketPrice(slV, sym)}${ts.sl_pct != null ? ` (${Number(ts.sl_pct) >= 0 ? '-' : '+'}${Math.abs(Number(ts.sl_pct))}%)` : ''}`,
+                tp1Label: `★ TP1 ${formatMarketPrice(tp1V, sym)}${ts.tp1_pct != null ? ` (+${ts.tp1_pct}%)` : ''}`,
+                tp2Label: `🎯 TP2 ${formatMarketPrice(tp2V, sym)}${ts.tp2_pct != null ? ` (+${ts.tp2_pct}%${ts.rr_tp2 != null ? ` · 1:${ts.rr_tp2}` : ''})` : ''}`,
               },
         },
         'candle_pane'
@@ -2806,6 +2838,27 @@ export default function App() {
       if (replayFullBars.length > 0) {
         chart.applyNewData(replayFullBars)
       }
+      // Re-subscribe live WebSocket / polling stream cleanly upon exiting Bar Replay
+      const symCur = activeSymbolRef.current
+      const perCur = activePeriodRef.current
+      if (datafeedRef.current && symCur && perCur) {
+        datafeedRef.current.subscribe(symCur, perCur, (bar) => {
+          if (replayActiveRef.current) return
+          applyLiveBarToChart(chartInstanceRef.current, bar, perCur, symCur)
+          setLatestBar((prev) => {
+            const ref = bar.ref_price || prev?.ref_price || bar.open
+            const diff = bar.close - ref
+            const pct = ref ? (diff / ref) * 100 : 0
+            return {
+              symbol: symCur,
+              ...bar,
+              ref_price: ref,
+              change: diff,
+              pct_change: pct,
+            }
+          })
+        })
+      }
       return
     }
     const allBars = chart._chartStore?.getDataList?.() || []
@@ -2902,7 +2955,7 @@ export default function App() {
     const onGlobalKey = (e) => {
       const tag = (e.target?.tagName || '').toUpperCase()
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return
-      if (document.querySelector('.tv-modal-backdrop')) return
+      if (document.querySelector('.tv-modal-backdrop, .tv-bot-workspace, .tv-bot-modal-backdrop, .tv-mob-sheet-backdrop')) return
 
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const k = e.key.toLowerCase()
@@ -2966,6 +3019,37 @@ export default function App() {
   }, [activeSymbol, watchlistSymbols])
 
   const activeAlertsCount = alerts.filter((a) => a.active && !a.triggeredAt).length
+
+  const handleToggleWatchlistSymbol = useCallback((sym, action) => {
+    if (watchlistToggleRef.current) {
+      watchlistToggleRef.current(sym, action)
+      return
+    }
+    try {
+      const raw = localStorage.getItem('vn_stock_watchlist')
+      const list = raw ? JSON.parse(raw) : []
+      const ticker = String(sym || '').trim().toUpperCase()
+      if (!ticker) return
+      const exists = list.some((s) => String(s).toUpperCase() === ticker)
+      const next =
+        action === 'add'
+          ? (exists ? list : [ticker, ...list])
+          : action === 'remove'
+          ? list.filter((s) => String(s).toUpperCase() !== ticker)
+          : (exists ? list.filter((s) => String(s).toUpperCase() !== ticker) : [ticker, ...list])
+      localStorage.setItem('vn_stock_watchlist', JSON.stringify(next))
+      setWatchlistSymbols(next)
+      if (isCloudEnabled()) {
+        let flags = {}
+        try {
+          const rawF = localStorage.getItem('vn_watchlist_flags')
+          if (rawF) flags = JSON.parse(rawF) || {}
+        } catch {}
+        broadcastWatchlistSync(next, flags)
+        syncWatchlistCloud(next, flags)
+      }
+    } catch {}
+  }, [])
 
   const handleMobileSelectSymbol = useCallback(
     (sym) => {
@@ -3457,11 +3541,7 @@ export default function App() {
                 activeChartIndicators={activeIndicators}
                 onSelectSymbol={handleMobileSelectSymbol}
                 onApplyTradeSetup={handleMobileOpenFromScreener}
-                onToggleWatchlist={(sym, action) => {
-                  if (watchlistToggleRef.current) {
-                    watchlistToggleRef.current(sym, action)
-                  }
-                }}
+                onToggleWatchlist={handleToggleWatchlistSymbol}
               />
             </Suspense>
           </div>
@@ -3594,35 +3674,7 @@ export default function App() {
             currentSymbol={activeSymbol}
             mode={symbolModalMode}
             watchlistSymbols={watchlistSymbols}
-            onToggleWatchlist={(sym, action) => {
-              if (watchlistToggleRef.current) {
-                watchlistToggleRef.current(sym, action)
-              } else {
-                try {
-                  const raw = localStorage.getItem('vn_stock_watchlist')
-                  const list = raw ? JSON.parse(raw) : []
-                  const ticker = String(sym || '').trim().toUpperCase()
-                  const exists = list.some((s) => s.toUpperCase() === ticker)
-                  const next =
-                    action === 'add'
-                      ? (exists ? list : [ticker, ...list])
-                      : action === 'remove'
-                      ? list.filter((s) => s.toUpperCase() !== ticker)
-                      : (exists ? list.filter((s) => s.toUpperCase() !== ticker) : [ticker, ...list])
-                  localStorage.setItem('vn_stock_watchlist', JSON.stringify(next))
-                  setWatchlistSymbols(next)
-                  if (isCloudEnabled()) {
-                    let flags = {}
-                    try {
-                      const rawF = localStorage.getItem('vn_watchlist_flags')
-                      if (rawF) flags = JSON.parse(rawF) || {}
-                    } catch {}
-                    broadcastWatchlistSync(next, flags)
-                    syncWatchlistCloud(next, flags)
-                  }
-                } catch {}
-              }
-            }}
+            onToggleWatchlist={handleToggleWatchlistSymbol}
           />
         )}
 
@@ -3669,11 +3721,7 @@ export default function App() {
             activeChartIndicators={activeIndicators}
             onSelectSymbol={handleSelectSymbol}
             onApplyTradeSetup={handleOpenFromScreener}
-            onToggleWatchlist={(sym, action) => {
-              if (watchlistToggleRef.current) {
-                watchlistToggleRef.current(sym, action)
-              }
-            }}
+            onToggleWatchlist={handleToggleWatchlistSymbol}
           />
         )}
 
@@ -3701,7 +3749,8 @@ export default function App() {
               const digits = parseInt(raw.replace(/\D/g, ''), 10) || 1
               const low = raw.toLowerCase()
               let nextPeriod = { multiplier: 1, timespan: 'day', text: '1D' }
-              if (low.endsWith('h')) nextPeriod = { multiplier: digits, timespan: 'hour', text: `${digits}h` }
+              if (raw.endsWith('M') && !raw.endsWith('min')) nextPeriod = { multiplier: digits, timespan: 'month', text: `${digits}M` }
+              else if (low.endsWith('h')) nextPeriod = { multiplier: digits, timespan: 'hour', text: `${digits}h` }
               else if (low.endsWith('m')) nextPeriod = { multiplier: digits, timespan: 'minute', text: `${digits}m` }
               else if (low.endsWith('w')) nextPeriod = { multiplier: digits, timespan: 'week', text: `${digits}W` }
               else if (low.endsWith('d')) nextPeriod = { multiplier: digits, timespan: 'day', text: `${digits}D` }

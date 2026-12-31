@@ -35,7 +35,17 @@ export default function SelectedOverlayToolbar({
             key={c.id}
             className="tv-color-dot"
             style={{ backgroundColor: c.id }}
-            onClick={() => onUpdateStyle({ color: c.id, borderColor: c.id })}
+            onClick={() =>
+              onUpdateStyle({
+                line: { color: c.id },
+                rect: { borderColor: c.id },
+                polygon: { borderColor: c.id },
+                circle: { borderColor: c.id },
+                arc: { color: c.id },
+                text: { color: c.id },
+                point: { borderColor: c.id },
+              })
+            }
             title={`Đổi màu ${c.label}`}
           />
         ))}
@@ -49,7 +59,15 @@ export default function SelectedOverlayToolbar({
           <button
             key={w}
             className="tv-width-btn"
-            onClick={() => onUpdateStyle({ size: w, borderSize: w })}
+            onClick={() =>
+              onUpdateStyle({
+                line: { size: w },
+                rect: { borderSize: w },
+                polygon: { borderSize: w },
+                circle: { borderSize: w },
+                arc: { size: w },
+              })
+            }
             title={`Độ dày ${w}px`}
           >
             <span

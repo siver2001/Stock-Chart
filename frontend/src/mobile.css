@@ -1725,6 +1725,13 @@ body.is-mobile-app .tv-settings-modal {
   border: none !important;
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+.tv-app-root.is-css-landscape .tv-modal-box,
+.tv-app-root.is-css-landscape .tv-settings-modal {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+}
 body.is-ios-standalone .tv-modal-box,
 body.is-ios-standalone .tv-settings-modal {
   padding-top: env(safe-area-inset-top, 0px);

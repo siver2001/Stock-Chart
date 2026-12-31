@@ -269,6 +269,32 @@ const STRATEGY_PRESETS = [
     },
   },
   {
+    id: 'vn_sniper_1d',
+    title: '🏅 TOP 4 Bot V3.6 · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chandelier 2.0×ATR)',
+    tag: 'PF 3.68 · +13.1%/yr · T+2.5',
+    desc: 'Chuẩn V3.6 trên 49 mã VN thanh khoản (6Y · 0% Margin): VNI>MA50 + 5CB(20p)≥3 + MA100 + OBV + Z≤-1.5 · Thoát Hòa vốn @+5% (+0.5%) + Chandelier Trail 2.0×ATR (bỏ trần TP +20%, SL đóng cửa -7%) — PF IS 3.68 / OOS 3.67!',
+    color: '#22c55e',
+    patch: {
+      interval: '1D',
+      extra_indicators: ['OBV', 'ZSCORE'],
+      use_ma100_filter: true,
+      use_golden_cross: false,
+      use_vni_regime: true,
+      core5_gate_window: 20,
+      trade_direction: 'LONG',
+      htf_trend_filter: '',
+      exit_mode: 'chandelier_2atr',
+      stop_loss_pct: 7,
+      take_profit_pct: 0,
+      trailing_stop_pct: 0,
+      atr_sl_mult: 0,
+      atr_tp_mult: 0,
+      leverage: 1,
+      funding_rate_8h: 0,
+      sl_on_close: true,
+    },
+  },
+  {
     id: 'bot_crypto_4h1d_2way',
     title: '⚠️ Thử nghiệm · Crypto 4h+1D Mean-Rev (OBV + Z-Score)',
     tag: 'Tham khảo · Kém hơn TOP 2',
@@ -1939,6 +1965,7 @@ export default function BottomBacktestDock({
                   <label>Chế độ thoát lệnh</label>
                   <select value={form.exit_mode} onChange={(e) => handleChange('exit_mode', e.target.value)}>
                     <option value="macd_or_di">Cân bằng: Đồng thuận đa số chỉ báo bật</option>
+                    <option value="chandelier_2atr">Gồng sóng VN V3.6: BE@+5% (+0.5%) + Chandelier 2.0×ATR (Bỏ trần TP)</option>
                     <option value="pullback_rebound">Chốt lời hồi quá mua (WR ≥ -20 / Z-Score ≥ 1.5)</option>
                     <option value="sma5_rebound">Chốt nhanh nhịp hồi (Giá &gt; SMA5 — Quant RSI2)</option>
                     <option value="atr_only">Chỉ thoát theo SL / TP cứng (Keltner Breakout)</option>
@@ -2055,6 +2082,7 @@ export default function BottomBacktestDock({
                     onChange={(e) => handleChange('htf_trend_filter', e.target.value)}
                   >
                     <option value="">Tắt (Đơn khung)</option>
+                    <option value="1W">Khung 1W (EMA50 + SuperTrend — Chuẩn Crypto 1D V3.4)</option>
                     <option value="1D">Khung 1D (EMA50 + SuperTrend — Chuẩn cho 4h)</option>
                     <option value="4h">Khung 4h (EMA50 + SuperTrend — Chuẩn cho 1h)</option>
                   </select>
@@ -2101,8 +2129,9 @@ export default function BottomBacktestDock({
                       <option value={1}>1x (Không đòn bẩy — An toàn nhất)</option>
                       <option value={2}>2x (Tối ưu Bot Crypto Top-15 · 0 cháy)</option>
                       <option value={3}>3x (Mức trần Crypto · DD ~38%)</option>
-                      <option value={5}>5x (Tối ưu Vàng XAUUSD · DD ~10% · 0 cháy)</option>
+                      <option value={5}>5x (Vàng XAUUSD thận trọng · DD ~10%)</option>
                       <option value={7}>7x (Vàng XAUUSD nâng cao · DD ~14%)</option>
+                      <option value={8}>8x (Chuẩn Bot V3.4 Vàng &amp; Bạc · 0 cháy)</option>
                       <option value={10}>10x (Chỉ Vàng XAUUSD có SL cứng · DD ~19%)</option>
                     </select>
                   </div>

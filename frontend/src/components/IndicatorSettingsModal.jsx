@@ -13,16 +13,14 @@ export default function IndicatorSettingsModal({
   chartInstance,
   onApplySettings,
 }) {
-  if (!isOpen || !indicator) return null
-
-  const indName = indicator.name
-  const paneId = indicator.paneId || 'candle_pane'
+  const indName = indicator?.name || ''
+  const paneId = indicator?.paneId || 'candle_pane'
 
   // Tab: 'inputs' | 'about'
   const [activeTab, setActiveTab] = useState('inputs')
 
   // Lấy thông tin chỉ báo hiện tại từ KlineCharts
-  const currentIndInstance = chartInstance?.getIndicatorByPaneId?.(paneId, indName)
+  const currentIndInstance = indName ? chartInstance?.getIndicatorByPaneId?.(paneId, indName) : null
 
   // Khởi tạo state params
   const [calcParams, setCalcParams] = useState(() => {
@@ -82,13 +80,16 @@ export default function IndicatorSettingsModal({
   )
 
   useEffect(() => {
+    if (!isOpen || !indicator) return
     if (currentIndInstance?.calcParams) {
       setCalcParams([...currentIndInstance.calcParams])
     }
     setVolHeightRatio(Math.round((volumeOverlayConfig.maxHeightRatio || 0.18) * 100))
     setVolOpacity(Math.round((volumeOverlayConfig.opacity || 0.65) * 100))
     setActiveTab('inputs')
-  }, [indicator, currentIndInstance])
+  }, [isOpen, indicator, currentIndInstance])
+
+  if (!isOpen || !indicator) return null
 
   const handleParamChange = (index, val) => {
     const num = Number(val)
@@ -169,9 +170,14 @@ export default function IndicatorSettingsModal({
       if (chartInstance?._chartStore) {
         chartInstance.applyNewData(chartInstance._chartStore.getDataList())
       }
+      onApplySettings?.()
     } else {
-      const validParams = calcParams.map((p) => {
+      const validParams = calcParams.map((p, idx) => {
         const num = Number(p)
+        // Preserve boolean 0 (showDistributionBelowZero = false) for WEIS_WAVE[1]
+        if (indName === 'WEIS_WAVE' && idx === 1) {
+          return num > 0 ? 1 : 0
+        }
         if (!Number.isFinite(num) || num <= 0) return 1
         return Number.isInteger(num) ? Math.max(1, Math.round(num)) : Number(num.toFixed(4))
       })

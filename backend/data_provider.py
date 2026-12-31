@@ -11,6 +11,7 @@ import os
 import time
 import json
 import logging
+import threading
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -172,7 +173,8 @@ DEFAULT_VN_SYMBOLS: List[Dict[str, str]] = [
     {"ticker": "TNG", "name": "CTCP Đầu tư và Thương mại TNG (Dệt may)", "shortName": "TNG", "exchange": "HNX", "market": "stocks", "priceCurrency": "VND", "type": "CS"},
 ]
 
-# Simple in-memory TTL Cache: key -> (expire_ts, DataFrame)
+# Simple thread-safe in-memory TTL Cache: key -> (expire_ts, DataFrame)
+_CACHE_LOCK = threading.RLock()
 _CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
 CACHE_TTL_DAILY = 60         # 1 minute (fresh daily/weekly charts with fast switching)
 CACHE_TTL_INTRADAY = 30      # 30 seconds for historical intraday chart switching
@@ -181,16 +183,17 @@ _MAX_QUOTES_CACHE_ENTRIES = 500
 
 
 def _prune_cache(cache_dict: Dict[str, Tuple[float, Any]], max_entries: int) -> None:
-    if len(cache_dict) <= max_entries:
-        return
-    now = time.time()
-    expired = [k for k, v in cache_dict.items() if v[0] <= now]
-    for k in expired:
-        cache_dict.pop(k, None)
-    if len(cache_dict) > max_entries:
-        oldest = sorted(cache_dict.items(), key=lambda kv: kv[1][0])[: len(cache_dict) - max_entries]
-        for k, _ in oldest:
+    with _CACHE_LOCK:
+        if len(cache_dict) <= max_entries:
+            return
+        now = time.time()
+        expired = [k for k, v in list(cache_dict.items()) if v[0] <= now]
+        for k in expired:
             cache_dict.pop(k, None)
+        if len(cache_dict) > max_entries:
+            oldest = sorted(list(cache_dict.items()), key=lambda kv: kv[1][0])[: len(cache_dict) - max_entries]
+            for k, _ in oldest:
+                cache_dict.pop(k, None)
 
 
 def _normalize_interval(interval: str) -> str:
@@ -801,12 +804,11 @@ def generate_demo_ohlcv(
     return df.reset_index(drop=True)
 
 
-def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+def _resample_ohlcv(df: pd.DataFrame, rule: str, global_utc: bool = False) -> pd.DataFrame:
     if df.empty:
         return df
 
     import re
-    from datetime import datetime, timedelta, timezone, timezone
 
     s = str(rule or "1D").strip()
     m = re.match(r"^(\d*)([a-zA-Z]+)$", s)
@@ -827,12 +829,19 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     if (unit == "D" and mult == 1) or (unit == "h" and mult == 1) or (unit == "m" and mult == 1):
         return df.sort_values("timestamp").reset_index(drop=True)
 
-    VN_OFFSET_MS = 7 * 3600 * 1000
+    VN_OFFSET_MS = 0 if global_utc else (7 * 3600 * 1000)
     MONDAY_EPOCH_MS = 4 * 86400 * 1000
     step_ms = mult * 60 * 1000
+    hour_step_ms = mult * 3600 * 1000
 
     def _bucket_ts(ts_val: Any) -> int:
         ts_ms = int(ts_val)
+        if global_utc:
+            if unit == "m":
+                return (ts_ms // step_ms) * step_ms
+            if unit == "h":
+                # Exact UTC epoch bucketing (00:00, 04:00, 08:00, 12:00, 16:00, 20:00 UTC) for Global/Crypto/Gold/Forex!
+                return (ts_ms // hour_step_ms) * hour_step_ms
         vn_dt = datetime.fromtimestamp((ts_ms + VN_OFFSET_MS) / 1000.0, tz=timezone.utc)
         if unit == "m":
             day_start_ms = int(datetime(vn_dt.year, vn_dt.month, vn_dt.day, tzinfo=timezone.utc).timestamp() * 1000) - VN_OFFSET_MS
@@ -1341,8 +1350,14 @@ def fetch_ohlcv(
     ms_tag = str(market_source or "").strip().upper()
     cache_key = f"{symbol}:{from_ts}:{to_ts}:{norm_interval}:{ms_tag or 'DEFAULT'}"
     now = time.time()
-    if (not bypass_cache) and cache_key in _CACHE and _CACHE[cache_key][0] > now:
-        return _CACHE[cache_key][1].copy(), f"cache:{ms_tag or source}"
+    if not bypass_cache:
+        with _CACHE_LOCK:
+            cached_entry = _CACHE.get(cache_key)
+        if cached_entry and cached_entry[0] > now:
+            return cached_entry[1].copy(), f"cache:{ms_tag or source}"
+
+    def _resample_global_utc(df_in: pd.DataFrame, rule_in: str) -> pd.DataFrame:
+        return _resample_ohlcv(df_in, rule_in, global_utc=True)
 
     # 0. Route Multi-Exchange Crypto, Exness MT5, and Global Markets (Yahoo Finance) cleanly
     route, exch, provider_sym = resolve_exchange_route(symbol, _VN_KNOWN_TICKERS)
@@ -1350,16 +1365,17 @@ def fetch_ohlcv(
         if exch == "BINANCE":
             prefer_fut = ms_tag == "BINANCE_FUTURES"
             crypto_df, c_origin = fetch_binance_ohlcv_with_origin(
-                symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv, prefer_futures=prefer_fut
+                symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_global_utc, prefer_futures=prefer_fut
             )
         else:
             crypto_df, c_origin = fetch_exchange_crypto_ohlcv(
-                exch, symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv
+                exch, symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_global_utc
             )
         if crypto_df is not None and not crypto_df.empty:
             if not bypass_cache:
                 ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
-                _CACHE[cache_key] = (now + ttl, crypto_df)
+                with _CACHE_LOCK:
+                    _CACHE[cache_key] = (now + ttl, crypto_df)
                 _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
             return crypto_df.copy(), c_origin
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), c_origin
@@ -1375,27 +1391,30 @@ def fetch_ohlcv(
                     tag = "exness:mt5" if is_fresh else "exness:mt5_stale"
                     if not bypass_cache:
                         ttl = 15 if mt5_tf != "1D" else 30
-                        _CACHE[cache_key] = (now + ttl, mt5_df)
+                        with _CACHE_LOCK:
+                            _CACHE[cache_key] = (now + ttl, mt5_df)
                         _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
                     return mt5_df.copy(), tag
         except Exception as e:
             logger.debug(f"Exness MT5 bar load fallback for {provider_sym}: {e}")
         y_sym = exness_to_yahoo_symbol(provider_sym)
-        yahoo_df = fetch_yahoo_ohlcv(symbol, y_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
+        yahoo_df = fetch_yahoo_ohlcv(symbol, y_sym, norm_interval, from_ts, to_ts, _resample_global_utc)
         if yahoo_df is not None and not yahoo_df.empty:
             if not bypass_cache:
                 ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
-                _CACHE[cache_key] = (now + ttl, yahoo_df)
+                with _CACHE_LOCK:
+                    _CACHE[cache_key] = (now + ttl, yahoo_df)
                 _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
             return yahoo_df.copy(), "exness_fallback:yahoo"
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "exness:empty"
 
     if route == "yahoo":
-        yahoo_df = fetch_yahoo_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_ohlcv)
+        yahoo_df = fetch_yahoo_ohlcv(symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_global_utc)
         if yahoo_df is not None and not yahoo_df.empty:
             if not bypass_cache:
                 ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
-                _CACHE[cache_key] = (now + ttl, yahoo_df)
+                with _CACHE_LOCK:
+                    _CACHE[cache_key] = (now + ttl, yahoo_df)
                 _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
             return yahoo_df.copy(), "yahoo:live"
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "yahoo:empty"
@@ -1404,8 +1423,10 @@ def fetch_ohlcv(
     live_df = _fetch_vndirect_live(provider_sym, norm_interval, from_ts, to_ts)
     if live_df is not None and not live_df.empty:
         if not bypass_cache:
-            ttl = CACHE_TTL_INTRADAY if norm_interval in ("1m", "3m", "5m", "15m", "30m", "45m", "1H", "2H", "3H", "4H") else CACHE_TTL_DAILY
-            _CACHE[cache_key] = (now + ttl, live_df)
+            ttl = CACHE_TTL_INTRADAY if norm_interval.endswith(("m", "h")) else CACHE_TTL_DAILY
+            with _CACHE_LOCK:
+                _CACHE[cache_key] = (now + ttl, live_df)
+            _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
         if norm_interval == "1D" and len(live_df) >= 1:
             try:
                 last_bar = live_df.iloc[-1]

@@ -721,8 +721,10 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         rmf = tp * vol_s
         pos = np.where(tp > tp.shift(1), rmf, 0.0)
         neg = np.where(tp < tp.shift(1), rmf, 0.0)
-        mr = pd.Series(pos, index=df.index).rolling(14, min_periods=14).sum() / pd.Series(neg, index=df.index).rolling(14, min_periods=14).sum().replace(0, np.nan)
-        mfi = 100.0 - 100.0 / (1.0 + mr)
+        pos_sum = pd.Series(pos, index=df.index).rolling(14, min_periods=14).sum()
+        neg_sum = pd.Series(neg, index=df.index).rolling(14, min_periods=14).sum()
+        mr = pos_sum / neg_sum.replace(0, np.nan)
+        mfi = (100.0 - 100.0 / (1.0 + mr)).where(neg_sum > 0, np.where(pos_sum > 0, 100.0, 50.0))
         signals["MFI"] = _pack(((mfi > 20.0) & (mfi.shift(1) <= 20.0)) | ((mfi > 50.0) & (mfi < 80.0)), (mfi < 80.0) & (mfi.shift(1) >= 80.0) | (mfi < 45.0))
 
     if "OBV" in names:
@@ -1196,7 +1198,7 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         dn5 = (-diff5).clip(lower=0.0)
         au = _rma(up5, 14)
         ad = _rma(dn5, 14)
-        rmi = 100.0 - 100.0 / (1.0 + au / ad.replace(0, np.nan))
+        rmi = (100.0 - 100.0 / (1.0 + au / ad.replace(0, np.nan))).where(ad > 0, np.where(au > 0, 100.0, 50.0))
         signals["RMI"] = _pack(((rmi > 50.0) & (rmi < 75.0)) | ((rmi > 30.0) & (rmi.shift(1) <= 30.0)), (rmi < 45.0) | ((rmi < 70.0) & (rmi.shift(1) >= 70.0)))
 
     if "AC_OSC" in names:

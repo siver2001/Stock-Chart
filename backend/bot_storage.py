@@ -26,6 +26,7 @@ from bot_security import (
 )
 from bot_cloud_vault import (
     get_last_push_status,
+    invalidate_local_vault_cache,
     pull_vault_if_needed,
     push_vault_snapshot,
 )
@@ -109,30 +110,31 @@ class VaultOccConflictError(RuntimeError):
 def vault_batch(force_pull: bool = False, raise_on_occ: bool = False):
     """
     Batches multiple SQLite db_conn() operations into ONE single Cloud Vault pull at entry
-    and ONE atomic Cloud Vault push at exit. Eliminates mid-request OCC wipes when 2+ MT5 EAs
-    and Vercel Cron run concurrently!
+    and ONE atomic Cloud Vault push at exit under re-entrant _DB_LOCK.
+    On exception, invalidates local revision cache so partial local commits are NEVER reused/pushed!
     """
-    db_path = get_db_path()
-    depth = int(getattr(_TLS, "depth", 0))
-    if depth == 0 and _CUSTOM_DB_PATH is None:
-        with _DB_LOCK:
+    with _DB_LOCK:
+        db_path = get_db_path()
+        depth = int(getattr(_TLS, "depth", 0))
+        if depth == 0 and _CUSTOM_DB_PATH is None:
             pull_vault_if_needed(db_path, force=force_pull)
-    _TLS.depth = depth + 1
-    raised_inner = False
-    try:
-        yield
-    except Exception:
-        raised_inner = True
-        raise
-    finally:
-        _TLS.depth = max(0, int(getattr(_TLS, "depth", 1)) - 1)
-        if _TLS.depth == 0 and getattr(_TLS, "dirty", False):
-            _TLS.dirty = False
-            if (not raised_inner) and _CUSTOM_DB_PATH is None:
-                with _DB_LOCK:
+        _TLS.depth = depth + 1
+        raised_inner = False
+        try:
+            yield
+        except Exception:
+            raised_inner = True
+            if depth == 0 and _CUSTOM_DB_PATH is None:
+                invalidate_local_vault_cache()
+            raise
+        finally:
+            _TLS.depth = max(0, int(getattr(_TLS, "depth", 1)) - 1)
+            if _TLS.depth == 0 and getattr(_TLS, "dirty", False):
+                _TLS.dirty = False
+                if (not raised_inner) and _CUSTOM_DB_PATH is None:
                     pushed = push_vault_snapshot(db_path)
-                if (not pushed) and raise_on_occ and get_last_push_status() == "occ_conflict":
-                    raise VaultOccConflictError("Concurrent Cloud Vault revision conflict")
+                    if (not pushed) and raise_on_occ and get_last_push_status() == "occ_conflict":
+                        raise VaultOccConflictError("Concurrent Cloud Vault revision conflict")
 
 
 def run_vault_atomic(fn, max_retries: int = 3):
@@ -142,12 +144,18 @@ def run_vault_atomic(fn, max_retries: int = 3):
     pull and replays cleanly (up to max_retries) so balance/position updates are NEVER lost!
     """
     attempts = max(1, int(max_retries))
+    last_err: Optional[Exception] = None
     for attempt in range(attempts):
         try:
-            with vault_batch(force_pull=(attempt > 0), raise_on_occ=(attempt < attempts - 1)):
+            with vault_batch(force_pull=(attempt > 0), raise_on_occ=True):
                 return fn()
-        except VaultOccConflictError:
-            time.sleep(0.15 * (attempt + 1))
+        except VaultOccConflictError as exc:
+            last_err = exc
+            if attempt < attempts - 1:
+                time.sleep(0.15 * (attempt + 1))
+                continue
+    if last_err is not None:
+        raise last_err
     return fn()
 
 
@@ -416,6 +424,31 @@ def init_bot_db() -> None:
                 FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS vn_holdings (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                entry_price REAL NOT NULL,
+                qty REAL NOT NULL DEFAULT 100.0,
+                buy_date TEXT NOT NULL,
+                peak_price REAL NOT NULL DEFAULT 0.0,
+                be_locked INTEGER NOT NULL DEFAULT 0,
+                sl_pct REAL NOT NULL DEFAULT 7.0,
+                be_trigger_pct REAL NOT NULL DEFAULT 5.0,
+                be_lock_pct REAL NOT NULL DEFAULT 0.5,
+                trail_atr_mult REAL NOT NULL DEFAULT 2.0,
+                status TEXT NOT NULL DEFAULT 'OPEN',
+                exit_price REAL DEFAULT 0.0,
+                exit_date TEXT DEFAULT '',
+                exit_reason TEXT DEFAULT '',
+                note TEXT DEFAULT '',
+                last_alert_date TEXT DEFAULT '',
+                last_alert_type TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES bot_users(id) ON DELETE CASCADE
+            );
+
             CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_saved_keys_user_fp
                 ON bot_saved_keys(user_id, key_fingerprint);
 
@@ -427,6 +460,7 @@ def init_bot_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_bot_mt5_cmd_acct ON bot_mt5_commands(account_id, status, created_at ASC);
             CREATE INDEX IF NOT EXISTS idx_bot_mt5_bars_sym_tf ON bot_mt5_bars(symbol, timeframe, timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_bot_eq_snap_date ON bot_equity_snapshots(snap_date DESC);
+            CREATE INDEX IF NOT EXISTS idx_vn_holdings_user_status ON vn_holdings(user_id, status, created_at DESC);
             """
         )
         # Safe idempotent schema migrations for Risk-Sizing & Anti-Whipsaw Guard columns
@@ -1998,14 +2032,16 @@ def fetch_pending_mt5_commands(
             if er["position_id"]:
                 expired_pyr_pos_ids.append(str(er["position_id"]))
 
-        # Expire unacked PARTIAL_CLOSE (>30m) and rollback optimistic DB partial-close state!
+        # Expire stale PENDING or unacked DISPATCHED PARTIAL_CLOSE (>30m) and rollback optimistic DB partial-close state!
         exp_part_rows = conn.execute(
             """
             SELECT id, position_id FROM bot_mt5_commands
-            WHERE account_id = ? AND action = 'PARTIAL_CLOSE' AND status = 'DISPATCHED'
-              AND dispatched_at != '' AND dispatched_at < ?
+            WHERE account_id = ? AND action = 'PARTIAL_CLOSE' AND (
+                (status = 'DISPATCHED' AND dispatched_at != '' AND dispatched_at < ?)
+                OR (status = 'PENDING' AND created_at < ?)
+            )
             """,
-            (account_id, stale_partial_cutoff),
+            (account_id, stale_partial_cutoff, stale_partial_cutoff),
         ).fetchall()
         expired_part_pos_ids: List[str] = []
         for er in exp_part_rows:
@@ -2892,3 +2928,189 @@ def list_equity_snapshots(
             "open_positions_count": total_open,
         })
     return points
+
+
+# ---------------------------------------------------------------------------
+# V3.6 VN Stock Holding Exit Assistant CRUD (Chandelier 2.0xATR + BE@+5% + T+2.5)
+# ---------------------------------------------------------------------------
+
+def _norm_vn_chart_price(price: float) -> float:
+    """Normalizes VND input (e.g. 27500 -> 27.50) to VNDIRECT chart scale (thousands VND)."""
+    p = float(price or 0.0)
+    if p >= 1000.0:
+        p = p / 1000.0
+    return round(max(0.0, p), 3)
+
+
+def list_vn_holdings(user_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    init_bot_db()
+    st = str(status or "").upper().strip()
+    with db_conn() as conn:
+        if st in ("OPEN", "CLOSED"):
+            rows = conn.execute(
+                "SELECT * FROM vn_holdings WHERE user_id = ? AND status = ? ORDER BY created_at DESC",
+                (user_id, st),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM vn_holdings WHERE user_id = ? ORDER BY CASE WHEN status='OPEN' THEN 0 ELSE 1 END, created_at DESC",
+                (user_id,),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_vn_holding(holding_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM vn_holdings WHERE id = ? AND user_id = ?",
+            (holding_id, user_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_vn_holding(
+    user_id: str,
+    symbol: str,
+    entry_price: float,
+    qty: float,
+    buy_date: Optional[str] = None,
+    sl_pct: float = 7.0,
+    be_trigger_pct: float = 5.0,
+    be_lock_pct: float = 0.5,
+    trail_atr_mult: float = 2.0,
+    note: str = "",
+) -> Dict[str, Any]:
+    init_bot_db()
+    sym = str(symbol or "").upper().strip()
+    ep = _norm_vn_chart_price(entry_price)
+    if not sym or ep <= 0 or float(qty or 0) <= 0:
+        raise ValueError("Mã cổ phiếu, giá vốn và khối lượng phải hợp lệ (> 0).")
+    vn_today = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+    bdate = str(buy_date or vn_today).strip()[:10]
+    try:
+        datetime.strptime(bdate, "%Y-%m-%d")
+    except Exception:
+        bdate = vn_today
+    hid = str(uuid.uuid4())
+    now = _utc_iso()
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO vn_holdings (
+                id, user_id, symbol, entry_price, qty, buy_date, peak_price, be_locked,
+                sl_pct, be_trigger_pct, be_lock_pct, trail_atr_mult, status,
+                exit_price, exit_date, exit_reason, note, last_alert_date, last_alert_type,
+                created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'OPEN', 0.0, '', '', ?, '', '', ?, ?)
+            """,
+            (
+                hid, user_id, sym, ep, float(qty), bdate, ep,
+                max(1.0, min(float(sl_pct or 7.0), 30.0)),
+                max(1.0, min(float(be_trigger_pct or 5.0), 30.0)),
+                max(0.0, min(float(be_lock_pct or 0.5), 10.0)),
+                max(0.5, min(float(trail_atr_mult or 2.0), 6.0)),
+                str(note or "").strip()[:240],
+                now, now,
+            ),
+        )
+    return get_vn_holding(hid, user_id) or {}
+
+
+def update_vn_holding(
+    holding_id: str,
+    user_id: str,
+    fields: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    init_bot_db()
+    cur = get_vn_holding(holding_id, user_id)
+    if not cur:
+        return None
+    updates: Dict[str, Any] = {}
+    if "symbol" in fields and fields["symbol"]:
+        updates["symbol"] = str(fields["symbol"]).upper().strip()
+    if "entry_price" in fields and fields["entry_price"] is not None:
+        ep = _norm_vn_chart_price(float(fields["entry_price"]))
+        if ep > 0:
+            updates["entry_price"] = ep
+    if "qty" in fields and fields["qty"] is not None:
+        q = float(fields["qty"])
+        if q > 0:
+            updates["qty"] = q
+    if "buy_date" in fields and fields["buy_date"]:
+        bd = str(fields["buy_date"]).strip()[:10]
+        try:
+            datetime.strptime(bd, "%Y-%m-%d")
+            updates["buy_date"] = bd
+        except Exception:
+            pass
+    # Reset stale peak/BE/alert state if core position identity (symbol, entry_price, buy_date) was edited
+    core_edited = (
+        ("symbol" in updates and updates["symbol"] != cur.get("symbol"))
+        or ("entry_price" in updates and abs(float(updates["entry_price"]) - float(cur.get("entry_price") or 0.0)) > 1e-6)
+        or ("buy_date" in updates and updates["buy_date"] != cur.get("buy_date"))
+    )
+    if core_edited:
+        if "peak_price" not in fields:
+            updates["peak_price"] = float(updates.get("entry_price") or cur.get("entry_price") or 0.0)
+        if "be_locked" not in fields:
+            updates["be_locked"] = 0
+        if "last_alert_date" not in fields:
+            updates["last_alert_date"] = ""
+        if "last_alert_type" not in fields:
+            updates["last_alert_type"] = ""
+    if "peak_price" in fields and fields["peak_price"] is not None:
+        pk = _norm_vn_chart_price(float(fields["peak_price"]))
+        if pk > 0:
+            updates["peak_price"] = pk
+    if "be_locked" in fields and fields["be_locked"] is not None:
+        updates["be_locked"] = 1 if bool(fields["be_locked"]) else 0
+    if "sl_pct" in fields and fields["sl_pct"] is not None:
+        updates["sl_pct"] = max(1.0, min(float(fields["sl_pct"]), 30.0))
+    if "be_trigger_pct" in fields and fields["be_trigger_pct"] is not None:
+        updates["be_trigger_pct"] = max(1.0, min(float(fields["be_trigger_pct"]), 30.0))
+    if "be_lock_pct" in fields and fields["be_lock_pct"] is not None:
+        updates["be_lock_pct"] = max(0.0, min(float(fields["be_lock_pct"]), 10.0))
+    if "trail_atr_mult" in fields and fields["trail_atr_mult"] is not None:
+        updates["trail_atr_mult"] = max(0.5, min(float(fields["trail_atr_mult"]), 6.0))
+    if "note" in fields and fields["note"] is not None:
+        updates["note"] = str(fields["note"]).strip()[:240]
+    if "status" in fields and str(fields["status"]).upper() in ("OPEN", "CLOSED"):
+        st = str(fields["status"]).upper()
+        updates["status"] = st
+        if st == "CLOSED" and not fields.get("exit_date"):
+            updates["exit_date"] = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+    if "exit_price" in fields and fields["exit_price"] is not None:
+        xp = _norm_vn_chart_price(float(fields["exit_price"]))
+        if xp >= 0:
+            updates["exit_price"] = xp
+    if "exit_date" in fields and fields["exit_date"] is not None:
+        updates["exit_date"] = str(fields["exit_date"]).strip()[:10]
+    if "exit_reason" in fields and fields["exit_reason"] is not None:
+        updates["exit_reason"] = str(fields["exit_reason"]).strip()[:120]
+    if "last_alert_date" in fields and fields["last_alert_date"] is not None:
+        updates["last_alert_date"] = str(fields["last_alert_date"]).strip()[:10]
+    if "last_alert_type" in fields and fields["last_alert_type"] is not None:
+        updates["last_alert_type"] = str(fields["last_alert_type"]).strip()[:60]
+
+    if not updates:
+        return cur
+    updates["updated_at"] = _utc_iso()
+    set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
+    with db_conn() as conn:
+        conn.execute(
+            f"UPDATE vn_holdings SET {set_clause} WHERE id = ? AND user_id = ?",
+            (*updates.values(), holding_id, user_id),
+        )
+    return get_vn_holding(holding_id, user_id)
+
+
+def delete_vn_holding(holding_id: str, user_id: str) -> bool:
+    init_bot_db()
+    with db_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM vn_holdings WHERE id = ? AND user_id = ?",
+            (holding_id, user_id),
+        )
+        return int(cur.rowcount or 0) > 0

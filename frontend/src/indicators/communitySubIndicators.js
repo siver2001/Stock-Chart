@@ -135,8 +135,8 @@ export const qqeModIndicator = {
       title: 'QQE: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({
-        color: (data?.current?.hist ?? 0) >= 0 ? '#00e5ff' : '#f23645',
+      styles: (data) => ({
+        color: (data?.current?.indicatorData?.hist ?? 0) >= 0 ? '#00e5ff' : '#f23645',
       }),
     },
     { key: 'fast', title: 'Fast: ', type: 'line', styles: () => ({ color: '#f59e0b', size: 1.5 }) },
@@ -278,8 +278,8 @@ export const coppockIndicator = {
       title: 'Coppock: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({
-        color: (data?.current?.coppock ?? 0) >= 0 ? '#089981' : '#f23645',
+      styles: (data) => ({
+        color: (data?.current?.indicatorData?.coppock ?? 0) >= 0 ? '#089981' : '#f23645',
       }),
     },
     { key: 'zero', title: '', type: 'line', styles: () => ({ color: '#475569', style: 'dashed', size: 1 }) },
@@ -370,7 +370,7 @@ export const ppoIndicator = {
       title: 'Hist: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({ color: (data?.current?.hist ?? 0) >= 0 ? '#089981' : '#f23645' }),
+      styles: (data) => ({ color: (data?.current?.indicatorData?.hist ?? 0) >= 0 ? '#089981' : '#f23645' }),
     },
     { key: 'ppo', title: 'PPO: ', type: 'line', styles: () => ({ color: '#2962ff', size: 1.7 }) },
     { key: 'sig', title: 'Sig: ', type: 'line', styles: () => ({ color: '#ff6d00', size: 1.4 }) },
@@ -456,7 +456,7 @@ export const bopIndicator = {
       title: 'BOP: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({ color: (data?.current?.bop ?? 0) >= 0 ? '#089981' : '#f23645' }),
+      styles: (data) => ({ color: (data?.current?.indicatorData?.bop ?? 0) >= 0 ? '#089981' : '#f23645' }),
     },
     { key: 'zero', title: '', type: 'line', styles: () => ({ color: '#475569', style: 'dashed', size: 1 }) },
   ],
@@ -660,9 +660,9 @@ export const acOscIndicator = {
       title: 'AC: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => {
-        const cur = data?.current?.ac ?? 0
-        const prev = data?.prev?.ac ?? cur
+      styles: (data) => {
+        const cur = data?.current?.indicatorData?.ac ?? 0
+        const prev = data?.prev?.indicatorData?.ac ?? cur
         return { color: cur >= prev ? '#089981' : '#f23645' }
       },
     },
@@ -726,7 +726,7 @@ export const linregSlopeIndicator = {
       title: 'Slope%: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({ color: (data?.current?.slope ?? 0) >= 0 ? '#089981' : '#f23645' }),
+      styles: (data) => ({ color: (data?.current?.indicatorData?.slope ?? 0) >= 0 ? '#089981' : '#f23645' }),
     },
     { key: 'sig', title: 'Sig: ', type: 'line', styles: () => ({ color: '#f59e0b', size: 1.5 }) },
   ],

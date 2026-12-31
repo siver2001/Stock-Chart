@@ -30,7 +30,9 @@ from bot_engine import (
     check_and_alert_cron_stale,
     close_position_manual,
     compute_rebalance_plan,
+    evaluate_vn_holdings,
     handle_telegram_command,
+    maybe_send_vn_holdings_eod_alert,
     panic_close_accounts,
     poll_telegram_commands_all_users,
     reconcile_binance_account,
@@ -50,6 +52,7 @@ from bot_mt5_bridge import (
 from bot_cloud_vault import (
     check_cloud_vault_ready_for_register,
     get_storage_status,
+    is_cloud_vault_configured,
     pull_vault_if_needed,
     push_vault_snapshot,
 )
@@ -88,9 +91,11 @@ from bot_storage import (
     create_password_reset_otp,
     create_session,
     create_user,
+    create_vn_holding,
     delete_account,
     delete_account_credentials,
     delete_saved_key,
+    delete_vn_holding,
     fetch_pending_mt5_commands,
     get_account,
     get_account_by_mt5_token_hash,
@@ -104,6 +109,7 @@ from bot_storage import (
     get_user_by_id,
     get_user_telegram_credentials,
     get_user_totp_secret,
+    get_vn_holding,
     init_bot_db,
     is_transient_mt5_market_error,
     list_accounts,
@@ -114,6 +120,7 @@ from bot_storage import (
     list_saved_keys,
     list_sessions,
     list_signals,
+    list_vn_holdings,
     record_auto_scan_run,
     record_password_reset_attempt,
     release_bar_lock_for_retry,
@@ -131,6 +138,7 @@ from bot_storage import (
     update_user_pin,
     update_user_telegram,
     update_user_totp,
+    update_vn_holding,
     upsert_mt5_bars,
     upsert_mt5_quotes,
     validate_session,
@@ -1268,14 +1276,22 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
             )
 
     def _apply_update():
-        upd = update_account(account_id, ctx["user"]["id"], updates)
+        eff_sync_preview = bool(updates.get("sync_exchange_balance", existing.get("sync_exchange_balance", True)))
+        target_fixed = float(updates.get("capital_usd") or existing.get("capital_usd") or 0.0)
+        will_set_fixed_balance = (
+            (not eff_sync_preview)
+            and ("capital_usd" in updates or "sync_exchange_balance" in updates)
+            and target_fixed >= 10.0
+            and int(existing.get("open_positions_count") or 0) == 0
+        )
+        # Prevent double-counting capital_usd: omit capital_usd from update_account when adjust_account_balance(SET_BALANCE) sets it!
+        upd_payload = {k: v for k, v in updates.items() if not (will_set_fixed_balance and k == "capital_usd")}
+        upd = update_account(account_id, ctx["user"]["id"], upd_payload) if upd_payload else existing
         eff_sync = bool(upd.get("sync_exchange_balance", True))
-        if (not eff_sync) and ("capital_usd" in updates or "sync_exchange_balance" in updates):
-            target_fixed = float(updates.get("capital_usd") or upd.get("capital_usd") or 0.0)
-            if target_fixed >= 10.0 and int(upd.get("open_positions_count") or 0) == 0:
-                adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", target_fixed)
-                if adj and adj.get("account"):
-                    upd = adj["account"]
+        if will_set_fixed_balance:
+            adj = adjust_account_balance(account_id, ctx["user"]["id"], "SET_BALANCE", target_fixed)
+            if adj and adj.get("account"):
+                upd = adj["account"]
         elif eff_sync and ("sync_exchange_balance" in updates) and upd.get("last_exchange_sync_at"):
             ex_bal = float(upd.get("exchange_wallet_usd") or 0.0)
             if ex_bal >= 10.0 and int(upd.get("open_positions_count") or 0) == 0:
@@ -1731,6 +1747,7 @@ def bot_telegram_test(req: TelegramTestRequest, ctx: Dict[str, Any] = Depends(_r
 class TelegramWebhookSetupRequest(BaseModel):
     enable: bool = Field(default=True)
     base_url: Optional[str] = Field(default=None, max_length=300)
+    confirm_code: Optional[str] = Field(default=None)
 
 
 @bot_router.post("/telegram/webhook-setup")
@@ -1739,7 +1756,7 @@ def bot_telegram_webhook_setup(
     request: Request,
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
-    """Enables or disables instant 2-way Telegram Webhook for the authenticated user."""
+    """Enables or disables instant 2-way Telegram Webhook for the authenticated user (locked to server origin)."""
     uid = ctx["user"]["id"]
     creds = get_user_telegram_credentials(uid)
     tok = str(creds.get("bot_token") or "").strip()
@@ -1753,9 +1770,25 @@ def bot_telegram_webhook_setup(
         append_audit_log(user_id=uid, event_type="TELEGRAM_WEBHOOK_DISABLED", severity="INFO", ip_address=_client_ip(request), summary=msg)
         return {"ok": True, "enabled": False, "message": msg}
 
-    raw_base = (req.base_url or "").strip().rstrip("/")
-    if not raw_base:
-        raw_base = str(request.base_url).rstrip("/")
+    # Security: NEVER trust an arbitrary attacker-supplied base_url (could hijack webhook + secret!).
+    # Always resolve from trusted server env (VERCEL_PROJECT_PRODUCTION_URL / request origin).
+    trusted_hosts = set()
+    for env_k in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+        h_v = (os.environ.get(env_k) or "").strip().strip("/")
+        if h_v:
+            trusted_hosts.add(h_v if h_v.startswith("https://") else f"https://{h_v}")
+    for orig in (os.environ.get("ALLOWED_ORIGINS") or "").split(","):
+        o_c = orig.strip().rstrip("/")
+        if o_c.startswith("https://"):
+            trusted_hosts.add(o_c)
+    req_origin = str(request.base_url).rstrip("/")
+    if req_origin.startswith("https://"):
+        trusted_hosts.add(req_origin)
+
+    cand_base = (req.base_url or "").strip().rstrip("/")
+    if cand_base and trusted_hosts and cand_base not in trusted_hosts:
+        raise HTTPException(status_code=400, detail="URL Webhook phải khớp tên miền HTTPS chính thức của máy chủ.")
+    raw_base = cand_base if (cand_base and cand_base in trusted_hosts) else (next(iter(sorted(trusted_hosts)), req_origin))
     if not raw_base.startswith("https://"):
         raise HTTPException(
             status_code=400,
@@ -1772,12 +1805,12 @@ def bot_telegram_webhook_setup(
 
 
 @bot_router.post("/telegram/webhook/{user_id}")
-async def bot_telegram_webhook_receive(
+def bot_telegram_webhook_receive(
     user_id: str,
-    request: Request,
+    body: Dict[str, Any],
     x_telegram_bot_api_secret_token: Optional[str] = Header(default=None),
 ):
-    """Receives instant 2-way Telegram commands via Webhook (Zero-Trust HMAC secret + strict chat_id verify)."""
+    """Receives instant 2-way Telegram commands via Webhook (sync threadpool + atomic vault + HMAC secret + chat_id lock)."""
     pull_vault_if_needed(get_db_path(), force=False)
     init_bot_db()
     creds = get_user_telegram_credentials(user_id)
@@ -1788,16 +1821,12 @@ async def bot_telegram_webhook_receive(
     provided = str(x_telegram_bot_api_secret_token or "").strip()
     if not expected or not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret.")
-    try:
-        body = await request.json()
-    except Exception:
-        return {"ok": True, "handled": False}
     msg_obj = (body or {}).get("message") or {}
     txt = str(msg_obj.get("text") or "").strip()
     from_cid = str((msg_obj.get("chat") or {}).get("id") or "").strip()
     if not txt or not from_cid:
         return {"ok": True, "handled": False}
-    res = handle_telegram_command(user_id, from_cid, txt)
+    res = run_vault_atomic(lambda: handle_telegram_command(user_id, from_cid, txt), max_retries=2)
     return {"ok": True, **res}
 
 
@@ -2510,6 +2539,43 @@ def bot_mt5_heartbeat(
 
     def _apply_heartbeat() -> Dict[str, Any]:
         acct = get_account(acct_id, acct_uid) or acct_initial
+
+        # Hard Demo vs LIVE Environment-Match Guard FIRST (BEFORE reconciling balance/positions or dispatching commands!):
+        # Prevents a mis-pasted Demo/LIVE token from wiping live DB positions or overwriting real balances!
+        acct_mode = str(acct.get("mode") or "").upper()
+        env_warning = ""
+        env_blocked = False
+        if acct_mode == "TESTNET" and not req.is_demo:
+            env_blocked = True
+            env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt TESTNET (Demo) nhưng MT5 đang đăng nhập tài khoản TIỀN THẬT (LIVE)! Đã khóa đồng bộ & phát lệnh để bảo vệ tiền."
+        elif acct_mode == "LIVE" and req.is_demo:
+            env_blocked = True
+            env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt LIVE nhưng MT5 đang đăng nhập tài khoản DEMO! Đã chặn ghi đè số dư/vị thế — hãy kiểm tra đúng BridgeToken."
+
+        env_alerts: List[Tuple[str, str, str]] = []
+        if env_blocked:
+            last_ts = _LAST_MT5_MISMATCH_ALERT_TS.get(acct["id"], 0.0)
+            if (time.time() - last_ts) >= 3600.0:
+                _LAST_MT5_MISMATCH_ALERT_TS[acct["id"]] = time.time()
+                append_audit_log(
+                    user_id=acct["user_id"],
+                    account_id=acct["id"],
+                    event_type="MT5_ENV_MISMATCH",
+                    severity="CRITICAL",
+                    summary=env_warning,
+                )
+                env_alerts.append((acct["user_id"], "🚨 LỆCH MÔI TRƯỜNG DEMO / LIVE TRÊN EXNESS MT5", env_warning))
+            return {
+                "sync": {"ok": False, "blocked": True, "reason": "mt5_env_mismatch"},
+                "quotes_saved": 0,
+                "bars_saved": 0,
+                "need_history": [],
+                "env_warning": env_warning,
+                "env_blocked": True,
+                "commands": [],
+                "alerts": env_alerts,
+            }
+
         sync_res = reconcile_mt5_heartbeat(
             account=acct,
             balance=req.balance,
@@ -2559,41 +2625,16 @@ def bot_mt5_heartbeat(
                 if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
                     need_history.append(f"{sym_h}:1D")
 
-        # Hard Demo vs LIVE Environment-Match Guard:
-        # NEVER dispatch TESTNET/Demo Bot orders onto a REAL-MONEY LIVE Exness account!
-        acct_mode = str(acct.get("mode") or "").upper()
-        env_warning = ""
-        env_blocked = False
-        if acct_mode == "TESTNET" and not req.is_demo:
-            env_blocked = True
-            env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt TESTNET (Demo) nhưng MT5 đang đăng nhập tài khoản TIỀN THẬT (LIVE)! Đã khóa phát lệnh để bảo vệ tiền."
-        elif acct_mode == "LIVE" and req.is_demo:
-            env_warning = "CẢNH BÁO: Ví Bot đang đặt LIVE nhưng MT5 đang đăng nhập tài khoản DEMO! Hãy kiểm tra đúng BridgeToken."
-
-        env_alerts: List[Tuple[str, str, str]] = []
-        if env_warning:
-            last_ts = _LAST_MT5_MISMATCH_ALERT_TS.get(acct["id"], 0.0)
-            if (time.time() - last_ts) >= 3600.0:
-                _LAST_MT5_MISMATCH_ALERT_TS[acct["id"]] = time.time()
-                append_audit_log(
-                    user_id=acct["user_id"],
-                    account_id=acct["id"],
-                    event_type="MT5_ENV_MISMATCH",
-                    severity="CRITICAL" if env_blocked else "WARN",
-                    summary=env_warning,
-                )
-                env_alerts.append((acct["user_id"], "🚨 LỆCH MÔI TRƯỜNG DEMO / LIVE TRÊN EXNESS MT5", env_warning))
-
-        commands = [] if env_blocked else fetch_pending_mt5_commands(acct["id"], limit=10)
+        commands = fetch_pending_mt5_commands(acct["id"], limit=10)
         return {
             "sync": sync_res,
             "quotes_saved": quotes_saved,
             "bars_saved": bars_saved,
             "need_history": need_history,
             "env_warning": env_warning,
-            "env_blocked": env_blocked,
+            "env_blocked": False,
             "commands": commands,
-            "alerts": list(sync_res.pop("pending_notifications", [])) + env_alerts,
+            "alerts": list(sync_res.pop("pending_notifications", [])),
         }
 
     out = run_vault_atomic(_apply_heartbeat, max_retries=3)
@@ -2709,6 +2750,131 @@ def bot_live_analytics(
     return build_live_analytics(ctx["user"]["id"], days=days, zone=zone)
 
 
+# ---------------------------------------------------------------------------
+# V3.6 VN Stock Holding Exit Assistant Endpoints (/api/bot/vn-holdings)
+# ---------------------------------------------------------------------------
+
+class VnHoldingCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=2, max_length=12)
+    entry_price: float = Field(..., gt=0.0)
+    qty: float = Field(..., gt=0.0)
+    buy_date: Optional[str] = Field(default=None)
+    sl_pct: float = Field(default=7.0, ge=1.0, le=30.0)
+    be_trigger_pct: float = Field(default=5.0, ge=1.0, le=30.0)
+    be_lock_pct: float = Field(default=0.5, ge=0.0, le=10.0)
+    trail_atr_mult: float = Field(default=2.0, ge=0.5, le=6.0)
+    note: str = Field(default="", max_length=240)
+
+
+class VnHoldingUpdateRequest(BaseModel):
+    symbol: Optional[str] = Field(default=None, min_length=2, max_length=12)
+    entry_price: Optional[float] = Field(default=None, gt=0.0)
+    qty: Optional[float] = Field(default=None, gt=0.0)
+    buy_date: Optional[str] = Field(default=None)
+    peak_price: Optional[float] = Field(default=None, gt=0.0)
+    be_locked: Optional[bool] = Field(default=None)
+    sl_pct: Optional[float] = Field(default=None, ge=1.0, le=30.0)
+    be_trigger_pct: Optional[float] = Field(default=None, ge=1.0, le=30.0)
+    be_lock_pct: Optional[float] = Field(default=None, ge=0.0, le=10.0)
+    trail_atr_mult: Optional[float] = Field(default=None, ge=0.5, le=6.0)
+    status: Optional[str] = Field(default=None)
+    exit_price: Optional[float] = Field(default=None, ge=0.0)
+    exit_date: Optional[str] = Field(default=None)
+    exit_reason: Optional[str] = Field(default=None, max_length=120)
+    note: Optional[str] = Field(default=None, max_length=240)
+
+
+@bot_router.get("/vn-holdings")
+def bot_list_vn_holdings(ctx: Dict[str, Any] = Depends(_require_auth)):
+    """Evaluates all VN stock holdings live with T+2.5, BE@+5%, Chandelier 2.0xATR, and Net PnL."""
+    return evaluate_vn_holdings(ctx["user"]["id"])
+
+
+@bot_router.post("/vn-holdings")
+def bot_create_vn_holding(
+    req: VnHoldingCreateRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    uid = ctx["user"]["id"]
+    try:
+        row = create_vn_holding(
+            user_id=uid,
+            symbol=req.symbol,
+            entry_price=req.entry_price,
+            qty=req.qty,
+            buy_date=req.buy_date,
+            sl_pct=req.sl_pct,
+            be_trigger_pct=req.be_trigger_pct,
+            be_lock_pct=req.be_lock_pct,
+            trail_atr_mult=req.trail_atr_mult,
+            note=req.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    append_audit_log(
+        user_id=uid,
+        event_type="VN_HOLDING_CREATED",
+        severity="INFO",
+        ip_address=_client_ip(request),
+        summary=f"Thêm theo dõi VN {row['symbol']} ({row['qty']:g} cp @ {row['entry_price']:.2f}, mua {row['buy_date']}).",
+    )
+    return {"ok": True, "holding": row, "data": evaluate_vn_holdings(uid)}
+
+
+@bot_router.patch("/vn-holdings/{holding_id}")
+def bot_update_vn_holding(
+    holding_id: str,
+    req: VnHoldingUpdateRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    uid = ctx["user"]["id"]
+    fields = {k: v for k, v in req.model_dump().items() if v is not None}
+    updated = update_vn_holding(holding_id, uid, fields)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mã nắm giữ VN này.")
+    if str(fields.get("status") or "").upper() == "CLOSED":
+        append_audit_log(
+            user_id=uid,
+            event_type="VN_HOLDING_CLOSED",
+            severity="INFO",
+            ip_address=_client_ip(request),
+            summary=f"Chốt vị thế VN {updated['symbol']} @ {float(updated.get('exit_price') or 0):.2f} ({updated.get('exit_reason') or 'Chốt tay'}).",
+        )
+    return {"ok": True, "holding": updated, "data": evaluate_vn_holdings(uid)}
+
+
+@bot_router.delete("/vn-holdings/{holding_id}")
+def bot_delete_vn_holding(
+    holding_id: str,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    uid = ctx["user"]["id"]
+    ok = delete_vn_holding(holding_id, uid)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mã nắm giữ VN này.")
+    return {"ok": True, "data": evaluate_vn_holdings(uid)}
+
+
+@bot_router.post("/vn-holdings/send-telegram")
+def bot_send_vn_holdings_telegram(
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """Manually sends the live V3.6 VN Holding Exit Assistant report to Telegram immediately."""
+    res = maybe_send_vn_holdings_eod_alert(ctx["user"]["id"], force_send=True)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("message") or res.get("reason") or "Chưa kết nối Telegram.")
+    if not res.get("alerted"):
+        return {
+            "ok": True,
+            "alerted": False,
+            "message": "Chưa có mã cổ phiếu VN nào đang mở để gửi báo cáo Telegram.",
+            "data": res.get("eval") or evaluate_vn_holdings(ctx["user"]["id"]),
+        }
+    return {"ok": True, "alerted": True, "message": "Đã gửi báo cáo Trợ lý Cổ phiếu VN sang Telegram!", "data": res.get("eval")}
+
+
 @bot_router.get("/health")
 def bot_health():
     """
@@ -2798,6 +2964,9 @@ def bot_cron_tick(
     """
     _verify_cron_secret(x_bot_cron_secret, authorization)
     pull_vault_if_needed(get_db_path(), force=True)
+    st_after_pull = get_storage_status()
+    if is_cloud_vault_configured() and st_after_pull.get("last_pull_failed"):
+        raise HTTPException(status_code=503, detail="Không thể đồng bộ Cloud Vault từ Supabase lúc này — tạm hủy cron tick để tránh ghi đè dữ liệu.")
     init_bot_db()
     if count_users() == 0:
         return {"ok": True, "skipped": True, "reason": "no_users_initialized", "storage": get_storage_status()}

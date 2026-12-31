@@ -259,6 +259,7 @@ def run_backtest(
     entry_atr = 0.0
     peak_price = 0.0           # Highest favorable price for LONG
     trough_price = 0.0         # Lowest favorable price for SHORT
+    vn_be_locked = False       # V3.6 BE@+5% (+0.5%) lock for chandelier_2atr mode
 
     pending_open_side = 0      # 0 = none, 1 = open LONG, -1 = open SHORT
     pending_close = False
@@ -284,10 +285,10 @@ def run_backtest(
     price_dec = 4 if (config.is_global and med_close < 20.0) else (2 if (config.is_global or med_close < 5000.0) else 0)
     money_dec = 2 if config.is_global else 0
 
+    fixed_price_scale = 1.0 if config.is_global else (1000.0 if med_close < 500.0 else 1.0)
+
     def _price_scale(p: float) -> float:
-        if config.is_global:
-            return 1.0
-        return 1000.0 if p < 500.0 else 1.0
+        return fixed_price_scale
 
     def _mtm_equity(close_px: float) -> float:
         if shares <= 0 or pos_side == 0:
@@ -299,7 +300,7 @@ def run_backtest(
         return max(0.0, cash + locked_margin + unreal)
 
     def _execute_open(bar_idx: int, raw_price: float, side: int):
-        nonlocal cash, shares, pos_side, locked_margin, entry_price, entry_bar, entry_ts, entry_fee, entry_atr, peak_price, trough_price
+        nonlocal cash, shares, pos_side, locked_margin, entry_price, entry_bar, entry_ts, entry_fee, entry_atr, peak_price, trough_price, vn_be_locked
         if cash <= 0 or raw_price <= 0:
             return
         exec_price = raw_price * (1.0 + config.slippage_rate) if side == 1 else raw_price * (1.0 - config.slippage_rate)
@@ -354,9 +355,10 @@ def run_backtest(
         entry_atr = float(prev_a)
         peak_price = exec_price
         trough_price = exec_price
+        vn_be_locked = False
 
     def _execute_close(bar_idx: int, raw_price: float, reason: str):
-        nonlocal cash, shares, pos_side, locked_margin, entry_price, entry_bar, entry_ts, entry_fee, entry_atr, peak_price, trough_price
+        nonlocal cash, shares, pos_side, locked_margin, entry_price, entry_bar, entry_ts, entry_fee, entry_atr, peak_price, trough_price, vn_be_locked
         if shares <= 0 or pos_side == 0:
             return
         exec_price = raw_price * (1.0 - config.slippage_rate) if pos_side == 1 else raw_price * (1.0 + config.slippage_rate)
@@ -416,6 +418,7 @@ def run_backtest(
         entry_atr = 0.0
         peak_price = 0.0
         trough_price = 0.0
+        vn_be_locked = False
 
     for i in range(n):
         # 1. Execute pending orders from previous bar close at TODAY'S OPEN (zero lookahead!)
@@ -430,50 +433,77 @@ def run_backtest(
 
         # 2. Check Stop-Loss / Trailing Stop / Take-Profit if holding & eligible to sell (T+2.5)
         if shares > 0 and pos_side == 1:
-            cur_peak_ref = closes[i] if config.sl_on_close else highs[i]
-            if cur_peak_ref > peak_price:
-                peak_price = cur_peak_ref
-
-            if (i - entry_bar) >= min_hold_bars:
-                if atr_sl_mult > 0 and entry_atr > 0:
-                    sl_price = max(0.0, entry_price - atr_sl_mult * entry_atr)
-                else:
-                    sl_price = entry_price * (1.0 - config.stop_loss_pct) if config.stop_loss_pct > 0 else 0.0
-
-                is_trailing_active = False
-                if config.trailing_stop_pct > 0 and peak_price >= entry_price * 1.06:
-                    trail_sl = max(entry_price * 1.01, peak_price * (1.0 - config.trailing_stop_pct))
-                    if trail_sl > sl_price:
-                        sl_price = trail_sl
-                        is_trailing_active = True
-
-                if atr_tp_mult > 0 and entry_atr > 0:
-                    tp_price = entry_price + atr_tp_mult * entry_atr
-                else:
-                    tp_price = entry_price * (1.0 + config.take_profit_pct) if config.take_profit_pct > 0 else float("inf")
-
-                # Disaster Hard Stop (4x ATR intrabar) when using Close-SL on leveraged/global ATR mode
-                dis_sl = max(0.0, entry_price - 4.0 * entry_atr) if (config.sl_on_close and atr_sl_mult > 0 and config.is_global and entry_atr > 0) else 0.0
-                stop_check_price = closes[i] if config.sl_on_close else lows[i]
-
-                if dis_sl > 0 and lows[i] <= dis_sl:
-                    _execute_close(i, min(opens[i], dis_sl), "Disaster Hard SL (4×ATR)")
-                    pending_close = False
-                    wait_for_buy_reset = True
-                elif sl_price > 0 and stop_check_price <= sl_price:
-                    reason_lbl = "Trailing Stop (Bảo vệ lãi)" if is_trailing_active else "Stop Loss"
-                    if config.sl_on_close:
-                        pending_close = True
-                        pending_close_reason = reason_lbl
+            if config.exit_mode == "chandelier_2atr":
+                # V3.6 VN Sniper Exit: Peak High + BE@+5% (+0.5%) + Chandelier 2.0xATR + Close SL -7% (No TP cap)
+                if highs[i] > peak_price:
+                    peak_price = highs[i]
+                if (i - entry_bar) >= min_hold_bars:
+                    if closes[i] >= entry_price * 1.05:
+                        vn_be_locked = True
+                    base_sl = entry_price * (1.0 - (config.stop_loss_pct if config.stop_loss_pct > 0 else 0.07))
+                    be_sl = (entry_price * 1.005) if vn_be_locked else 0.0
+                    cur_a = float(atr14[i]) if (np.isfinite(atr14[i]) and atr14[i] > 0) else entry_atr
+                    chand_sl = (peak_price - 2.0 * cur_a) if cur_a > 0 else 0.0
+                    eff_sl = max(base_sl, be_sl, chand_sl)
+                    if closes[i] <= eff_sl:
+                        if chand_sl >= max(base_sl, be_sl):
+                            reason_lbl = "Chandelier 2.0×ATR (Gồng sóng V3.6)"
+                        elif vn_be_locked and be_sl >= base_sl:
+                            reason_lbl = "Hòa vốn BE (+0.5%)"
+                        else:
+                            reason_lbl = "Stop Loss đóng cửa (-7%)"
+                        if config.execution_mode == "same_close":
+                            _execute_close(i, closes[i], reason_lbl)
+                            pending_close = False
+                        else:
+                            pending_close = True
+                            pending_close_reason = reason_lbl
                         wait_for_buy_reset = True
+            else:
+                cur_peak_ref = closes[i] if config.sl_on_close else highs[i]
+                if cur_peak_ref > peak_price:
+                    peak_price = cur_peak_ref
+
+                if (i - entry_bar) >= min_hold_bars:
+                    if atr_sl_mult > 0 and entry_atr > 0:
+                        sl_price = max(0.0, entry_price - atr_sl_mult * entry_atr)
                     else:
-                        _execute_close(i, min(opens[i], sl_price), reason_lbl)
+                        sl_price = entry_price * (1.0 - config.stop_loss_pct) if config.stop_loss_pct > 0 else 0.0
+
+                    is_trailing_active = False
+                    if config.trailing_stop_pct > 0 and peak_price >= entry_price * 1.06:
+                        trail_sl = max(entry_price * 1.01, peak_price * (1.0 - config.trailing_stop_pct))
+                        if trail_sl > sl_price:
+                            sl_price = trail_sl
+                            is_trailing_active = True
+
+                    if atr_tp_mult > 0 and entry_atr > 0:
+                        tp_price = entry_price + atr_tp_mult * entry_atr
+                    else:
+                        tp_price = entry_price * (1.0 + config.take_profit_pct) if config.take_profit_pct > 0 else float("inf")
+
+                    # Disaster Hard Stop (4x ATR intrabar) when using Close-SL on leveraged/global ATR mode
+                    dis_sl = max(0.0, entry_price - 4.0 * entry_atr) if (config.sl_on_close and atr_sl_mult > 0 and config.is_global and entry_atr > 0) else 0.0
+                    stop_check_price = closes[i] if config.sl_on_close else lows[i]
+
+                    if dis_sl > 0 and lows[i] <= dis_sl:
+                        _execute_close(i, min(opens[i], dis_sl), "Disaster Hard SL (4×ATR)")
                         pending_close = False
                         wait_for_buy_reset = True
-                elif tp_price < float("inf") and highs[i] >= tp_price:
-                    _execute_close(i, max(opens[i], tp_price), "Take Profit")
-                    pending_close = False
-                    wait_for_buy_reset = True
+                    elif sl_price > 0 and stop_check_price <= sl_price:
+                        reason_lbl = "Trailing Stop (Bảo vệ lãi)" if is_trailing_active else "Stop Loss"
+                        if config.sl_on_close and config.execution_mode == "next_open":
+                            pending_close = True
+                            pending_close_reason = reason_lbl
+                            wait_for_buy_reset = True
+                        else:
+                            _execute_close(i, closes[i] if config.sl_on_close else min(opens[i], sl_price), reason_lbl)
+                            pending_close = False
+                            wait_for_buy_reset = True
+                    elif tp_price < float("inf") and highs[i] >= tp_price:
+                        _execute_close(i, max(opens[i], tp_price), "Take Profit")
+                        pending_close = False
+                        wait_for_buy_reset = True
 
         elif shares > 0 and pos_side == -1:
             cur_trough_ref = closes[i] if config.sl_on_close else lows[i]
@@ -507,12 +537,12 @@ def run_backtest(
                     wait_for_short_reset = True
                 elif sl_price < float("inf") and stop_check_price >= sl_price:
                     reason_lbl = "Trailing Stop Short" if is_trailing_active else "Stop Loss Short"
-                    if config.sl_on_close:
+                    if config.sl_on_close and config.execution_mode == "next_open":
                         pending_close = True
                         pending_close_reason = reason_lbl
                         wait_for_short_reset = True
                     else:
-                        _execute_close(i, max(opens[i], sl_price), reason_lbl)
+                        _execute_close(i, closes[i] if config.sl_on_close else max(opens[i], sl_price), reason_lbl)
                         pending_close = False
                         wait_for_short_reset = True
                 elif tp_price > 0.0 and lows[i] <= tp_price:
@@ -754,15 +784,15 @@ def run_backtest(
             elif config.exit_mode == "any_bearish":
                 if any(active_bulls):
                     short_exit_signal, short_exit_reason = True, "Đảo chiều Tăng (Cover Short)"
-            elif config.exit_mode == "atr_only":
-                pass  # Pure ATR SL / TP exit (e.g., Gold Keltner 1.5/3.0 ATR)
+            elif config.exit_mode in ("atr_only", "chandelier_2atr"):
+                pass  # Pure ATR / Chandelier SL / TP exit
             else:
                 if pullback_short_exit:
                     short_exit_signal, short_exit_reason = True, pullback_short_exit
                 elif sum(1 for b in active_bulls if b) >= consensus_needed:
                     short_exit_signal, short_exit_reason = True, "Đồng thuận Đảo chiều Tăng (Cover)"
 
-        if config.exit_mode == "atr_only":
+        if config.exit_mode in ("atr_only", "chandelier_2atr"):
             sell_signal = False
             sell_reason = ""
 
@@ -791,7 +821,7 @@ def run_backtest(
                 if (i - entry_bar) >= min_hold_bars:
                     _execute_close(i, closes[i], sell_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
-            else:
+            elif (i - entry_bar + 1) >= min_hold_bars:
                 pending_close = True
                 pending_close_reason = sell_reason
                 pending_open_side = 0
@@ -800,7 +830,7 @@ def run_backtest(
                 if (i - entry_bar) >= min_hold_bars:
                     _execute_close(i, closes[i], short_exit_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
-            else:
+            elif (i - entry_bar + 1) >= min_hold_bars:
                 pending_close = True
                 pending_close_reason = short_exit_reason
                 pending_open_side = 0

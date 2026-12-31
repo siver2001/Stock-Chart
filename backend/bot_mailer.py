@@ -52,6 +52,9 @@ def send_password_reset_otp_email(to_email: str, otp_code: str, ip_address: str 
         f"{ip_note}\n\n"
         f"Nếu KHÔNG PHẢI bạn yêu cầu, hãy bỏ qua email này — kẻ gian không thể đổi mật khẩu nếu không có mã này."
     )
+    import html as _html
+    safe_ip_note = _html.escape(ip_note) if ip_note else ""
+    safe_otp = _html.escape(str(otp_code))
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; background: #0f141e; color: #e6edf3; padding: 24px; border-radius: 12px; border: 1px solid #262e40;">
       <h2 style="margin: 0 0 8px 0; color: #38bdf8;">🛡 Khôi phục mật khẩu Bot Trade</h2>
@@ -60,11 +63,11 @@ def send_password_reset_otp_email(to_email: str, otp_code: str, ip_address: str 
       </p>
       <div style="margin: 20px 0; padding: 18px; background: #161c28; border: 1px dashed #38bdf8; border-radius: 10px; text-align: center;">
         <div style="font-size: 12px; color: #94a3b8; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px;">Mã PIN xác nhận 6 số</div>
-        <div style="font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #34d399; font-family: monospace;">{otp_code}</div>
+        <div style="font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #34d399; font-family: monospace;">{safe_otp}</div>
       </div>
       <p style="font-size: 13px; color: #cbd5e1; line-height: 1.5;">
         ⏱ Mã có hiệu lực trong <strong>10 phút</strong> và tự hủy sau khi dùng hoặc sau 5 lần nhập sai.<br/>
-        🌐 {ip_note}
+        🌐 {safe_ip_note}
       </p>
       <hr style="border: none; border-top: 1px solid #262e40; margin: 16px 0;" />
       <p style="font-size: 12px; color: #64748b; margin: 0;">

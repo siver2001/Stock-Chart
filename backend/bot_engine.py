@@ -56,6 +56,7 @@ from bot_storage import (
     init_bot_db,
     list_accounts,
     list_equity_snapshots,
+    list_vn_holdings,
     load_mt5_bars,
     record_equity_snapshot,
     record_signal,
@@ -64,6 +65,7 @@ from bot_storage import (
     rollback_rejected_mt5_pyramid,
     run_vault_atomic,
     set_runtime_setting,
+    update_vn_holding,
     vault_batch,
 )
 from bot_telegram import (
@@ -288,7 +290,7 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
     "vn_sniper_1d": {
         "id": "vn_sniper_1d",
         "rank": 4,
-        "name": "🏅 TOP 4 (Win 88%) · Cổ phiếu VN Bắn Tỉa 5CB (VNI>MA50 + 5CB 20p + OBV + Z-Score)",
+        "name": "🏅 TOP 4 V3.6 (PF 3.68) · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chandelier 2.0×ATR)",
         "market": "VN_STOCK",
         "timeframe": "1D",
         "htf_timeframe": "",
@@ -303,18 +305,21 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_spike_guard": 3.0,
         "default_direction": "LONG",
         "partial_tp_r": 0.0,
-        "trail_atr_mult": 0.0,
+        "trail_atr_mult": 2.0,
         "trail_after_partial_only": False,
+        "vn_close_sl_pct": 7.0,
+        "vn_be_trigger_pct": 5.0,
+        "vn_be_lock_pct": 0.5,
         "universe": list(SCREENER_PRESET_UNIVERSES["VN30"]),
         "dynamic_vn": True,
         "fee_maker": 0.0015,
-        "fee_taker": 0.0015,
+        "fee_taker": 0.0025,
         "default_funding_8h": 0.0,
-        "backtest_win_rate": 88.0,
-        "backtest_pf": 2.45,
-        "backtest_ann_pct": 22.0,
+        "backtest_win_rate": 48.0,
+        "backtest_pf": 3.68,
+        "backtest_ann_pct": 13.1,
         "backtest_max_dd": -11.0,
-        "summary": "Bắn Tỉa 5CB Win 88% (VNI>MA50 + 5 chỉ báo 20 phiên + MA100 + OBV + Z-Score · Chốt bảo toàn lãi khi hết xu hướng EMA20 / MACD+OBV) · Chỉ báo mua cổ phiếu VN & cảnh báo Telegram",
+        "summary": "TOP 4 V3.6 Cổ phiếu VN (49 mã 6Y · Tiền mặt 0% Margin · T+2.5): Vào VNI>MA50 + 5CB(20p)≥3 + MA100 + OBV + Z≤-1.5 · Thoát Hòa vốn @+5% (+0.5%) + Chandelier Trail 2.0×ATR (bỏ trần TP +20%, SL đóng cửa -7%) → +13.1%/năm, PF 3.68 (IS 3.68 / OOS 3.67), DD -11.0%, tương quan ~0 với Vàng/Crypto/Mỹ!",
     },
     "bot_crypto_4h1d_2way": {
         "id": "bot_crypto_4h1d_2way",
@@ -1632,36 +1637,24 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                 score_text = f"V2 Death-Cross Bear Core SHORT ({symbol.upper()}): ST↓ + <EMA50 + KER={ker10_u:.2f} + Vol×{vol_risk_mult:.2f} · Trail 3×ATR"
 
     elif strategy_id == "vn_sniper_1d":
-        # Bắn Tỉa 5CB Win 88%: VNI>MA50 + 5CB(20 phiên >=3/5) + MA100 + OBV + Z-Score
+        # TOP 4 V3.6 VN Bắn Tỉa (49 mã 6Y 2021-2026, T+2.5, 0% Margin):
+        # Vào: VNI>MA50 + 5CB(20p >=3/5) + MA100 + OBV + Z-Score <= -1.5
+        # Thoát V3.6: Bỏ chốt non EMA20/MACD & bỏ trần TP +20% -> Hòa vốn @+5% (+0.5%) + Chandelier Trail 2.0xATR + SL đóng cửa -7%
+        # (CAGR +2.5% -> +13.1%/yr, PF 1.50 -> 3.68 [IS 3.68 / OOS 3.67], Calmar 1.19, Sharpe 1.53, DD -11.0%)
         ma100 = close_s.rolling(100, min_periods=50).mean()
         ma100_ok = bool(not np.isnan(ma100.iloc[eval_idx]) and eval_close > float(ma100.iloc[eval_idx]))
-        ema20_s = close_s.ewm(span=20, adjust=False).mean()
-        ema20_v = float(ema20_s.iloc[eval_idx]) if not np.isnan(ema20_s.iloc[eval_idx]) else eval_close
-        cm_macd_v = float(df["cm_macd"].iloc[eval_idx]) if "cm_macd" in df.columns and not np.isnan(df["cm_macd"].iloc[eval_idx]) else 0.0
-        cm_sig_v = float(df["cm_signal"].iloc[eval_idx]) if "cm_signal" in df.columns and not np.isnan(df["cm_signal"].iloc[eval_idx]) else 0.0
         _, vni_status = get_vni_regime_data()
         vni_ok = bool(vni_status.get("is_bullish", True))
         obv_b = bool(obv_buy_arr[eval_idx]) if obv_buy_arr is not None else False
         z_b = bool(z_buy_arr[eval_idx]) if z_buy_arr is not None else (z_val <= -1.5)
-        exit_long_signal = bool(z_val >= 1.5)
-        # Profit-Protection Exhaustion Exit (5Y VN100 DD -15.0%->-11.2%, WR 57.4%->63.2%; VN30 PF 1.18->1.61, WR 65.2%->73.9%):
-        # Preserve accrued profit when trend/volume exhausts before reaching TP +20% or Z >= +1.5!
-        vn_macd_obv_exhaust = (cm_macd_v < cm_sig_v) and (not obv_b)
-        vn_ema20_exhaust = eval_close < ema20_v
-        if vn_macd_obv_exhaust:
-            profit_protect_long = True
-            profit_protect_min_pct = 2.0
-            profit_protect_reason = "PROFIT_PROTECT_MACD_OBV"
-        elif vn_ema20_exhaust:
-            profit_protect_long = True
-            profit_protect_min_pct = 3.0
-            profit_protect_reason = "PROFIT_PROTECT_EMA20"
+        exit_long_signal = False
         if ma100_ok and vni_ok and (c5_b20_max >= 3) and obv_b and z_b and direction in ("BOTH", "LONG"):
             signal_side = "LONG"
             stop_loss = round(live_price * 0.93, 2)
-            hard_stop = round(live_price * 0.91, 2)
-            take_profit = round(live_price * 1.20, 2)
-            score_text = f"Bắn Tỉa 5CB ({c5_b20_max}/5 trong 20p) + VNI↑ + MA100↑ + OBV↑ + Z={z_val:.2f}"
+            hard_stop = 0.0  # EOD Close SL -7% & Chandelier 2.0xATR after T+2.5 (avoid intrabar wick shakeout)
+            sizing_stop = stop_loss
+            take_profit = 0.0  # No +20% cap: ride VN super-waves with BE@+5% + Chandelier 2.0xATR!
+            score_text = f"V3.6 Bắn Tỉa 5CB ({c5_b20_max}/5 trong 20p) + VNI↑ + MA100↑ + OBV↑ + Z={z_val:.2f} · BE@+5% + Chand 2×ATR"
 
     return {
         "symbol": symbol,
@@ -3393,6 +3386,20 @@ def _run_bot_cycle_impl(
         accounts = list_accounts(user_id)
 
     if not accounts:
+        if inject_evaluations is None:
+            try:
+                now_empty = _utc_now()
+                with db_conn() as conn:
+                    vn_uids = [str(r["user_id"]) for r in conn.execute("SELECT DISTINCT user_id FROM vn_holdings WHERE status = 'OPEN'").fetchall()]
+                if user_id:
+                    vn_uids = [u for u in vn_uids if u == user_id]
+                for u_vn in vn_uids:
+                    try:
+                        maybe_send_vn_holdings_eod_alert(u_vn, now_dt=now_empty, force_send=False)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
         return {"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0}
 
     scan_jobs: Dict[Tuple[str, str], str] = {}
@@ -3603,7 +3610,31 @@ def _run_bot_cycle_impl(
                     return (cur_last <= sl_level * 0.995), cur_last
                 return (cur_last >= sl_level * 1.005), cur_last
 
-            if side == "LONG":
+            if side == "LONG" and strat_id == "vn_sniper_1d":
+                # V3.6 VN Sniper Exit Engine: exact VN trading-session T+2.5 + closed-bar peak ONLY (never intraday live_p!)
+                vn_now_dt = now_dt + timedelta(hours=7)
+                vn_open_d = (opened_dt + timedelta(hours=7)).date()
+                vn_cur_d = vn_now_dt.date()
+                vn_sess_held = sum(
+                    1 for k in range(1, max(0, (vn_cur_d - vn_open_d).days) + 1)
+                    if (vn_open_d + timedelta(days=k)).weekday() < 5
+                )
+                vn_t25_ok = (vn_sess_held >= 3) or (vn_sess_held == 2 and vn_now_dt.hour >= 13)
+                vn_best = max(float(pos.get("best_price") or entry_p), eval_h if bar_after_open else entry_p)
+                vn_be_locked = (close_sl > entry_p) or (bar_after_open and vn_t25_ok and eval_c >= entry_p * 1.05)
+                vn_base_sl = round(entry_p * 0.93, 2)
+                vn_be_sl = round(entry_p * 1.005, 2) if vn_be_locked else 0.0
+                vn_chand_sl = round(vn_best - 2.0 * cur_atr, 2) if cur_atr > 0 else 0.0
+                vn_eff_sl = max(vn_base_sl, vn_be_sl, vn_chand_sl)
+                if bar_after_open and vn_t25_ok and vn_eff_sl > 0 and eval_c <= vn_eff_sl:
+                    if vn_chand_sl >= max(vn_base_sl, vn_be_sl):
+                        exit_reason = "VN_CHANDELIER_2ATR"
+                    elif vn_be_locked and vn_be_sl >= vn_base_sl:
+                        exit_reason = "VN_BE_LOCK_05"
+                    else:
+                        exit_reason = "VN_CLOSE_SL_7PCT"
+                    exit_p = eval_c
+            elif side == "LONG":
                 # On LIVE Binance/MT5, server holds STOP_MARKET (MARK_PRICE) — do NOT defeat wick-hunt
                 # protection using an old Last-Price eval_l/eval_h wick! Use MARK_PRICE confirmation before backstop close.
                 raw_sl_hit = (hard_sl > 0) and (live_p <= hard_sl or ((not is_live_managed) and bar_after_open and eval_l <= hard_sl))
@@ -3621,7 +3652,13 @@ def _run_bot_cycle_impl(
                     exit_p = sl_exec_px
                 elif tp_hit:
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", max(tp, live_p) if live_p >= tp else tp
-                elif close_sl > 0 and bar_after_open and eval_c <= close_sl:
+                elif (
+                    close_sl > 0
+                    and bar_after_open
+                    and eval_c <= close_sl
+                    and (hard_sl <= 0 or close_sl > hard_sl * 1.0001)
+                    and live_p <= close_sl * 1.002
+                ):
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif pos_kind == "MR":
                     # MR Dip-Buyer / BullMR exits independently from Trend rules (Gold 3D / Crypto 10D / US 16D)!
@@ -3680,7 +3717,13 @@ def _run_bot_cycle_impl(
                     exit_p = sl_exec_px
                 elif tp_hit:
                     exit_reason, exit_p = "HARD_TAKE_PROFIT", min(tp, live_p) if live_p <= tp else tp
-                elif close_sl > 0 and bar_after_open and eval_c >= close_sl:
+                elif (
+                    close_sl > 0
+                    and bar_after_open
+                    and eval_c >= close_sl
+                    and (hard_sl <= 0 or close_sl < hard_sl * 0.9999)
+                    and live_p >= close_sl * 0.998
+                ):
                     exit_reason, exit_p = "CLOSE_SL_ATR", eval_c
                 elif bar_after_open and ev.get("exit_short_signal"):
                     exit_reason, exit_p = "SIGNAL_EXIT", live_p
@@ -3720,7 +3763,9 @@ def _run_bot_cycle_impl(
                     open_symbols[sym] = side
                     open_kinds[sym] = pos_kind
                     existing_notional += float(pos.get("notional_usd") or 0.0)
-                    current_open_risk_usd += _calc_position_open_risk_usd(pos)
+                    r_fail = _calc_position_open_risk_usd(pos)
+                    current_open_risk_usd += r_fail
+                    same_side_open_risk_usd[side] = same_side_open_risk_usd.get(side, 0.0) + r_fail
                     total_upnl += float(pos.get("unrealized_pnl_usd") or 0.0)
             else:
                 # 2-Tier / 3-Tier Asymmetric Scale-Out + SL Lock + Chandelier Runner
@@ -3968,7 +4013,7 @@ def _run_bot_cycle_impl(
                         else:
                             new_hard_sl = be_lock_sl
                             new_close_sl = max(new_close_sl, be_lock_sl) if side == "LONG" else (min(new_close_sl, be_lock_sl) if new_close_sl > 0 else be_lock_sl)
-                            if _is_mt5_bridge_account(acct):
+                            if _is_mt5_bridge_account(acct) and mt5_sess_open_for_acct:
                                 enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                             _notify_security_throttled(
                                 uid,
@@ -4026,7 +4071,7 @@ def _run_bot_cycle_impl(
                         else:
                             new_hard_sl = step_sl
                             new_close_sl = max(new_close_sl, step_sl) if side == "LONG" else (min(new_close_sl, step_sl) if new_close_sl > 0 else step_sl)
-                            if _is_mt5_bridge_account(acct):
+                            if _is_mt5_bridge_account(acct) and mt5_sess_open_for_acct:
                                 enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                             _notify_security_throttled(
                                 uid,
@@ -4210,7 +4255,24 @@ def _run_bot_cycle_impl(
                     and ((not side_trail_after_partial) or partial_done)
                     and trail_r_ready
                 )
-                if side == "LONG":
+                if side == "LONG" and strat_id == "vn_sniper_1d":
+                    # V3.6 VN Sniper: persist closed-bar peak, BE@+5% (+0.5%) in stop_loss_price & live Chandelier 2.0xATR floor
+                    vn_now_u = now_dt + timedelta(hours=7)
+                    vn_od_u = (opened_dt + timedelta(hours=7)).date()
+                    vn_cd_u = vn_now_u.date()
+                    vn_s_u = sum(
+                        1 for k in range(1, max(0, (vn_cd_u - vn_od_u).days) + 1)
+                        if (vn_od_u + timedelta(days=k)).weekday() < 5
+                    )
+                    vn_t25_u = (vn_s_u >= 3) or (vn_s_u == 2 and vn_now_u.hour >= 13)
+                    best_p = max(float(pos.get("best_price") or entry_p), eval_h if bar_after_open else entry_p)
+                    vn_base_sl_u = round(entry_p * 0.93, 2)
+                    vn_be_now = (new_close_sl > entry_p) or (bar_after_open and vn_t25_u and eval_c >= entry_p * 1.05)
+                    vn_be_sl_u = round(entry_p * 1.005, 2) if vn_be_now else 0.0
+                    vn_chand_u = round(best_p - 2.0 * cur_atr, 2) if cur_atr > 0 else 0.0
+                    new_close_sl = max(new_close_sl, vn_base_sl_u, vn_be_sl_u)
+                    new_hard_sl = max(new_close_sl, vn_chand_u)
+                elif side == "LONG":
                     if trail_allowed:
                         cand_sl = round(min(best_p - side_trail_mult * cur_atr, live_p * 0.998), 6)
                         if cand_sl > new_hard_sl:
@@ -4911,6 +4973,13 @@ def _run_bot_cycle_impl(
 
     if inject_evaluations is None:
         seen_uids = {str(a.get("user_id") or "") for a in accounts if a.get("user_id")}
+        try:
+            with db_conn() as conn:
+                for r_vn_u in conn.execute("SELECT DISTINCT user_id FROM vn_holdings WHERE status = 'OPEN'").fetchall():
+                    if r_vn_u["user_id"]:
+                        seen_uids.add(str(r_vn_u["user_id"]))
+        except Exception:
+            pass
 
         def _post_cycle_snapshots_and_digests() -> None:
             for uid_rem in seen_uids:
@@ -4940,6 +5009,10 @@ def _run_bot_cycle_impl(
                     pass
                 try:
                     maybe_send_daily_digest(uid_rem, now_dt=now_dt)
+                except Exception:
+                    pass
+                try:
+                    maybe_send_vn_holdings_eod_alert(uid_rem, now_dt=now_dt, force_send=False)
                 except Exception:
                     pass
 
@@ -6216,9 +6289,11 @@ def build_live_analytics(
                     SELECT p.*
                     FROM bot_positions p
                     WHERE p.account_id IN ({ph}) AND p.status = 'CLOSED'
+                      AND (p.closed_at = '' OR p.closed_at >= ?)
+                      AND COALESCE(p.exit_reason, '') NOT IN ('MT5_OPEN_REJECTED', 'MT5_OPEN_EXPIRED_TTL', 'MT5_OPEN_UNACKED_EXPIRED')
                     ORDER BY p.closed_at DESC
                     """,
-                    tuple(aids),
+                    (*aids, cutoff_iso),
                 ).fetchall()
             ]
             open_positions = [
@@ -6425,10 +6500,11 @@ def handle_telegram_command(
     reply = ""
     if cmd in ("/start", "/help"):
         reply = (
-            "<b>🤖 ĐIỀU KHIỂN BOT TRADE V3.4 (2 CHIỀU)</b>\n"
+            "<b>🤖 ĐIỀU KHIỂN BOT TRADE V3.6 (2 CHIỀU)</b>\n"
             "• <code>/status</code> — Số dư 3 ví LIVE, trạng thái VPS Exness &amp; pha thị trường\n"
             "• <code>/pos</code> — Toàn bộ vị thế đang mở, PnL nổi, SL/StepSL/TP\n"
             "• <code>/pnl</code> — Lãi/lỗ thực tế, TWR%, Win Rate, PF, Slippage\n"
+            "• <code>/vn</code> — Trợ lý Cổ phiếu VN: T+2.5, Hòa vốn @+5%, Chandelier 2.0×ATR\n"
             "• <code>/rebal</code> — Tính số tiền cân bằng vốn 3 ví (Rebalance V3.4)\n"
             "• <code>/pause</code> — Tạm dừng quét tự động 24/7\n"
             "• <code>/resume</code> — Bật lại quét tự động 24/7"
@@ -6511,6 +6587,9 @@ def handle_telegram_command(
         if slp.get("samples_count", 0) > 0:
             lines.append(f"⚡ Trượt giá TB: <b>{slp['avg_slippage_bps']:+.1f} bps</b> ({slp['samples_count']} mẫu)")
         reply = "\n".join(lines)
+    elif cmd == "/vn":
+        vn_eval = evaluate_vn_holdings(user_id, now_dt=dt)
+        reply = format_vn_holdings_telegram_html(vn_eval)
     elif cmd == "/rebal":
         accts = list_accounts(user_id)
         z = "LIVE" if any(_is_live_zone_account(a) for a in accts) else "TEST"
@@ -6589,3 +6668,493 @@ def poll_telegram_commands_all_users(now_dt: Optional[datetime] = None) -> Dict[
         if max_uid > 0:
             set_runtime_setting(offset_key, str(max_uid))
     return {"ok": True, "processed": processed}
+
+
+# ---------------------------------------------------------------------------
+# V3.6 VN Stock Holding Exit Assistant (T+2.5 + BE@+5% + Chandelier 2.0xATR)
+# ---------------------------------------------------------------------------
+
+def _fmt_vnd_short(vnd: float) -> str:
+    val = float(vnd or 0.0)
+    sign = "+" if val > 0 else ("-" if val < 0 else "")
+    av = abs(val)
+    if av >= 1_000_000_000:
+        return f"{sign}{av / 1_000_000_000:.2f} tỷ"
+    if av >= 1_000_000:
+        return f"{sign}{av / 1_000_000:.2f} tr"
+    return f"{sign}{av:,.0f}đ"
+
+
+def evaluate_vn_holdings(
+    user_id: str,
+    now_dt: Optional[datetime] = None,
+    inject_ohlcv: Optional[Dict[str, pd.DataFrame]] = None,
+    inject_vni: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Evaluates all VN stock holdings for `user_id` under V3.6 verified rules:
+    - Exact T+2.5 settlement countdown from real VN trading dates
+    - Peak price tracked automatically from buy_date forward
+    - Break-Even Lock: once EOD close >= entry * (1 + be_trigger_pct/100) [default +5%],
+      locks BE stop at entry * (1 + be_lock_pct/100) [default +0.5%]
+    - Chandelier Trail: peak_price - trail_atr_mult * WilderATR(14) [default 2.0xATR], no TP cap!
+    - EOD Close SL: entry * (1 - sl_pct/100) [default -7%]
+    - Net PnL strictly deducts 0.15% buy fee + 0.15% sell fee + 0.10% VN sell tax (0.40% RT)
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    vn_now = dt + timedelta(hours=7)
+    vn_today = vn_now.strftime("%Y-%m-%d")
+
+    all_rows = list_vn_holdings(user_id)
+    open_rows = [r for r in all_rows if str(r.get("status") or "").upper() == "OPEN"]
+    closed_rows = [r for r in all_rows if str(r.get("status") or "").upper() == "CLOSED"]
+
+    if inject_vni is not None:
+        vni_status = dict(inject_vni)
+    else:
+        try:
+            _, vni_status = get_vni_regime_data()
+        except Exception:
+            vni_status = {"is_bullish": True, "close": 0.0, "ma50": 0.0, "diff_pct": 0.0}
+
+    # Fetch 1D OHLCV concurrently for all unique OPEN VN symbols
+    uniq_syms = sorted({str(r["symbol"]).upper().strip() for r in open_rows if r.get("symbol")})
+    dfs: Dict[str, pd.DataFrame] = {}
+    if inject_ohlcv is not None:
+        for s in uniq_syms:
+            if s in inject_ohlcv and inject_ohlcv[s] is not None:
+                dfs[s] = inject_ohlcv[s].copy()
+    elif uniq_syms:
+        start_str = (vn_now - timedelta(days=260)).strftime("%Y-%m-%d")
+        end_str = (vn_now + timedelta(days=1)).strftime("%Y-%m-%d")
+
+        def _fetch_one(sym_s: str) -> Tuple[str, Optional[pd.DataFrame]]:
+            try:
+                df_i, orig_i = fetch_ohlcv(sym_s, start_date=start_str, end_date=end_str, interval="1D")
+                if df_i is not None and len(df_i) >= 15 and "demo" not in str(orig_i or "").lower():
+                    return sym_s, df_i
+            except Exception:
+                pass
+            return sym_s, None
+
+        with ThreadPoolExecutor(max_workers=min(6, len(uniq_syms))) as ex:
+            for sym_s, df_i in ex.map(_fetch_one, uniq_syms):
+                if df_i is not None:
+                    dfs[sym_s] = df_i
+
+    evaluated_open: List[Dict[str, Any]] = []
+    total_cost_vnd = 0.0
+    total_market_vnd = 0.0
+    total_net_pnl_vnd = 0.0
+    sell_count = 0
+    warn_count = 0
+    newly_be_locked_ids: List[str] = []
+
+    for r in open_rows:
+        hid = str(r["id"])
+        sym = str(r["symbol"]).upper().strip()
+        ep = float(r.get("entry_price") or 0.0)
+        qty = float(r.get("qty") or 0.0)
+        buy_date = str(r.get("buy_date") or vn_today)[:10]
+        stored_peak = float(r.get("peak_price") or ep)
+        stored_be = bool(int(r.get("be_locked") or 0))
+        sl_pct = float(r.get("sl_pct") or 7.0)
+        be_trig_pct = float(r.get("be_trigger_pct") or 5.0)
+        be_lock_pct = float(r.get("be_lock_pct") or 0.5)
+        trail_mult = float(r.get("trail_atr_mult") or 2.0)
+
+        df = dfs.get(sym)
+        cur_price = ep
+        cur_close = ep
+        last_bar_date = buy_date
+        atr14 = round(ep * 0.025, 3)
+        peak_price = max(ep, stored_peak)
+        be_locked = stored_be
+        sessions_after_buy = 0
+        data_ok = False
+
+        if df is not None and len(df) >= 15:
+            d = df.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
+            # CRITICAL UNIT PARITY: data_provider.fetch_ohlcv multiplies VN stock OHLC by 1000 (full VND, e.g. 27500),
+            # whereas vn_holdings stores entry_price on thousands-VND chart scale (e.g. 27.5). Normalize cleanly!
+            med_c = float(pd.to_numeric(d["close"], errors="coerce").median() or 0.0)
+            if med_c >= 500.0:
+                for col_px in ("open", "high", "low", "close"):
+                    if col_px in d.columns:
+                        d[col_px] = pd.to_numeric(d[col_px], errors="coerce") / 1000.0
+            d["dstr"] = (pd.to_datetime(d["timestamp"], unit="ms", utc=True) + pd.Timedelta(hours=7)).dt.strftime("%Y-%m-%d")
+            d = d.drop_duplicates("dstr", keep="last").reset_index(drop=True)
+            c = d["close"].to_numpy(dtype=float)
+            h = d["high"].to_numpy(dtype=float)
+            l = d["low"].to_numpy(dtype=float)
+            tr = np.maximum(h - l, np.maximum(np.abs(h - np.roll(c, 1)), np.abs(l - np.roll(c, 1))))
+            tr[0] = h[0] - l[0]
+            atr_s = pd.Series(tr).ewm(alpha=1.0 / 14.0, adjust=False).mean().to_numpy(dtype=float)
+            atr14 = round(float(atr_s[-1]), 3) if np.isfinite(atr_s[-1]) and atr_s[-1] > 0 else round(ep * 0.025, 3)
+            cur_price = round(float(c[-1]), 3)
+            cur_close = cur_price
+            last_bar_date = str(d["dstr"].iloc[-1])
+            data_ok = True
+
+            # Closed-bar view excludes today's still-forming bar before HOSE/HNX ATC settles (14:45 VN)
+            is_today_eod_closed = (vn_now.hour * 60 + vn_now.minute) >= (14 * 60 + 45)
+            d_closed = d if is_today_eod_closed else d[d["dstr"] < vn_today]
+
+            since_df = d[d["dstr"] >= buy_date]
+            after_df = d[d["dstr"] > buy_date]
+            sessions_after_buy = int(len(after_df))
+            if len(since_df) > 0:
+                hist_peak = float(since_df["high"].max())
+                peak_price = round(max(peak_price, hist_peak, cur_price), 3)
+            else:
+                peak_price = round(max(peak_price, cur_price), 3)
+
+            # Lock BE strictly from CLOSED eligible bars (>= T+2) so intraday UI reads never prematurely lock BE!
+            after_closed = d_closed[d_closed["dstr"] > buy_date]
+            if len(after_closed) >= 2:
+                be_bar_closes = after_closed["close"].iloc[1:]
+                if len(be_bar_closes) > 0 and float(be_bar_closes.max()) >= ep * (1.0 + be_trig_pct / 100.0):
+                    be_locked = True
+        else:
+            # Fallback calendar weekday estimate if API briefly offline
+            try:
+                bd_dt = datetime.strptime(buy_date, "%Y-%m-%d").date()
+                cur_d = vn_now.date()
+                if cur_d > bd_dt:
+                    days_delta = (cur_d - bd_dt).days
+                    sessions_after_buy = sum(
+                        1 for k in range(1, days_delta + 1)
+                        if (bd_dt + timedelta(days=k)).weekday() < 5
+                    )
+            except Exception:
+                sessions_after_buy = 0
+
+        # T+2.5 settlement check: buy T+0 -> shares arrive afternoon of T+2 (13:00 VN) -> sellable T+2 >=13:00 or T+3+
+        if sessions_after_buy >= 3:
+            t25_ready = True
+            t25_label = f"T+{sessions_after_buy} · Sẵn sàng bán"
+        elif sessions_after_buy == 2:
+            if (last_bar_date < vn_today) or (vn_now.hour >= 13):
+                t25_ready = True
+                t25_label = "T+2.5 · Đã về hàng (Sẵn sàng bán)"
+            else:
+                t25_ready = False
+                t25_label = "T+2 · Chờ 13:00 chiều nay về hàng"
+        else:
+            t25_ready = False
+            rem_s = max(1, 2 - sessions_after_buy)
+            t25_label = f"T+{sessions_after_buy} · Đang khóa T+2.5 (còn ~{rem_s} phiên)"
+
+        if data_ok and t25_ready and (not be_locked) and (
+            (last_bar_date < vn_today) or ((vn_now.hour * 60 + vn_now.minute) >= (14 * 60 + 45))
+        ) and cur_close >= ep * (1.0 + be_trig_pct / 100.0):
+            be_locked = True
+
+        # Persist peak/BE state upgrades cleanly ONLY if data_ok and values actually changed
+        patch: Dict[str, Any] = {}
+        if data_ok and peak_price > stored_peak + 1e-4:
+            patch["peak_price"] = peak_price
+        if data_ok and be_locked and (not stored_be):
+            patch["be_locked"] = True
+            newly_be_locked_ids.append(hid)
+        if patch:
+            try:
+                update_vn_holding(hid, user_id, patch)
+            except Exception:
+                pass
+
+        hard_close_sl = round(ep * (1.0 - sl_pct / 100.0), 2)
+        be_trigger_price = round(ep * (1.0 + be_trig_pct / 100.0), 2)
+        be_sl_price = round(ep * (1.0 + be_lock_pct / 100.0), 2)
+        chandelier_sl = round(max(0.0, peak_price - trail_mult * atr14), 2)
+        active_be_floor = be_sl_price if be_locked else 0.0
+        effective_stop = round(max(hard_close_sl, active_be_floor, chandelier_sl), 2)
+
+        if chandelier_sl >= max(hard_close_sl, active_be_floor):
+            stop_source = "CHANDELIER"
+            stop_source_label = f"Chandelier {trail_mult:g}×ATR"
+        elif be_locked and active_be_floor >= hard_close_sl:
+            stop_source = "BE_LOCK"
+            stop_source_label = f"Hòa vốn BE (+{be_lock_pct:g}%)"
+        else:
+            stop_source = "CLOSE_SL"
+            stop_source_label = f"SL đóng cửa (-{sl_pct:g}%)"
+
+        dist_to_stop_pct = round(((cur_price - effective_stop) / max(cur_price, 1e-9)) * 100.0, 2) if cur_price > 0 else 0.0
+        locked_profit_pct = round(((effective_stop / max(ep, 1e-9)) - 1.0) * 100.0, 2) if ep > 0 else 0.0
+
+        cost_vnd = round(ep * 1000.0 * qty * 1.0015, 0)
+        market_vnd = round(cur_price * 1000.0 * qty, 0)
+        net_sell_vnd = round(market_vnd * (1.0 - 0.0025), 0)
+        net_pnl_vnd = round(net_sell_vnd - cost_vnd, 0)
+        net_pnl_pct = round(((net_sell_vnd / max(cost_vnd, 1.0)) - 1.0) * 100.0, 2)
+        gross_pnl_pct = round(((cur_price / max(ep, 1e-9)) - 1.0) * 100.0, 2)
+
+        total_cost_vnd += cost_vnd
+        total_market_vnd += market_vnd
+        total_net_pnl_vnd += net_pnl_vnd
+
+        if not data_ok:
+            signal_code = "DATA_UNAVAILABLE"
+            signal_label = "⚠️ Tạm mất dữ liệu giá"
+            signal_action = "Không tải được dữ liệu VNDIRECT lúc này — tạm giữ nguyên trạng thái, không phát cảnh báo bán giả."
+            severity = "info"
+        elif not t25_ready:
+            signal_code = "LOCKED_T25"
+            signal_label = f"⏳ {t25_label}"
+            signal_action = "Chờ hàng về T+2.5; theo dõi mốc SL đóng cửa."
+            severity = "info"
+        elif cur_close <= effective_stop:
+            sell_count += 1
+            severity = "danger"
+            if stop_source == "CHANDELIER":
+                signal_code = "SELL_CHANDELIER"
+                signal_label = f"🔥 CHỐT SÓNG CHANDELIER ({effective_stop:.2f})"
+                signal_action = f"Giá đóng cửa ({cur_close:.2f}) ≤ Chandelier {trail_mult:g}×ATR ({effective_stop:.2f}) — Đặt bán ATO/LO phiên sáng mai!"
+            elif stop_source == "BE_LOCK":
+                signal_code = "SELL_BE_STOP"
+                signal_label = f"🛡️ CHẠM HÒA VỐN BE ({effective_stop:.2f})"
+                signal_action = f"Giá đóng cửa ({cur_close:.2f}) ≤ Chặn hòa vốn +{be_lock_pct:g}% ({effective_stop:.2f}) — Bán bảo toàn gốc phiên sáng mai!"
+            else:
+                signal_code = "SELL_CLOSE_SL"
+                signal_label = f"🚨 CẮT LỖ -{sl_pct:g}% ({effective_stop:.2f})"
+                signal_action = f"Giá đóng cửa ({cur_close:.2f}) ≤ SL -{sl_pct:g}% ({effective_stop:.2f}) — Kỷ luật cắt lỗ phiên sáng mai!"
+        elif dist_to_stop_pct <= 2.0:
+            warn_count += 1
+            severity = "warn"
+            signal_code = "WARN_NEAR_STOP"
+            signal_label = f"⚠️ SÁT ĐƯỜNG CHẶN ({dist_to_stop_pct:+.1f}%)"
+            signal_action = f"Chỉ còn cách {stop_source_label} ({effective_stop:.2f}) đúng {dist_to_stop_pct:.1f}% — Theo dõi sát phiên ATC 14:30!"
+        elif be_locked:
+            severity = "success"
+            signal_code = "HOLD_TRAILING"
+            signal_label = f"🚀 GỒNG SÓNG (Khóa {locked_profit_pct:+.1f}%)"
+            signal_action = f"Lệnh đã an toàn (BE khóa ≥+{be_lock_pct:g}%) · Tiếp tục thả gồng theo {stop_source_label} ({effective_stop:.2f}), không chặn trần TP!"
+        else:
+            severity = "neutral"
+            signal_code = "HOLD_SAFE"
+            signal_label = "🟢 GIỮ LỆNH (VNI↑)" if vni_status.get("is_bullish", True) else "🟡 GIỮ · LƯU Ý VNI<MA50"
+            signal_action = f"Tiếp tục giữ · Chạm {be_trigger_price:.2f} (+{be_trig_pct:g}%) sẽ tự khóa Hòa vốn +{be_lock_pct:g}%."
+
+        evaluated_open.append({
+            "id": hid,
+            "symbol": sym,
+            "entry_price": ep,
+            "current_price": cur_price,
+            "peak_price": peak_price,
+            "qty": qty,
+            "buy_date": buy_date,
+            "last_bar_date": last_bar_date,
+            "data_ok": data_ok,
+            "sessions_after_buy": sessions_after_buy,
+            "t25_ready": t25_ready,
+            "t25_label": t25_label,
+            "atr14": atr14,
+            "sl_pct": sl_pct,
+            "be_trigger_pct": be_trig_pct,
+            "be_lock_pct": be_lock_pct,
+            "trail_atr_mult": trail_mult,
+            "be_locked": be_locked,
+            "newly_be_locked": hid in newly_be_locked_ids,
+            "hard_close_sl": hard_close_sl,
+            "be_trigger_price": be_trigger_price,
+            "be_sl_price": be_sl_price,
+            "chandelier_sl": chandelier_sl,
+            "effective_stop": effective_stop,
+            "stop_source": stop_source,
+            "stop_source_label": stop_source_label,
+            "dist_to_stop_pct": dist_to_stop_pct,
+            "locked_profit_pct": locked_profit_pct,
+            "cost_vnd": cost_vnd,
+            "market_vnd": market_vnd,
+            "net_pnl_vnd": net_pnl_vnd,
+            "net_pnl_pct": net_pnl_pct,
+            "gross_pnl_pct": gross_pnl_pct,
+            "signal_code": signal_code,
+            "signal_label": signal_label,
+            "signal_action": signal_action,
+            "severity": severity,
+            "note": str(r.get("note") or ""),
+            "last_alert_date": str(r.get("last_alert_date") or ""),
+            "last_alert_type": str(r.get("last_alert_type") or ""),
+        })
+
+    # Sort urgent SELL/WARN first, then highest PnL
+    prio_map = {"danger": 0, "warn": 1, "success": 2, "neutral": 3, "info": 4}
+    evaluated_open.sort(key=lambda x: (prio_map.get(x["severity"], 9), -float(x["net_pnl_pct"])))
+
+    evaluated_closed: List[Dict[str, Any]] = []
+    realized_vnd_total = 0.0
+    for r in closed_rows[:50]:
+        ep = float(r.get("entry_price") or 0.0)
+        xp = float(r.get("exit_price") or ep)
+        qty = float(r.get("qty") or 0.0)
+        cost_c = round(ep * 1000.0 * qty * 1.0015, 0)
+        proc_c = round(xp * 1000.0 * qty * (1.0 - 0.0025), 0)
+        pnl_c = round(proc_c - cost_c, 0)
+        pnl_p = round(((proc_c / max(cost_c, 1.0)) - 1.0) * 100.0, 2)
+        realized_vnd_total += pnl_c
+        evaluated_closed.append({
+            "id": str(r["id"]),
+            "symbol": str(r["symbol"]).upper(),
+            "entry_price": ep,
+            "exit_price": xp,
+            "peak_price": float(r.get("peak_price") or max(ep, xp)),
+            "qty": qty,
+            "buy_date": str(r.get("buy_date") or ""),
+            "exit_date": str(r.get("exit_date") or ""),
+            "exit_reason": str(r.get("exit_reason") or "Chốt tay"),
+            "net_pnl_vnd": pnl_c,
+            "net_pnl_pct": pnl_p,
+            "note": str(r.get("note") or ""),
+        })
+
+    vni_diff = vni_status.get("diff_ma50_pct")
+    if vni_diff is None:
+        vni_diff = vni_status.get("diff_pct") or 0.0
+    total_net_pnl_pct = round((total_net_pnl_vnd / max(total_cost_vnd, 1.0)) * 100.0, 2) if total_cost_vnd > 0 else 0.0
+    return {
+        "vn_today": vn_today,
+        "vn_time_str": vn_now.strftime("%d/%m/%Y %H:%M"),
+        "vni_regime": {
+            "is_bullish": bool(vni_status.get("is_bullish", True)),
+            "close": round(float(vni_status.get("close") or 0.0), 2),
+            "ma50": round(float(vni_status.get("ma50") or 0.0), 2),
+            "diff_pct": round(float(vni_diff), 2),
+        },
+        "summary": {
+            "open_count": len(evaluated_open),
+            "closed_count": len(evaluated_closed),
+            "sell_count": sell_count,
+            "warn_count": warn_count,
+            "action_count": sell_count + warn_count,
+            "total_cost_vnd": round(total_cost_vnd, 0),
+            "total_market_vnd": round(total_market_vnd, 0),
+            "total_net_pnl_vnd": round(total_net_pnl_vnd, 0),
+            "total_net_pnl_pct": total_net_pnl_pct,
+            "realized_pnl_vnd": round(realized_vnd_total, 0),
+        },
+        "open_holdings": evaluated_open,
+        "closed_holdings": evaluated_closed,
+    }
+
+
+def format_vn_holdings_telegram_html(eval_res: Dict[str, Any], only_actionable: bool = False) -> str:
+    """Formats the VN Stock Exit Assistant report cleanly for Telegram HTML (strictly HTML-escaped!)."""
+    import html as _html
+    vni = eval_res.get("vni_regime") or {}
+    sm = eval_res.get("summary") or {}
+    holdings = eval_res.get("open_holdings") or []
+    if only_actionable:
+        holdings = [
+            h for h in holdings
+            if h["signal_code"].startswith("SELL_") or h["signal_code"] == "WARN_NEAR_STOP" or h.get("newly_be_locked")
+        ]
+    vni_ic = "🟢 TĂNG (&gt;MA50)" if vni.get("is_bullish", True) else "🔴 PHÒNG THỦ (&lt;MA50)"
+    vni_px = f" · {float(vni.get('close') or 0):,.1f} ({float(vni.get('diff_pct') or 0):+.1f}%)" if float(vni.get("close") or 0) > 0 else ""
+
+    if not eval_res.get("open_holdings"):
+        return (
+            "<b>🇻🇳 TRỢ LÝ THOÁT LỆNH CỔ PHIẾU VN (V3.6)</b>\n"
+            f"📈 VN-Index: <b>{vni_ic}</b>{vni_px}\n\n"
+            "Chưa có mã cổ phiếu VN nào đang theo dõi.\n"
+            "Vào tab <b>🇻🇳 Trợ lý VN</b> trong Bot Workspace để thêm mã bạn đang nắm giữ (giá vốn, khối lượng, ngày mua)."
+        )
+
+    hdr = "🚨 CẢNH BÁO THOÁT LỆNH / DỜI CHẶN LÃI VN (V3.6)" if only_actionable else "🇻🇳 TRỢ LÝ NẮM GIỮ CỔ PHIẾU VN (V3.6)"
+    lines = [
+        f"<b>{hdr}</b>",
+        f"⏱ <code>{_html.escape(str(eval_res.get('vn_time_str', '')))} VN</code> · VNI: <b>{vni_ic}</b>{vni_px}",
+        f"💼 Đang cầm: <b>{sm.get('open_count', 0)} mã</b> · Giá trị: <code>{_fmt_vnd_short(sm.get('total_market_vnd', 0))}</code> · "
+        f"Ròng (sau 0.4%): <b>{_fmt_vnd_short(sm.get('total_net_pnl_vnd', 0))} ({float(sm.get('total_net_pnl_pct') or 0):+.2f}%)</b>",
+        "",
+    ]
+    for h in holdings[:15]:
+        be_tag = " · 🔒BE" if h.get("be_locked") else ""
+        lines.append(
+            f"<b>{_html.escape(str(h['symbol']))}</b> · {_html.escape(str(h['signal_label']))}\n"
+            f"   Vốn <code>{h['entry_price']:.2f}</code> → <code>{h['current_price']:.2f}</code> (Đỉnh <code>{h['peak_price']:.2f}</code>) · "
+            f"<b>{h['net_pnl_pct']:+.2f}%</b> ({_fmt_vnd_short(h['net_pnl_vnd'])})\n"
+            f"   Chặn hiệu lực: <code>{h['effective_stop']:.2f}</code> ({_html.escape(str(h['stop_source_label']))}{be_tag} · cách {h['dist_to_stop_pct']:+.1f}%) · {_html.escape(str(h['t25_label']))}\n"
+            f"   👉 {_html.escape(str(h['signal_action']))}"
+        )
+    lines.append("")
+    lines.append("<i>Chuẩn V3.6 (49 mã VN 6Y): BE@+5% (+0.5%) + Chandelier 2.0×ATR · Không trần TP · SL đóng cửa -7% · PF 3.68.</i>")
+    return "\n".join(lines)
+
+
+def maybe_send_vn_holdings_eod_alert(
+    user_id: str,
+    now_dt: Optional[datetime] = None,
+    force_send: bool = False,
+    inject_ohlcv: Optional[Dict[str, pd.DataFrame]] = None,
+    inject_vni: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Sends automated VN EOD Exit / BE-Lock Telegram alert after 14:50 VN (Mon–Fri, post-ATC) when any open
+    VN holding triggers SELL (SL -7% / BE +0.5% / Chandelier 2.0xATR), WARN (<2% to stop), or
+    newly crosses the +5% Break-Even Lock milestone. Deduplicated per (holding, date, alert_type).
+    """
+    from bot_storage import get_user_telegram_credentials
+
+    open_raw = list_vn_holdings(user_id, status="OPEN")
+    if not open_raw:
+        return {"ok": True, "alerted": False, "reason": "no_open_vn_holdings"}
+
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    vn_now = dt + timedelta(hours=7)
+    vn_today = vn_now.strftime("%Y-%m-%d")
+
+    if not force_send:
+        # Only run automatic EOD check on VN weekdays from 14:50 VN onward (after 14:45 HOSE/HNX ATC settles!)
+        if vn_now.weekday() >= 5 or (vn_now.hour * 60 + vn_now.minute) < (14 * 60 + 50):
+            return {"ok": True, "alerted": False, "reason": "outside_vn_eod_window"}
+
+    creds = get_user_telegram_credentials(user_id)
+    tok = str(creds.get("bot_token") or "").strip()
+    cid = str(creds.get("chat_id") or "").strip()
+    if not tok or not cid:
+        return {"ok": False, "alerted": False, "reason": "telegram_not_configured"}
+
+    eval_res = evaluate_vn_holdings(user_id, now_dt=dt, inject_ohlcv=inject_ohlcv, inject_vni=inject_vni)
+    actionable = []
+    for h in eval_res.get("open_holdings") or []:
+        if not force_send:
+            # Never fire stale/holiday EOD alerts when today's bar is missing or API failed
+            if (not h.get("data_ok")) or h.get("last_bar_date") != vn_today:
+                continue
+        ev_type = ""
+        if h["signal_code"].startswith("SELL_"):
+            ev_type = h["signal_code"]
+        elif h["signal_code"] == "WARN_NEAR_STOP":
+            ev_type = "WARN_NEAR_STOP"
+        elif h.get("newly_be_locked"):
+            ev_type = "BE_UNLOCKED"
+        if not ev_type:
+            continue
+        if (not force_send) and h.get("last_alert_date") == vn_today and h.get("last_alert_type") == ev_type:
+            continue
+        actionable.append((h, ev_type))
+
+    if (not force_send) and not actionable:
+        return {"ok": True, "alerted": False, "reason": "no_new_vn_alerts", "eval": eval_res}
+
+    msg_html = format_vn_holdings_telegram_html(eval_res, only_actionable=(not force_send))
+    ok, msg = send_telegram_raw(tok, cid, msg_html)
+    if ok and actionable:
+        for h, ev_type in actionable:
+            try:
+                update_vn_holding(h["id"], user_id, {"last_alert_date": vn_today, "last_alert_type": ev_type})
+            except Exception:
+                pass
+        append_audit_log(
+            user_id=user_id,
+            event_type="VN_HOLDING_EXIT_ALERT",
+            severity="WARN" if any(t.startswith("SELL_") for _, t in actionable) else "INFO",
+            summary=f"Trợ lý VN gửi cảnh báo Telegram ({len(actionable)} mã: {', '.join(h['symbol'] for h, _ in actionable)}).",
+        )
+    return {"ok": bool(ok), "alerted": bool(ok), "alert_count": len(actionable), "message": msg, "eval": eval_res}

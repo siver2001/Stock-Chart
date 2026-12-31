@@ -124,16 +124,20 @@ def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any
 
 
 def normalize_mt5_symbol(broker_symbol: str) -> str:
-    """Normalizes broker-suffixed MT5 symbols (e.g. XAUUSDm, XAUUSDc, XAUUSD.raw, AAPLm) -> canonical symbol."""
-    s = str(broker_symbol or "").upper().strip()
+    """Normalizes broker-suffixed MT5 symbols (e.g. XAUUSDm, XAUUSDc, XAUUSD.raw, AAPLm, BACm) -> canonical symbol."""
+    raw = str(broker_symbol or "").strip()
     for sep in (".", "_", "-"):
-        if sep in s:
-            s = s.split(sep, 1)[0]
+        if sep in raw:
+            raw = raw.split(sep, 1)[0]
+    # Strip lowercase Exness mini/cent/zero suffix BEFORE uppercasing so 'BAC' is NEVER mangled into 'BA' (Boeing)!
+    if len(raw) >= 3 and raw[-1] in ("m", "c", "z") and raw[:-1].isupper():
+        raw = raw[:-1]
+    s = raw.upper()
     if s.startswith("XAUUSD"):
         return "XAUUSD"
     if s.startswith("XAGUSD"):
         return "XAGUSD"
-    # Strip trailing Exness mini/cent suffix 'M' or 'C' from ALL US Top-120 + Dynamic hot US tickers
+    # Fallback for uppercase suffixes ONLY when `s` itself is NOT already a valid known US stock ticker (e.g., BAC, IBM, MMM)!
     if len(s) >= 2 and s.endswith(("M", "C")) and s[:-1].isalpha():
         try:
             from screener import SCREENER_PRESET_UNIVERSES
@@ -147,7 +151,10 @@ def normalize_mt5_symbol(broker_symbol: str) -> str:
             known_stocks = {
                 "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "GOOG", "TSLA",
                 "AMD", "AVGO", "NFLX", "JPM", "COST", "ORCL", "LLY", "CRM", "ADBE",
+                "BAC", "BA", "IBM", "MMM",
             }
+        if s in known_stocks:
+            return s
         if s[:-1] in known_stocks:
             return s[:-1]
     return s

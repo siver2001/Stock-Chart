@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { Clock, Radio, Activity } from 'lucide-react'
+import { formatMarketPrice } from '../utils/marketMeta'
 
 export function getVietnamMarketSession(date = new Date()) {
-  const day = date.getDay() // 0 = Sunday, 6 = Saturday
-  const hours = date.getHours()
-  const minutes = date.getMinutes()
+  // Always compute VN exchange session strictly in UTC+7 (Asia/Ho_Chi_Minh), independent of browser TZ!
+  const vnDate = new Date(date.getTime() + 7 * 3600 * 1000)
+  const day = vnDate.getUTCDay() // 0 = Sunday, 6 = Saturday
+  const hours = vnDate.getUTCHours()
+  const minutes = vnDate.getUTCMinutes()
   const totalMinutes = hours * 60 + minutes
 
   if (day === 0 || day === 6) {
@@ -114,13 +117,9 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
     barDateStr = `${pad(bDate.getDate())}/${pad(bDate.getMonth() + 1)}/${bDate.getFullYear()}`
   }
 
-  const isIndex = ['VNINDEX', 'VN30', 'HNXINDEX', 'HNX30', 'UPCOMINDEX'].includes(activeSymbol)
   const formatPrice = (val) => {
     if (val == null) return '--'
-    return new Intl.NumberFormat('vi-VN', {
-      minimumFractionDigits: isIndex ? 2 : 0,
-      maximumFractionDigits: isIndex ? 2 : 0,
-    }).format(val)
+    return formatMarketPrice(val, activeSymbol)
   }
 
   const refPrice = validBar?.ref_price || validBar?.open || 0

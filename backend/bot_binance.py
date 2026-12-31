@@ -954,15 +954,30 @@ def open_futures_position(
                 ok, res, used_type = True, l_ord_res, "LIMIT_POST_ONLY"
                 break
             if oid:
-                # Cancel unfilled GTX order cleanly & re-query final executedQty before retrying/MARKET fallback!
+                # Cancel unfilled GTX order cleanly & strictly verify terminal status before retrying/MARKET fallback!
                 _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
                 fq_ok, fq_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
                 if fq_ok and isinstance(fq_res, dict):
                     l_ord_res = fq_res
+                    f_status = str(l_ord_res.get("status") or "").upper()
                     exec_partial = float(l_ord_res.get("executedQty") or 0.0)
-                    if exec_partial > 0:
-                        ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED"
+                    if exec_partial > 0 or f_status == "FILLED":
+                        ok, res, used_type = True, l_ord_res, "LIMIT_PARTIAL_FILLED" if f_status != "FILLED" else "LIMIT_POST_ONLY"
                         break
+                    if f_status not in ("CANCELED", "EXPIRED", "REJECTED"):
+                        # DELETE transiently failed & order is still live on book -> retry DELETE once and re-verify!
+                        _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                        fq2_ok, fq2_res = _signed_fapi(account_id, mode, "GET", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                        f2_status = str(fq2_res.get("status") or "").upper() if (fq2_ok and isinstance(fq2_res, dict)) else ""
+                        f2_exec = float(fq2_res.get("executedQty") or 0.0) if (fq2_ok and isinstance(fq2_res, dict)) else 0.0
+                        if f2_exec > 0 or f2_status == "FILLED":
+                            ok, res, used_type = True, fq2_res, "LIMIT_PARTIAL_FILLED"
+                            break
+                        if f2_status not in ("CANCELED", "EXPIRED", "REJECTED"):
+                            return {
+                                "ok": False,
+                                "error": f"Lệnh GTX {oid} ({sym}) vẫn ở trạng thái {f2_status or f_status} sau 2 lần hủy — dừng an toàn để chống mở đúp 2×!",
+                            }
                 else:
                     # Cancel/final-query uncertain: NEVER fire a 2nd GTX or MARKET order blindly (prevents 2x double-entry!)
                     chk_ok, amt_now = _get_exchange_position_amt(account_id, mode, sym)
@@ -974,6 +989,10 @@ def open_futures_position(
                     if abs(amt_now) > 0:
                         ok, res, used_type = True, {**l_ord_res, "executedQty": str(abs(amt_now))}, "LIMIT_PARTIAL_FILLED"
                         break
+                    return {
+                        "ok": False,
+                        "error": f"Không xác nhận được lệnh GTX {oid} ({sym}) đã hủy trên sổ lệnh — tạm dừng an toàn chống mở trùng 2×!",
+                    }
 
     if not ok:
         client_oid = f"vns_{sym[:8]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]

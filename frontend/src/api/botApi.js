@@ -133,3 +133,13 @@ export const botToggleScheduler = async (enabled) =>
   (await botHttp.post('/scheduler/toggle', null, { params: { enabled } })).data
 export const botGenerateEd25519Keypair = async () =>
   (await botHttp.get('/crypto/ed25519-keypair')).data
+
+// V3.6 VN Stock Holding Exit Assistant (T+2.5 + BE@+5% + Chandelier 2.0xATR)
+export const botListVnHoldings = async () => (await botHttp.get('/vn-holdings')).data
+export const botCreateVnHolding = async (payload) => (await botHttp.post('/vn-holdings', payload)).data
+export const botUpdateVnHolding = async (holdingId, payload) =>
+  (await botHttp.patch(`/vn-holdings/${holdingId}`, payload)).data
+export const botDeleteVnHolding = async (holdingId) =>
+  (await botHttp.delete(`/vn-holdings/${holdingId}`)).data
+export const botSendVnHoldingsTelegram = async () =>
+  (await botHttp.post('/vn-holdings/send-telegram')).data

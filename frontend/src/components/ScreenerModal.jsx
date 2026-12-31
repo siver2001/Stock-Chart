@@ -234,9 +234,9 @@ const STRATEGY_PRESETS = [
     id: 'vn_sniper_1d',
     botStrategyId: 'vn_sniper_1d',
     group: 'BOT',
-    label: '🏅 TOP 4 Bot · Cổ phiếu VN Bắn Tỉa 5CB (VNI>MA50 + OBV + Z)',
-    tag: 'WR 88% · DD 2% · VN Alert',
-    desc: 'Khớp 1:1 Bot TOP 4 VN: VN-Index > MA50 + 5 chỉ báo ≥3/5 (20 phiên) + MA100 + OBV + Z-Score quá bán · Chốt bảo toàn lãi EMA20 / MACD+OBV / Z≥1.5 · Báo Telegram 24/7',
+    label: '🏅 TOP 4 Bot V3.6 · Cổ phiếu VN Bắn Tỉa (BE@+5% + Chandelier 2.0×ATR)',
+    tag: 'PF 3.68 · +13.1%/yr · DD -11%',
+    desc: 'Khớp 1:1 Bot TOP 4 VN V3.6 (49 mã 6Y · T+2.5 · 0% Margin): VN-Index > MA50 + 5 chỉ báo ≥3/5 (20 phiên) + MA100 + OBV + Z≤-1.5 · Thoát Hòa vốn @+5% (+0.5%) + Chandelier Trail 2.0×ATR (bỏ trần TP +20%, SL -7%) · Tương quan ~0 với 3 trụ quốc tế!',
     color: '#22c55e',
     indicators: ['OBV', 'ZSCORE'],
     defaultMa100: true,
@@ -250,7 +250,7 @@ const STRATEGY_PRESETS = [
     defaultAtrSlMult: 0,
     defaultAtrTpMult: 0,
     defaultMinMatchPct: 100,
-    exitMode: 'pullback_rebound',
+    exitMode: 'chandelier_2atr',
   },
   // Group 1: High Win-Rate & Low Drawdown (Sniper VNI Regime, Golden Cross MA50>200, 2-Stage Core 5, Quant RSI2)
   {
@@ -904,6 +904,10 @@ export default function ScreenerModal({
       useGoldenCross,
       useVniRegime,
       core5GateWindow,
+      tradeDirection,
+      htfTrendFilter,
+      atrSlMult,
+      atrTpMult,
       exitMode: currentExitMode,
       minMatchPct,
       minWinRatePct,
@@ -944,6 +948,10 @@ export default function ScreenerModal({
     setUseGoldenCross(Boolean(tpl.useGoldenCross))
     setUseVniRegime(Boolean(tpl.useVniRegime))
     setCore5GateWindow(Number(tpl.core5GateWindow || 0))
+    setTradeDirection(tpl.tradeDirection || 'LONG')
+    setHtfTrendFilter(tpl.htfTrendFilter || '')
+    setAtrSlMult(Number(tpl.atrSlMult || 0))
+    setAtrTpMult(Number(tpl.atrTpMult || 0))
     if (tpl.minMatchPct != null) setMinMatchPct(Number(tpl.minMatchPct))
     if (tpl.minWinRatePct != null) setMinWinRatePct(Number(tpl.minWinRatePct))
     if (typeof tpl.profitableOnly === 'boolean') setProfitableOnly(tpl.profitableOnly)
@@ -960,6 +968,10 @@ export default function ScreenerModal({
       useGoldenCross: Boolean(tpl.useGoldenCross),
       useVniRegime: Boolean(tpl.useVniRegime),
       core5GateWindow: Number(tpl.core5GateWindow || 0),
+      tradeDirection: tpl.tradeDirection || 'LONG',
+      htfTrendFilter: tpl.htfTrendFilter || '',
+      atrSlMult: Number(tpl.atrSlMult || 0),
+      atrTpMult: Number(tpl.atrTpMult || 0),
       exitMode: tpl.exitMode || 'auto',
       minMatchPct: tpl.minMatchPct != null ? Number(tpl.minMatchPct) : minMatchPct,
       minWinRatePct: tpl.minWinRatePct != null ? Number(tpl.minWinRatePct) : minWinRatePct,
@@ -1396,6 +1408,7 @@ export default function ScreenerModal({
                   value={htfTrendFilter}
                   options={[
                     { value: '', label: 'Tắt' },
+                    { value: '1W', label: '1W (Crypto Bot V3.4)' },
                     { value: '1D', label: '1D (EMA50+ST)' },
                     { value: '4h', label: '4h (EMA50+ST)' },
                   ]}
@@ -1653,6 +1666,10 @@ export default function ScreenerModal({
                                 useGoldenCross: Boolean(p.defaultGoldenCross),
                                 useVniRegime: Boolean(p.defaultVniRegime),
                                 core5GateWindow: Number(p.core5GateWindow || 0),
+                                tradeDirection: p.defaultDirection || 'LONG',
+                                htfTrendFilter: p.defaultHtfFilter || '',
+                                atrSlMult: Number(p.defaultAtrSlMult || 0),
+                                atrTpMult: Number(p.defaultAtrTpMult || 0),
                                 exitMode: p.exitMode,
                                 minMatchPct: p.defaultMinMatchPct ?? 100,
                                 minWinRatePct: isGlobalUniverse ? 0 : minWinRatePct === 0 ? 50 : minWinRatePct,
@@ -2174,8 +2191,8 @@ export default function ScreenerModal({
 
                         {ts && (
                           <div className="tv-scr-mob-setup">
-                            <span className={`tv-scr-setup-tag ${ts.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
-                              {ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'}
+                            <span className={`tv-scr-setup-tag ${ts.status === 'BUY_ZONE' ? 'buy' : ts.status === 'SHORT_ZONE' ? 'short' : 'wait'}`}>
+                              {ts.status === 'BUY_ZONE' ? 'Vùng mua' : ts.status === 'SHORT_ZONE' ? 'Vùng Short' : (ts.status_label || 'Chờ chỉnh')}
                             </span>
                             <span className="tv-scr-setup-entry">
                               {formatMarketPrice(ts.entry_low, r.symbol)}–{formatMarketPrice(ts.entry_high, r.symbol)}
@@ -2358,8 +2375,8 @@ export default function ScreenerModal({
                             <td>
                               {ts ? (
                                 <div className="tv-scr-setup-cell" title={ts.note}>
-                                  <span className={`tv-scr-setup-tag ${ts.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}>
-                                    {ts.status === 'BUY_ZONE' ? 'Vùng mua' : 'Chờ chỉnh'}
+                                  <span className={`tv-scr-setup-tag ${ts.status === 'BUY_ZONE' ? 'buy' : ts.status === 'SHORT_ZONE' ? 'short' : 'wait'}`}>
+                                    {ts.status === 'BUY_ZONE' ? 'Vùng mua' : ts.status === 'SHORT_ZONE' ? 'Vùng Short' : (ts.status_label || 'Chờ chỉnh')}
                                   </span>
                                   <span className="tv-scr-setup-entry">
                                     {formatMarketPrice(ts.entry_low, r.symbol)}–{formatMarketPrice(ts.entry_high, r.symbol)}

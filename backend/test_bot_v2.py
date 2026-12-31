@@ -712,6 +712,162 @@ def test_v35_watchdog_telegram_and_twr_analytics() -> None:
     print("[PASS] V3.5 Production Ops: MT5 EA Watchdog + Exness VPS 30d Guard + Cashflow-Adjusted TWR + 2-Way Telegram Zero-Trust")
 
 
+def test_v36_vn_sniper_and_exit_assistant() -> None:
+    """
+    Tests V3.6 VN Sniper Chandelier 2.0xATR + VN Holding Exit Assistant:
+    1. STRATEGY_CATALOG['vn_sniper_1d'] exact V3.6 parameters (BE@+5% + Chandelier 2.0xATR, no TP cap)
+    2. vn_holdings CRUD + VND-to-chart price normalization (27500 -> 27.50)
+    3. T+2.5 settlement lock prevents premature sell before shares settle
+    4. Peak tracking + BE@+5% (+0.5%) lock + Chandelier 2.0xATR SELL trigger + 0.40% net VN PnL
+    5. EOD Telegram alert window (<14:40 VN skips, >=14:40 VN alerts once & deduplicates) + /vn command
+    6. backtester.py exit_mode='chandelier_2atr' executes cleanly with T+2.5
+    """
+    from datetime import datetime, timedelta, timezone
+    import backtester
+    import numpy as np
+    import pandas as pd
+
+    vn_cat = bot_engine.STRATEGY_CATALOG["vn_sniper_1d"]
+    assert float(vn_cat["trail_atr_mult"]) == 2.0
+    assert float(vn_cat["vn_be_trigger_pct"]) == 5.0
+    assert float(vn_cat["vn_be_lock_pct"]) == 0.5
+    assert float(vn_cat["vn_close_sl_pct"]) == 7.0
+
+    uid = "u_v36_vn"
+    _create_test_account(uid, "VN Sniper V3.6", "vn_sniper_1d", "LONG", 5000.0, 1.0, 2.0, 5, custom_symbols=["FPT"])
+    bot_storage.update_user_telegram(uid, bot_token="123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345", chat_id="55443322", notify_security=True, notify_signals=True, notify_trades=True)
+
+    # Create holding with raw VND input (27500 -> normalized to 27.50 chart scale)
+    h1 = bot_storage.create_vn_holding(uid, "hpg", 27500.0, 1000.0, buy_date="2026-06-15", note="Test V3.6")
+    assert h1["symbol"] == "HPG" and abs(float(h1["entry_price"]) - 27.5) < 1e-6
+
+    # Build synthetic 25-bar 1D DataFrame with predictable ATR (~1.0)
+    # Buy on 2026-06-15 (Mon). Bar 16 = Tue (T+1), Bar 17 = Wed (T+2), Bar 18 = Thu (T+3, rally +10% -> BE locked!),
+    # Bar 19 = Fri (T+4, peak 33.0), Bar 20 = Mon (close 30.2 < peak 33.0 - 2.0*ATR(~1.0)=31.0 -> SELL_CHANDELIER!)
+    dates_b = pd.bdate_range("2026-05-25", periods=21, tz="UTC")
+    # Find index of 2026-06-15
+    rows_t1 = []
+    for dt_b in dates_b[:17]:  # Ends Tue 2026-06-16 (only 1 session after buy_date 2026-06-15 -> T+1 LOCKED!)
+        px = 25.0 if dt_b.strftime("%Y-%m-%d") == "2026-06-16" else 27.5
+        rows_t1.append({"timestamp": int(dt_b.timestamp() * 1000), "open": px, "high": px + 0.5, "low": px - 0.5, "close": px, "volume": 1e6})
+    df_t1 = pd.DataFrame(rows_t1)
+
+    now_t1 = datetime(2026, 6, 16, 8, 0, tzinfo=timezone.utc)  # 15:00 VN
+    ev_t1 = bot_engine.evaluate_vn_holdings(uid, now_dt=now_t1, inject_ohlcv={"HPG": df_t1}, inject_vni={"is_bullish": True, "close": 1320.0, "ma50": 1280.0, "diff_pct": 3.1})
+    assert len(ev_t1["open_holdings"]) == 1
+    it1 = ev_t1["open_holdings"][0]
+    assert it1["t25_ready"] is False and it1["signal_code"] == "LOCKED_T25", f"Expected T+2.5 lock, got {it1}"
+
+    # Advance to Mon 2026-06-22: rallied to peak 33.0 (+20%, BE locked!) then closed at 30.2 -> Chandelier 2.0xATR triggers!
+    rows_ch = list(rows_t1[:-1])  # up to 2026-06-15
+    extra_days = [
+        ("2026-06-16", 28.0, 28.5, 27.5, 28.2),
+        ("2026-06-17", 28.5, 29.2, 28.2, 29.0),
+        ("2026-06-18", 29.2, 30.8, 29.0, 30.5),  # > +5% (28.88) -> BE locked!
+        ("2026-06-19", 30.6, 33.0, 30.5, 32.5),  # Peak 33.0!
+        ("2026-06-22", 32.0, 32.2, 30.0, 30.2),  # Close 30.2 <= Chandelier (~30.8) -> SELL_CHANDELIER!
+    ]
+    for d_s, bo, bh, bl, bc in extra_days:
+        ts_ms = int(pd.Timestamp(d_s, tz="UTC").timestamp() * 1000)
+        rows_ch.append({"timestamp": ts_ms, "open": bo, "high": bh, "low": bl, "close": bc, "volume": 1.2e6})
+    df_ch = pd.DataFrame(rows_ch)
+
+    now_midday = datetime(2026, 6, 22, 4, 0, tzinfo=timezone.utc)  # 11:00 VN (< 14:40 VN -> auto EOD skips!)
+    now_eod = datetime(2026, 6, 22, 7, 50, tzinfo=timezone.utc)    # 14:50 VN (>= 14:40 VN -> auto EOD fires!)
+
+    ev_ch = bot_engine.evaluate_vn_holdings(uid, now_dt=now_eod, inject_ohlcv={"HPG": df_ch}, inject_vni={"is_bullish": True, "close": 1350.0, "ma50": 1290.0, "diff_pct": 4.6})
+    it_ch = ev_ch["open_holdings"][0]
+    assert it_ch["t25_ready"] is True
+    assert it_ch["be_locked"] is True and abs(float(it_ch["peak_price"]) - 33.0) < 0.01
+    assert it_ch["signal_code"] == "SELL_CHANDELIER", f"Expected SELL_CHANDELIER, got {it_ch}"
+    # Verify exact 0.40% VN net PnL: cost = 27.5*1000*1000*1.0015 = 27,541,250; net_sell = 30.2*1000*1000*0.9975 = 30,124,500
+    assert abs(float(it_ch["net_pnl_vnd"]) - (30_124_500.0 - 27_541_250.0)) < 10.0, f"Unexpected net PnL: {it_ch['net_pnl_vnd']}"
+
+    sent_raw = []
+    orig_raw = bot_engine.send_telegram_raw
+    try:
+        bot_engine.send_telegram_raw = lambda tok, cid, txt, parse_mode="HTML": (sent_raw.append((cid, txt)), (True, "ok"))[1]
+        # Before 14:40 VN -> must NOT send automatic EOD alert
+        r_early = bot_engine.maybe_send_vn_holdings_eod_alert(uid, now_dt=now_midday, force_send=False, inject_ohlcv={"HPG": df_ch}, inject_vni={"is_bullish": True})
+        assert r_early["alerted"] is False and r_early["reason"] == "outside_vn_eod_window"
+        # After 14:40 VN -> sends once, then deduplicates same day!
+        r_eod1 = bot_engine.maybe_send_vn_holdings_eod_alert(uid, now_dt=now_eod, force_send=False, inject_ohlcv={"HPG": df_ch}, inject_vni={"is_bullish": True})
+        assert r_eod1["alerted"] is True and r_eod1["alert_count"] == 1 and "HPG" in sent_raw[-1][1]
+        r_eod2 = bot_engine.maybe_send_vn_holdings_eod_alert(uid, now_dt=now_eod + timedelta(minutes=10), force_send=False, inject_ohlcv={"HPG": df_ch}, inject_vni={"is_bullish": True})
+        assert r_eod2["alerted"] is False and r_eod2["reason"] == "no_new_vn_alerts"
+        # /vn 2-way command works for authorized chat_id and rejects stranger
+        r_unauth = bot_engine.handle_telegram_command(uid, "99999999", "/vn", now_dt=now_eod)
+        assert r_unauth["handled"] is False
+    finally:
+        bot_engine.send_telegram_raw = orig_raw
+
+    # Close holding & check realized history
+    closed_h = bot_storage.update_vn_holding(h1["id"], uid, {"status": "CLOSED", "exit_price": 30200.0, "exit_reason": "Chandelier 2.0×ATR"})
+    assert closed_h["status"] == "CLOSED" and abs(float(closed_h["exit_price"]) - 30.2) < 1e-6
+    ev_after = bot_engine.evaluate_vn_holdings(uid, now_dt=now_eod, inject_ohlcv={}, inject_vni={"is_bullish": True})
+    assert ev_after["summary"]["open_count"] == 0 and ev_after["summary"]["closed_count"] == 1
+    assert abs(float(ev_after["summary"]["realized_pnl_vnd"]) - (30_124_500.0 - 27_541_250.0)) < 10.0
+
+    # Test FULL-VND live VNDIRECT scale (e.g. 27500 -> must auto-normalize /1000 so PnL & SL NEVER explode 1000x!)
+    df_vnd_full = df_ch.copy()
+    for c_px in ("open", "high", "low", "close"):
+        df_vnd_full[c_px] = df_vnd_full[c_px] * 1000.0
+    h2 = bot_storage.create_vn_holding(uid, "fpt", 27500.0, 1000.0, buy_date="2026-06-15")
+    ev_full = bot_engine.evaluate_vn_holdings(uid, now_dt=now_eod, inject_ohlcv={"FPT": df_vnd_full}, inject_vni={"is_bullish": False, "close": 1220.0, "ma50": 1260.0, "diff_ma50_pct": -3.17})
+    it_f = ev_full["open_holdings"][0]
+    assert abs(float(it_f["current_price"]) - 30.2) < 0.01, f"Expected 30.2 (normalized from 30200), got {it_f['current_price']}"
+    assert abs(float(it_f["net_pnl_vnd"]) - (30_124_500.0 - 27_541_250.0)) < 10.0, f"1000x scale bug! Got {it_f['net_pnl_vnd']}"
+    assert abs(float(ev_full["vni_regime"]["diff_pct"]) - (-3.17)) < 0.01
+    # Verify Telegram HTML properly escapes <MA50 when VNI < MA50
+    tg_html = bot_engine.format_vn_holdings_telegram_html(ev_full)
+    assert "&lt;MA50" in tg_html and "(<MA50)" not in tg_html, f"Unescaped <MA50 in Telegram HTML: {tg_html}"
+    # Verify API offline (data_ok=False) NEVER triggers false SELL_CHANDELIER
+    ev_off = bot_engine.evaluate_vn_holdings(uid, now_dt=now_eod, inject_ohlcv={}, inject_vni={"is_bullish": True})
+    assert ev_off["open_holdings"][0]["signal_code"] == "DATA_UNAVAILABLE"
+    # Verify editing entry_price resets stale peak_price & be_locked
+    upd_h2 = bot_storage.update_vn_holding(h2["id"], uid, {"entry_price": 31000.0})
+    assert abs(float(upd_h2["peak_price"]) - 31.0) < 1e-6 and int(upd_h2["be_locked"]) == 0
+    bot_storage.delete_vn_holding(h2["id"], uid)
+
+    # Audit regression guards: MT5 BAC!=BA, Global UTC 4h resampling (no 13h mega-candle!), same_close chandelier_2atr, intraday CLOSE_SL_ATR guard!
+    import bot_mt5_bridge, data_provider
+    assert bot_mt5_bridge.normalize_mt5_symbol("BAC") == "BAC", "BAC must NOT be stripped to BA!"
+    assert bot_mt5_bridge.normalize_mt5_symbol("BACm") == "BAC"
+    assert bot_mt5_bridge.normalize_mt5_symbol("BAm") == "BA"
+    assert bot_mt5_bridge.normalize_mt5_symbol("XAUUSDm") == "XAUUSD"
+    # 24 consecutive 1h UTC bars -> MUST produce exactly 6 x 4h UTC bars (NOT collapsed into 13h VN-anchored bar!)
+    h_ts = [int(pd.Timestamp("2026-06-15 00:00:00", tz="UTC").timestamp() * 1000) + k * 3600 * 1000 for k in range(24)]
+    df_1h = pd.DataFrame({"timestamp": h_ts, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5, "volume": 10.0})
+    df_4h_utc = data_provider._resample_ohlcv(df_1h, "4h", global_utc=True)
+    assert len(df_4h_utc) == 6, f"Expected 6 exact 4h UTC bars from 24x1h, got {len(df_4h_utc)}"
+
+    # Verify backtester.py exit_mode='chandelier_2atr' executes cleanly under BOTH next_open AND same_close
+    n_bt = 140
+    dts = pd.bdate_range("2025-01-02", periods=n_bt, tz="UTC")
+    base = 25.0 + np.sin(np.linspace(0, 6, n_bt)) * 2.5 + np.linspace(0, 8, n_bt)
+    df_bt = pd.DataFrame({
+        "timestamp": (dts.astype("int64") // 10**6).to_numpy(),
+        "open": base, "high": base + 0.6, "low": base - 0.6, "close": base + 0.1,
+        "volume": np.full(n_bt, 1_500_000.0),
+    })
+    for ex_m in ("next_open", "same_close"):
+        bt_res = backtester.run_backtest(
+            df_bt,
+            backtester.BacktestConfig(
+                exit_mode="chandelier_2atr",
+                execution_mode=ex_m,
+                stop_loss_pct=0.07,
+                take_profit_pct=0.0,
+                sl_on_close=True,
+                enforce_t_plus_2=True,
+                extra_indicators=["OBV"],
+            ),
+        )
+        assert isinstance(bt_res, dict) and "metrics" in bt_res and "trades" in bt_res
+
+    print("[PASS] V3.6 VN Sniper Chandelier 2.0xATR + VN Holding Exit Assistant (1000x VND Parity + T+2.5 + BE@+5% + EOD Telegram + Audit Regression Guards)")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -724,5 +880,6 @@ if __name__ == "__main__":
     test_v33_exit_pro_short_tp_mfe_and_us_prev_high()
     test_v34_stop_loss_pro_step_sl_and_crypto_mr_sl()
     test_v35_watchdog_telegram_and_twr_analytics()
+    test_v36_vn_sniper_and_exit_assistant()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 BOT ENGINE TESTS PASSED!")

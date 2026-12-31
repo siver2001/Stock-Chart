@@ -20,11 +20,19 @@ export function saveAlerts(alerts) {
   } catch {}
 }
 
+let _sharedAudioCtx = null
+
 export function playAlertChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return
-    const ctx = new AudioCtx()
+    if (!_sharedAudioCtx || _sharedAudioCtx.state === 'closed') {
+      _sharedAudioCtx = new AudioCtx()
+    }
+    const ctx = _sharedAudioCtx
+    if (ctx.state === 'suspended') {
+      ctx.resume?.().catch(() => {})
+    }
     const now = ctx.currentTime
     ;[880, 1174.66].forEach((freq, i) => {
       const osc = ctx.createOscillator()

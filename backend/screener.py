@@ -39,19 +39,23 @@ PULLBACK_OSCILLATORS = {
     "RSI2",
 }
 
+import threading
+
+_VNI_REGIME_LOCK = threading.RLock()
 _VNI_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "map": {}, "status": None}
 _VNI_REGIME_TTL_SEC = 300.0
 
 
 def get_vni_regime_data(force_refresh: bool = False) -> tuple:
     """
-    Fetch & cache VN-Index Market Regime (VNINDEX > MA50) with 5-minute TTL.
+    Fetch & cache VN-Index Market Regime (VNINDEX > MA50) with 5-minute TTL (thread-safe).
     Returns (date_bull_map: Dict[str, bool], status_dict: Dict[str, Any]).
     """
     import time
     now = time.time()
-    if not force_refresh and _VNI_REGIME_CACHE["status"] is not None and (now - _VNI_REGIME_CACHE["ts"]) < _VNI_REGIME_TTL_SEC:
-        return _VNI_REGIME_CACHE["map"], _VNI_REGIME_CACHE["status"]
+    with _VNI_REGIME_LOCK:
+        if not force_refresh and _VNI_REGIME_CACHE["status"] is not None and (now - _VNI_REGIME_CACHE["ts"]) < _VNI_REGIME_TTL_SEC:
+            return _VNI_REGIME_CACHE["map"], _VNI_REGIME_CACHE["status"]
 
     try:
         start_dt = (datetime.now() - timedelta(days=1825)).strftime("%Y-%m-%d")
@@ -81,9 +85,10 @@ def get_vni_regime_data(force_refresh: bool = False) -> tuple:
                 "label": "Thuận pha (VN-Index > MA50)" if is_bull else "Phòng thủ (VN-Index < MA50)",
                 "origin": origin,
             }
-            _VNI_REGIME_CACHE["ts"] = now
-            _VNI_REGIME_CACHE["map"] = vmap
-            _VNI_REGIME_CACHE["status"] = status
+            with _VNI_REGIME_LOCK:
+                _VNI_REGIME_CACHE["ts"] = now
+                _VNI_REGIME_CACHE["map"] = vmap
+                _VNI_REGIME_CACHE["status"] = status
             return vmap, status
     except Exception:
         pass
@@ -625,9 +630,9 @@ def _resolve_exit_settings(target_inds: List[str], exit_mode: str = "auto") -> t
         if target_inds == ["SUPERTREND"]:
             return "supertrend", 0.08
         return "selected_bearish", 0.08
-    if mode in ("pullback_rebound", "sma5_rebound", "atr_only"):
+    if mode in ("pullback_rebound", "sma5_rebound", "atr_only", "chandelier_2atr"):
         return mode, 0.0
-    if mode in ("supertrend", "macd_or_di", "selected_bearish", "consensus"):
+    if mode in ("supertrend", "macd_or_di", "macd_cross", "any_bearish", "squeeze", "wavetrend", "selected_bearish", "consensus"):
         return mode, 0.08
     return "selected_bearish", 0.08
 
@@ -763,7 +768,8 @@ def _build_trade_setup(
         note = "Canh mua vùng hỗ trợ; cắt lỗ đóng nến dưới SL; chốt dần khi WR/Connors/Z-Score hồi quá mua."
     else:
         # Trend / Breakout strategies (SuperTrend, Ichimoku, AlphaTrend, Hull Suite, UT Bot...)
-        st_line = float(df["st_line"].iloc[-1]) if ("st_line" in df.columns and not np.isnan(df["st_line"].iloc[-1]) and df["st_line"].iloc[-1] < last_c) else 0.0
+        st_col = "st_val" if "st_val" in df.columns else ("st_line" if "st_line" in df.columns else "")
+        st_line = float(df[st_col].iloc[-1]) if (st_col and not np.isnan(df[st_col].iloc[-1]) and df[st_col].iloc[-1] < last_c) else 0.0
         if fresh_count > 0 or dist_ma20_pct <= 4.5:
             status = "BUY_ZONE"
             status_label = "Điểm mua Xu hướng" if fresh_count == 0 else "Mới bật tín hiệu*"
@@ -1617,7 +1623,7 @@ def run_signal_screener(
 
     # Use higher concurrency for fast VNDirect/Binance feeds, conservative concurrency for Yahoo Finance
     is_yahoo_heavy = u_key in (
-        "US_STOCKS", "US_ALL", "US_TECH", "US_BLUECHIP", "US_ETF",
+        "US_STOCKS", "US_ALL", "US_EXNESS_104", "US_TECH", "US_BLUECHIP", "US_ETF",
         "FOREX", "FOREX_ALL", "FOREX_28", "FOREX_MAJORS", "FOREX_EXOTICS", "GOLD_METALS",
         "COMMODITIES", "COMMODITIES_ALL", "COMMODITIES_METALS_ENERGY", "COMMODITIES_AGRI",
     )
@@ -1795,14 +1801,17 @@ def run_signal_screener(
                     if cdf is not None and len(cdf) >= 35 and "demo" not in str(corig).lower():
                         cdf_ind = attach_all_indicators(cdf.copy())
                         cmap = compute_extra_indicator_signals(cdf_ind, extra_needed) if extra_needed else {}
+                        is_short_mtf = str(r_item.get("signal_side") or "LONG").upper() == "SHORT"
                         cnt = 0
                         for ind in target_inds:
                             if ind in CORE_INDICATORS:
-                                arr = _core_bull_series(cdf_ind, ind).fillna(False).to_numpy(dtype=bool)
+                                ser = _core_bear_series(cdf_ind, ind) if is_short_mtf else _core_bull_series(cdf_ind, ind)
+                                arr = ser.fillna(False).to_numpy(dtype=bool)
                                 if bool(arr[-1]):
                                     cnt += 1
                             elif ind in cmap:
-                                arr, _ = cmap[ind]
+                                b_arr, s_arr = cmap[ind]
+                                arr = s_arr if is_short_mtf else b_arr
                                 if bool(arr[-1]):
                                     cnt += 1
                         c_pct = round((cnt / len(target_inds)) * 100.0, 0) if target_inds else 0.0
@@ -1810,8 +1819,11 @@ def run_signal_screener(
                         if use_ma100_filter and c_ok:
                             cc = cdf_ind["close"].astype(float)
                             cma = cc.rolling(100, min_periods=50).mean().iloc[-1]
-                            if not np.isnan(cma) and float(cc.iloc[-1]) <= float(cma):
-                                c_ok = False
+                            if not np.isnan(cma):
+                                if (not is_short_mtf) and float(cc.iloc[-1]) <= float(cma):
+                                    c_ok = False
+                                elif is_short_mtf and float(cc.iloc[-1]) >= float(cma):
+                                    c_ok = False
                 except Exception:
                     pass
                 if c_ok:

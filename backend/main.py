@@ -236,12 +236,9 @@ def get_latest(
         sym_str = _clean_symbol_param(symbol, "VNINDEX").upper()
         int_str = (interval if isinstance(interval, str) else getattr(interval, "default", "1D")).strip()
 
-        # If daily/weekly/monthly resolution, use the ultra-fast synchronized quote fetcher
-        is_dwm = (
-            int_str.upper() in ("1D", "D", "2D", "3D", "5D", "1W", "W", "2W")
-            or bool(re.fullmatch(r"\d*M", int_str))
-        )
-        if is_dwm:
+        # Only use the fast 1D quote shortcut for true 1D resolution (never overwrite 1W/1M/2D/3D bars with a 1D candle!)
+        is_1d_only = int_str.upper() in ("1D", "D")
+        if is_1d_only:
             q_map = fetch_live_quotes([sym_str])
             if sym_str in q_map:
                 q = q_map[sym_str]
@@ -257,8 +254,15 @@ def get_latest(
                     "pct_change": q["pct_change"],
                 }
 
-        # For intraday (1m..45m, 1h..12h), bypass 30s RAM cache so live ticks never freeze
-        lookback_days = 5 if int_str.lower().endswith("h") else 2
+        # For intraday & multi-day/weekly/monthly, bypass 30s RAM cache so live ticks never freeze
+        if int_str.endswith("M") and not int_str.endswith("min"):
+            lookback_days = 120
+        elif int_str.upper().endswith("W"):
+            lookback_days = 45
+        elif int_str.upper().endswith("D"):
+            lookback_days = 14
+        else:
+            lookback_days = 5 if int_str.lower().endswith("h") else 2
         start_date = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
         df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, start_date=start_date, bypass_cache=True)
         if df.empty:
@@ -357,21 +361,25 @@ def post_backtest(req: BacktestRequest):
         from data_provider import _VN_KNOWN_TICKERS
         from global_market import classify_symbol
 
-        route, _ = classify_symbol(req.symbol, _VN_KNOWN_TICKERS)
+        clean_sym = _clean_symbol_param(req.symbol, "MWG")
+        route, _ = classify_symbol(clean_sym, _VN_KNOWN_TICKERS)
         is_global = route != "vn"
         currency = "USDT" if route == "crypto" else ("USD" if is_global else "VND")
 
         df, origin = fetch_ohlcv(
-            symbol=req.symbol,
+            symbol=clean_sym,
             start_date=req.start_date,
             end_date=req.end_date,
             interval=req.interval,
         )
+        # Only default global fee to 0.10% if caller left default VN 0.15% untouched; respect explicit custom rates
+        eff_buy_fee = (0.0010 if abs(req.buy_fee_rate - 0.0015) < 1e-9 else req.buy_fee_rate) if is_global else req.buy_fee_rate
+        eff_sell_fee = (0.0010 if abs(req.sell_fee_rate - 0.0015) < 1e-9 else req.sell_fee_rate) if is_global else req.sell_fee_rate
         cfg = BacktestConfig(
             initial_capital=req.initial_capital,
             lot_size=0 if is_global else 100,
-            buy_fee_rate=0.0010 if is_global else req.buy_fee_rate,
-            sell_fee_rate=0.0010 if is_global else req.sell_fee_rate,
+            buy_fee_rate=eff_buy_fee,
+            sell_fee_rate=eff_sell_fee,
             sell_tax_rate=0.0 if is_global else req.sell_tax_rate,
             slippage_rate=req.slippage_rate,
             enforce_t_plus_2=False if is_global else req.enforce_t_plus_2,
@@ -419,9 +427,10 @@ def post_backtest(req: BacktestRequest):
         if req.htf_trend_filter:
             try:
                 from datetime import datetime, timedelta, timezone
-                sd_dt = datetime.strptime(req.start_date[:10], "%Y-%m-%d") - timedelta(days=120)
+                htf_pad_days = 420 if str(req.htf_trend_filter).upper().endswith("W") else 140
+                sd_dt = datetime.strptime(req.start_date[:10], "%Y-%m-%d") - timedelta(days=htf_pad_days)
                 htf_df, _ = fetch_ohlcv(
-                    symbol=req.symbol,
+                    symbol=clean_sym,
                     start_date=sd_dt.strftime("%Y-%m-%d"),
                     end_date=req.end_date,
                     interval=req.htf_trend_filter,
@@ -429,14 +438,16 @@ def post_backtest(req: BacktestRequest):
             except Exception:
                 htf_df = None
         result = run_backtest(df, cfg, vni_regime_map=vni_map, htf_df=htf_df)
-        result["symbol"] = req.symbol.upper()
+        result["symbol"] = clean_sym.upper()
         result["interval"] = req.interval
         result["data_origin"] = origin
         return result
+    except HTTPException:
+        raise
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Không thể chạy backtest lúc này.")
 
 
 class ScreenerRequest(BaseModel):
@@ -505,22 +516,27 @@ def post_screener(req: ScreenerRequest):
             sort_by=req.sort_by,
             bot_strategy_id=req.bot_strategy_id or None,
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Không thể quét bộ lọc tín hiệu lúc này.")
 
 
 @router.post("/backtest/rank")
 def post_backtest_rank(req: RankStrategiesRequest):
     try:
+        clean_sym = _clean_symbol_param(req.symbol, "VNINDEX")
         return rank_strategies_for_symbol(
-            symbol=req.symbol,
+            symbol=clean_sym,
             start_date=req.start_date,
             end_date=req.end_date,
             interval=req.interval,
             initial_capital=req.initial_capital,
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Không thể xếp hạng chiến lược lúc này.")
 
 
 # Include router both with prefix "/api" and at root level

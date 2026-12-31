@@ -169,13 +169,18 @@ def notify_signal(
     tp_line = f"\n🎯 TP1: <code>{take_profit:,.4f}</code>" if take_profit > 0 else "\n🎯 TP: <i>Dời SL Hòa vốn (BE-Lock) + Nhồi Pyramid / Gồng Chandelier Trail / Tín hiệu thoát</i>"
     lot_line = f"\n📦 Khối lượng chuẩn: <b>{_esc(lot_hint)}</b>" if lot_hint else ""
     note_line = f"\n📝 {_esc(note)}" if note else ""
+    sl_line = (
+        f"🛑 SL đóng nến: <code>{stop_loss:,.4f}</code> | Hard SL: <code>{hard_stop:,.4f}</code>"
+        if hard_stop > 0
+        else f"🛑 SL đóng nến: <code>{stop_loss:,.4f}</code> (Chandelier / EOD Close)"
+    )
     msg = (
         f"<b>📡 TÍN HIỆU BOT 2 CHIỀU · {arrow}</b>\n"
         f"📌 Mã: <b>{_esc(symbol)}</b> ({_esc(timeframe)} + HTF {_esc(htf_timeframe or 'None')})\n"
         f"💼 Tài khoản: <i>{_esc(account_name)}</i>\n"
         f"💰 Giá tín hiệu: <code>{price:,.4f}</code>"
         f"{lot_line}\n"
-        f"🛑 SL đóng nến: <code>{stop_loss:,.4f}</code> | Hard SL: <code>{hard_stop:,.4f}</code>"
+        f"{sl_line}"
         f"{tp_line}\n"
         f"⚙️ Trạng thái: <b>{_esc(status_label)}</b>{note_line}"
     )

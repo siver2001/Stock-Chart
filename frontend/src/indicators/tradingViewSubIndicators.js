@@ -186,8 +186,8 @@ export const williamsVixFixIndicator = {
       title: 'WVF: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({
-        color: data?.current?.isBottom ? '#00e676' : '#64748b',
+      styles: (data) => ({
+        color: data?.current?.indicatorData?.isBottom ? '#00e676' : '#64748b',
       }),
     },
     {
@@ -275,8 +275,8 @@ export const stcIndicator = {
       key: 'stc',
       title: 'STC: ',
       type: 'line',
-      styles: ({ data }) => ({
-        color: data?.current?.rising ? '#089981' : '#f23645',
+      styles: (data) => ({
+        color: data?.current?.indicatorData?.rising ? '#089981' : '#f23645',
         size: 2,
       }),
     },
@@ -361,8 +361,8 @@ export const cmfIndicator = {
       title: 'CMF: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({
-        color: (data?.current?.cmf ?? 0) >= 0 ? 'rgba(8, 153, 129, 0.85)' : 'rgba(242, 54, 69, 0.85)',
+      styles: (data) => ({
+        color: (data?.current?.indicatorData?.cmf ?? 0) >= 0 ? 'rgba(8, 153, 129, 0.85)' : 'rgba(242, 54, 69, 0.85)',
       }),
     },
     { key: 'zero', title: '', type: 'line', styles: () => ({ color: '#4b5563', style: 'dashed', size: 1 }) },
@@ -610,8 +610,8 @@ export const forceIndexIndicator = {
       title: 'EFI: ',
       type: 'bar',
       baseValue: 0,
-      styles: ({ data }) => ({
-        color: (data?.current?.efi ?? 0) >= 0 ? 'rgba(16, 185, 129, 0.85)' : 'rgba(239, 68, 68, 0.85)',
+      styles: (data) => ({
+        color: (data?.current?.indicatorData?.efi ?? 0) >= 0 ? 'rgba(16, 185, 129, 0.85)' : 'rgba(239, 68, 68, 0.85)',
       }),
     },
     { key: 'zero', title: '', type: 'line', styles: () => ({ color: '#4b5563', style: 'dashed', size: 1 }) },

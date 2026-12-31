@@ -137,11 +137,20 @@ export default function CloudSyncModal({
         if (rawShow !== null) localShowFavBar = rawShow === 'true'
       } catch {}
 
+      let localTheme = null
+      let localChartType = null
+      try {
+        localTheme = localStorage.getItem('vn_stock_theme')
+        localChartType = localStorage.getItem('vn_stock_chart_type')
+      } catch {}
+
       if (localInds.length > 0 || Array.isArray(localFavTools)) {
         await syncChartSettingsCloud({
           activeIndicators: localInds,
           hiddenIndicators: localHidden,
           indicatorParams: localParams,
+          ...(localTheme ? { theme: localTheme } : {}),
+          ...(localChartType ? { chartType: localChartType } : {}),
           ...(Array.isArray(localFavTools) ? { favoriteDrawingTools: localFavTools, favoriteDrawingToolsUpdatedAt: localFavTs || Date.now() } : {}),
           ...(typeof localShowFavBar === 'boolean' ? { showFavoriteToolbar: localShowFavBar } : {}),
         })
