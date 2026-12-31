@@ -559,6 +559,20 @@ export default function ScreenerModal({
   const [renameDraft, setRenameDraft] = useState('')
   const [confirmClearSaved, setConfirmClearSaved] = useState(false)
   const [saveToast, setSaveToast] = useState('')
+  const toastTimerRef = useRef(null)
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen || embeddedMobile) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !renamingId) onClose?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, embeddedMobile, renamingId, onClose])
 
   const filteredCustomIndicators = useMemo(() => {
     const q = customSearch.trim().toLowerCase()
@@ -640,7 +654,8 @@ export default function ScreenerModal({
 
   const showToast = (msg) => {
     setSaveToast(msg)
-    setTimeout(() => setSaveToast(''), 2600)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setSaveToast(''), 2600)
   }
 
   const handleSelectMarketPill = (pill) => {
@@ -683,6 +698,9 @@ export default function ScreenerModal({
     if (p.defaultInterval) {
       setInterval(p.defaultInterval)
       setConfirmIntervals([])
+    } else if (p.group === 'PULLBACK') {
+      setInterval('1D')
+      setConfirmIntervals([])
     }
     if (p.defaultUniverse) {
       setUniverse(p.defaultUniverse)
@@ -690,6 +708,10 @@ export default function ScreenerModal({
       if (grp && grp !== 'WATCHLIST') {
         setLastSubByGroup((prev) => ({ ...prev, [grp]: p.defaultUniverse }))
       }
+    } else if (p.group === 'PULLBACK' && isGlobalUniverse) {
+      const vnUni = lastSubByGroup.VN || 'VN_ALL'
+      setUniverse(vnUni)
+      setTradeDirection('LONG')
     }
     if (p.defaultMinMatchPct != null) {
       setMinMatchPct(p.defaultMinMatchPct)
@@ -807,9 +829,10 @@ export default function ScreenerModal({
     const effPresetId = overrideCfg?.selectedPresetId !== undefined ? overrideCfg.selectedPresetId : selectedPresetId
     const effSavedId = overrideCfg?.activeSavedId !== undefined ? overrideCfg.activeSavedId : activeSavedId
     const effPresetObj = !effSavedId ? STRATEGY_PRESETS.find((p) => p.id === effPresetId) : null
+    const effSavedObj = effSavedId ? savedTemplates.find((t) => t.id === effSavedId) : null
     const botStratId = overrideCfg?.botStrategyId !== undefined
       ? overrideCfg.botStrategyId
-      : (effPresetObj?.botStrategyId || null)
+      : (effSavedObj?.botStrategyId || effPresetObj?.botStrategyId || null)
 
     const isGlob = GLOBAL_MARKET_GROUPS.has(UNIVERSE_TO_GROUP[uni] || 'VN')
     setLoading(true)
@@ -916,6 +939,7 @@ export default function ScreenerModal({
       sortBy,
       minLiqBn,
       qualityOnly,
+      botStrategyId: activePresetObj?.botStrategyId || activeSavedObj?.botStrategyId || null,
     })
     setSavedTemplates(updated)
     const savedObj = updated.find((t) => t.name.toLowerCase() === name.toLowerCase())
@@ -980,6 +1004,7 @@ export default function ScreenerModal({
       sortBy: tpl.sortBy || sortBy,
       minLiqBn: tpl.minLiqBn != null ? Number(tpl.minLiqBn) : minLiqBn,
       qualityOnly: typeof tpl.qualityOnly === 'boolean' ? tpl.qualityOnly : qualityOnly,
+      botStrategyId: tpl.botStrategyId || null,
       selectedPresetId: 'custom',
       activeSavedId: tpl.id,
     }
@@ -1091,7 +1116,7 @@ export default function ScreenerModal({
             )}
           </div>
           {!embeddedMobile && (
-            <button type="button" className="tv-modal-close" onClick={onClose}>
+            <button type="button" className="tv-modal-close-btn" onClick={onClose}>
               <X size={18} />
             </button>
           )}
@@ -1782,7 +1807,7 @@ export default function ScreenerModal({
                       type="text"
                       value={customSearch}
                       onChange={(e) => setCustomSearch(e.target.value)}
-                      placeholder="Tìm trong 66 chỉ báo hoặc tên tác giả (LazyBear, QuantNomad, Everget, InSilico...)..."
+                      placeholder={`Tìm trong ${ALL_SCREENER_INDICATORS.length} chỉ báo hoặc tên tác giả (LazyBear, QuantNomad, Everget, InSilico...)...`}
                     />
                     {customSearch && (
                       <button type="button" className="tv-scr-clear-x" onClick={() => setCustomSearch('')}>
@@ -1976,10 +2001,10 @@ export default function ScreenerModal({
           {!data && !loading && (
             <div className="tv-scr-empty">
               <Radar size={34} style={{ opacity: 0.35, marginBottom: 8 }} />
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#d1d4dc' }}>
+              <div className="tv-scr-empty-title">
                 Chọn thị trường (VN / Crypto / Mỹ / Forex / Vàng-Dầu) &amp; chiến lược rồi bấm <strong>Quét ngay</strong>
               </div>
-              <div style={{ fontSize: 11.5, color: '#787b86', marginTop: 4 }}>
+              <div className="tv-scr-empty-sub">
                 Kết quả lọc sẽ được <strong>giữ nguyên tự động</strong> — khi xem Chart bạn có thể bấm ◀/▶ để lướt từng mã mà không cần lọc lại.
               </div>
             </div>
@@ -1988,7 +2013,7 @@ export default function ScreenerModal({
           {loading && (
             <div className="tv-scr-empty">
               <div className="tv-scr-spinner" />
-              <div style={{ fontSize: 13, color: '#d1d4dc', marginTop: 10 }}>
+              <div className="tv-scr-empty-title" style={{ marginTop: 10 }}>
                 Đang quét song song dữ liệu live &amp; tính điểm mua cho từng mã...
               </div>
             </div>
@@ -2045,24 +2070,10 @@ export default function ScreenerModal({
               </div>
 
               {data.bot_strategy_id && (
-                <div
-                  style={{
-                    margin: '0 0 8px',
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid rgba(245,158,11,0.35)',
-                    background: 'rgba(245,158,11,0.08)',
-                    fontSize: 11.5,
-                    color: '#fde68a',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <strong style={{ color: '#fbbf24' }}>⚡ Đang quét 1:1 bằng Lõi Bot Trade V3.4 Full-Stack Pro</strong>
+                <div className="tv-scr-bot-banner">
+                  <strong className="tv-scr-bot-banner-title">⚡ Đang quét 1:1 bằng Lõi Bot Trade V3.4 Full-Stack Pro</strong>
                   {data.bot_regime_summary && (
-                    <span style={{ color: '#e5e7eb' }}>· {data.bot_regime_summary}</span>
+                    <span className="tv-scr-bot-banner-sub">· {data.bot_regime_summary}</span>
                   )}
                 </div>
               )}
@@ -2071,10 +2082,10 @@ export default function ScreenerModal({
                 <div className="tv-scr-empty">
                   {data.regime_blocked ? (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: 460 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#fb7185' }}>
+                      <div className="tv-scr-regime-blocked-title">
                         🔴 VN-Index đang dưới MA50 ({data.market_regime?.close} vs MA50 {data.market_regime?.ma50}) — Chế độ Phòng thủ
                       </div>
-                      <div style={{ fontSize: 12, color: '#9ca3af', lineHeight: 1.5 }}>
+                      <div className="tv-scr-empty-sub" style={{ lineHeight: 1.5 }}>
                         Bộ lọc Pha Thị Trường đã tự động chặn tín hiệu mua mới để bảo vệ vốn (chính quy tắc này giúp đẩy Win Rate lên 88%–90% và giảm Max DD xuống ~2%).
                       </div>
                       <button
@@ -2090,13 +2101,13 @@ export default function ScreenerModal({
                     </div>
                   ) : data.bot_strategy_id ? (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, maxWidth: 520 }}>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#fbbf24' }}>
+                      <div className="tv-scr-bot-banner-title" style={{ fontSize: 13.5, fontWeight: 700 }}>
                         🛡️ Động cơ Bot V3.4 đã quét xong {data.scanned_count} mã — Hiện chưa có điểm vào chuẩn V3.4 trên nến đóng gần nhất
                       </div>
                       {data.bot_regime_summary && (
-                        <div style={{ fontSize: 12, color: '#d1d4dc' }}>{data.bot_regime_summary}</div>
+                        <div className="tv-scr-empty-title" style={{ fontWeight: 500 }}>{data.bot_regime_summary}</div>
                       )}
-                      <div style={{ fontSize: 11.5, color: '#9ca3af', lineHeight: 1.5 }}>
+                      <div className="tv-scr-empty-sub" style={{ lineHeight: 1.5 }}>
                         Bot V3.4 lọc cực kỳ khắt khe (Anti-Chase, Volume≥1×, ADX≥22, ATR≤5%, Khiên vĩ mô &amp; HTF) nên bình quân chỉ nổ ~1–3 tín hiệu/tuần để giữ Win Rate cao &amp; Drawdown thấp. Khi đứng ngoài tức là thị trường chưa đạt điểm vào chuẩn!
                       </div>
                     </div>
@@ -2216,7 +2227,7 @@ export default function ScreenerModal({
                                   </span>
                                 )}
                                 {highWr && <span className="tv-scr-wr-pill high">Thắng {r.bt_win_rate_pct}%</span>}
-                                <span className="tv-scr-bt-meta">{r.bt_trades ?? 0}L</span>
+                                {r.bt_trades != null && <span className="tv-scr-bt-meta">{r.bt_trades}L</span>}
                               </>
                             ) : (
                               <span style={{ color: '#787b86', fontSize: 11 }}>
@@ -2263,7 +2274,7 @@ export default function ScreenerModal({
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                                 <StockLogo symbol={r.symbol} size="mini" />
-                                <strong style={{ color: '#f0f3fa' }}>{r.symbol}</strong>
+                                <strong className="tv-scr-sym-ticker">{r.symbol}</strong>
                                 <span className={`tv-wl-origin-badge ${orig.cls}`}>{orig.txt}</span>
                                 {r.signal_side === 'SHORT' ? (
                                   <span
@@ -2422,7 +2433,7 @@ export default function ScreenerModal({
                                       Thắng {r.bt_win_rate_pct}%
                                     </span>
                                   )}
-                                  <span className="tv-scr-bt-meta">{r.bt_trades ?? 0}L</span>
+                                  {r.bt_trades != null && <span className="tv-scr-bt-meta">{r.bt_trades}L</span>}
                                 </div>
                               ) : (
                                 <span style={{ color: '#787b86' }}>—</span>

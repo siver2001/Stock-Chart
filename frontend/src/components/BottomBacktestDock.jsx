@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Play,
   X,
@@ -32,14 +32,17 @@ import {
 
 function formatMoney(val, currency = 'VND') {
   const num = Number(val || 0)
+  if (!Number.isFinite(num)) return currency === 'VND' ? '0 VND' : currency === 'USD' ? '$0.00' : `0.00 ${currency}`
+  const neg = num < 0
+  const abs = Math.abs(num)
   if (currency === 'VND') {
-    return `${new Intl.NumberFormat('vi-VN').format(Math.round(num))} VND`
+    return `${neg ? '-' : ''}${new Intl.NumberFormat('vi-VN').format(Math.round(abs))} VND`
   }
   const formatted = new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(num)
-  return currency === 'USD' ? `$${formatted}` : `${formatted} ${currency}`
+  }).format(abs)
+  return currency === 'USD' ? `${neg ? '-' : ''}$${formatted}` : `${neg ? '-' : ''}${formatted} ${currency}`
 }
 
 function formatTradePrice(val, symbol = '') {
@@ -54,17 +57,19 @@ function formatTradePrice(val, symbol = '') {
 }
 
 function EquitySparkline({ curve, currency = 'VND' }) {
-  if (!curve || curve.length < 2) return null
+  const values = Array.isArray(curve)
+    ? curve.map((c) => Number(c?.equity)).filter((v) => Number.isFinite(v))
+    : []
+  if (values.length < 2) return null
   const width = 820
   const height = 165
-  const values = curve.map((c) => c.equity)
   const min = Math.min(...values)
   const max = Math.max(...values)
-  const range = max - min || 1
+  const span = max - min
 
   const coords = values.map((v, idx) => {
     const x = (idx / (values.length - 1)) * width
-    const y = height - ((v - min) / range) * (height - 28) - 14
+    const y = span === 0 ? height / 2 : height - ((v - min) / span) * (height - 28) - 14
     return { x, y }
   })
   const points = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
@@ -714,6 +719,11 @@ export default function BottomBacktestDock({
   const [isSavingBtTpl, setIsSavingBtTpl] = useState(false)
   const [btTplDraft, setBtTplDraft] = useState('')
   const [btSaveToast, setBtSaveToast] = useState('')
+  const btToastTimerRef = useRef(null)
+
+  useEffect(() => () => {
+    if (btToastTimerRef.current) clearTimeout(btToastTimerRef.current)
+  }, [])
 
   const currentIsGlobal = isGlobalSymbol(form.symbol)
   const currentCurrency = isCryptoSymbol(form.symbol) ? 'USDT' : currentIsGlobal ? 'USD' : 'VND'
@@ -807,16 +817,25 @@ export default function BottomBacktestDock({
     setSavedBtTemplates(updated)
     setIsSavingBtTpl(false)
     setBtSaveToast(`Đã lưu mẫu "${name}"`)
-    setTimeout(() => setBtSaveToast(''), 2600)
+    if (btToastTimerRef.current) clearTimeout(btToastTimerRef.current)
+    btToastTimerRef.current = setTimeout(() => setBtSaveToast(''), 2600)
   }
 
   const handleLoadBtTpl = (tpl) => {
     if (!tpl?.patch) return
-    setForm((prev) => ({
-      ...prev,
-      ...tpl.patch,
-      extra_indicators: [...(tpl.patch.extra_indicators || [])],
-    }))
+    setForm((prev) => {
+      const merged = {
+        ...prev,
+        ...tpl.patch,
+        extra_indicators: [...(tpl.patch.extra_indicators || [])],
+      }
+      if (!isGlobalSymbol(merged.symbol)) {
+        merged.leverage = 1
+        merged.funding_rate_8h = 0
+        merged.trade_direction = 'LONG'
+      }
+      return merged
+    })
   }
 
   const handleDeleteBtTpl = (e, id) => {
@@ -951,18 +970,24 @@ export default function BottomBacktestDock({
       ...(strat.trailing_stop_pct != null ? { trailing_stop_pct: Number(strat.trailing_stop_pct) } : {}),
       ...(typeof strat.sl_on_close === 'boolean' ? { sl_on_close: strat.sl_on_close } : {}),
     }
+    if (!currentIsGlobal) {
+      nextForm.leverage = 1
+      nextForm.funding_rate_8h = 0
+      nextForm.trade_direction = 'LONG'
+    }
     setForm(nextForm)
     runWithForm(nextForm)
   }
 
   const exportTradesCsv = () => {
     if (!result?.trades || result.trades.length === 0) return
-    const header = ['STT', 'NgayMua', 'NgayBan', 'KhoiLuong', 'GiaMua', 'GiaBan', 'PhiThue', 'LaiLo', 'TySuatPct', 'SoNen', 'LyDoThoat']
+    const header = ['STT', 'Chieu', 'NgayVao', 'NgayThoat', 'KhoiLuong', 'GiaVao', 'GiaThoat', 'PhiThue', 'LaiLo', 'TySuatPct', 'SoNen', 'LyDoThoat']
     const lines = [header.join(',')]
     result.trades.forEach((t, idx) => {
       lines.push(
         [
           idx + 1,
+          String(t.side || 'LONG').toUpperCase(),
           t.entry_date,
           t.exit_date,
           t.shares,
@@ -1039,6 +1064,11 @@ export default function BottomBacktestDock({
       funding_rate_8h: 0,
     }
     const nextForm = { ...form, ...baseOff, ...preset.patch }
+    if (!currentIsGlobal) {
+      nextForm.leverage = 1
+      nextForm.funding_rate_8h = 0
+      nextForm.trade_direction = 'LONG'
+    }
     setForm(nextForm)
     if (autoRun) runWithForm(nextForm)
   }
@@ -1065,13 +1095,19 @@ export default function BottomBacktestDock({
       ? list
       : list.filter((it) => it.label.toLowerCase().includes(qSearch) || it.id.toLowerCase().includes(qSearch))
 
+  const totalBtIndCount =
+    BACKTEST_OVERLAY_INDICATORS.length +
+    BACKTEST_CORE_SUB_INDICATORS.length +
+    BACKTEST_EXTRA_INDICATORS.length
+  const rankTotalCount = rankData?.rankings?.length || 29
+
   // Minimized Bar View (Desktop only)
   if (!embeddedMobile && windowMode === 'minimized') {
     return (
       <div className="tv-dock-minimized" onClick={() => setWindowMode('normal')}>
         <div className="tv-dock-min-left">
           <TrendingUp size={15} color="#58a6ff" />
-          <span className="tv-dock-min-title">Strategy Tester (34 Chỉ báo)</span>
+          <span className="tv-dock-min-title">Strategy Tester ({totalBtIndCount} Chỉ báo)</span>
           <span className="tv-dock-min-badge">
             {form.symbol} · {form.interval}
           </span>
@@ -1083,7 +1119,8 @@ export default function BottomBacktestDock({
         </div>
         <div className="tv-dock-min-right">
           <button
-            className="tv-dock-btn"
+            type="button"
+            className="tv-dock-action-btn"
             onClick={(e) => {
               e.stopPropagation()
               setWindowMode('normal')
@@ -1093,7 +1130,8 @@ export default function BottomBacktestDock({
             <Maximize2 size={13} />
           </button>
           <button
-            className="tv-dock-btn"
+            type="button"
+            className="tv-dock-action-btn"
             onClick={(e) => {
               e.stopPropagation()
               onClose()
@@ -1348,6 +1386,18 @@ export default function BottomBacktestDock({
           <div className="tv-tab-overview">
             {m ? (
               <>
+                {result?.symbol &&
+                  String(result.symbol).toUpperCase() !== String(form.symbol || '').toUpperCase() && (
+                    <div className="tv-bt-stale-sym-banner">
+                      <span>
+                        Đang hiển thị kết quả của <strong>{result.symbol}</strong> (biểu đồ hiện tại là{' '}
+                        <strong>{form.symbol}</strong>).
+                      </span>
+                      <button type="button" className="tv-bt-link-btn" onClick={handleRun} disabled={loading}>
+                        Chạy lại cho {form.symbol}
+                      </button>
+                    </div>
+                  )}
                 <div className="tv-metrics-summary-bar">
                   <div className="tv-metric-card">
                     <span className="tv-metric-title">Tổng lợi nhuận (Chiến lược)</span>
@@ -1585,10 +1635,10 @@ export default function BottomBacktestDock({
         {/* TAB 3: EQUITY CURVE */}
         {activeTab === 'EQUITY' && (
           <div className="tv-tab-equity">
-            {result?.equity_curve ? (
+            {result?.equity_curve?.length >= 2 ? (
               <EquitySparkline curve={result.equity_curve} currency={resCurrency} />
             ) : (
-              <div className="tv-empty-prompt">Chưa có dữ liệu đường cong vốn.</div>
+              <div className="tv-empty-prompt">Chưa có dữ liệu đường cong vốn (cần ít nhất 2 phiên dữ liệu).</div>
             )}
           </div>
         )}
@@ -1598,7 +1648,7 @@ export default function BottomBacktestDock({
           <div className="tv-tab-trades">
             <div className="tv-bt-trades-bar">
               <span>
-                Xếp hạng 16 chiến lược tốt nhất cho <strong>{form.symbol}</strong> ({form.interval}, {form.start_date} → {form.end_date})
+                Xếp hạng {rankTotalCount} chiến lược tốt nhất cho <strong>{form.symbol}</strong> ({form.interval}, {form.start_date} → {form.end_date})
               </span>
               <button
                 type="button"
@@ -1606,18 +1656,21 @@ export default function BottomBacktestDock({
                 disabled={rankLoading}
                 onClick={handleRankStrategies}
               >
-                <Trophy size={12} /> {rankLoading ? 'Đang chạy xếp hạng...' : 'Quét lại 16 chiến lược'}
+                <Trophy size={12} /> {rankLoading ? 'Đang chạy xếp hạng...' : `Quét lại ${rankTotalCount} chiến lược`}
               </button>
             </div>
             {rankLoading ? (
-              <div className="tv-empty-prompt">Đang chạy Backtest song song 16 chiến lược trên {form.symbol}...</div>
+              <div className="tv-empty-prompt">Đang chạy Backtest song song {rankTotalCount} chiến lược trên {form.symbol}...</div>
             ) : rankData?.rankings?.length > 0 ? (
               embeddedMobile ? (
                 <div className="tv-bt-mob-cards">
                   {rankData.rankings.map((r, idx) => (
                     <div key={r.id} className="tv-bt-mob-card">
                       <div className="tv-bt-mob-row">
-                        <strong style={{ color: idx === 0 ? '#f59e0b' : idx === 1 ? '#93c5fd' : '#d1d4dc', fontSize: 12.5 }}>
+                        <strong
+                          className="tv-bt-rank-name"
+                          style={idx === 0 ? { color: '#f59e0b' } : idx === 1 ? { color: '#3b82f6' } : undefined}
+                        >
                           #{idx + 1} {r.name}
                         </strong>
                         <span className={r.total_return_pct >= 0 ? 'pos' : 'neg'} style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
@@ -1694,7 +1747,7 @@ export default function BottomBacktestDock({
                 </table>
               )
             ) : (
-              <div className="tv-empty-prompt">Bấm "Quét lại 16 chiến lược" để tìm bộ chỉ báo hiệu quả nhất cho {form.symbol}.</div>
+              <div className="tv-empty-prompt">Bấm "Quét lại {rankTotalCount} chiến lược" để tìm bộ chỉ báo hiệu quả nhất cho {form.symbol}.</div>
             )}
           </div>
         )}

@@ -96,7 +96,7 @@ const STRATEGY_META = {
     label: '🏆 TOP 1 · Vàng & Bạc V3.4 (DUAL88 + BullMR + Anti-Chase≤2.5ATR + DXY/TNX Shield · x8 · R2.5%)',
     shortLabel: '🏆 TOP 1 · Vàng & Bạc V3.4',
     defaultName: '🏆 TOP 1 · Vàng & Bạc V3.4 (x8 · R2.5%)',
-    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V3.1',
+    defaultLiveName: '💰 LIVE · Exness Vàng & Bạc V3.4',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 8,
@@ -114,7 +114,7 @@ const STRATEGY_META = {
     defaultFunding: 0.0005,
     defaultDailyMaxLoss: 6,
     defaultMaxDd: 26,
-    winRate: '69.7% (2-Slot GC+SI) · 64.2% (PAXG 6Y $10k)',
+    winRate: '67.7% (2-Slot GC+SI) · 64.2% (PAXG 6Y $10k)',
     pf: 'PF 3.62 (GC+SI) · Calmar 7.14 · 0 Thanh lý',
     annReturn: '+182.2%/năm (GC+SI 2Y) · +42.9%/năm ($10k)',
     maxDd: '-25.5% (GC+SI) · -26.3% PAXG $10k (Anti-Chase ≤2.5ATR)',
@@ -125,7 +125,7 @@ const STRATEGY_META = {
     label: '🥈 TOP 2 · Crypto Top-50 V3.4 (2 Chiều · LongVol≥1× · StepSL+1R→-0.4R · MR/S SL2.0× · Short TP4R+MFE60%)',
     shortLabel: '🥈 TOP 2 · Crypto Top-50 V3.4',
     defaultName: '🥈 TOP 2 · Crypto Top-50 V3.4 (x2/x1.5 · R3%)',
-    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V3.1',
+    defaultLiveName: '💰 LIVE · Binance Crypto Top-50 V3.4',
     defaultCapital: 2500,
     defaultExchange: 'BINANCE_FUTURES',
     defaultLeverage: 2,
@@ -154,7 +154,7 @@ const STRATEGY_META = {
     label: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.4 (>EMA50 + ADX≥22 + ATR≤5% + Thoát >High[-1] · x2 · R3%)',
     shortLabel: '🥉 TOP 3 · CP Mỹ Top-120 V3.4',
     defaultName: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.4 (x2 · R3%)',
-    defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1',
+    defaultLiveName: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.4',
     defaultCapital: 5000,
     defaultExchange: 'EXNESS_CFD',
     defaultLeverage: 2,
@@ -284,7 +284,7 @@ const V31_STANDARD_PROFILE_FALLBACK = {
       leverage: 8.0,
       daily_max_loss_pct: 6.0,
       max_dd_pct: 26.0,
-      default_name_live: '💰 LIVE · Exness Vàng & Bạc V3.1',
+      default_name_live: '💰 LIVE · Exness Vàng & Bạc V3.4',
       default_name_test: '🏆 TOP 1 · Vàng & Bạc V3.4 (x8 · R2.5%)',
     },
     bot_crypto_1d_supertrend: {
@@ -293,7 +293,7 @@ const V31_STANDARD_PROFILE_FALLBACK = {
       daily_max_loss_pct: 7.0,
       max_dd_pct: 38.0,
       max_funding_rate_8h: 0.0003,
-      default_name_live: '💰 LIVE · Binance Crypto Top-50 V3.1',
+      default_name_live: '💰 LIVE · Binance Crypto Top-50 V3.4',
       default_name_test: '🥈 TOP 2 · Crypto Top-50 V3.4 (x2/x1.5 · R3%)',
     },
     us_mega15_1d_rsi2: {
@@ -301,7 +301,7 @@ const V31_STANDARD_PROFILE_FALLBACK = {
       leverage: 2.0,
       daily_max_loss_pct: 6.0,
       max_dd_pct: 25.0,
-      default_name_live: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.1',
+      default_name_live: '💰 LIVE · Exness Cổ phiếu Mỹ Top-120 V3.4',
       default_name_test: '🥉 TOP 3 · Cổ phiếu Mỹ Top-120 V3.4 (x2 · R3%)',
     },
   },
@@ -723,6 +723,44 @@ export default function BotWorkspace({
     }
   }, [isOpen, user, activeTab, positionsTab, loadSecondaryTab])
 
+  // Always clear stale Panic confirmation code when opening/closing Panic modal
+  useEffect(() => {
+    setPanicCode('')
+  }, [panicTarget])
+
+  // Escape closes the topmost open sub-modal cleanly (respecting busy states)
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return
+      if (confirmDialog) { if (!confirmBusy) setConfirmDialog(null); return }
+      if (testResultModal) { setTestResultModal(null); return }
+      if (sizingModal) { if (!sizingBusy) setSizingModal(null); return }
+      if (allocModalOpen) { if (!allocBusy) setAllocModalOpen(false); return }
+      if (mt5ModalAcct) { if (!mt5Busy) setMt5ModalAcct(null); return }
+      if (balanceModalAcct) { if (!balanceBusy) setBalanceModalAcct(null); return }
+      if (exnessGuideAcct) { setExnessGuideAcct(null); return }
+      if (panicTarget) { if (!panicBusy) { setPanicTarget(null); setPanicCode('') } return }
+      if (unlockTarget) { if (!unlockBusy) setUnlockTarget(null); return }
+      if (vaultAcct) {
+        setVaultAcct(null)
+        setEd25519PubKey('')
+        setVaultForm((p) => ({ ...p, api_key: '', api_secret: '', confirm_code: '' }))
+        return
+      }
+      if (editingAcct) { setEditingAcct(null); return }
+      if (showCreateAcct) { setShowCreateAcct(false); return }
+      if (vnClosingItem) { if (!vnSaving) setVnClosingItem(null); return }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    isOpen, confirmDialog, confirmBusy, testResultModal, sizingModal, sizingBusy,
+    allocModalOpen, allocBusy, mt5ModalAcct, mt5Busy, balanceModalAcct, balanceBusy,
+    exnessGuideAcct, panicTarget, panicBusy, unlockTarget, unlockBusy, vaultAcct,
+    editingAcct, showCreateAcct, vnClosingItem, vnSaving,
+  ])
+
   if (!isOpen) return null
 
   // -------------------------------------------------------------------------
@@ -744,7 +782,7 @@ export default function BotWorkspace({
       setTotpSetup(res.totp_setup || null)
       setAuthPassword('')
       setAuthPin('')
-      notifyToast('success', 'Đã khởi tạo Bot Vault & tạo sẵn 2 ví Paper chuẩn (Crypto x2 & Vàng x5)!')
+      notifyToast('success', 'Đã khởi tạo Bot Vault & tạo sẵn 2 ví Paper chuẩn (Vàng x8 & Crypto x2)!')
     } catch (err) {
       setAuthError(extractApiError(err))
     } finally {
@@ -1910,7 +1948,7 @@ export default function BotWorkspace({
                 <p className="tv-bot-auth-sub">
                   Tạo tài khoản riêng để bảo vệ ví Bot &amp; API Key bằng mã hóa <strong>AES-256-GCM</strong> +{' '}
                   <strong>2FA Google Authenticator</strong>. Hệ thống sẽ tạo sẵn 2 ví <strong>Paper-Trade chuẩn</strong>{' '}
-                  (Vàng &amp; Bạc x6 &amp; Crypto Top-50 x2) để bạn chạy thử ngay lập tức.
+                  (Vàng &amp; Bạc x8 &amp; Crypto Top-50 x2) để bạn chạy thử ngay lập tức.
                 </p>
 
                 <label className="tv-bot-field">
@@ -2188,11 +2226,21 @@ export default function BotWorkspace({
           <div className="tv-bot-brand">
             <Bot size={18} color="#38bdf8" />
             <span>{isMobile ? 'Bot 2 Chiều' : 'Bot Trade 2 Chiều · Multi-Account Control'}</span>
-            {!isMobile && (
-              <span className="tv-bot-pill green">
-                {summary.active_paper_count || 0} Paper Active
-              </span>
-            )}
+            {!isMobile && (() => {
+              const liveActive = Number(summary.active_live_count || 0)
+              const paperActive = Number(summary.active_paper_count || 0)
+              const pillText =
+                liveActive > 0 && paperActive > 0
+                  ? `${liveActive} LIVE · ${paperActive} Test`
+                  : liveActive > 0
+                  ? `${liveActive} LIVE Active`
+                  : `${paperActive} Paper Active`
+              return (
+                <span className={`tv-bot-pill ${liveActive > 0 ? 'red' : 'green'}`}>
+                  {pillText}
+                </span>
+              )
+            })()}
           </div>
         </div>
 
@@ -2316,7 +2364,15 @@ export default function BotWorkspace({
         </nav>
       ) : (
         <div className="tv-bot-mob-status-bar">
-          <span className="tv-bot-pill green">{summary.active_paper_count || 0} Active</span>
+          {(() => {
+            const liveActive = Number(summary.active_live_count || 0)
+            const totalActive = Number(summary.active_total_count ?? (liveActive + Number(summary.active_paper_count || 0)))
+            return (
+              <span className={`tv-bot-pill ${liveActive > 0 ? 'red' : 'green'}`}>
+                {liveActive > 0 ? `${liveActive} LIVE` : `${totalActive} Active`}
+              </span>
+            )
+          })()}
           {storageStatus && (
             <span className={`tv-bot-pill ${storageStatus.persistent ? 'green' : 'red'}`}>
               {storageStatus.persistent ? 'Cloud Vault ✓' : storageStatus.label}
@@ -2342,37 +2398,52 @@ export default function BotWorkspace({
       {/* Main Scrollable Content */}
       <main className="tv-bot-body">
         {/* ================= TAB 1: OVERVIEW ================= */}
-        {activeTab === 'overview' && (
+        {activeTab === 'overview' && (() => {
+          const hasLiveAccts = accounts.some((a) => isLiveWallet(a))
+          const hasTestAccts = accounts.some((a) => !isLiveWallet(a))
+          const ovZone =
+            allocCardZone === 'LIVE' && hasLiveAccts
+              ? 'LIVE'
+              : allocCardZone === 'TEST' && hasTestAccts
+              ? 'TEST'
+              : hasLiveAccts
+              ? 'LIVE'
+              : 'TEST'
+          const kpiSum = (overview?.summary_by_zone && overview.summary_by_zone[ovZone]) || summary
+          const kpiZoneLabel = ovZone === 'LIVE' ? 'LIVE' : 'TEST/DEMO'
+          return (
           <div className="tv-bot-section">
             <div className="tv-bot-kpi-grid">
               <div className="tv-bot-kpi-card">
-                <div className="tv-bot-kpi-label">Tổng vốn phân bổ</div>
-                <div className="tv-bot-kpi-val">{fmtUsd(summary.total_capital_usd)}</div>
-                <div className="tv-bot-kpi-sub">{summary.accounts_count || 0} tài khoản độc lập</div>
+                <div className="tv-bot-kpi-label">Tổng vốn phân bổ ({kpiZoneLabel})</div>
+                <div className="tv-bot-kpi-val">{fmtUsd(kpiSum.total_capital_usd)}</div>
+                <div className="tv-bot-kpi-sub">{kpiSum.accounts_count || 0} tài khoản độc lập</div>
               </div>
               <div className="tv-bot-kpi-card">
-                <div className="tv-bot-kpi-label">Tài sản Live (Equity)</div>
-                <div className={`tv-bot-kpi-val ${(summary.total_pnl_usd || 0) >= 0 ? 'pos' : 'neg'}`}>
-                  {fmtUsd(summary.total_live_equity_usd)}
+                <div className="tv-bot-kpi-label">
+                  {ovZone === 'LIVE' ? 'Tài sản Live (Equity)' : 'Tài sản Test (Equity)'}
                 </div>
-                <div className="tv-bot-kpi-sub" title="Tổng lãi/lỗ giao dịch thực tế của Bot (đã chốt + đang mở) toàn thời gian — đã tách hoàn toàn tiền nạp/rút/chuyển giữa các ví. Xem theo 7/30/90 ngày hoặc TWR% tại tab Phân tích.">
-                  PnL Bot (Toàn bộ): {fmtUsd(summary.total_pnl_usd, true)} ({(summary.total_pnl_pct || 0) >= 0 ? '+' : ''}
-                  {Number(summary.total_pnl_pct || 0).toFixed(2)}%)
+                <div className={`tv-bot-kpi-val ${(kpiSum.total_pnl_usd || 0) >= 0 ? 'pos' : 'neg'}`}>
+                  {fmtUsd(kpiSum.total_live_equity_usd)}
+                </div>
+                <div className="tv-bot-kpi-sub" title="Tổng lãi/lỗ giao dịch thực tế của Bot (đã chốt + đang mở) toàn thời gian — đã tách hoàn toàn tiền nạp/rút/chuyển giữa các ví. Xem theo 30/90 ngày/1 năm hoặc TWR% tại phần Phân tích bên dưới.">
+                  PnL Bot (Toàn bộ): {fmtUsd(kpiSum.total_pnl_usd, true)} ({(kpiSum.total_pnl_pct || 0) >= 0 ? '+' : ''}
+                  {Number(kpiSum.total_pnl_pct || 0).toFixed(2)}%)
                 </div>
               </div>
               <div className="tv-bot-kpi-card">
-                <div className="tv-bot-kpi-label">Vị thế đang mở (2 chiều)</div>
-                <div className="tv-bot-kpi-val">{summary.open_positions_count || 0} lệnh</div>
+                <div className="tv-bot-kpi-label">Vị thế đang mở ({kpiZoneLabel})</div>
+                <div className="tv-bot-kpi-val">{kpiSum.open_positions_count || 0} lệnh</div>
                 <div className="tv-bot-kpi-sub">
-                  <span className="pos">LONG ↑ {summary.open_long_count || 0}</span> ·{' '}
-                  <span className="neg">SHORT ↓ {summary.open_short_count || 0}</span>
+                  <span className="pos">LONG ↑ {kpiSum.open_long_count || 0}</span> ·{' '}
+                  <span className="neg">SHORT ↓ {kpiSum.open_short_count || 0}</span>
                 </div>
               </div>
               <div className="tv-bot-kpi-card">
                 <div className="tv-bot-kpi-label">Lệnh đã chốt · Win Rate</div>
-                <div className="tv-bot-kpi-val">{Number(summary.win_rate_pct || 0).toFixed(1)}%</div>
+                <div className="tv-bot-kpi-val">{Number(kpiSum.win_rate_pct || 0).toFixed(1)}%</div>
                 <div className="tv-bot-kpi-sub">
-                  {summary.closed_trades_count || 0} lệnh · Thực nhận {fmtUsd(summary.total_realized_pnl_usd, true)}
+                  {kpiSum.closed_trades_count || 0} lệnh · Thực nhận {fmtUsd(kpiSum.total_realized_pnl_usd, true)}
                 </div>
               </div>
             </div>
@@ -3217,7 +3288,8 @@ export default function BotWorkspace({
               </button>
             </div>
           </div>
-        )}
+          )
+        })()}
 
         {/* ================= TAB 2: ACCOUNTS & ENCRYPTED VAULT (SEPARATED TEST vs LIVE ZONES) ================= */}
         {activeTab === 'accounts' && (() => {
@@ -3403,7 +3475,7 @@ export default function BotWorkspace({
                       className="tv-bot-scan-btn"
                       style={{ padding: '7px 14px', fontSize: 12.5, whiteSpace: 'nowrap' }}
                     >
-                      <span>⚡ Đồng bộ Chuẩn V3.1 ngay</span>
+                      <span>⚡ Đồng bộ Chuẩn V3.4 ngay</span>
                     </button>
                   </div>
                 )
@@ -4188,7 +4260,7 @@ export default function BotWorkspace({
 
               <div className="tv-bot-guide-box" style={{ marginTop: 12 }}>
                 <div className="tv-bot-guide-title">📱 Lệnh điều khiển Bot 2 chiều ngay trên Telegram (chỉ chấp nhận đúng Chat ID của bạn):</div>
-                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.7 }}>
+                <div className="tv-bot-guide-cmd-list">
                   <code>/status</code> (Số dư LIVE + trạng thái VPS Exness) ·{' '}
                   <code>/pos</code> (Lệnh đang mở + PnL + SL/TP) ·{' '}
                   <code>/pnl</code> (Hiệu suất TWR + Win Rate + PF) ·{' '}
@@ -4270,7 +4342,7 @@ export default function BotWorkspace({
                   <div className="tv-bot-muted" style={{ fontSize: 12, marginTop: 3 }}>
                     Chuẩn kiểm thử 6Y trên 49 mã VN (PF 3.68 · IS 3.68 / OOS 3.67 · DD -11%): <strong>Khóa T+2.5</strong> ·{' '}
                     <strong>Hòa vốn @+5% (+0.5%)</strong> · <strong>Chandelier Trail 2.0×ATR</strong> (bỏ trần TP +20%) ·{' '}
-                    <strong>SL đóng cửa -7%</strong> · tự báo Telegram lúc <strong>14:40 VN</strong> &amp; lệnh <code>/vn</code>!
+                    <strong>SL đóng cửa -7%</strong> · tự báo Telegram lúc <strong>14:50 VN</strong> &amp; lệnh <code>/vn</code>!
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -4295,35 +4367,35 @@ export default function BotWorkspace({
 
               {/* KPI Strip */}
               <div className="tw-grid tw-grid-cols-2 sm:tw-grid-cols-4 tw-gap-2 tw-mb-3">
-                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
                   <div className="tw-text-[11px] tw-text-slate-500">Đang nắm giữ</div>
                   <div className="tw-text-base tw-font-bold tw-tabular-nums">{vnSum.open_count || 0} mã</div>
                   <div className="tw-text-[10px] tw-text-slate-500">Đã chốt: {vnSum.closed_count || 0} mã</div>
                 </div>
-                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
                   <div className="tw-text-[11px] tw-text-slate-500">Giá trị danh mục VN</div>
                   <div className="tw-text-base tw-font-bold tw-tabular-nums">{fmtVndShort(vnSum.total_market_vnd || 0).replace(/^\+/, '')}</div>
                   <div className="tw-text-[10px] tw-text-slate-500">Vốn (+0.15% phí): {fmtVndShort(vnSum.total_cost_vnd || 0).replace(/^\+/, '')}</div>
                 </div>
-                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
                   <div className="tw-text-[11px] tw-text-slate-500">Lãi/Lỗ ròng (sau 0.40%)</div>
                   <div className={`tw-text-base tw-font-bold tw-tabular-nums ${Number(vnSum.total_net_pnl_vnd || 0) >= 0 ? 'tw-text-emerald-600 dark:tw-text-emerald-400' : 'tw-text-rose-500'}`}>
                     {fmtVndShort(vnSum.total_net_pnl_vnd || 0)} ({Number(vnSum.total_net_pnl_pct || 0) >= 0 ? '+' : ''}{Number(vnSum.total_net_pnl_pct || 0).toFixed(2)}%)
                   </div>
                   <div className="tw-text-[10px] tw-text-slate-500">Đã chốt: {fmtVndShort(vnSum.realized_pnl_vnd || 0)}</div>
                 </div>
-                <div className="tw-rounded-lg tw-border tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
+                <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/70 tw-bg-white/80 dark:tw-bg-slate-900/50 tw-p-3">
                   <div className="tw-text-[11px] tw-text-slate-500">Cảnh báo thoát lệnh</div>
                   <div className={`tw-text-base tw-font-bold tw-tabular-nums ${(vnSum.sell_count || 0) > 0 ? 'tw-text-rose-500' : (vnSum.warn_count || 0) > 0 ? 'tw-text-amber-500' : 'tw-text-emerald-500'}`}>
                     {(vnSum.sell_count || 0) > 0 ? `🚨 ${vnSum.sell_count} mã BÁN` : (vnSum.warn_count || 0) > 0 ? `⚠️ ${vnSum.warn_count} sát chặn` : '✅ An toàn'}
                   </div>
-                  <div className="tw-text-[10px] tw-text-slate-500">Quét EOD tự động 14:40 VN</div>
+                  <div className="tw-text-[10px] tw-text-slate-500">Quét EOD tự động 14:50 VN</div>
                 </div>
               </div>
 
               {/* Add Holding Form */}
               {vnFormOpen && (
-                <form className="tv-bot-card" style={{ marginBottom: 14, padding: 14 }} onSubmit={handleCreateVnHolding}>
+                <form className="tv-bot-panel-card" style={{ marginBottom: 14, padding: 14 }} onSubmit={handleCreateVnHolding}>
                   <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>➕ Thêm cổ phiếu VN đang nắm giữ (tự tính T+2.5, BE@+5% &amp; Chandelier 2.0×ATR)</div>
                   <div className="tv-bot-form-grid">
                     <label className="tv-bot-field">
@@ -4372,7 +4444,7 @@ export default function BotWorkspace({
               {openList.length === 0 ? (
                 <div className="tv-bot-empty">
                   <ShieldCheck size={28} />
-                  <p>Chưa có cổ phiếu VN nào đang theo dõi. Bấm <strong>"Thêm mã đang cầm"</strong> để Trợ lý V3.6 tự tính mốc cắt lỗ -7%, tự nâng Hòa vốn @+5%, và tự kéo đường Chandelier 2.0×ATR báo qua Telegram mỗi 14:40 VN!</p>
+                  <p>Chưa có cổ phiếu VN nào đang theo dõi. Bấm <strong>"Thêm mã đang cầm"</strong> để Trợ lý V3.6 tự tính mốc cắt lỗ -7%, tự nâng Hòa vốn @+5%, và tự kéo đường Chandelier 2.0×ATR báo qua Telegram mỗi 14:50 VN!</p>
                 </div>
               ) : (
                 <div className="tv-bot-pos-list">
@@ -4391,7 +4463,7 @@ export default function BotWorkspace({
                               <span className="tv-bot-pill amber">⚠️ Không lấy được giá live</span>
                             )}
                           </div>
-                          <div className={`tv-bot-pnl ${Number(h.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
+                          <div className={`tv-bot-pos-pnl ${Number(h.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
                             {fmtVndShort(h.net_pnl_vnd)} ({Number(h.net_pnl_pct) >= 0 ? '+' : ''}{Number(h.net_pnl_pct).toFixed(2)}%)
                           </div>
                         </div>
@@ -4476,7 +4548,7 @@ export default function BotWorkspace({
                               <span className="tv-bot-pill muted">{c.buy_date} → {c.exit_date}</span>
                               <span className="tv-bot-muted">{c.exit_reason}</span>
                             </div>
-                            <div className={`tv-bot-pnl ${Number(c.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
+                            <div className={`tv-bot-pos-pnl ${Number(c.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
                               {fmtVndShort(c.net_pnl_vnd)} ({Number(c.net_pnl_pct) >= 0 ? '+' : ''}{Number(c.net_pnl_pct).toFixed(2)}%)
                             </div>
                           </div>
@@ -4852,7 +4924,7 @@ export default function BotWorkspace({
             <div className="tv-bot-panel-card">
               <div className="tv-bot-panel-head">
                 <h3>🗓️ 1. Lộ trình 3 tuần đưa tiền thật vào an toàn (Khuyên tuân thủ)</h3>
-                <span className="tv-bot-pill green">Tỷ lệ vàng: 25% Vàng · 35% Crypto · 40% CP Mỹ (Exness 65% / Binance 35%)</span>
+                <span className="tv-bot-pill green">Tỷ lệ chuẩn V3.4: 30% Vàng · 40% Crypto · 30% CP Mỹ (Exness 60% / Binance 40%)</span>
               </div>
               <div className="tv-bot-setup-steps">
                 <div className="tv-bot-setup-step">
@@ -4876,10 +4948,10 @@ export default function BotWorkspace({
                 <div className="tv-bot-setup-step">
                   <div className="tv-bot-setup-step-top">
                     <span className="tv-bot-step-num">T3</span>
-                    <strong>Từ Tuần 3 · Phân bổ chuẩn</strong>
+                    <strong>Từ Tuần 3 · Phân bổ chuẩn V3.4</strong>
                   </div>
                   <p className="tv-bot-muted">
-                    <strong>25% Vàng/Bạc Exness</strong> (TOP 1 `4h DUAL88+PYR1.0 · BE@1.5R`) + <strong>35% Crypto Top-50 Binance</strong> (TOP 2 `DUAL12+BearST · LOW_ATR · MR Top-17 · R2% Short`) + <strong>40% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 `Đỉnh 52W · EMA4 · Sz 2.5×/HardSL 4.5× · Gap -5%..+1%`) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
+                    <strong>30% Vàng/Bạc Exness</strong> (TOP 1 V3.4 <code>x8 · R2.5% · Anti-Chase ≤2.5ATR · DXY/TNX Shield</code>) + <strong>40% Crypto Top-50 Binance</strong> (TOP 2 V3.4 <code>x2/x1.5 · R3% · StepSL +1R→-0.4R · Short TP4R+MFE60%</code>) + <strong>30% Cổ phiếu Mỹ Top-120 Exness</strong> (TOP 3 V3.4 <code>x2 · R3% · ADX≥22 · Thoát &gt;High[-1]</code>) — tái cân bằng định kỳ hàng tháng (Bot tự nhắc Telegram ngày 1–3 đầu tháng khi lệch ≥4%).
                   </p>
                 </div>
               </div>
@@ -4994,7 +5066,7 @@ export default function BotWorkspace({
                   <strong>Lợi thế cực lớn ở VN:</strong> Exness mặc định bật <strong><code>Extended Swap-Free</code> (Miễn phí qua đêm Vàng &amp; Cổ phiếu Mỹ)</strong> — giúp lãi thực tế sát và thậm chí cao hơn Backtest!
                 </li>
                 <li>
-                  <strong>Nạp tiền &amp; thông số chuẩn:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí). Đòn bẩy tài khoản MT5 để <code>1:100</code>–<code>1:200</code> cho thoải mái ký quỹ, còn Bot sẽ tự tính Lot chuẩn theo <strong>Risk 2% · trần x6</strong> (Vàng/Bạc) và <strong>Risk 2.5% · trần x2</strong> (Cổ phiếu Mỹ).
+                  <strong>Nạp tiền &amp; thông số chuẩn V3.4:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí). Đòn bẩy tài khoản MT5 để <code>1:100</code>–<code>1:200</code> cho thoải mái ký quỹ, còn Bot sẽ tự tính Lot chuẩn theo <strong>Risk 2.5% · trần x8</strong> (Vàng/Bạc) và <strong>Risk 3% · trần x2</strong> (Cổ phiếu Mỹ).
                 </li>
                 <li>
                   <strong>Chạy tự động 100% qua Exness MT5 EA (v2.08):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư mỗi 10s, tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
@@ -5020,7 +5092,7 @@ export default function BotWorkspace({
               <div className="tv-bot-guide-box" style={{ marginTop: 4 }}>
                 <ul className="tv-bot-guide-list">
                   <li><strong>Chống mở trùng lệnh trên sàn:</strong> Hỏi trực tiếp Binance trước mỗi lần mở lệnh — không bao giờ vào đúp 2 lệnh.</li>
-                  <li><strong>Khóa cứng ISOLATED + Trần đòn bẩy:</strong> Hủy lệnh ngay nếu không khóa được Isolated (0% rủi ro Cross Margin) &amp; khóa cứng trần x6 Vàng / x3 Crypto (Altcoin x1.5) / x2 Cổ phiếu Mỹ.</li>
+                  <li><strong>Khóa cứng ISOLATED + Trần đòn bẩy:</strong> Hủy lệnh ngay nếu không khóa được Isolated (0% rủi ro Cross Margin) &amp; khóa cứng trần x8 Vàng / x2 Crypto (Altcoin x1.5) / x2 Cổ phiếu Mỹ.</li>
                   <li><strong>Tự đóng khẩn cấp nếu lỗi SL:</strong> Luôn gắn <code>STOP_MARKET</code> trên server Binance ngay khi khớp; nếu lỗi SL sẽ tự đóng lệnh ngay để không bao giờ chạy trần.</li>
                   <li><strong>Dời SL không hở 1 mili-giây (Place-Before-Cancel):</strong> Đặt SL mới thành công xong mới hủy SL cũ.</li>
                   <li><strong>Chặn bật LIVE khi thiếu an toàn:</strong> Tự động từ chối bật LIVE nếu chưa bật 2FA/PIN, gắn nhầm Key Testnet, đang bật Hedge Mode, hoặc API Key lỡ bật quyền Rút tiền!</li>
@@ -5623,7 +5695,7 @@ export default function BotWorkspace({
           <form className="tv-bot-modal" onSubmit={handleSaveVault} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
               <h3>
-                {String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')
+                {isLiveWallet(vaultAcct)
                   ? `💰 Két sắt API Key LIVE (Tiền thật) · ${vaultAcct.name}`
                   : `🧪 Két sắt API Key DEMO / TESTNET · ${vaultAcct.name}`}
               </h3>
@@ -5722,7 +5794,7 @@ export default function BotWorkspace({
             })()}
             <div
               className={
-                String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')
+                isLiveWallet(vaultAcct)
                   ? 'tv-bot-live-guide-box'
                   : 'tv-bot-info-banner'
               }
@@ -5730,7 +5802,7 @@ export default function BotWorkspace({
             >
               <ShieldAlert size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
               <div style={{ fontSize: 12.5 }}>
-                {String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE') ? (
+                {isLiveWallet(vaultAcct) ? (
                   <>
                     <strong>💰 Nếu nút <code>Enable Futures</code> trên Binance bị xám:</strong> Binance khóa Futures cho khóa HMAC nếu không điền IP tĩnh.
                     Hãy làm đúng 2 việc: (1) Mở ví <strong>Binance Futures + làm Quiz</strong> trên binance.com trước;
@@ -5744,7 +5816,7 @@ export default function BotWorkspace({
                 )}
               </div>
             </div>
-            {(String(vaultAcct.mode) === 'LIVE' || String(vaultAcct.name || '').toUpperCase().includes('LIVE')) && (
+            {isLiveWallet(vaultAcct) && (
               <div className="tv-bot-guide-box" style={{ marginBottom: 10, padding: '8px 10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 12, fontWeight: 600 }}>🔐 Khóa Ed25519 (Mở khóa Enable Futures trên Vercel):</span>
@@ -5762,7 +5834,7 @@ export default function BotWorkspace({
                     <div style={{ fontSize: 11.5, color: '#34d399', marginBottom: 4 }}>
                       1) Copy <strong>Public Key</strong> này → vào Binance chọn <strong>Create API → Self-generated → Ed25519</strong> → dán vào rồi tích <strong>Enable Futures</strong> (Private Key đã tự điền sẵn ở ô bên dưới):
                     </div>
-                    <pre style={{ fontSize: 11, padding: '6px 8px', background: 'rgba(2,6,23,0.75)', borderRadius: 6, overflowX: 'auto', margin: 0 }}>{ed25519PubKey}</pre>
+                    <pre style={{ fontSize: 11, padding: '6px 8px', background: 'rgba(2,6,23,0.85)', color: '#e2e8f0', borderRadius: 6, overflowX: 'auto', margin: 0 }}>{ed25519PubKey}</pre>
                     <button
                       type="button"
                       className="tv-bot-mini-btn"
@@ -6320,12 +6392,12 @@ export default function BotWorkspace({
 
             <div className="tv-bot-guide-box" style={{ marginBottom: 10 }}>
               <div style={{ fontSize: 12.5 }}>
-                Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng tối ưu lợi nhuận / rủi ro:
-                {' '}<strong>25% 🏆 Vàng &amp; Bạc (Exness · BE@1.5R)</strong> · <strong>35% 🥈 Crypto Top-50 (Binance · 2 Chiều Bear ST↓ · LOW_ATR · MR Top-17)</strong> · <strong>40% 🥉 Cổ phiếu Mỹ Top-120 (Exness · Đỉnh 52W · EMA4 · Sz 2.5×/HardSL 4.5×)</strong> (Exness 65% / Binance 35%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
+                Bot tự đọc số dư thật từ <strong>Binance Futures</strong> &amp; <strong>Exness MT5</strong> rồi chia theo bộ tỷ trọng chuẩn V3.4 (tối ưu lợi nhuận / rủi ro):
+                {' '}<strong>30% 🏆 Vàng &amp; Bạc (Exness · x8 · R2.5%)</strong> · <strong>40% 🥈 Crypto Top-50 (Binance · 2 Chiều · x2/x1.5 · R3%)</strong> · <strong>30% 🥉 Cổ phiếu Mỹ Top-120 (Exness · x2 · R3%)</strong> (Exness 60% / Binance 40%). Bot cũng tự nhắc <strong>Telegram</strong> mỗi đầu tháng (ngày 1–3) khi lệch tỷ trọng ≥4%.
               </div>
             </div>
 
-            <div className="tv-bot-modal-grid" style={{ marginBottom: 10 }}>
+            <div className="tv-bot-form-grid" style={{ marginBottom: 10 }}>
               <label className="tv-bot-field">
                 <span>Khu vực ví</span>
                 <select
@@ -6351,13 +6423,13 @@ export default function BotWorkspace({
                   }}
                 >
                   <option value="SYNCED_PER_EXCHANGE">🔄 Chia theo số dư đang có trên từng sàn</option>
-                  <option value="CUSTOM_TOTAL">🎯 Nhập 1 tổng vốn tự chia chuẩn 25/35/40</option>
+                  <option value="CUSTOM_TOTAL">🎯 Nhập 1 tổng vốn tự chia chuẩn 30/40/30</option>
                 </select>
               </label>
             </div>
 
             {allocMode === 'SYNCED_PER_EXCHANGE' ? (
-              <div className="tv-bot-modal-grid" style={{ marginBottom: 10 }}>
+              <div className="tv-bot-form-grid" style={{ marginBottom: 10 }}>
                 <label className="tv-bot-field">
                   <span>
                     Số dư Exness MT5 (USD){allocPreview?.observed?.exness_synced ? ' ✓ Đã đồng bộ' : ''}
@@ -6394,7 +6466,7 @@ export default function BotWorkspace({
                   step="any"
                   value={allocTotalUsd}
                   onChange={(e) => setAllocTotalUsd(e.target.value)}
-                  placeholder="Nhập tổng USD muốn bot tự chia 25% / 40% / 35%"
+                  placeholder="Nhập tổng USD muốn bot tự chia 30% / 40% / 30%"
                 />
               </label>
             )}
@@ -6424,17 +6496,7 @@ export default function BotWorkspace({
                 {allocPreview.plan.map((item) => (
                   <div
                     key={item.strategy}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: 'rgba(15, 23, 42, 0.72)',
-                      border: '1px solid rgba(148, 163, 184, 0.16)',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                    }}
+                    className="tv-bot-alloc-row"
                   >
                     <div>
                       <div style={{ fontWeight: 700, fontSize: 13 }}>
@@ -6446,7 +6508,7 @@ export default function BotWorkspace({
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontWeight: 700, color: '#34d399', fontSize: 14 }}>
+                      <div className="tv-bot-alloc-amt">
                         {fmtUsd(item.target_usd)}
                       </div>
                       <div className="tv-bot-muted" style={{ fontSize: 11.5 }}>
@@ -6460,7 +6522,7 @@ export default function BotWorkspace({
 
             {allocPreview?.rebalance_advice && (
               <div className="tv-bot-guide-box" style={{ marginBottom: 10, borderColor: 'rgba(245, 158, 11, 0.4)' }}>
-                <div style={{ fontSize: 12.5, color: '#fde68a' }}>
+                <div className="tv-bot-alloc-advice">
                   💡 <strong>Gợi ý tối đa hóa lợi nhuận:</strong> {allocPreview.rebalance_advice}
                 </div>
               </div>
@@ -6559,10 +6621,10 @@ export default function BotWorkspace({
                   checked={sizingRenameStd}
                   onChange={(e) => setSizingRenameStd(e.target.checked)}
                 />
-                <span>Đồng thời đổi tên 3 ví gọn đẹp theo Chuẩn V3.1</span>
+                <span>Đồng thời đổi tên 3 ví gọn đẹp theo Chuẩn V3.4</span>
               </label>
               <div className="tv-bot-guide-box" style={{ marginBottom: 10, fontSize: 12 }}>
-                🛡️ Các vị thế đang mở, API Key và Token MT5 EA đều <strong>giữ nguyên 100% an toàn</strong>. Các lệnh mới sẽ tự dùng thông số Chuẩn V3.1 ngay từ chu kỳ quét kế tiếp!
+                🛡️ Các vị thế đang mở, API Key và Token MT5 EA đều <strong>giữ nguyên 100% an toàn</strong>. Các lệnh mới sẽ tự dùng thông số Chuẩn V3.4 ngay từ chu kỳ quét kế tiếp!
               </div>
               {touchesLive && (user.totp_enabled || user.pin_configured) && (
                 <label className="tv-bot-field" style={{ marginBottom: 10 }}>
@@ -6582,7 +6644,7 @@ export default function BotWorkspace({
                   Hủy
                 </button>
                 <button type="submit" className="tv-bot-primary-btn compact" disabled={sizingBusy}>
-                  <span>{sizingBusy ? 'Đang đồng bộ...' : '✅ Đồng bộ Chuẩn V3.1 ngay'}</span>
+                  <span>{sizingBusy ? 'Đang đồng bộ...' : '✅ Đồng bộ Chuẩn V3.4 ngay'}</span>
                 </button>
               </div>
             </form>

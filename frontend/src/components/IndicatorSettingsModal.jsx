@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { X, Settings, RotateCcw, Check, Plus, Trash2, Info, Sliders } from 'lucide-react'
 import { volumeOverlayConfig } from '../indicators/volumeOverlay'
+import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
 import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 
 // Màu sắc mặc định cho các đường MA/EMA
@@ -145,6 +146,15 @@ export default function IndicatorSettingsModal({
     setActiveTab('inputs')
   }, [isOpen, indicator, currentIndInstance])
 
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, onClose])
+
   if (!isOpen || !indicator) return null
 
   const handleParamChange = (index, val) => {
@@ -167,15 +177,7 @@ export default function IndicatorSettingsModal({
   }
 
   const handleResetDefault = () => {
-    try {
-      const raw = localStorage.getItem('vn_indicator_calc_params')
-      if (raw) {
-        const pMap = JSON.parse(raw)
-        delete pMap[indName]
-        localStorage.setItem('vn_indicator_calc_params', JSON.stringify(pMap))
-      }
-    } catch {}
-
+    // Only reset draft inputs in modal — persist to localStorage only when user clicks "Áp dụng"
     if (indName === 'VOL') {
       setVolHeightRatio(18)
       setVolOpacity(65)
@@ -243,6 +245,8 @@ export default function IndicatorSettingsModal({
     onClose()
   }
 
+  const catalogMeta = AVAILABLE_INDICATORS.find((item) => item.name === indName)
+
   // Tên hiển thị đầy đủ
   const getIndicatorFullName = () => {
     switch (indName) {
@@ -279,7 +283,7 @@ export default function IndicatorSettingsModal({
       case 'AO': return 'Awesome Oscillator (AO)'
       case 'ROC': return 'Rate of Change (ROC)'
       case 'TRIX': return 'TRIX (Triple Exponential Average)'
-      default: return `Chỉ báo ${indName}`
+      default: return catalogMeta?.title ? `${catalogMeta.title} (${indName})` : `Chỉ báo ${indName}`
     }
   }
 
@@ -292,7 +296,7 @@ export default function IndicatorSettingsModal({
             <Settings size={18} color="#2962ff" />
             <span>{getIndicatorFullName()}</span>
           </div>
-          <button className="tv-modal-close-btn" onClick={onClose} title="Đóng">
+          <button type="button" className="tv-modal-close-btn" onClick={onClose} title="Đóng">
             <X size={18} />
           </button>
         </div>
@@ -554,13 +558,25 @@ export default function IndicatorSettingsModal({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div className="tv-section-label">Gợi ý chu kỳ RSI:</div>
                   <div className="tv-preset-chips">
-                    <button type="button" className="tv-preset-chip" onClick={() => setCalcParams([7])}>
+                    <button
+                      type="button"
+                      className={`tv-preset-chip ${Number(calcParams[0]) === 7 ? 'active' : ''}`}
+                      onClick={() => setCalcParams([7])}
+                    >
                       7 (Nhạy cao)
                     </button>
-                    <button type="button" className="tv-preset-chip active" onClick={() => setCalcParams([14])}>
+                    <button
+                      type="button"
+                      className={`tv-preset-chip ${Number(calcParams[0]) === 14 ? 'active' : ''}`}
+                      onClick={() => setCalcParams([14])}
+                    >
                       14 (Chuẩn mực)
                     </button>
-                    <button type="button" className="tv-preset-chip" onClick={() => setCalcParams([21])}>
+                    <button
+                      type="button"
+                      className={`tv-preset-chip ${Number(calcParams[0]) === 21 ? 'active' : ''}`}
+                      onClick={() => setCalcParams([21])}
+                    >
                       21 (Trung hạn)
                     </button>
                   </div>
@@ -589,13 +605,25 @@ export default function IndicatorSettingsModal({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div className="tv-section-label">Gợi ý cấu hình MACD:</div>
                   <div className="tv-preset-chips">
-                    <button type="button" className="tv-preset-chip active" onClick={() => setCalcParams([12, 26, 9])}>
+                    <button
+                      type="button"
+                      className={`tv-preset-chip ${Number(calcParams[0]) === 12 && Number(calcParams[1]) === 26 && Number(calcParams[2]) === 9 ? 'active' : ''}`}
+                      onClick={() => setCalcParams([12, 26, 9])}
+                    >
                       12, 26, 9 (Tiêu chuẩn)
                     </button>
-                    <button type="button" className="tv-preset-chip" onClick={() => setCalcParams([5, 35, 5])}>
+                    <button
+                      type="button"
+                      className={`tv-preset-chip ${Number(calcParams[0]) === 5 && Number(calcParams[1]) === 35 && Number(calcParams[2]) === 5 ? 'active' : ''}`}
+                      onClick={() => setCalcParams([5, 35, 5])}
+                    >
                       5, 35, 5 (Lướt sóng nhanh)
                     </button>
-                    <button type="button" className="tv-preset-chip" onClick={() => setCalcParams([24, 52, 18])}>
+                    <button
+                      type="button"
+                      className={`tv-preset-chip ${Number(calcParams[0]) === 24 && Number(calcParams[1]) === 52 && Number(calcParams[2]) === 18 ? 'active' : ''}`}
+                      onClick={() => setCalcParams([24, 52, 18])}
+                    >
                       24, 52, 18 (Dài hạn)
                     </button>
                   </div>
@@ -731,9 +759,9 @@ export default function IndicatorSettingsModal({
             </>
           ) : (
             /* Tab Hướng dẫn & Ý nghĩa */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px', lineHeight: '1.6', color: '#b2b5be' }}>
-              <div style={{ padding: '12px', backgroundColor: '#181b24', borderRadius: '8px', border: '1px solid #2a2e39' }}>
-                <div style={{ color: '#2962ff', fontWeight: '700', marginBottom: '6px' }}>
+            <div className="tv-ind-about-wrap">
+              <div className="tv-ind-about-box">
+                <div className="tv-ind-about-title">
                   {getIndicatorFullName()}
                 </div>
                 {indName === 'MA' && (
@@ -839,6 +867,32 @@ export default function IndicatorSettingsModal({
                       <li><strong>WT1 cắt lên WT2 tại vùng &lt; -50:</strong> Tín hiệu Mua đảo chiều chân sóng (Golden Cross Quá Bán).</li>
                       <li><strong>WT1 cắt xuống WT2 tại vùng &gt; +50:</strong> Tín hiệu Bán chốt lời vùng đỉnh (Death Cross Quá Mua).</li>
                     </ul>
+                  </div>
+                )}
+                {!['MA', 'EMA', 'BOLL', 'RSI', 'MACD', 'VOL', 'SUPERTREND', 'VOLUME_PROFILE', 'ICHIMOKU', 'VWAP', 'MFI', 'SQUEEZE_MOMENTUM', 'WAVETREND'].includes(indName) && (
+                  <div>
+                    {catalogMeta?.description ? (
+                      <>
+                        <p style={{ margin: '0 0 8px' }}>{catalogMeta.description}</p>
+                        {catalogMeta.author && (
+                          <div style={{ fontSize: '12px', opacity: 0.85, marginBottom: '6px' }}>
+                            Tác giả / Nguồn: <strong>{catalogMeta.author}</strong> · Vị trí:{' '}
+                            <strong>{catalogMeta.isOverlay ? 'Trên biểu đồ nến' : 'Khung phụ'}</strong>
+                          </div>
+                        )}
+                        {Array.isArray(catalogMeta.tags) && catalogMeta.tags.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                            {catalogMeta.tags.map((t) => (
+                              <span key={t} className="tv-mini-tag">{t}</span>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <p style={{ margin: 0 }}>
+                        Chỉ báo kỹ thuật <strong>{indName}</strong>. Bạn có thể tinh chỉnh tham số tại tab <strong>Đầu vào (Inputs)</strong> hoặc nhấn <strong>Mặc định</strong> để khôi phục thông số chuẩn.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

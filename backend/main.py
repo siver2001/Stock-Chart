@@ -460,12 +460,12 @@ def post_backtest(req: BacktestRequest):
             use_golden_cross=req.use_golden_cross,
             use_vni_regime=req.use_vni_regime,
             core5_gate_window=req.core5_gate_window,
-            trade_direction=req.trade_direction,
+            trade_direction=req.trade_direction if is_global else "LONG",
             htf_trend_filter=req.htf_trend_filter or None,
             atr_sl_mult=req.atr_sl_mult,
             atr_tp_mult=req.atr_tp_mult,
-            leverage=req.leverage,
-            funding_rate_8h=req.funding_rate_8h,
+            leverage=req.leverage if is_global else 1.0,
+            funding_rate_8h=req.funding_rate_8h if is_global else 0.0,
         )
         vni_map = get_vni_regime_data()[0] if (req.use_vni_regime and not is_global) else None
         htf_df = None

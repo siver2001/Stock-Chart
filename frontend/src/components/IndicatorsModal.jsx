@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Search, X, Check, Star, Sparkles, Activity, BarChart2 } from 'lucide-react'
 
 import { AVAILABLE_INDICATORS } from '../data/indicatorsCatalog'
@@ -8,6 +8,15 @@ export { AVAILABLE_INDICATORS }
 export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onToggleIndicator }) {
   const [search, setSearch] = useState('')
   const [activeCategory, setActiveCategory] = useState('ALL')
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, onClose])
 
   if (!isOpen) return null
 
@@ -40,7 +49,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
             <Sparkles size={18} color="#58a6ff" />
             <span>Bảng chỉ báo, Số liệu &amp; Chiến lược (Indicators)</span>
           </div>
-          <button className="tv-modal-close-btn" onClick={onClose}>
+          <button type="button" className="tv-modal-close-btn" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -56,7 +65,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
             autoFocus
           />
           {search && (
-            <button className="tv-icon-btn" onClick={() => setSearch('')}>
+            <button type="button" className="tv-icon-btn" onClick={() => setSearch('')}>
               <X size={14} />
             </button>
           )}
@@ -73,6 +82,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
               { id: 'MOMENTUM', label: 'Động lượng & Volume', icon: <BarChart2 size={14} /> },
             ].map((cat) => (
               <button
+                type="button"
                 key={cat.id}
                 className={`tv-cat-btn ${activeCategory === cat.id ? 'active' : ''}`}
                 onClick={() => setActiveCategory(cat.id)}
@@ -120,6 +130,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
                   <div className="tv-ind-card-action">
                     {isActive ? (
                       <button
+                        type="button"
                         className="tv-btn-remove-ind"
                         onClick={() => onToggleIndicator(ind.name)}
                         title="Tắt chỉ báo này"
@@ -129,6 +140,7 @@ export default function IndicatorsModal({ isOpen, onClose, activeIndicators, onT
                       </button>
                     ) : (
                       <button
+                        type="button"
                         className="tv-btn-add-ind"
                         onClick={() => onToggleIndicator(ind.name)}
                         title="Thêm chỉ báo vào biểu đồ"

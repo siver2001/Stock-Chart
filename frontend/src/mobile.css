@@ -29,6 +29,21 @@
   transform-origin: top left;
   z-index: 900;
 }
+body.is-ios-standalone .tv-app-root.is-css-landscape {
+  padding-right: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-bottom, 0px);
+}
+.tv-app-root.is-css-landscape .tv-mob-sheet {
+  max-height: 92% !important;
+  max-width: 92% !important;
+}
+.tv-app-root.is-css-landscape .tv-mob-ind-dropdown {
+  max-height: calc(100% - 48px) !important;
+  max-width: calc(100% - 16px) !important;
+}
+.tv-app-root.is-css-landscape .tv-bot-modal {
+  max-height: 92% !important;
+}
 
 /* Native 100% responsive touch gestures on KLineCharts canvas (zero Safari/Chrome rubber-band hijacking!) */
 .tv-app-root.is-mobile .tv-klinechart-dom,
@@ -218,6 +233,10 @@ body.theme-light .tv-mob-sym-btn {
 body.theme-light .tv-mob-icon-btn {
   color: #475569;
 }
+body.theme-light .tv-mob-icon-btn.active {
+  background-color: rgba(41, 98, 255, 0.14);
+  color: #1d4ed8;
+}
 .tv-mob-icon-btn:active {
   background-color: rgba(41, 98, 255, 0.18);
   color: #60a5fa;
@@ -297,6 +316,11 @@ body.theme-light .tv-mob-strip-btn {
   background-color: #ffffff;
   border-color: #cbd5e1;
   color: #1e293b;
+}
+body.theme-light .tv-mob-strip-btn.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff;
 }
 body.theme-light .tv-mob-strip-btn.tf {
   color: #1d4ed8;
@@ -442,6 +466,15 @@ body.theme-light .tv-mob-ind-eye-btn {
   border-color: #cbd5e1;
   color: #334155;
 }
+body.theme-light .tv-mob-ind-pill.open {
+  border-color: #2962ff;
+  color: #1d4ed8;
+}
+body.theme-light .tv-mob-ind-eye-btn.is-off {
+  border-color: #d97706;
+  color: #b45309;
+  background-color: #fffbeb;
+}
 .tv-mob-ind-backdrop {
   position: fixed;
   inset: 0;
@@ -566,6 +599,14 @@ body.theme-light .tv-mob-ind-act {
   background-color: #f1f5f9;
   border-color: #cbd5e1;
   color: #475569;
+}
+body.theme-light .tv-mob-ind-act.is-off {
+  color: #b45309;
+  border-color: #d97706;
+  background-color: #fffbeb;
+}
+body.theme-light .tv-mob-ind-act.danger {
+  color: #dc2626;
 }
 
 /* Touch-Friendly Mobile Sub-Pane Drag-Resize Handle (24px hit area right on top divider!) */
@@ -764,7 +805,7 @@ body.is-mobile-landscape .tv-app-root.is-mobile .tv-setup-hud-banner {
   border-radius: 12px;
 }
 .tv-app-root.is-mobile .tv-selected-overlay-bar {
-  top: 76px;
+  top: 118px;
   left: 8px;
   right: 8px;
   transform: none;
@@ -782,7 +823,7 @@ body.is-mobile-landscape .tv-app-root.is-mobile .tv-setup-hud-banner {
   display: none;
 }
 body.is-mobile-landscape .tv-app-root.is-mobile .tv-selected-overlay-bar {
-  top: 56px;
+  top: 96px;
 }
 .tv-app-root.is-mobile .tv-auto-scale-btn {
   bottom: 8px;
@@ -925,6 +966,11 @@ body.theme-light .tv-mob-tf-cell {
   border-color: #e2e8f0;
   color: #1e293b;
 }
+body.theme-light .tv-mob-tf-cell.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff;
+}
 
 /* Quick Tools Grid inside Bottom Sheet */
 .tv-mob-quick-section {
@@ -972,6 +1018,15 @@ body.theme-light .tv-mob-quick-btn {
   border-color: #e2e8f0;
   color: #1e293b;
 }
+body.theme-light .tv-mob-quick-btn.active {
+  border-color: #2962ff;
+  background-color: rgba(41, 98, 255, 0.12);
+  color: #1d4ed8;
+}
+body.theme-light .tv-mob-quick-btn.danger {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+}
 
 /* Mobile Drawing Sheet */
 .tv-mob-draw-controls {
@@ -1006,6 +1061,14 @@ body.theme-light .tv-mob-draw-ctrl {
   border-color: #cbd5e1;
   color: #334155;
 }
+body.theme-light .tv-mob-draw-ctrl.active {
+  border-color: #2962ff;
+  background-color: rgba(41, 98, 255, 0.14);
+  color: #1d4ed8;
+}
+body.theme-light .tv-mob-draw-ctrl.danger {
+  color: #dc2626;
+}
 .tv-mob-draw-favs {
   margin-bottom: 12px;
 }
@@ -1033,9 +1096,19 @@ body.theme-light .tv-mob-draw-ctrl {
 .tv-mob-draw-fav-chip.active {
   background-color: #2962ff;
   border-color: #2962ff;
+  color: #ffffff;
+}
+.tv-mob-draw-fav-chip.active svg {
+  stroke: #ffffff !important;
+  color: #ffffff !important;
 }
 body.theme-light .tv-mob-draw-fav-chip {
   color: #1e293b;
+}
+body.theme-light .tv-mob-draw-fav-chip.active {
+  background-color: #2962ff;
+  border-color: #2962ff;
+  color: #ffffff;
 }
 .tv-mob-draw-tabs {
   display: flex;
@@ -1107,6 +1180,11 @@ body.theme-light .tv-mob-draw-card {
   border-color: #e2e8f0;
   color: #1e293b;
 }
+body.theme-light .tv-mob-draw-card.active {
+  border-color: #2962ff;
+  background-color: rgba(41, 98, 255, 0.12);
+  color: #1d4ed8;
+}
 .tv-mob-draw-card-icon {
   flex-shrink: 0;
   display: inline-flex;
@@ -1158,14 +1236,14 @@ body.theme-light .tv-mob-draw-card {
   justify-content: center;
   border-radius: 6px;
 }
-.tv-wl-mobile-embedded .tv-wl-col-header {
+.tv-wl-mobile-embedded .tv-wl-table-header {
   padding-right: 38px;
 }
 /* Compact mobile bottom details panel inside Watchlist so more stocks stay visible on 667px phones */
-.tv-wl-mobile-embedded .tv-wl-details {
+.tv-wl-mobile-embedded .tv-watchlist-detail-card {
   padding: 8px 10px;
 }
-.tv-wl-mobile-embedded .tv-details-grid {
+.tv-wl-mobile-embedded .tv-detail-grid {
   gap: 4px 10px;
 }
 
@@ -1686,6 +1764,7 @@ body.theme-light .tv-mob-more-row {
 .tv-mob-more-ico.blue { background: rgba(41, 98, 255, 0.18); color: #60a5fa; }
 .tv-mob-more-ico.purple { background: rgba(168, 85, 247, 0.18); color: #c084fc; }
 .tv-mob-more-ico.slate { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+body.theme-light .tv-mob-more-ico.slate { background: #e2e8f0; color: #334155; }
 .tv-mob-more-ico.red { background: rgba(242, 54, 69, 0.16); color: #f87171; }
 .tv-mob-more-text {
   flex: 1;
@@ -1820,7 +1899,7 @@ body.theme-light .tv-mob-nav-update-dot {
 
 .tv-app-update-banner {
   position: fixed;
-  z-index: 1500;
+  z-index: 500;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1835,7 +1914,20 @@ body.theme-light .tv-mob-nav-update-dot {
 .tv-app-update-banner.mobile {
   left: 10px;
   right: 10px;
-  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 380px) {
+  .tv-mob-top-bar {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  .tv-mob-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .tv-mob-price-val {
+    font-size: 12px;
+  }
 }
 .tv-app-update-banner.desktop {
   right: 18px;

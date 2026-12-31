@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   X,
   Cloud,
@@ -35,6 +35,8 @@ export default function CloudSyncModal({
   const [copied, setCopied] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [message, setMessage] = useState(null)
+  const copyTimerRef = useRef(null)
+  const applyTimerRef = useRef(null)
 
   useEffect(() => {
     if (isOpen) {
@@ -45,20 +47,56 @@ export default function CloudSyncModal({
     }
   }, [isOpen])
 
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, onClose])
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    if (applyTimerRef.current) clearTimeout(applyTimerRef.current)
+  }, [])
+
   if (!isOpen) return null
 
   const cloudActive = isCloudEnabled()
 
-  // Sao chép mã đồng bộ vào Clipboard
-  const handleCopy = () => {
+  // Sao chép mã đồng bộ vào Clipboard (có fallback cho HTTP / Safari)
+  const handleCopy = async () => {
+    let ok = false
     try {
-      navigator.clipboard.writeText(currentKey)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentKey)
+        ok = true
+      }
     } catch {
-      // Fallback
+      ok = false
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = currentKey
+        ta.setAttribute('readonly', '')
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        ok = document.execCommand('copy')
+        document.body.removeChild(ta)
+      } catch {
+        ok = false
+      }
+    }
+    if (ok) {
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000)
+    } else {
+      setMessage({ type: 'error', text: 'Không thể tự động sao chép. Hãy chọn và copy mã trực tiếp.' })
     }
   }
 
@@ -80,7 +118,8 @@ export default function CloudSyncModal({
     window.dispatchEvent(new Event('vn_stock_reload_cloud_indicators'))
     if (onForceSync) onForceSync()
 
-    setTimeout(() => {
+    if (applyTimerRef.current) clearTimeout(applyTimerRef.current)
+    applyTimerRef.current = setTimeout(() => {
       setMessage({
         type: 'success',
         text: `Đã kết nối thành công với không gian "${finalKey}"!`,
@@ -178,104 +217,61 @@ export default function CloudSyncModal({
   return (
     <div className="tv-modal-backdrop" {...makeBackdropCloseProps(onClose)} style={{ zIndex: 9999 }}>
       <div
-        className="tv-settings-modal"
+        className="tv-settings-modal tv-cloud-modal"
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: '580px', width: '92%' }}
       >
         {/* Header */}
-        <div className="tv-settings-header" style={{ padding: '16px 20px', borderBottom: '1px solid #2a2e39' }}>
+        <div className="tv-settings-header tv-cloud-header">
           <div className="tv-settings-title" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '8px',
-              background: 'rgba(41, 98, 255, 0.15)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#2962ff',
-            }}>
+            <div className="tv-cloud-icon-badge">
               <Cloud size={20} />
             </div>
             <div>
-              <div style={{ fontSize: '15px', fontWeight: '600', color: '#e0e3eb' }}>
+              <div className="tv-cloud-title">
                 Đồng bộ Đa thiết bị (Cloud Sync)
               </div>
-              <div style={{ fontSize: '11px', color: '#787b86', marginTop: '2px' }}>
+              <div className="tv-cloud-sub">
                 Lưu trữ đám mây Supabase PostgreSQL • Tự động đồng bộ 100%
               </div>
             </div>
           </div>
-          <button className="tv-modal-close-btn" onClick={onClose} title="Đóng">
+          <button type="button" className="tv-modal-close-btn" onClick={onClose} title="Đóng">
             <X size={18} />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="tv-settings-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '75vh', overflowY: 'auto' }}>
+        <div className="tv-settings-body tv-cloud-body">
           
           {/* Thông báo Alert nếu có */}
           {message && (
-            <div style={{
-              padding: '10px 14px',
-              borderRadius: '6px',
-              fontSize: '12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: message.type === 'success' ? 'rgba(8, 153, 129, 0.15)' : 'rgba(242, 54, 69, 0.15)',
-              border: `1px solid ${message.type === 'success' ? '#089981' : '#f23645'}`,
-              color: message.type === 'success' ? '#089981' : '#f23645',
-            }}>
+            <div className={`tv-cloud-alert ${message.type === 'success' ? 'success' : 'error'}`}>
               {message.type === 'success' ? <Check size={16} /> : <AlertCircle size={16} />}
               <span>{message.text}</span>
             </div>
           )}
 
           {/* Card 1: Trạng thái kết nối Cloud */}
-          <div style={{
-            background: '#1e222d',
-            border: '1px solid #2a2e39',
-            borderRadius: '8px',
-            padding: '14px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}>
+          <div className="tv-cloud-card tv-cloud-status-row">
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div style={{
-                width: '10px',
-                height: '10px',
-                borderRadius: '50%',
-                background: cloudActive ? '#089981' : '#787b86',
-                boxShadow: cloudActive ? '0 0 8px #089981' : 'none',
-              }} />
+              <div
+                className={`tv-cloud-dot ${cloudActive ? 'online' : ''}`}
+              />
               <div>
-                <div style={{ fontSize: '13px', fontWeight: '600', color: '#d1d4dc' }}>
+                <div className="tv-cloud-card-title">
                   {cloudActive ? 'Đã kết nối Supabase Cloud' : 'Chưa bật Cloud Sync'}
                 </div>
-                <div style={{ fontSize: '11px', color: '#787b86', marginTop: '2px' }}>
+                <div className="tv-cloud-sub">
                   Máy chủ: Singapore (ap-southeast-1) • Độ trễ ~25ms
                 </div>
               </div>
             </div>
             <button
+              type="button"
+              className="tv-cloud-sync-btn"
               onClick={handleTriggerSync}
               disabled={syncing}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                background: '#2962ff',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '6px',
-                padding: '7px 12px',
-                fontSize: '12px',
-                fontWeight: '500',
-                cursor: syncing ? 'not-allowed' : 'pointer',
-                opacity: syncing ? 0.7 : 1,
-              }}
               title="Đồng bộ ngay lập tức"
             >
               <RefreshCw size={13} className={syncing ? 'tv-cloud-pulse' : ''} />
@@ -284,120 +280,58 @@ export default function CloudSyncModal({
           </div>
 
           {/* Card 2: Mã không gian đồng bộ hiện tại */}
-          <div style={{
-            background: '#1e222d',
-            border: '1px solid #2a2e39',
-            borderRadius: '8px',
-            padding: '16px',
-          }}>
+          <div className="tv-cloud-card">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '600', color: '#848e9c' }}>
+              <div className="tv-cloud-section-label">
                 <Key size={14} color="#f59e0b" />
                 MÃ ĐỒNG BỘ HIỆN TẠI (SYNC KEY)
               </div>
               {currentKey === DEFAULT_SYNC_KEY && (
-                <span style={{
-                  fontSize: '10px',
-                  background: 'rgba(41, 98, 255, 0.2)',
-                  color: '#2962ff',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  fontWeight: '600',
-                }}>
+                <span className="tv-cloud-default-badge">
                   MẶC ĐỊNH CHIA SẺ
                 </span>
               )}
             </div>
 
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: '#131722',
-              border: '1px solid #2a2e39',
-              borderRadius: '6px',
-              padding: '8px 12px',
-            }}>
-              <span style={{
-                fontFamily: 'monospace',
-                fontSize: '14px',
-                color: '#2962ff',
-                fontWeight: '600',
-                flex: 1,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}>
+            <div className="tv-cloud-key-box">
+              <span className="tv-cloud-key-val">
                 {currentKey}
               </span>
               <button
+                type="button"
+                className={`tv-cloud-copy-btn ${copied ? 'copied' : ''}`}
                 onClick={handleCopy}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  background: copied ? '#089981' : '#2a2e39',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '4px',
-                  padding: '5px 10px',
-                  fontSize: '11px',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                }}
               >
                 {copied ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copied ? 'Đã chép' : 'Sao chép'}</span>
               </button>
             </div>
 
-            <div style={{ fontSize: '11px', color: '#787b86', marginTop: '10px', lineHeight: '1.5' }}>
+            <div className="tv-cloud-hint">
               💡 <strong>Cách đồng bộ sang máy khác:</strong> Mọi máy tính hoặc điện thoại mở trang web này đều mặc định kết nối với <code>default_user</code>. Nếu bạn muốn dùng mã riêng, hãy copy mã ở trên và dán vào máy tính khác để đồng bộ cùng 1 không gian làm việc.
             </div>
           </div>
 
           {/* Card 3: Nhập mã để chuyển đổi không gian làm việc */}
-          <div style={{
-            background: '#1e222d',
-            border: '1px solid #2a2e39',
-            borderRadius: '8px',
-            padding: '16px',
-          }}>
-            <div style={{ fontSize: '12px', fontWeight: '600', color: '#848e9c', marginBottom: '8px' }}>
+          <div className="tv-cloud-card">
+            <div className="tv-cloud-section-label" style={{ marginBottom: '8px' }}>
               LIÊN KẾT MÃ TỪ MÁY KHÁC (HOẶC TẠO MÃ RIÊNG)
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               <input
                 type="text"
+                className="tv-cloud-input"
                 value={inputKey}
                 onChange={(e) => setInputKey(e.target.value)}
                 placeholder="Nhập mã đồng bộ, VD: user_longnh_vip"
-                style={{
-                  flex: 1,
-                  background: '#131722',
-                  border: '1px solid #2a2e39',
-                  borderRadius: '6px',
-                  padding: '8px 12px',
-                  color: '#d1d4dc',
-                  fontSize: '13px',
-                  outline: 'none',
-                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleApplyKey()
                 }}
               />
               <button
+                type="button"
+                className="tv-cloud-apply-btn"
                 onClick={() => handleApplyKey()}
-                style={{
-                  background: '#089981',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  padding: '8px 16px',
-                  fontSize: '12px',
-                  fontWeight: '600',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
               >
                 Áp dụng
               </button>
@@ -406,16 +340,9 @@ export default function CloudSyncModal({
             {currentKey !== DEFAULT_SYNC_KEY && (
               <div style={{ marginTop: '10px' }}>
                 <button
+                  type="button"
+                  className="tv-cloud-reset-link"
                   onClick={handleResetDefault}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#2962ff',
-                    fontSize: '11px',
-                    cursor: 'pointer',
-                    textDecoration: 'underline',
-                    padding: 0,
-                  }}
                 >
                   ↺ Quay về mã mặc định ({DEFAULT_SYNC_KEY})
                 </button>
@@ -424,71 +351,32 @@ export default function CloudSyncModal({
           </div>
 
           {/* Card 4: Minh họa thiết bị đồng bộ */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr',
-            gap: '10px',
-            marginTop: '4px',
-          }}>
-            <div style={{
-              background: '#181b24',
-              borderRadius: '6px',
-              padding: '10px',
-              textAlign: 'center',
-              border: '1px solid #242832',
-            }}>
+          <div className="tv-cloud-devices-grid">
+            <div className="tv-cloud-device-card">
               <Monitor size={18} color="#2962ff" style={{ margin: '0 auto 6px' }} />
-              <div style={{ fontSize: '11px', fontWeight: '600', color: '#d1d4dc' }}>Máy tính bàn</div>
-              <div style={{ fontSize: '10px', color: '#787b86' }}>Tự động đồng bộ</div>
+              <div className="tv-cloud-device-name">Máy tính bàn</div>
+              <div className="tv-cloud-device-sub">Tự động đồng bộ</div>
             </div>
-            <div style={{
-              background: '#181b24',
-              borderRadius: '6px',
-              padding: '10px',
-              textAlign: 'center',
-              border: '1px solid #242832',
-            }}>
+            <div className="tv-cloud-device-card">
               <Monitor size={18} color="#089981" style={{ margin: '0 auto 6px' }} />
-              <div style={{ fontSize: '11px', fontWeight: '600', color: '#d1d4dc' }}>Laptop cá nhân</div>
-              <div style={{ fontSize: '10px', color: '#787b86' }}>Tự động đồng bộ</div>
+              <div className="tv-cloud-device-name">Laptop cá nhân</div>
+              <div className="tv-cloud-device-sub">Tự động đồng bộ</div>
             </div>
-            <div style={{
-              background: '#181b24',
-              borderRadius: '6px',
-              padding: '10px',
-              textAlign: 'center',
-              border: '1px solid #242832',
-            }}>
+            <div className="tv-cloud-device-card">
               <Smartphone size={18} color="#f59e0b" style={{ margin: '0 auto 6px' }} />
-              <div style={{ fontSize: '11px', fontWeight: '600', color: '#d1d4dc' }}>Điện thoại / iPad</div>
-              <div style={{ fontSize: '10px', color: '#787b86' }}>Tự động đồng bộ</div>
+              <div className="tv-cloud-device-name">Điện thoại / iPad</div>
+              <div className="tv-cloud-device-sub">Tự động đồng bộ</div>
             </div>
           </div>
 
         </div>
 
         {/* Footer */}
-        <div style={{
-          padding: '12px 20px',
-          borderTop: '1px solid #2a2e39',
-          display: 'flex',
-          justifyContent: 'flex-end',
-          background: '#1e222d',
-          borderBottomLeftRadius: '8px',
-          borderBottomRightRadius: '8px',
-        }}>
+        <div className="tv-cloud-footer">
           <button
+            type="button"
+            className="tv-cloud-close-btn"
             onClick={onClose}
-            style={{
-              background: '#2a2e39',
-              color: '#d1d4dc',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '7px 18px',
-              fontSize: '12px',
-              cursor: 'pointer',
-              fontWeight: '500',
-            }}
           >
             Đóng
           </button>

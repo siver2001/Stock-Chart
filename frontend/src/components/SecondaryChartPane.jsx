@@ -72,6 +72,7 @@ export default function SecondaryChartPane({
       },
     })
     chartRef.current = chart
+    chart.setTimezone?.('Asia/Ho_Chi_Minh')
     datafeedRef.current = new VNStockDatafeed()
     chart.createIndicator('VOL', true, { id: 'candle_pane' })
     chart.createIndicator('MA', true, { id: 'candle_pane' })
@@ -104,12 +105,18 @@ export default function SecondaryChartPane({
         vertical: { color: isDark ? '#1f2937' : '#f0f3f6', style: 'dash' },
       },
       candle: { type: chartType },
-      xAxis: { tickText: { color: isDark ? '#9ca3af' : '#6b7280' } },
-      yAxis: { tickText: { color: isDark ? '#9ca3af' : '#6b7280' } },
+      xAxis: {
+        axisLine: { color: isDark ? '#374151' : '#d1d5db' },
+        tickText: { color: isDark ? '#9ca3af' : '#6b7280' },
+      },
+      yAxis: {
+        axisLine: { color: isDark ? '#374151' : '#d1d5db' },
+        tickText: { color: isDark ? '#9ca3af' : '#6b7280' },
+      },
     })
   }, [theme, chartType])
 
-  // Load bars whenever symbol or period changes
+  // Load bars & subscribe live updates whenever symbol or period changes
   useEffect(() => {
     let cancelled = false
     const chart = chartRef.current
@@ -121,20 +128,44 @@ export default function SecondaryChartPane({
     df.getHistoryKLineData(activeSym, pObj)
       .then((bars) => {
         if (cancelled || !chartRef.current) return
+        const panes = typeof chartRef.current.getAllDrawPanes === 'function'
+          ? chartRef.current.getAllDrawPanes()
+          : (chartRef.current._drawPanes || [])
+        panes.forEach((p) => {
+          try { p?.getAxisComponent?.()?.setAutoCalcTickFlag(true) } catch {}
+        })
         if (Array.isArray(bars) && bars.length > 0) {
           const sample = bars[bars.length - 1]?.close
           const prec = getPricePrecision(activeSym, sample)
           chartRef.current.setPriceVolumePrecision(prec, 0)
           chartRef.current.applyNewData(bars)
+          try { chartRef.current.adjustPaneViewport?.(true, true, true, true, true) } catch {}
+        } else {
+          chartRef.current.applyNewData([])
+        }
+        df.subscribe(activeSym, pObj, (bar) => {
+          if (cancelled || !chartRef.current || !bar) return
+          try {
+            const cur = chartRef.current._chartStore?.getDataList?.() || []
+            const last = cur[cur.length - 1]
+            if (last && Number(bar.timestamp) >= Number(last.timestamp)) {
+              chartRef.current.updateData(bar)
+            }
+          } catch {}
+        })
+      })
+      .catch(() => {
+        if (!cancelled && chartRef.current) {
+          try { chartRef.current.applyNewData([]) } catch {}
         }
       })
-      .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
 
     return () => {
       cancelled = true
+      df.unsubscribe(activeSym, pObj)
     }
   }, [activeSym, periodText])
 

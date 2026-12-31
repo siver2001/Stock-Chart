@@ -478,6 +478,12 @@ export function isCryptoSymbol(symbol = '') {
   if (!s) return false
   const { exchangePrefix, body } = parseSymbolParts(s)
   if (CRYPTO_EXCHANGE_PREFIXES.has(exchangePrefix)) return true
+  if (
+    exchangePrefix === 'EXNESS' &&
+    /^(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|LTC|AVAX|LINK|DOT|SHIB|PEPE|MATIC|POL|BCH|ETC|UNI|ATOM|SUI|ARB|OP|TRX)(USDT?|USDC)$/.test(body)
+  ) {
+    return true
+  }
   if (GLOBAL_META_MAP[s]?.category === 'crypto' || GLOBAL_META_MAP[body]?.category === 'crypto') return true
   return (
     body.length >= 5 &&
@@ -489,6 +495,7 @@ export function isCryptoSymbol(symbol = '') {
 export function isForexSymbol(symbol = '') {
   const s = String(symbol || '').trim().toUpperCase()
   if (!s) return false
+  if (isCryptoSymbol(s)) return false
   if (s.startsWith('FX:') || s.startsWith('FOREX:') || s.endsWith('=X')) return true
   if (s.startsWith('EXNESS:')) {
     const base = s.slice(7).replace('/', '')
@@ -505,6 +512,7 @@ export function isForexSymbol(symbol = '') {
 export function isGlobalSymbol(symbol = '') {
   const s = String(symbol || '').trim().toUpperCase()
   if (!s || VN_EXPLICIT_SYMBOLS.has(s)) return false
+  if (/^(FUE|E1VF)[A-Z0-9]+$/.test(s)) return false
   if (s.startsWith('HOSE:') || s.startsWith('HNX:') || s.startsWith('UPCOM:') || s.startsWith('VN:')) return false
   if (s.includes(':')) return true
   if (GLOBAL_META_MAP[s]) return true
@@ -602,6 +610,7 @@ export function getPricePrecision(symbol = '', samplePrice = null) {
 
   if (isCryptoSymbol(s)) {
     if (!hasPrice) return 2
+    if (p < 0.0001) return 8
     if (p < 0.001) return 6
     if (p < 1) return 4
     if (p < 50) return 3

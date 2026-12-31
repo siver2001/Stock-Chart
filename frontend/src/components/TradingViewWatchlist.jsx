@@ -370,8 +370,8 @@ const WatchlistRow = React.memo(function WatchlistRow({
             <Bookmark
               size={13}
               className={`tv-wl-ribbon ${flagHex ? 'has-flag' : ''}`}
-              fill={flagHex || '#2e323e'}
-              color={flagHex || '#363c4e'}
+              fill={flagHex || 'currentColor'}
+              color={flagHex || 'currentColor'}
               strokeWidth={1.5}
             />
           </div>
@@ -446,6 +446,7 @@ export function isVietnamMarketOpen() {
 
 export default function TradingViewWatchlist({
   activeSymbol,
+  activePeriod,
   onSelectSymbol,
   onClose,
   latestBar,
@@ -455,6 +456,9 @@ export default function TradingViewWatchlist({
   toggleSymbolRef,
   embeddedMobile = false,
 }) {
+  const isDailyPeriod =
+    !activePeriod ||
+    (activePeriod.timespan === 'day' && Number(activePeriod.multiplier || 1) === 1)
   const [activePresetId, setActivePresetId] = useState(() => {
     return localStorage.getItem(ACTIVE_LIST_KEY) || 'DEFAULT'
   })
@@ -510,6 +514,11 @@ export default function TradingViewWatchlist({
   })
   const [isResizing, setIsResizing] = useState(false)
   const isResizingRef = useRef(false)
+  const resizeCleanupRef = useRef(null)
+
+  useEffect(() => () => {
+    resizeCleanupRef.current?.()
+  }, [])
 
   // Autocomplete and ticker validation states
   const [suggestions, setSuggestions] = useState([])
@@ -1014,22 +1023,35 @@ export default function TradingViewWatchlist({
       setQuotes((prev) => {
         const existing = prev[activeSymbol]
         // If close price and volume haven't changed, skip re-render to avoid any UI jitter
-        if (existing && existing.close === latestBar.close && existing.volume === latestBar.volume) {
+        if (
+          existing &&
+          existing.close === latestBar.close &&
+          (!isDailyPeriod || existing.volume === latestBar.volume)
+        ) {
           return prev
         }
-        const refPrice = latestBar.ref_price || existing?.ref_price || latestBar.open || latestBar.close
-        const diff = latestBar.change != null ? latestBar.change : latestBar.close - refPrice
-        const pct = latestBar.pct_change != null ? latestBar.pct_change : (refPrice ? (diff / refPrice) * 100 : 0)
+        // Preserve daily ref_price / volume when viewing intraday or higher timeframes
+        const refPrice = isDailyPeriod
+          ? (latestBar.ref_price || existing?.ref_price || latestBar.open || latestBar.close)
+          : (existing?.ref_price || latestBar.ref_price || latestBar.open || latestBar.close)
+        const diff =
+          isDailyPeriod && latestBar.change != null
+            ? latestBar.change
+            : latestBar.close - refPrice
+        const pct =
+          isDailyPeriod && latestBar.pct_change != null
+            ? latestBar.pct_change
+            : (refPrice ? (diff / refPrice) * 100 : 0)
         return {
           ...prev,
           [activeSymbol]: {
             ...existing,
             symbol: activeSymbol,
             close: latestBar.close,
-            open: latestBar.open,
-            high: latestBar.high,
-            low: latestBar.low,
-            volume: latestBar.volume,
+            open: isDailyPeriod ? latestBar.open : (existing?.open ?? latestBar.open),
+            high: isDailyPeriod ? latestBar.high : (existing?.high ?? latestBar.high),
+            low: isDailyPeriod ? latestBar.low : (existing?.low ?? latestBar.low),
+            volume: isDailyPeriod ? latestBar.volume : (existing?.volume ?? latestBar.volume),
             ref_price: refPrice,
             change: diff,
             pct_change: Number(pct.toFixed(2)),
@@ -1038,11 +1060,12 @@ export default function TradingViewWatchlist({
         }
       })
     }
-  }, [activeSymbol, latestBar])
+  }, [activeSymbol, latestBar, isDailyPeriod])
 
   // Drawer width resizing logic
   const handleResizeStart = (e) => {
     e.preventDefault()
+    resizeCleanupRef.current?.()
     isResizingRef.current = true
     setIsResizing(true)
     const startX = e.clientX
@@ -1056,15 +1079,17 @@ export default function TradingViewWatchlist({
       setDrawerWidth(nextW)
     }
 
-    const onMouseUp = () => {
+    const cleanup = () => {
       isResizingRef.current = false
       setIsResizing(false)
       document.removeEventListener('mousemove', onMouseMove)
-      document.removeEventListener('mouseup', onMouseUp)
+      document.removeEventListener('mouseup', cleanup)
+      resizeCleanupRef.current = null
     }
 
+    resizeCleanupRef.current = cleanup
     document.addEventListener('mousemove', onMouseMove)
-    document.addEventListener('mouseup', onMouseUp)
+    document.addEventListener('mouseup', cleanup)
   }
 
   const handleToggleExpand = () => {
@@ -1507,9 +1532,9 @@ export default function TradingViewWatchlist({
     return flat.length > 0 ? flat : sortedSymbols
   }, [shouldGroupByMarket, groupedSections, collapsedGroups, sortedSymbols])
 
-  // Responsive column visibility when user drags Watchlist narrow
-  const isCompact = drawerWidth <= 255
-  const isMedium = !isCompact && drawerWidth <= 300
+  // Responsive column visibility when user drags Watchlist narrow (ignore desktop width on mobile)
+  const isCompact = !embeddedMobile && drawerWidth <= 255
+  const isMedium = !embeddedMobile && !isCompact && drawerWidth <= 300
   const showLastPriceCol = visibleColumns.lastPrice && !isCompact
   const showChangeCol = visibleColumns.change && !isCompact && !isMedium
   const showPctCol = isCompact ? true : visibleColumns.pctChange
@@ -1589,10 +1614,15 @@ export default function TradingViewWatchlist({
       latestBar.close != null
     ) {
       price = latestBar.close
-      const ref = latestBar.ref_price || quote?.ref_price || latestBar.open || latestBar.close
-      change = latestBar.change != null ? latestBar.change : price - ref
-      pctChange = latestBar.pct_change != null ? latestBar.pct_change : (ref ? (change / ref) * 100 : 0)
-      if (latestBar.volume != null) volume = latestBar.volume
+      const ref = isDailyPeriod
+        ? (latestBar.ref_price || quote?.ref_price || latestBar.open || latestBar.close)
+        : (quote?.ref_price || latestBar.ref_price || latestBar.open || latestBar.close)
+      change = isDailyPeriod && latestBar.change != null ? latestBar.change : price - ref
+      pctChange =
+        isDailyPeriod && latestBar.pct_change != null
+          ? latestBar.pct_change
+          : (ref ? (change / ref) * 100 : 0)
+      if (isDailyPeriod && latestBar.volume != null) volume = latestBar.volume
     }
 
     const isUp = change > 0
@@ -2159,7 +2189,7 @@ export default function TradingViewWatchlist({
                 <span className="tv-detail-ticker" title={activeSymbol}>
                   {formatDisplaySymbol(activeSymbol)}
                 </span>
-                <span className="tv-detail-tf">1D · {getSymbolMeta(activeSymbol).exchange}</span>
+                <span className="tv-detail-tf">{activePeriod?.text || '1D'} · {getSymbolMeta(activeSymbol).exchange}</span>
               </div>
             </div>
             <span className={`tv-detail-change ${isActiveUp ? 'up' : 'down'}`}>
@@ -2190,7 +2220,11 @@ export default function TradingViewWatchlist({
             <div className="tv-detail-item" style={{ gridColumn: 'span 2' }}>
               <span className="tv-detail-lbl">Khối lượng (Volume)</span>
               <span className="tv-detail-val">
-                {Number.isFinite(Number(latestBar.volume)) ? `${formatVol(latestBar.volume)} CP` : '--'}
+                {Number.isFinite(Number(latestBar.volume))
+                  ? isGlobalSymbol(activeSymbol)
+                    ? formatVol(latestBar.volume)
+                    : `${formatVol(latestBar.volume)} CP`
+                  : '--'}
               </span>
             </div>
           </div>

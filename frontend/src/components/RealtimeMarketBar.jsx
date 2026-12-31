@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
-import { Clock, Radio, Activity } from 'lucide-react'
-import { formatMarketPrice } from '../utils/marketMeta'
+import { Clock, Radio } from 'lucide-react'
+import { formatMarketPrice, isGlobalSymbol, isCryptoSymbol, isForexSymbol, getSymbolMeta } from '../utils/marketMeta'
 
 export function getVietnamMarketSession(date = new Date()) {
   // Always compute VN exchange session strictly in UTC+7 (Asia/Ho_Chi_Minh), independent of browser TZ!
@@ -88,6 +88,74 @@ export function getVietnamMarketSession(date = new Date()) {
   }
 }
 
+export function getMarketSessionForSymbol(symbol, date = new Date()) {
+  const s = String(symbol || '').trim().toUpperCase()
+  if (!isGlobalSymbol(s)) {
+    return {
+      ...getVietnamMarketSession(date),
+      sourceText: 'VNDIRECT Live',
+      sourceTitle: 'Dữ liệu giá khớp lệnh trực tiếp từ VNDIRECT DChart',
+    }
+  }
+  const meta = getSymbolMeta(s)
+  if (isCryptoSymbol(s)) {
+    return {
+      isOpen: true,
+      statusText: 'Crypto 24/7 • Đang giao dịch',
+      badgeClass: 'open',
+      badgeColor: '#089981',
+      sourceText: s.startsWith('BINANCEF:') ? 'Binance Futures Live' : 'Binance Live',
+      sourceTitle: 'Dữ liệu tiền điện tử thời gian thực từ Binance',
+    }
+  }
+  const utcDay = date.getUTCDay()
+  const utcHour = date.getUTCHours()
+  if (isForexSymbol(s) || meta.category === 'futures') {
+    const isWeekendClosed =
+      utcDay === 6 || (utcDay === 5 && utcHour >= 22) || (utcDay === 0 && utcHour < 22)
+    return {
+      isOpen: !isWeekendClosed,
+      statusText: isWeekendClosed ? 'Forex/Hàng hóa nghỉ cuối tuần' : 'Forex/Hàng hóa 24/5',
+      badgeClass: isWeekendClosed ? 'closed' : 'open',
+      badgeColor: isWeekendClosed ? '#f23645' : '#089981',
+      sourceText: s.startsWith('EXNESS:') ? 'Exness / Market Live' : 'Global Live',
+      sourceTitle: 'Dữ liệu ngoại hối & hàng hóa quốc tế thời gian thực',
+    }
+  }
+  // US & Global equities: compute approximate ET (UTC-5 standard / UTC-4 DST via Intl)
+  let etDay = utcDay
+  let etMins = utcHour * 60 + date.getUTCMinutes() - 5 * 60
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(date)
+    const wd = parts.find((p) => p.type === 'weekday')?.value
+    const hh = Number(parts.find((p) => p.type === 'hour')?.value || 0)
+    const mm = Number(parts.find((p) => p.type === 'minute')?.value || 0)
+    etMins = (hh === 24 ? 0 : hh) * 60 + mm
+    etDay = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wd)
+  } catch {}
+  const isWeekday = etDay >= 1 && etDay <= 5
+  const isRegular = isWeekday && etMins >= 570 && etMins < 960 // 09:30 - 16:00 ET
+  const isExt = isWeekday && ((etMins >= 240 && etMins < 570) || (etMins >= 960 && etMins < 1200))
+  return {
+    isOpen: isRegular || isExt,
+    statusText: isRegular
+      ? `Phiên Mỹ • Đang mở cửa (${meta.exchange})`
+      : isExt
+      ? `Phiên Mỹ • Ngoài giờ (Pre/After)`
+      : `Thị trường quốc tế đóng cửa (${meta.exchange})`,
+    badgeClass: isRegular ? 'open' : isExt ? 'ato' : 'closed',
+    badgeColor: isRegular ? '#089981' : isExt ? '#e3b341' : '#f23645',
+    sourceText: s.startsWith('EXNESS:') ? 'Exness / Market Live' : 'Global Live',
+    sourceTitle: `Dữ liệu cổ phiếu/chỉ số quốc tế (${meta.exchange})`,
+  }
+}
+
 export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBar }) {
   const [currentTime, setCurrentTime] = useState(new Date())
 
@@ -101,13 +169,13 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
   const pad = (n) => String(n).padStart(2, '0')
   const vnNow = new Date(currentTime.getTime() + 7 * 3600000)
   const timeStr = `${pad(vnNow.getUTCHours())}:${pad(vnNow.getUTCMinutes())}:${pad(vnNow.getUTCSeconds())}`
-  const dateStr = `${pad(vnNow.getUTCDate())}/${pad(vnNow.getUTCMonth() + 1)}/${vnNow.getUTCFullYear()}`
 
-  const session = getVietnamMarketSession(currentTime)
+  const session = getMarketSessionForSymbol(activeSymbol, currentTime)
 
   // Ensure latestBar belongs to the current activeSymbol to prevent displaying stale/wrong stock numbers
   const isMatchingBar = latestBar && (!latestBar.symbol || latestBar.symbol.toUpperCase() === (activeSymbol || '').toUpperCase())
   const validBar = isMatchingBar ? latestBar : null
+  const isReplayBar = Boolean(validBar?.isReplay)
 
   // Format running bar timestamp strictly in UTC+7 (matches '(UTC+7)' badge regardless of user OS timezone)
   let barTimeStr = '--:--:--'
@@ -135,12 +203,19 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
         <span
           className="tv-rt-dot"
           style={{
-            backgroundColor: session.badgeColor,
-            boxShadow: session.isOpen ? `0 0 8px ${session.badgeColor}` : 'none',
+            backgroundColor: isReplayBar ? '#2962ff' : session.badgeColor,
+            boxShadow: isReplayBar
+              ? '0 0 8px #2962ff'
+              : session.isOpen
+              ? `0 0 8px ${session.badgeColor}`
+              : 'none',
           }}
         />
-        <span className="tv-rt-session-text" style={{ color: session.badgeColor }}>
-          {session.statusText}
+        <span
+          className="tv-rt-session-text"
+          style={{ color: isReplayBar ? '#3b82f6' : session.badgeColor }}
+        >
+          {isReplayBar ? 'Đang xem lại lịch sử (Bar Replay)' : session.statusText}
         </span>
       </div>
 
@@ -148,7 +223,7 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
 
       {/* Center Left: Live Bar Timestamp (Giờ phút giây của nến đang chạy) */}
       {validBar && (
-        <div className="tv-rt-bar-timestamp" title={`Mốc thời gian của nến ${activeSymbol} (${activePeriod.text})`}>
+        <div className="tv-rt-bar-timestamp" title={`Mốc thời gian của nến ${activeSymbol} (${activePeriod?.text || '1D'})`}>
           <span className="tv-rt-label">Mốc nến:</span>
           <b className="tv-rt-val">{barTimeStr}</b>
           <span className="tv-rt-dim">{barDateStr}</span>
@@ -173,8 +248,8 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
 
       <div className="tv-rt-divider" />
 
-      {/* Right: Live Market Clock (Giờ, phút, giây hiện tại của thị trường) */}
-      <div className="tv-rt-clock" title="Thời gian thực TTCK Việt Nam (UTC+7)">
+      {/* Right: Live Market Clock (Giờ, phút, giây hiện tại theo UTC+7) */}
+      <div className="tv-rt-clock" title="Thời gian thực theo giờ Việt Nam (UTC+7)">
         <Clock size={13} className="tv-rt-clock-icon" />
         <b className="tv-rt-clock-time">{timeStr}</b>
         <span className="tv-rt-dim">(UTC+7)</span>
@@ -183,9 +258,9 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
       <div className="tv-rt-divider" />
 
       {/* Data Source Badge */}
-      <div className="tv-rt-source" title="Dữ liệu giá khớp lệnh trực tiếp từ VNDIRECT DChart">
-        <Radio size={11} color="#089981" />
-        <span>VNDIRECT Live</span>
+      <div className="tv-rt-source" title={session.sourceTitle}>
+        <Radio size={11} color={isReplayBar ? '#2962ff' : '#089981'} />
+        <span>{isReplayBar ? 'Replay Mode' : session.sourceText}</span>
       </div>
     </div>
   )

@@ -58,7 +58,7 @@ export function MobileChartTopBar({
   const isUp = (pct ?? 0) >= 0
 
   return (
-    <header className={`tv-mob-top-bar ${isLandscapePhone ? 'landscape' : ''}`}>
+    <header className={`tv-mob-top-bar ${isLandscapePhone || isRotatedLandscape ? 'landscape' : ''}`}>
       <button
         type="button"
         className="tv-mob-sym-btn"

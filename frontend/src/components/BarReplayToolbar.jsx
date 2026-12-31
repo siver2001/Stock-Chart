@@ -69,7 +69,7 @@ export default function BarReplayToolbar({
         <input
           type="range"
           className="tv-replay-slider"
-          min={Math.min(30, totalBars - 1)}
+          min={Math.min(20, Math.max(0, totalBars - 1))}
           max={totalBars - 1}
           value={currentIndex}
           onChange={(e) => onSeekIndex(Number(e.target.value))}

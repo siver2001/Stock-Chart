@@ -231,7 +231,7 @@ export default function TradingViewHeader({
     if (!favPeriodTexts.includes(text)) {
       setFavPeriodTexts((prev) => [...prev, text])
     }
-    setShowPeriodDropdown(false)
+    setOpenMenu(null)
   }
 
   const chartTypes = [
@@ -284,6 +284,7 @@ export default function TradingViewHeader({
 
         {/* Symbol Search Trigger Button */}
         <button
+          type="button"
           className="tv-symbol-btn"
           onClick={onOpenSymbolSearch}
           title="Tìm kiếm mã chứng khoán (Ctrl+K)"
@@ -303,6 +304,7 @@ export default function TradingViewHeader({
         <div className="tv-period-group">
           {topbarPeriods.map((p) => (
             <button
+              type="button"
               key={p.text}
               className={`tv-period-btn ${isPeriodActive(p) ? 'active' : ''}`}
               onClick={() => onPeriodChange(p)}
@@ -315,6 +317,7 @@ export default function TradingViewHeader({
           {/* If current active period is not in starred, show it as active button */}
           {!isCurrentInTopbar && (
             <button
+              type="button"
               className="tv-period-btn active"
               onClick={() => onPeriodChange(activePeriod)}
             >
@@ -325,6 +328,7 @@ export default function TradingViewHeader({
           {/* Timeframe Dropdown (All Groups + Star to Pin + Custom Interval) */}
           <div className="tv-dropdown-wrap">
             <button
+              type="button"
               className={`tv-period-btn tv-dropdown-arrow-btn ${showPeriodDropdown ? 'open' : ''}`}
               onClick={() => setOpenMenu((m) => (m === 'period' ? null : 'period'))}
               title="Mở tất cả khung thời gian (Phút, Giờ, Ngày, Tuần, Tháng, Tùy chỉnh...)"
@@ -414,6 +418,7 @@ export default function TradingViewHeader({
         {/* Chart Type Selector */}
         <div className="tv-dropdown-wrap">
           <button
+            type="button"
             className="tv-tool-btn"
             onClick={() => setOpenMenu((m) => (m === 'chartType' ? null : 'chartType'))}
             title="Kiểu biểu đồ (Nến, Thanh, Đường, Vùng)"
@@ -425,6 +430,7 @@ export default function TradingViewHeader({
             <div className="tv-dropdown-menu" onClick={() => setOpenMenu(null)}>
               {chartTypes.map((t) => (
                 <button
+                  type="button"
                   key={t.id}
                   className={`tv-dropdown-item ${chartType === t.id ? 'active' : ''}`}
                   onClick={() => onChartTypeChange(t.id)}
@@ -440,6 +446,7 @@ export default function TradingViewHeader({
 
         {/* Indicators fx Modal Button */}
         <button
+          type="button"
           className="tv-fx-btn"
           onClick={onOpenIndicators}
           title="Mở bảng chỉ báo kỹ thuật & chiến lược (Indicators)"
@@ -454,6 +461,7 @@ export default function TradingViewHeader({
         {/* Presets Dropdown */}
         <div className="tv-dropdown-wrap">
           <button
+            type="button"
             className="tv-tool-btn"
             onClick={() => setOpenMenu((m) => (m === 'preset' ? null : 'preset'))}
             title="Bộ mẫu chỉ báo (Presets)"
@@ -467,6 +475,7 @@ export default function TradingViewHeader({
               <div className="tv-dropdown-header">Bộ mẫu chỉ báo khuyên dùng</div>
               {presets.map((pr) => (
                 <button
+                  type="button"
                   key={pr.id}
                   className="tv-dropdown-item tv-preset-item"
                   onClick={() => onApplyPreset(pr.indicators)}
@@ -481,11 +490,12 @@ export default function TradingViewHeader({
 
         <div className="tv-divider" />
 
-        {/* Signal Screener (34 Indicators) */}
+        {/* Signal Screener (67 Indicators) */}
         <button
+          type="button"
           className="tv-tool-btn"
           onClick={onOpenScreener}
-          title="Quét tín hiệu 34 chỉ báo + Backtest trên Watchlist / Thị trường (Alt+S)"
+          title="Quét tín hiệu 67 chỉ báo + Backtest trên Watchlist / Thị trường (Alt+S)"
         >
           <Radar size={14} color="#38bdf8" />
           <span style={{ fontSize: 12 }}>Lọc mã</span>
@@ -493,6 +503,7 @@ export default function TradingViewHeader({
 
         {/* Dedicated 2-Way Auto-Trading Bot Workspace (High-priority placement — always visible!) */}
         <button
+          type="button"
           className="tv-header-btn tv-bot-trigger"
           onClick={onOpenBotWorkspace}
           title="Mở giao diện riêng Bot Trade 2 Chiều (Bảo mật 2FA, Đa tài khoản, Paper-Trade, Telegram 24/7 & Binance)"
@@ -503,6 +514,7 @@ export default function TradingViewHeader({
 
         {/* Price Alerts */}
         <button
+          type="button"
           className={`tv-tool-btn ${activeAlertsCount > 0 ? 'has-alerts' : ''}`}
           onClick={onOpenAlerts}
           title="Cảnh báo giá & biến động (Alt+A)"
@@ -514,6 +526,7 @@ export default function TradingViewHeader({
 
         {/* Bar Replay */}
         <button
+          type="button"
           className={`tv-tool-btn ${isReplayActive ? 'active' : ''}`}
           onClick={onToggleReplay}
           title="Chế độ Xem lại thị trường (Bar Replay & Luyện trade giả lập)"
@@ -563,6 +576,7 @@ export default function TradingViewHeader({
         {/* Multi-Chart Layout Selector (1 / 2 / 4) */}
         <div className="tv-dropdown-wrap">
           <button
+            type="button"
             className={`tv-icon-btn ${chartLayout !== '1' ? 'active' : ''}`}
             onClick={() => setOpenMenu((m) => (m === 'layout' ? null : 'layout'))}
             title="Bố cục Đa biểu đồ (1 / 2 / 4 khung)"
@@ -593,6 +607,7 @@ export default function TradingViewHeader({
 
         {/* Screenshot Camera */}
         <button
+          type="button"
           className="tv-icon-btn"
           onClick={onScreenshot}
           title="Chụp ảnh biểu đồ (Screenshot)"
@@ -602,6 +617,7 @@ export default function TradingViewHeader({
 
         {/* Theme Toggle */}
         <button
+          type="button"
           className="tv-icon-btn"
           onClick={onToggleTheme}
           title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
@@ -613,6 +629,7 @@ export default function TradingViewHeader({
 
         {/* Watchlist Toggle */}
         <button
+          type="button"
           className={`tv-header-btn tv-watchlist-trigger ${showWatchlist ? 'active' : ''}`}
           onClick={onToggleWatchlist}
           title="Bật/Tắt thanh Watchlist theo dõi mã chứng khoán"
@@ -623,6 +640,7 @@ export default function TradingViewHeader({
 
         {/* Strategy Tester (Backtest Engine) */}
         <button
+          type="button"
           className={`tv-header-btn tv-backtest-trigger ${showBacktest ? 'active' : ''}`}
           onClick={onToggleBacktest}
           title="Mở / Đóng bảng kiểm thử chiến lược Backtest Engine"

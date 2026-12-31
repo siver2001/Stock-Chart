@@ -104,6 +104,7 @@ function IndicatorLegendRow({
   chartInstance,
   crosshairData,
   latestBar,
+  settingsUpdateTick = 0,
 }) {
   const pid = indicator.paneId || 'candle_pane'
   const indInstance = chartInstance?.getIndicatorByPaneId?.(pid, indicator.name)
@@ -204,7 +205,7 @@ function IndicatorLegendRow({
     } catch {
       return []
     }
-  }, [isHidden, chartInstance, indInstance, indicator.name, crosshairData, latestBar])
+  }, [isHidden, chartInstance, indInstance, indicator.name, crosshairData, latestBar, settingsUpdateTick])
 
   return (
     <div
@@ -285,6 +286,7 @@ export default function ActiveIndicatorsBar({
   onOpenSettings,
   chartInstance,
   latestBar,
+  settingsUpdateTick = 0,
   isMobile = false,
   isDrawingsHidden = false,
   onToggleHideDrawings,
@@ -495,15 +497,25 @@ export default function ActiveIndicatorsBar({
     document.addEventListener('mouseup', handleMouseUp)
     document.addEventListener('pointerup', handleMouseUp)
 
+    let ro = null
+    try {
+      const dom = chartInstance?.getDom?.()
+      if (typeof ResizeObserver !== 'undefined' && dom) {
+        ro = new ResizeObserver(() => updatePanePositions())
+        ro.observe(dom)
+      }
+    } catch {}
+
     return () => {
       clearTimeout(t1)
       clearTimeout(t2)
       clearTimeout(t3)
+      if (ro) ro.disconnect()
       window.removeEventListener('resize', handleWindowResize)
       document.removeEventListener('mouseup', handleMouseUp)
       document.removeEventListener('pointerup', handleMouseUp)
     }
-  }, [updatePanePositions, activeIndicators, chartInstance])
+  }, [updatePanePositions, activeIndicators, hiddenIndicators, chartInstance])
 
   // Group indicators:
   // - Overlays: isOverlay or paneId === 'candle_pane' OR indicators whose subpane is hidden / not currently mounted
@@ -769,6 +781,7 @@ export default function ActiveIndicatorsBar({
               chartInstance={chartInstance}
               crosshairData={crosshairData}
               latestBar={latestBar}
+              settingsUpdateTick={settingsUpdateTick}
             />
           ))}
         </div>
@@ -796,6 +809,7 @@ export default function ActiveIndicatorsBar({
                 chartInstance={chartInstance}
                 crosshairData={crosshairData}
                 latestBar={latestBar}
+                settingsUpdateTick={settingsUpdateTick}
               />
             ))}
           </div>

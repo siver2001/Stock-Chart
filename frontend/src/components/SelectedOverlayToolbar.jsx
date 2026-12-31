@@ -1,20 +1,47 @@
 import React from 'react'
-import { Trash2, Lock, Unlock, Palette } from 'lucide-react'
+import { Trash2, Lock, Unlock } from 'lucide-react'
+
+const FALLBACK_OVERLAY_LABELS = {
+  horizontalStraightLine: 'Đường ngang',
+  horizontalRayLine: 'Tia ngang',
+  verticalStraightLine: 'Đường dọc',
+  rayLine: 'Tia xu hướng',
+  segment: 'Đoạn xu hướng',
+  straightLine: 'Đường thẳng',
+  crossLine: 'Chữ thập',
+  fibonacciLine: 'Fibonacci thoái lui',
+  fibExtension: 'Fibonacci mở rộng',
+  priceChannelLine: 'Kênh giá song song',
+  rectangle: 'Hình chữ nhật',
+  circle: 'Hình tròn',
+  triangle: 'Hình tam giác',
+  datePriceRange: 'Thước đo',
+  priceLine: 'Đường giá',
+  simpleAnnotation: 'Ghi chú',
+  priceNote: 'Nhãn giá',
+  brush: 'Cọ vẽ',
+}
 
 export default function SelectedOverlayToolbar({
   selectedOverlay,
   onDeleteOverlay,
   onUpdateStyle,
   onToggleLock,
+  allToolsMap = {},
 }) {
   if (!selectedOverlay) return null
+
+  const overlayLabel =
+    allToolsMap?.[selectedOverlay.name]?.name ||
+    FALLBACK_OVERLAY_LABELS[selectedOverlay.name] ||
+    selectedOverlay.name
 
   const colors = [
     { id: '#2962ff', label: 'Xanh dương' },
     { id: '#089981', label: 'Xanh lá' },
     { id: '#f23645', label: 'Đỏ' },
     { id: '#e3b341', label: 'Vàng' },
-    { id: '#ffffff', label: 'Trắng' },
+    { id: '#ffffff', label: 'Trắng', isLight: true },
   ]
 
   const widths = [1, 2, 3, 4]
@@ -23,7 +50,7 @@ export default function SelectedOverlayToolbar({
     <div className="tv-selected-overlay-bar">
       <div className="tv-overlay-info-tag">
         <span>Đang chọn:</span>
-        <b className="tv-overlay-name">{selectedOverlay.name}</b>
+        <b className="tv-overlay-name">{overlayLabel}</b>
       </div>
 
       <div className="tv-overlay-bar-divider" />
@@ -32,8 +59,9 @@ export default function SelectedOverlayToolbar({
       <div className="tv-overlay-colors">
         {colors.map((c) => (
           <button
+            type="button"
             key={c.id}
-            className="tv-color-dot"
+            className={`tv-color-dot ${c.isLight ? 'is-white' : ''}`}
             style={{ backgroundColor: c.id }}
             onClick={() =>
               onUpdateStyle({
@@ -57,6 +85,7 @@ export default function SelectedOverlayToolbar({
       <div className="tv-overlay-widths">
         {widths.map((w) => (
           <button
+            type="button"
             key={w}
             className="tv-width-btn"
             onClick={() =>
@@ -71,11 +100,12 @@ export default function SelectedOverlayToolbar({
             title={`Độ dày ${w}px`}
           >
             <span
+              className="tv-width-bar"
               style={{
                 display: 'block',
                 width: 14,
                 height: w,
-                backgroundColor: '#d1d4dc',
+                backgroundColor: 'currentColor',
                 borderRadius: 1,
               }}
             />
@@ -87,6 +117,7 @@ export default function SelectedOverlayToolbar({
 
       {/* Lock Toggle */}
       <button
+        type="button"
         className="tv-overlay-action-btn"
         onClick={onToggleLock}
         title={selectedOverlay.lock ? 'Mở khóa hình vẽ' : 'Khóa hình vẽ'}
@@ -96,6 +127,7 @@ export default function SelectedOverlayToolbar({
 
       {/* DELETE BUTTON */}
       <button
+        type="button"
         className="tv-overlay-action-btn tv-btn-delete-overlay"
         onClick={() => onDeleteOverlay(selectedOverlay.id)}
         title="Xóa hình vẽ này (Nhấn phím Delete hoặc Backspace)"

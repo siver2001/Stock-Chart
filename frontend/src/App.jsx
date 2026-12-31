@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react'
+import React, { useEffect, useRef, useState, useCallback, useMemo, lazy, Suspense } from 'react'
 import { init, dispose } from 'klinecharts'
 import { registerAllCustomIndicators } from './indicators'
 import { VNStockDatafeed } from './datafeed/vnDatafeed'
@@ -348,6 +348,7 @@ export default function App() {
   // Modals & Drawers state
   const [isSymbolModalOpen, setIsSymbolModalOpen] = useState(false)
   const [symbolModalMode, setSymbolModalMode] = useState('chart')
+  const [symbolSearchInitialQuery, setSymbolSearchInitialQuery] = useState('')
   const [watchlistSymbols, setWatchlistSymbols] = useState(() => {
     try {
       const raw = localStorage.getItem('vn_stock_watchlist')
@@ -374,6 +375,8 @@ export default function App() {
   const [replayActive, setReplayActive] = useState(false)
   const [replayFullBars, setReplayFullBars] = useState([])
   const [replayIdx, setReplayIdx] = useState(0)
+  const replayIdxRef = useRef(0)
+  replayIdxRef.current = replayIdx
   const [replayPlaying, setReplayPlaying] = useState(false)
   const [replaySpeedMs, setReplaySpeedMs] = useState(650)
   const [paperPos, setPaperPos] = useState(null)
@@ -387,7 +390,7 @@ export default function App() {
   const [showBacktest, setShowBacktest] = useState(false)
   const [showBotWorkspace, setShowBotWorkspace] = useState(false)
   const [settingsIndicator, setSettingsIndicator] = useState(null)
-  const [, setSettingsUpdateTick] = useState(0)
+  const [settingsUpdateTick, setSettingsUpdateTick] = useState(0)
 
   // Mobile App Shell state (TradingView Mobile 5-tab + Landscape Pro + Focus Mode + PWA Install)
   const { isMobile, isLandscapePhone, isStandalone, isIOS } = useMobileViewport()
@@ -423,11 +426,12 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange)
   }, [])
 
-  // Exit CSS landscape automatically if user physically rotates phone or leaves mobile breakpoint
+  // Exit CSS landscape automatically if user physically rotates phone, leaves mobile breakpoint, or leaves Chart tab
   useEffect(() => {
     if (!isMobile && cssLandscape) setCssLandscape(false)
     if (isLandscapePhone && cssLandscape) setCssLandscape(false)
-  }, [isMobile, isLandscapePhone, cssLandscape])
+    if (mobileTab !== 'chart' && cssLandscape) setCssLandscape(false)
+  }, [isMobile, isLandscapePhone, cssLandscape, mobileTab])
 
   const handleToggleLandscape = useCallback(async () => {
     // Turn OFF landscape if currently forced (either CSS 90° or native orientation lock)
@@ -1009,6 +1013,12 @@ export default function App() {
         )
       })
       setDrawingsCount(overlayList.length)
+      const allLocked = overlayList.length > 0 && overlayList.every((o) => Boolean(o.lock))
+      const allHidden = overlayList.length > 0 && overlayList.every((o) => o.visible === false)
+      isDrawingsLockedRef.current = allLocked
+      setIsDrawingsLocked(allLocked)
+      isDrawingsHiddenRef.current = allHidden
+      setIsDrawingsHidden(allHidden)
     },
     [saveDrawingsForSymbol]
   )
@@ -1033,6 +1043,10 @@ export default function App() {
           renderOverlaysOnChart(list, sym)
         } else {
           setDrawingsCount(0)
+          isDrawingsLockedRef.current = false
+          setIsDrawingsLocked(false)
+          isDrawingsHiddenRef.current = false
+          setIsDrawingsHidden(false)
         }
 
         // 2. Kiểm tra ngầm trên Supabase Cloud
@@ -1171,6 +1185,7 @@ export default function App() {
         }
       }
       if (e.button !== 0 && e.pointerType !== 'touch') return
+      if (document.body.classList.contains('is-css-landscape')) return
       const chart = chartInstanceRef.current
       if (!chart) return
 
@@ -1644,12 +1659,27 @@ export default function App() {
 
     loadData()
 
-    // Handle window resize
-    const handleResize = () => chart.resize()
+    // Handle window & container resize (Watchlist drag-resize, Backtest Dock drag-resize, split layouts)
+    let resizeRaf = null
+    const handleResize = () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf)
+      resizeRaf = requestAnimationFrame(() => {
+        try {
+          chart.resize()
+        } catch {}
+      })
+    }
     window.addEventListener('resize', handleResize)
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined' && chartElRef.current) {
+      ro = new ResizeObserver(handleResize)
+      ro.observe(chartElRef.current)
+    }
 
     return () => {
       switchRequestIdRef.current += 1
+      if (resizeRaf) cancelAnimationFrame(resizeRaf)
+      if (ro) ro.disconnect()
       window.removeEventListener('resize', handleResize)
       if (datafeedRef.current) {
         datafeedRef.current.unsubscribeAll()
@@ -1673,6 +1703,15 @@ export default function App() {
     const ticker = sym.toUpperCase()
     if (!chartInstanceRef.current || !datafeedRef.current) return
     if (ticker === activeSymbolRef.current) return
+
+    // 0. Thoát đồng bộ Bar Replay & hủy nét vẽ đang dở trước khi tải mã mới
+    if (replayActiveRef.current) {
+      replayActiveRef.current = false
+      setReplayPlaying(false)
+      setReplayActive(false)
+      setPaperPos(null)
+    }
+    cancelCurrentDrawing()
 
     const requestId = ++switchRequestIdRef.current
 
@@ -1790,10 +1829,18 @@ export default function App() {
         }
       })
     })
-  }, [saveDrawingsForSymbol, restoreDrawingsForSymbol])
+  }, [saveDrawingsForSymbol, restoreDrawingsForSymbol, cancelCurrentDrawing])
 
   // Switch Period (Chuyển khung thời gian mượt mà, không khựng)
   const handlePeriodChange = useCallback(async (period) => {
+    if (replayActiveRef.current) {
+      replayActiveRef.current = false
+      setReplayPlaying(false)
+      setReplayActive(false)
+      setPaperPos(null)
+    }
+    cancelCurrentDrawing()
+
     const prevPeriod = activePeriodRef.current
     setActivePeriod(period)
     activePeriodRef.current = period
@@ -1898,7 +1945,7 @@ export default function App() {
         }
       })
     })
-  }, [saveDrawingsForSymbol, restoreDrawingsForSymbol])
+  }, [saveDrawingsForSymbol, restoreDrawingsForSymbol, cancelCurrentDrawing])
 
   // Background pre-cache watchlist symbols only on daily timeframe so switching intraday charts stays fast
   useEffect(() => {
@@ -2893,10 +2940,21 @@ export default function App() {
       return
     }
     const allBars = chart._chartStore?.getDataList?.() || []
-    if (!Array.isArray(allBars) || allBars.length < 40) return
+    if (!Array.isArray(allBars) || allBars.length < 40) {
+      const tid = Date.now()
+      setAlertToasts((prev) => [
+        { id: tid, symbol: activeSymbolRef.current, msg: 'Cần tối thiểu 40 nến để mở chế độ Bar Replay.' },
+        ...prev.slice(0, 2),
+      ])
+      setTimeout(() => {
+        setAlertToasts((prev) => prev.filter((t) => t.id !== tid))
+      }, 3500)
+      return
+    }
     ++switchRequestIdRef.current
     const startIdx = Math.max(30, allBars.length - Math.min(80, Math.floor(allBars.length * 0.35)))
     setReplayFullBars(allBars)
+    replayIdxRef.current = startIdx
     setReplayIdx(startIdx)
     setReplayPlaying(false)
     setPaperPos(null)
@@ -2910,18 +2968,18 @@ export default function App() {
   useEffect(() => {
     if (!replayActive || !replayPlaying) return
     const timer = setInterval(() => {
-      setReplayIdx((prev) => {
-        if (prev >= replayFullBars.length - 1) {
-          setReplayPlaying(false)
-          return prev
-        }
-        const next = prev + 1
-        const nextBar = replayFullBars[next]
-        if (nextBar && chartInstanceRef.current) {
-          chartInstanceRef.current.updateData(nextBar)
-        }
-        return next
-      })
+      const cur = replayIdxRef.current
+      if (cur >= replayFullBars.length - 1) {
+        setReplayPlaying(false)
+        return
+      }
+      const next = cur + 1
+      replayIdxRef.current = next
+      setReplayIdx(next)
+      const nextBar = replayFullBars[next]
+      if (nextBar && chartInstanceRef.current) {
+        chartInstanceRef.current.updateData(nextBar)
+      }
     }, replaySpeedMs)
     return () => clearInterval(timer)
   }, [replayActive, replayPlaying, replaySpeedMs, replayFullBars])
@@ -2967,6 +3025,7 @@ export default function App() {
   // Exit replay cleanly if symbol/period changes
   useEffect(() => {
     if (replayActiveRef.current) {
+      replayActiveRef.current = false
       setReplayPlaying(false)
       setReplayActive(false)
       setPaperPos(null)
@@ -3033,8 +3092,9 @@ export default function App() {
           return
         }
       }
-      // Spacebar -> Next watchlist symbol
+      // Spacebar -> Next watchlist symbol (skip when a button/link has focus or during Bar Replay)
       if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && watchlistSymbols.length > 0) {
+        if (tag === 'BUTTON' || tag === 'A' || replayActiveRef.current) return
         e.preventDefault()
         const idx = watchlistSymbols.findIndex((s) => s.toUpperCase() === (activeSymbol || '').toUpperCase())
         const nextSym = watchlistSymbols[(idx + 1 + watchlistSymbols.length) % watchlistSymbols.length]
@@ -3043,6 +3103,8 @@ export default function App() {
       }
       // Typing plain letter A-Z opens Symbol Search immediately (TradingView style!)
       if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-zA-Z]$/.test(e.key)) {
+        e.preventDefault()
+        setSymbolSearchInitialQuery(e.key.toUpperCase())
         setSymbolModalMode('chart')
         setIsSymbolModalOpen(true)
       }
@@ -3052,6 +3114,25 @@ export default function App() {
   }, [activeSymbol, watchlistSymbols])
 
   const activeAlertsCount = alerts.filter((a) => a.active && !a.triggeredAt).length
+
+  const effectiveLatestBar = useMemo(() => {
+    if (replayActive && replayFullBars.length > 0 && replayFullBars[replayIdx]) {
+      const cur = replayFullBars[replayIdx]
+      const prev = replayIdx > 0 ? replayFullBars[replayIdx - 1] : null
+      const ref = prev ? prev.close : cur.open
+      const diff = cur.close - ref
+      const pct = ref ? (diff / ref) * 100 : 0
+      return {
+        symbol: activeSymbol,
+        ...cur,
+        ref_price: ref,
+        change: diff,
+        pct_change: pct,
+        isReplay: true,
+      }
+    }
+    return latestBar
+  }, [replayActive, replayFullBars, replayIdx, activeSymbol, latestBar])
 
   const handleToggleWatchlistSymbol = useCallback((sym, action) => {
     if (watchlistToggleRef.current) {
@@ -3115,6 +3196,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onOpenSymbolSearch={() => {
+            setSymbolSearchInitialQuery('')
             setSymbolModalMode('chart')
             setIsSymbolModalOpen(true)
           }}
@@ -3148,8 +3230,9 @@ export default function App() {
         mobileTab === 'chart' && !mobileFocusMode && (
           <MobileChartTopBar
             activeSymbol={activeSymbol}
-            latestBar={latestBar}
+            latestBar={effectiveLatestBar}
             onOpenSymbolSearch={() => {
+              setSymbolSearchInitialQuery('')
               setSymbolModalMode('chart')
               setIsSymbolModalOpen(true)
             }}
@@ -3234,7 +3317,7 @@ export default function App() {
                 <RealtimeMarketBar
                   activeSymbol={activeSymbol}
                   activePeriod={activePeriod}
-                  latestBar={latestBar}
+                  latestBar={effectiveLatestBar}
                 />
               )}
 
@@ -3247,7 +3330,8 @@ export default function App() {
                 hiddenIndicators={hiddenIndicators}
                 onOpenSettings={(ind) => setSettingsIndicator(ind)}
                 chartInstance={chartInstanceRef.current}
-                latestBar={latestBar}
+                latestBar={effectiveLatestBar}
+                settingsUpdateTick={settingsUpdateTick}
                 isMobile={isMobile}
                 isDrawingsHidden={isDrawingsHidden}
                 onToggleHideDrawings={handleToggleHideDrawings}
@@ -3282,6 +3366,7 @@ export default function App() {
                 onDeleteOverlay={handleDeleteOverlay}
                 onUpdateStyle={handleUpdateOverlayStyle}
                 onToggleLock={handleToggleOverlayLock}
+                allToolsMap={ALL_DRAWING_TOOLS_MAP}
               />
 
               {/* Active Screener Trade Setup HUD Banner + Prev/Next Result Navigator */}
@@ -3478,8 +3563,8 @@ export default function App() {
               )}
             </div>
 
-            {/* Secondary Multi-Chart Panes (2v, 2h, 4) */}
-            {chartLayout !== '1' && (
+            {/* Secondary Multi-Chart Panes (2v, 2h, 4 — desktop only) */}
+            {!isMobile && chartLayout !== '1' && (
               <Suspense fallback={null}>
                 <SecondaryChartPane
                   paneId="pane_2"
@@ -3566,10 +3651,12 @@ export default function App() {
           <div className="tv-mob-tab-page">
             <TradingViewWatchlist
               activeSymbol={activeSymbol}
+              activePeriod={activePeriod}
               onSelectSymbol={handleMobileSelectSymbol}
               onClose={() => setMobileTab('chart')}
               latestBar={latestBar}
               onOpenAddSymbolModal={() => {
+                setSymbolSearchInitialQuery('')
                 setSymbolModalMode('watchlist')
                 setIsSymbolModalOpen(true)
               }}
@@ -3658,6 +3745,7 @@ export default function App() {
         {!isMobile && showWatchlist && (
           <TradingViewWatchlist
             activeSymbol={activeSymbol}
+            activePeriod={activePeriod}
             onSelectSymbol={handleSelectSymbol}
             onClose={() => {
               setShowWatchlist(false)
@@ -3665,6 +3753,7 @@ export default function App() {
             }}
             latestBar={latestBar}
             onOpenAddSymbolModal={() => {
+              setSymbolSearchInitialQuery('')
               setSymbolModalMode('watchlist')
               setIsSymbolModalOpen(true)
             }}
@@ -3675,8 +3764,8 @@ export default function App() {
         )}
       </div>
 
-      {/* Mobile Bottom 5-Tab Navigation Bar (Auto-hidden in Landscape or Focus Mode for 95%+ Fullscreen Chart!) */}
-      {isMobile && !effectiveLandscape && !mobileFocusMode && (
+      {/* Mobile Bottom 5-Tab Navigation Bar (Auto-hidden only on Chart tab in Landscape or Focus Mode!) */}
+      {isMobile && !(mobileTab === 'chart' && (effectiveLandscape || mobileFocusMode)) && (
         <MobileBottomNav
           activeTab={mobileTab}
           onSelectTab={setMobileTab}
@@ -3721,10 +3810,14 @@ export default function App() {
         {isSymbolModalOpen && (
           <SymbolSearchModal
             isOpen={isSymbolModalOpen}
-            onClose={() => setIsSymbolModalOpen(false)}
+            onClose={() => {
+              setIsSymbolModalOpen(false)
+              setSymbolSearchInitialQuery('')
+            }}
             onSelect={handleMobileSelectSymbol}
             currentSymbol={activeSymbol}
             mode={symbolModalMode}
+            initialQuery={symbolSearchInitialQuery}
             watchlistSymbols={watchlistSymbols}
             onToggleWatchlist={handleToggleWatchlistSymbol}
           />

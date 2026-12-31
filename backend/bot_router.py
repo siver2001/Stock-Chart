@@ -1580,36 +1580,57 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
     ]
     recent_signals = list_signals(uid, limit=25)
 
-    total_capital = sum(float(a["capital_usd"]) for a in accounts)
-    total_live_equity = sum(float(a["live_equity_usd"]) for a in accounts)
-    total_unrealized = sum(float(a["unrealized_pnl_usd"]) for a in accounts)
-    total_realized = sum(float(a.get("realized_pnl_usd") or 0.0) for a in accounts)
-    total_trade_pnl = round(total_realized + total_unrealized, 2)
-    pnl_basis_total = sum(max(float(a["live_equity_usd"]) - float(a.get("total_pnl_usd") or 0.0), 0.0) for a in accounts)
-    if pnl_basis_total <= 0:
-        pnl_basis_total = total_capital
-    wins = sum(1 for p in closed_positions if float(p.get("realized_pnl_usd") or 0.0) > 0)
-    win_rate = round((wins / len(closed_positions)) * 100.0, 1) if closed_positions else 0.0
+    def _summarize_zone(zone_accounts):
+        acct_ids = {str(a.get("id") or "") for a in zone_accounts}
+        z_open = [p for p in open_positions if str(p.get("account_id") or "") in acct_ids]
+        z_closed = [p for p in closed_positions if str(p.get("account_id") or "") in acct_ids]
+        z_cap = sum(float(a["capital_usd"]) for a in zone_accounts)
+        z_eq = sum(float(a["live_equity_usd"]) for a in zone_accounts)
+        z_unr = sum(float(a["unrealized_pnl_usd"]) for a in zone_accounts)
+        z_real = sum(float(a.get("realized_pnl_usd") or 0.0) for a in zone_accounts)
+        z_pnl = round(z_real + z_unr, 2)
+        z_basis = sum(max(float(a["live_equity_usd"]) - float(a.get("total_pnl_usd") or 0.0), 0.0) for a in zone_accounts)
+        if z_basis <= 0:
+            z_basis = z_cap
+        z_wins = sum(1 for p in z_closed if float(p.get("realized_pnl_usd") or 0.0) > 0)
+        z_wr = round((z_wins / len(z_closed)) * 100.0, 1) if z_closed else 0.0
+        z_long = sum(1 for p in z_open if p["side"] == "LONG")
+        z_short = sum(1 for p in z_open if p["side"] == "SHORT")
+        live_active = sum(1 for a in zone_accounts if a["mode"] == "LIVE" and not a["is_locked"] and not a["is_paused"])
+        paper_active = sum(1 for a in zone_accounts if a["mode"] != "LIVE" and not a["is_locked"] and not a["is_paused"])
+        return {
+            "accounts_count": len(zone_accounts),
+            "live_accounts_count": sum(1 for a in zone_accounts if a["mode"] == "LIVE"),
+            "paper_accounts_count": sum(1 for a in zone_accounts if a["mode"] != "LIVE"),
+            "active_live_count": live_active,
+            "active_paper_count": paper_active,
+            "active_total_count": live_active + paper_active,
+            "locked_count": sum(1 for a in zone_accounts if a["is_locked"]),
+            "total_capital_usd": round(z_cap, 2),
+            "total_live_equity_usd": round(z_eq, 2),
+            "total_pnl_usd": z_pnl,
+            "total_pnl_pct": round((z_pnl / z_basis) * 100.0, 2) if z_basis > 0 else 0.0,
+            "total_unrealized_pnl_usd": round(z_unr, 2),
+            "total_realized_pnl_usd": round(z_real, 2),
+            "open_positions_count": len(z_open),
+            "open_long_count": z_long,
+            "open_short_count": z_short,
+            "closed_trades_count": len(z_closed),
+            "win_rate_pct": z_wr,
+        }
 
-    long_count = sum(1 for p in open_positions if p["side"] == "LONG")
-    short_count = sum(1 for p in open_positions if p["side"] == "SHORT")
+    live_accounts = [a for a in accounts if str(a.get("mode") or "").upper() == "LIVE"]
+    test_accounts = [a for a in accounts if str(a.get("mode") or "").upper() != "LIVE"]
+    summary_all = _summarize_zone(accounts)
+    summary_live = _summarize_zone(live_accounts)
+    summary_test = _summarize_zone(test_accounts)
 
     return {
-        "summary": {
-            "accounts_count": len(accounts),
-            "active_paper_count": sum(1 for a in accounts if a["mode"] == "PAPER" and not a["is_locked"] and not a["is_paused"]),
-            "locked_count": sum(1 for a in accounts if a["is_locked"]),
-            "total_capital_usd": round(total_capital, 2),
-            "total_live_equity_usd": round(total_live_equity, 2),
-            "total_pnl_usd": total_trade_pnl,
-            "total_pnl_pct": round((total_trade_pnl / pnl_basis_total) * 100.0, 2) if pnl_basis_total > 0 else 0.0,
-            "total_unrealized_pnl_usd": round(total_unrealized, 2),
-            "total_realized_pnl_usd": round(total_realized, 2),
-            "open_positions_count": len(open_positions),
-            "open_long_count": long_count,
-            "open_short_count": short_count,
-            "closed_trades_count": len(closed_positions),
-            "win_rate_pct": win_rate,
+        "summary": summary_all,
+        "summary_by_zone": {
+            "ALL": summary_all,
+            "LIVE": summary_live,
+            "TEST": summary_test,
         },
         "accounts": accounts,
         "sizing_profiles": list(SIZING_PROFILES.values()),

@@ -68,6 +68,7 @@ export default function SymbolSearchModal({
   onSelect,
   currentSymbol,
   mode = 'chart', // 'chart' | 'watchlist'
+  initialQuery = '',
   watchlistSymbols = [],
   onToggleWatchlist,
 }) {
@@ -106,14 +107,20 @@ export default function SymbolSearchModal({
 
   useEffect(() => {
     if (isOpen) {
-      setQuery('')
+      setQuery(initialQuery || '')
       setPrimaryTab('all')
       setStockSubTab('stocks')
       setHighlightIdx(0)
-      setTimeout(() => inputRef.current?.focus(), 40)
-      loadSymbols('', 'all')
+      setTimeout(() => {
+        const el = inputRef.current
+        if (el) {
+          el.focus()
+          const len = (initialQuery || '').length
+          el.setSelectionRange?.(len, len)
+        }
+      }, 40)
     }
-  }, [isOpen, loadSymbols])
+  }, [isOpen, initialQuery])
 
   useEffect(() => {
     if (!isOpen) return

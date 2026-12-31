@@ -35,22 +35,51 @@ export default function AlertsModal({
     if (justOpened) {
       setSymbol(activeSymbol || 'VNINDEX')
       const p = latestPriceRef.current
-      if (p != null && Number.isFinite(Number(p))) {
+      if (!condition.startsWith('pct') && p != null && Number.isFinite(Number(p))) {
         setValue(String(p))
+      } else {
+        setValue('')
       }
       if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
         Notification.requestPermission().catch(() => {})
       }
     }
-  }, [isOpen, activeSymbol])
+  }, [isOpen, activeSymbol, condition])
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, onClose])
 
   if (!isOpen) return null
 
+  const handleConditionChange = (nextCond) => {
+    const wasPct = condition.startsWith('pct')
+    const isNextPct = nextCond.startsWith('pct')
+    setCondition(nextCond)
+    if (wasPct !== isNextPct) {
+      if (isNextPct) {
+        setValue('')
+      } else {
+        const p = latestPriceRef.current
+        setValue(p != null && Number.isFinite(Number(p)) ? String(p) : '')
+      }
+    }
+  }
+
   const handleSubmit = (e) => {
     e.preventDefault()
-    const numVal = Number(String(value).replace(/,/g, ''))
+    let numVal = Number(String(value).replace(/,/g, ''))
     const cleanSym = String(symbol || '').trim().toUpperCase()
     if (!cleanSym || !Number.isFinite(numVal)) return
+    if ((condition === 'price_above' || condition === 'price_below') && numVal <= 0) return
+    if (condition === 'pct_below' && numVal > 0) {
+      numVal = -numVal
+    }
     onAddAlert?.({
       id: `al_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       symbol: cleanSym,
@@ -70,8 +99,9 @@ export default function AlertsModal({
   const formatCond = (a) => {
     if (a.condition === 'price_above') return `Giá ≥ ${formatMarketPrice(a.value, a.symbol)}`
     if (a.condition === 'price_below') return `Giá ≤ ${formatMarketPrice(a.value, a.symbol)}`
-    if (a.condition === 'pct_above') return `% Phiên ≥ +${a.value}%`
-    return `% Phiên ≤ ${a.value}%`
+    const sign = Number(a.value) > 0 ? '+' : ''
+    if (a.condition === 'pct_above') return `% Phiên ≥ ${sign}${a.value}%`
+    return `% Phiên ≤ ${sign}${a.value}%`
   }
 
   return (
@@ -91,7 +121,7 @@ export default function AlertsModal({
             >
               <Volume2 size={12} /> Thử âm
             </button>
-            <button type="button" className="tv-modal-close" onClick={onClose}>
+            <button type="button" className="tv-modal-close-btn" onClick={onClose}>
               <X size={18} />
             </button>
           </div>
@@ -111,7 +141,7 @@ export default function AlertsModal({
             </label>
             <label>
               <span>Điều kiện</span>
-              <select value={condition} onChange={(e) => setCondition(e.target.value)}>
+              <select value={condition} onChange={(e) => handleConditionChange(e.target.value)}>
                 {CONDITIONS.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.label}
@@ -124,9 +154,16 @@ export default function AlertsModal({
               <input
                 type="number"
                 step="any"
+                min={condition.startsWith('price') ? '0.00000001' : undefined}
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                placeholder={condition.startsWith('pct') ? 'VD: 3.5' : 'VD: 25000'}
+                placeholder={
+                  condition === 'pct_below'
+                    ? 'VD: -3.5'
+                    : condition === 'pct_above'
+                    ? 'VD: 3.5'
+                    : 'VD: 25000'
+                }
                 required
               />
             </label>

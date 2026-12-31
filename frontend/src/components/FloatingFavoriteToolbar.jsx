@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { GripVertical, X, Star } from 'lucide-react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { GripVertical, X } from 'lucide-react'
+
+const DEFAULT_POS = { x: 14, y: 56 }
 
 export default function FloatingFavoriteToolbar({
   activeTool,
@@ -11,25 +13,64 @@ export default function FloatingFavoriteToolbar({
   onClose,
   allToolsMap = {},
 }) {
+  const rootRef = useRef(null)
   const [pos, setPos] = useState(() => {
     try {
       const saved = localStorage.getItem('vn_fav_toolbar_pos')
       if (saved) {
         const parsed = JSON.parse(saved)
-        // Ensure it doesn't collide with top-left indicators & OHLC (x < 300 && y < 150)
-        if (parsed && typeof parsed.x === 'number' && typeof parsed.y === 'number') {
-          if (parsed.x < 300 && parsed.y < 150) {
-            return { x: 380, y: 15 }
-          }
-          return parsed
+        if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+          return { x: parsed.x, y: parsed.y }
         }
       }
     } catch {}
-    return { x: 380, y: 15 } // Safe default away from top-left indicators
+    return DEFAULT_POS
   })
+  const posRef = useRef(pos)
+  posRef.current = pos
 
   const [isDragging, setIsDragging] = useState(false)
   const dragStartRef = useRef({ mouseX: 0, mouseY: 0, posX: 0, posY: 0 })
+
+  const clampToParent = useCallback((rawX, rawY) => {
+    const el = rootRef.current
+    const parent = el?.offsetParent
+    const pw = parent ? parent.clientWidth : window.innerWidth
+    const ph = parent ? parent.clientHeight : window.innerHeight
+    const ew = el ? el.offsetWidth : 180
+    const eh = el ? el.offsetHeight : 40
+    const maxX = Math.max(8, pw - ew - 8)
+    const maxY = Math.max(8, ph - eh - 8)
+    return {
+      x: Math.round(Math.max(8, Math.min(maxX, rawX))),
+      y: Math.round(Math.max(8, Math.min(maxY, rawY))),
+    }
+  }, [])
+
+  // Keep toolbar inside visible chart container on resize / Watchlist toggle
+  useEffect(() => {
+    if (!isOpen || !favorites?.length) return undefined
+    const applyClamp = () => {
+      const clamped = clampToParent(posRef.current.x, posRef.current.y)
+      if (clamped.x !== posRef.current.x || clamped.y !== posRef.current.y) {
+        posRef.current = clamped
+        setPos(clamped)
+      }
+    }
+    const raf = requestAnimationFrame(applyClamp)
+    const parent = rootRef.current?.offsetParent
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined' && parent) {
+      ro = new ResizeObserver(applyClamp)
+      ro.observe(parent)
+    }
+    window.addEventListener('resize', applyClamp)
+    return () => {
+      cancelAnimationFrame(raf)
+      if (ro) ro.disconnect()
+      window.removeEventListener('resize', applyClamp)
+    }
+  }, [isOpen, favorites?.length, clampToParent])
 
   const handlePointerDown = (e) => {
     e.preventDefault()
@@ -37,44 +78,44 @@ export default function FloatingFavoriteToolbar({
     dragStartRef.current = {
       mouseX: e.clientX,
       mouseY: e.clientY,
-      posX: pos.x,
-      posY: pos.y,
+      posX: posRef.current.x,
+      posY: posRef.current.y,
     }
   }
 
   useEffect(() => {
+    if (!isDragging) return undefined
+
     const handlePointerMove = (e) => {
-      if (!isDragging) return
       const dx = e.clientX - dragStartRef.current.mouseX
       const dy = e.clientY - dragStartRef.current.mouseY
-      const newX = Math.max(10, Math.min(window.innerWidth - 150, dragStartRef.current.posX + dx))
-      const newY = Math.max(45, Math.min(window.innerHeight - 80, dragStartRef.current.posY + dy))
-      setPos({ x: newX, y: newY })
+      const clamped = clampToParent(dragStartRef.current.posX + dx, dragStartRef.current.posY + dy)
+      posRef.current = clamped
+      setPos(clamped)
     }
 
-    const handlePointerUp = () => {
-      if (isDragging) {
-        setIsDragging(false)
-        try {
-          localStorage.setItem('vn_fav_toolbar_pos', JSON.stringify(pos))
-        } catch {}
-      }
+    const finishDrag = () => {
+      setIsDragging(false)
+      try {
+        localStorage.setItem('vn_fav_toolbar_pos', JSON.stringify(posRef.current))
+      } catch {}
     }
 
-    if (isDragging) {
-      window.addEventListener('pointermove', handlePointerMove)
-      window.addEventListener('pointerup', handlePointerUp)
-    }
+    window.addEventListener('pointermove', handlePointerMove)
+    window.addEventListener('pointerup', finishDrag)
+    window.addEventListener('pointercancel', finishDrag)
     return () => {
       window.removeEventListener('pointermove', handlePointerMove)
-      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointerup', finishDrag)
+      window.removeEventListener('pointercancel', finishDrag)
     }
-  }, [isDragging, pos])
+  }, [isDragging, clampToParent])
 
   if (!isOpen || !favorites || favorites.length === 0) return null
 
   return (
     <div
+      ref={rootRef}
       className="tv-fav-toolbar"
       style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
       onPointerDown={(e) => e.stopPropagation()}
@@ -97,6 +138,7 @@ export default function FloatingFavoriteToolbar({
 
           return (
             <button
+              type="button"
               key={toolId}
               className={`tv-fav-btn ${isActive ? 'active' : ''}`}
               onClick={() => {
@@ -118,6 +160,7 @@ export default function FloatingFavoriteToolbar({
       {/* Close button */}
       {onClose && (
         <button
+          type="button"
           className="tv-fav-close-btn"
           onClick={onClose}
           title="Ẩn thanh công cụ yêu thích (Mở lại ở thanh bên trái)"
