@@ -102,19 +102,48 @@ def _as_bool(val: Any) -> bool:
 def _get_active_stop_price(account_id: str, mode: str, symbol: str) -> float:
     """Read-only lookup of current active STOP_MARKET price on Binance (Algo + classic) before cancelling."""
     sym = symbol.upper()
+def _first_pos_float(*vals: Any) -> float:
+    """Returns the first finite float > 0.0 (safely skips Binance string zeros like '0.00000' which are truthy in Python!)."""
+    for v in vals:
+        if v is None or v == "":
+            continue
+        try:
+            f = float(v)
+            if f > 0.0 and f == f and f != float("inf"):
+                return f
+        except (TypeError, ValueError):
+            continue
+    return 0.0
+
+
+def _extract_fill_price(res: Any, *fallbacks: Any) -> float:
+    if isinstance(res, dict):
+        ap = _first_pos_float(res.get("avgPrice"))
+        if ap > 0.0:
+            return ap
+        cq = _first_pos_float(res.get("cumQuote"))
+        eq = _first_pos_float(res.get("executedQty"))
+        if cq > 0.0 and eq > 0.0:
+            return round(cq / eq, 8)
+        px = _first_pos_float(res.get("price"))
+        if px > 0.0:
+            return px
+    return _first_pos_float(*fallbacks)
+
+
     a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
     if a_ok:
         a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
         for a in a_rows:
             if "STOP" in str(a.get("orderType") or a.get("type") or "").upper():
-                sp = float(a.get("triggerPrice") or a.get("stopPrice") or 0.0)
+                sp = _first_pos_float(a.get("triggerPrice"), a.get("stopPrice"))
                 if sp > 0:
                     return sp
     o_ok, o_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
     if o_ok and isinstance(o_data, list):
         for o in o_data:
             if "STOP" in str(o.get("type") or "").upper():
-                sp = float(o.get("stopPrice") or 0.0)
+                sp = _first_pos_float(o.get("stopPrice"))
                 if sp > 0:
                     return sp
     return 0.0
@@ -445,6 +474,9 @@ def get_recent_close_fill(
         filtered = [t for t in data if int(t.get("time") or 0) >= eff_since]
         if filtered:
             data = filtered
+        elif exact_start:
+            # Never sweep already-booked Partial-TP or prior trades when exact_start found zero fresh fills!
+            return None
     # Aggregate realized closing fills (trades with non-zero realizedPnl)
     closing = [t for t in data if abs(float(t.get("realizedPnl") or 0.0)) > 0]
     if not closing:
@@ -591,11 +623,14 @@ def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id
         a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
         for a in a_rows:
             aid_str = str(a.get("algoId") or a.get("orderId") or "")
-            sp = float(a.get("triggerPrice") or a.get("stopPrice") or 0.0)
+            sp = _first_pos_float(a.get("triggerPrice"), a.get("stopPrice"))
             if sp > 0 and prev_stop_price <= 0:
                 prev_stop_price = sp
             if aid_str and aid_str != str(keep_order_id):
-                _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
+                d_ok, d_res = _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
+                if (not d_ok) and _is_transient_binance_error(d_res):
+                    time.sleep(0.3)
+                    _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
 
     # 2. Cancel classic open orders (legacy stops / unfilled limits)
     # CRITICAL: When keep_order_id == "__CANCEL_ALL_STOPS__" (SL trail / BE replacement),
@@ -606,13 +641,16 @@ def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id
         for o in orders:
             oid = str(o.get("orderId", ""))
             otype = str(o.get("type", "")).upper()
-            sp = float(o.get("stopPrice") or 0.0)
+            sp = _first_pos_float(o.get("stopPrice"))
             if sp > 0 and prev_stop_price <= 0:
                 prev_stop_price = sp
             if stops_only and otype not in ("STOP_MARKET", "STOP", "TAKE_PROFIT_MARKET", "TAKE_PROFIT"):
                 continue
             if oid and oid != str(keep_order_id):
-                _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                d_ok, d_res = _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
+                if (not d_ok) and _is_transient_binance_error(d_res):
+                    time.sleep(0.3)
+                    _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
     return prev_stop_price
 
 
@@ -765,10 +803,14 @@ def _place_server_stop_loss(
             return True, res
         err_code = res.get("code") if isinstance(res, dict) else None
         if err_code == -4130:
-            # Duplicate closePosition stop order: verify an active stop actually exists on Binance!
-            has_sl, ex_oid = _has_active_stop_order(account_id, mode, sym)
-            if has_sl:
-                return True, {"orderId": ex_oid, "verified_existing_sl": True}
+            # Duplicate closePosition stop order: ONLY treat as success if existing stop price MATCHES our target (<=0.2%)!
+            # Otherwise the old loose SL survived a failed DELETE — MUST return False so caller never believes SL was tightened!
+            cur_sl_px = _get_active_stop_price(account_id, mode, sym)
+            tgt_sl_px = float(Decimal(sl_str))
+            if cur_sl_px > 0 and tgt_sl_px > 0 and abs(cur_sl_px - tgt_sl_px) / cur_sl_px <= 0.002:
+                _, ex_oid = _has_active_stop_order(account_id, mode, sym)
+                return True, {"orderId": ex_oid, "verified_existing_sl": True, "triggerPrice": cur_sl_px}
+            return False, res
         if attempt < 2 and _is_transient_binance_error(res):
             time.sleep(0.4 * (attempt + 1))
             continue
@@ -995,6 +1037,11 @@ def open_futures_position(
                     }
 
     if not ok:
+        mkt_step_open = str(flt.get("marketStepSize") or flt["stepSize"])
+        mkt_min_open = float(flt.get("marketMinQty") or flt["minQty"])
+        mkt_qty_str = round_to_step(float(Decimal(qty_str)), mkt_step_open)
+        if Decimal(mkt_qty_str) < Decimal(str(mkt_min_open)):
+            return {"ok": False, "error": f"Khối lượng MARKET {mkt_qty_str} nhỏ hơn marketMinQty ({mkt_min_open}) của {sym}."}
         client_oid = f"vns_{sym[:8]}_{int(time.time() * 1000)}_{secrets.token_hex(2)}"[:32]
         ok, res = _signed_fapi(
             account_id,
@@ -1005,7 +1052,7 @@ def open_futures_position(
                 "symbol": sym,
                 "side": order_side,
                 "type": "MARKET",
-                "quantity": qty_str,
+                "quantity": mkt_qty_str,
                 "newClientOrderId": client_oid,
                 "newOrderRespType": "RESULT",
             },
@@ -1036,7 +1083,7 @@ def open_futures_position(
             res = p_res
             exec_qty = float(res.get("executedQty") or 0.0)
 
-    fill_price = float(res.get("avgPrice") or res.get("price") or current_price or limit_price or 0.0)
+    fill_price = _extract_fill_price(res, current_price, limit_price)
     if exec_qty <= 0:
         return {"ok": False, "error": f"Lệnh {sym} không khớp được khối lượng thực tế (executedQty=0)."}
 
@@ -1081,7 +1128,7 @@ def open_futures_position(
                     if tp_ok and tp_res:
                         t_res = tp_res
                         top_q = float(t_res.get("executedQty") or 0.0)
-                top_px = float(t_res.get("avgPrice") or fill_price or current_price or 0.0)
+                top_px = _extract_fill_price(t_res, fill_price, current_price)
                 if top_q > 0:
                     comb_q = exec_qty + top_q
                     if fill_price > 0 and top_px > 0:
@@ -1249,8 +1296,9 @@ def add_to_futures_position(
         if p_ok and p_res:
             res = p_res
             exec_qty = float(res.get("executedQty") or 0.0)
-    fill_px = float(res.get("avgPrice") or current_price or 0.0)
-    exec_qty = exec_qty if exec_qty > 0 else q_val
+    fill_px = _extract_fill_price(res, current_price)
+    if exec_qty <= 0:
+        return {"ok": False, "error": f"Lệnh nhồi {sym} không khớp được khối lượng thực tế (executedQty=0)."}
     sl_ok = update_server_stop_loss(account_id, mode, sym, side_u, new_sl_price) if new_sl_price > 0 else True
     if full_tp_price > 0:
         # Refresh resting LIMIT reduceOnly full-position TP to cover the expanded pyramided size (keeps STOP_MARKET alive!)
@@ -1355,13 +1403,17 @@ def execute_partial_tp_and_breakeven(
         p_ok, p_res = _poll_order_fill(account_id, mode, sym, order_id=str(res.get("orderId")), attempts=2)
         if p_ok and p_res:
             res = p_res
+    pt_exec_qty = float(res.get("executedQty") or 0.0) if isinstance(res, dict) else 0.0
+    if pt_exec_qty <= 0.0:
+        return {"ok": False, "error": f"Lệnh chốt từng phần {sym} chưa khớp được khối lượng thực tế (executedQty=0)."}
 
     # GUARD #6 — Cancel-Old-Before-New (avoids Binance -4130 duplicate closePosition=true rejection!) + rollback old SL on failure
     sl_ok = update_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
     return {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
-        "fill_price": float(res.get("avgPrice") or 0.0),
+        "fill_price": _extract_fill_price(res),
+        "executed_qty": pt_exec_qty,
         "server_be_sl_attached": sl_ok,
     }
 
@@ -1556,13 +1608,23 @@ def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
             closed_syms.add(sym)
         else:
             failed_symbols.append(f"{sym} ({r.get('error', 'unknown')})")
-    # Also sweep any orphan open LIMIT/Algo orders on symbols with zero position (never touches failed symbols' SLs!)
+    # Also sweep any orphan open LIMIT + Algo conditional orders on symbols with zero position (never touches failed symbols' SLs!)
     failed_sym_names = {fs.split(" ", 1)[0] for fs in failed_symbols}
+    orphan_syms = set()
     o_ok, o_rows = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders")
     if o_ok and isinstance(o_rows, list):
-        for sym_o in {str(o.get("symbol") or "").upper() for o in o_rows if o.get("symbol")}:
-            if sym_o not in closed_syms and sym_o not in failed_sym_names:
-                _cancel_symbol_orders(account_id, mode, sym_o)
+        for o in o_rows:
+            if o.get("symbol"):
+                orphan_syms.add(str(o.get("symbol")).upper())
+    ao_ok, ao_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders")
+    if ao_ok:
+        ao_rows = ao_data if isinstance(ao_data, list) else (ao_data.get("orders", []) if isinstance(ao_data, dict) else [])
+        for ao in ao_rows:
+            if ao.get("symbol"):
+                orphan_syms.add(str(ao.get("symbol")).upper())
+    for sym_o in orphan_syms:
+        if sym_o not in closed_syms and sym_o not in failed_sym_names:
+            _cancel_symbol_orders(account_id, mode, sym_o)
     return {
         "ok": len(failed_symbols) == 0,
         "closed": closed,

@@ -140,8 +140,8 @@ export default function CloudSyncModal({
       let localTheme = null
       let localChartType = null
       try {
-        localTheme = localStorage.getItem('vn_stock_theme')
-        localChartType = localStorage.getItem('vn_stock_chart_type')
+        localTheme = localStorage.getItem('vn_theme')
+        localChartType = localStorage.getItem('vn_chart_type')
       } catch {}
 
       if (localInds.length > 0 || Array.isArray(localFavTools)) {

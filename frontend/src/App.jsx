@@ -405,8 +405,23 @@ export default function App() {
     document.body.classList.toggle('is-mobile-landscape', effectiveLandscape)
     return () => {
       document.body.classList.remove('is-css-landscape')
+      document.body.classList.remove('is-mobile-landscape')
     }
   }, [cssLandscape, effectiveLandscape])
+
+  // Sync nativeLandscapeLockedRef when user exits fullscreen via OS Back gesture / Escape
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement && nativeLandscapeLockedRef.current) {
+        nativeLandscapeLockedRef.current = false
+        try {
+          window.screen?.orientation?.unlock?.()
+        } catch {}
+      }
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
 
   // Exit CSS landscape automatically if user physically rotates phone or leaves mobile breakpoint
   useEffect(() => {
@@ -1082,8 +1097,10 @@ export default function App() {
   // Keyboard shortcut listener (Delete/Backspace to delete selected drawing, Escape to cancel drawing/deselect)
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const activeTag = document.activeElement?.tagName
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return
+      const activeEl = document.activeElement
+      const activeTag = (activeEl?.tagName || '').toUpperCase()
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || activeEl?.isContentEditable) return
+      if (document.querySelector('.tv-modal-backdrop, .tv-bot-workspace, .tv-bot-modal-backdrop, .tv-mob-sheet-backdrop')) return
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedOverlayRef.current && chartInstanceRef.current) {
@@ -1714,7 +1731,7 @@ export default function App() {
     // 6. Tải dữ liệu lịch sử chuẩn xác
     try {
       const bars = await datafeedRef.current.getHistoryKLineData(ticker, activePeriodRef.current)
-      if (requestId !== switchRequestIdRef.current) return
+      if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
 
       if (bars && bars.length > 0) {
         const cachedLast = cachedBars?.[cachedBars.length - 1]
@@ -1730,7 +1747,7 @@ export default function App() {
           const last = bars[bars.length - 1]
           chartInstanceRef.current.setPriceVolumePrecision(getPricePrecision(ticker, last?.close), 0)
           chartInstanceRef.current.applyNewData(bars, true, () => {
-            if (requestId !== switchRequestIdRef.current) return
+            if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
             resetChartScale(chartInstanceRef.current, true)
             restoreDrawingsForSymbol(ticker)
           })
@@ -1754,9 +1771,11 @@ export default function App() {
       }
     }
 
+    if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
+
     // 7. Kết nối polling thời gian thực cho mã mới
     datafeedRef.current.subscribe(ticker, activePeriodRef.current, (bar) => {
-      if (requestId !== switchRequestIdRef.current) return
+      if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
       applyLiveBarToChart(chartInstanceRef.current, bar, activePeriodRef.current, ticker)
       setLatestBar((prev) => {
         const ref = bar.ref_price || prev?.ref_price || bar.open
@@ -1787,7 +1806,8 @@ export default function App() {
     datafeedRef.current.unsubscribe(activeSymbolRef.current, prevPeriod)
 
     try {
-      chartInstanceRef.current.removeOverlay()
+      // Preserve alert_lines, screener_setup, and backtest_markers across timeframe changes
+      removeUserDrawingsOnly(chartInstanceRef.current)
       setSelectedOverlay(null)
       const panes = typeof chartInstanceRef.current.getAllDrawPanes === 'function'
         ? chartInstanceRef.current.getAllDrawPanes()
@@ -1800,7 +1820,7 @@ export default function App() {
     const cachedBars = datafeedRef.current.getCachedData(activeSymbolRef.current, period)
     if (cachedBars && cachedBars.length > 0) {
       chartInstanceRef.current.applyNewData(cachedBars, true, () => {
-        if (requestId !== switchRequestIdRef.current) return
+        if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
         resetChartScale(chartInstanceRef.current, true)
         restoreDrawingsForSymbol(activeSymbolRef.current)
       })
@@ -1822,7 +1842,7 @@ export default function App() {
 
     try {
       const bars = await datafeedRef.current.getHistoryKLineData(activeSymbolRef.current, period)
-      if (requestId !== switchRequestIdRef.current) return
+      if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
 
       if (bars && bars.length > 0) {
         const cachedLast = cachedBars?.[cachedBars.length - 1]
@@ -1836,7 +1856,7 @@ export default function App() {
           cachedLast.volume !== freshLast.volume
         if (needsRefresh) {
           chartInstanceRef.current.applyNewData(bars, true, () => {
-            if (requestId !== switchRequestIdRef.current) return
+            if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
             resetChartScale(chartInstanceRef.current, true)
             restoreDrawingsForSymbol(activeSymbolRef.current)
           })
@@ -1860,8 +1880,10 @@ export default function App() {
       }
     }
 
+    if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
+
     datafeedRef.current.subscribe(activeSymbolRef.current, period, (bar) => {
-      if (requestId !== switchRequestIdRef.current) return
+      if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
       applyLiveBarToChart(chartInstanceRef.current, bar, period, activeSymbolRef.current)
       setLatestBar((prev) => {
         const ref = bar.ref_price || prev?.ref_price || bar.open
@@ -2311,43 +2333,55 @@ export default function App() {
     persistActiveIndicators(newActive, [])
   }
 
+  const PROTECTED_OVERLAY_GROUPS = new Set(['alert_lines', 'screener_setup', 'backtest_markers'])
+  const magnetModeRef = useRef(magnetMode)
+  magnetModeRef.current = magnetMode
+  const isDrawingsLockedRef = useRef(isDrawingsLocked)
+  isDrawingsLockedRef.current = isDrawingsLocked
+  const isDrawingsHiddenRef = useRef(isDrawingsHidden)
+  isDrawingsHiddenRef.current = isDrawingsHidden
+  const handleSelectSymbolRef = useRef(handleSelectSymbol)
+  handleSelectSymbolRef.current = handleSelectSymbol
+
   const handleToggleLockDrawings = useCallback(() => {
-    setIsDrawingsLocked((prev) => {
-      const next = !prev
-      if (chartInstanceRef.current) {
-        try {
-          const overlayStore = chartInstanceRef.current._chartStore?.getOverlayStore?.()
-          const instances = overlayStore?.getInstances() || []
-          instances.forEach((inst) => {
-            chartInstanceRef.current.overrideOverlay({ id: inst.id, lock: next })
-          })
-          setTimeout(() => saveDrawingsForSymbol(activeSymbolRef.current), 60)
-        } catch (e) {
-          console.warn('Error toggling lock on overlays:', e)
-        }
+    const next = !isDrawingsLockedRef.current
+    isDrawingsLockedRef.current = next
+    setIsDrawingsLocked(next)
+    if (chartInstanceRef.current) {
+      try {
+        const overlayStore = chartInstanceRef.current._chartStore?.getOverlayStore?.()
+        const instances = overlayStore?.getInstances() || []
+        instances.forEach((inst) => {
+          if (PROTECTED_OVERLAY_GROUPS.has(inst.groupId)) return
+          chartInstanceRef.current.overrideOverlay({ id: inst.id, lock: next })
+        })
+        setTimeout(() => saveDrawingsForSymbol(activeSymbolRef.current), 60)
+      } catch (e) {
+        console.warn('Error toggling lock on overlays:', e)
       }
-      return next
-    })
+    }
   }, [saveDrawingsForSymbol])
 
   const handleToggleHideDrawings = useCallback(() => {
-    setIsDrawingsHidden((prev) => {
-      const next = !prev
-      if (chartInstanceRef.current) {
-        try {
-          const overlayStore = chartInstanceRef.current._chartStore?.getOverlayStore?.()
-          const instances = overlayStore?.getInstances() || []
-          instances.forEach((inst) => {
-            chartInstanceRef.current.overrideOverlay({ id: inst.id, visible: !next })
-          })
-          setTimeout(() => saveDrawingsForSymbol(activeSymbolRef.current), 60)
-        } catch (e) {
-          console.warn('Error toggling visibility on overlays:', e)
-        }
+    const next = !isDrawingsHiddenRef.current
+    isDrawingsHiddenRef.current = next
+    setIsDrawingsHidden(next)
+    if (chartInstanceRef.current) {
+      try {
+        const overlayStore = chartInstanceRef.current._chartStore?.getOverlayStore?.()
+        const instances = overlayStore?.getInstances() || []
+        instances.forEach((inst) => {
+          if (PROTECTED_OVERLAY_GROUPS.has(inst.groupId)) return
+          chartInstanceRef.current.overrideOverlay({ id: inst.id, visible: !next })
+        })
+        setTimeout(() => saveDrawingsForSymbol(activeSymbolRef.current), 60)
+      } catch (e) {
+        console.warn('Error toggling visibility on overlays:', e)
       }
-      return next
-    })
+    }
   }, [saveDrawingsForSymbol])
+
+  const handleSelectOverlayRef = useRef(null)
 
   // Drawing Tools
   const handleSelectOverlay = (overlayName) => {
@@ -2360,10 +2394,11 @@ export default function App() {
         chartInstanceRef.current.setStyles?.({ crosshair: { show: true } })
       } catch {}
 
+      const curMagnet = magnetModeRef.current
       const klineMode =
-        magnetMode === 'strong'
+        curMagnet === 'strong'
           ? 'strong_magnet'
-          : magnetMode === 'weak'
+          : curMagnet === 'weak'
           ? 'weak_magnet'
           : 'normal'
 
@@ -2372,8 +2407,8 @@ export default function App() {
         groupId: 'user_drawings',
         mode: klineMode,
         modeSensitivity: 10,
-        lock: isDrawingsLocked,
-        visible: !isDrawingsHidden,
+        lock: isDrawingsLockedRef.current,
+        visible: !isDrawingsHiddenRef.current,
         onDrawStart: (event) => {
           if (event?.overlay?.id) {
             inProgressOverlayIdRef.current = event.overlay.id
@@ -2387,9 +2422,9 @@ export default function App() {
         onDrawEnd: (event) => {
           inProgressOverlayIdRef.current = null
           if (isContinuousDrawingRef.current) {
-            // Khóa chế độ vẽ: tiếp tục giữ công cụ vẽ sẵn sàng cho nét tiếp theo
+            // Khóa chế độ vẽ: tiếp tục giữ công cụ vẽ sẵn sàng cho nét tiếp theo (dùng ref tránh stale closure!)
             setTimeout(() => {
-              handleSelectOverlay(overlayName)
+              handleSelectOverlayRef.current?.(overlayName)
             }, 60)
           } else {
             setActiveDrawingTool('crosshair')
@@ -2439,6 +2474,7 @@ export default function App() {
       } catch {}
     }
   }
+  handleSelectOverlayRef.current = handleSelectOverlay
 
   const handleDeleteOverlay = (overlayId) => {
     if (!chartInstanceRef.current) return
@@ -2488,30 +2524,23 @@ export default function App() {
     }
   }
 
-  // Screenshot / Camera
+  // Screenshot / Camera (uses KLineCharts native compositor so multi-layer canvases never stack twice!)
   const handleScreenshot = () => {
     if (!chartInstanceRef.current) return
     try {
-      const canvasList = chartElRef.current.querySelectorAll('canvas')
-      if (canvasList.length === 0) return
-      // Create offscreen merged canvas
-      const totalWidth = canvasList[0].width
-      let totalHeight = 0
-      canvasList.forEach((c) => {
-        totalHeight += c.height
-      })
-      const merged = document.createElement('canvas')
-      merged.width = totalWidth
-      merged.height = totalHeight
-      const mctx = merged.getContext('2d')
-      let y = 0
-      canvasList.forEach((c) => {
-        mctx.drawImage(c, 0, y)
-        y += c.height
-      })
+      const bgColor = theme === 'light' ? '#ffffff' : '#131722'
+      let dataUrl = ''
+      if (typeof chartInstanceRef.current.getConvertPictureUrl === 'function') {
+        dataUrl = chartInstanceRef.current.getConvertPictureUrl(true, 'png', bgColor)
+      }
+      if (!dataUrl) {
+        const firstCanvas = chartElRef.current?.querySelector('canvas')
+        if (!firstCanvas) return
+        dataUrl = firstCanvas.toDataURL('image/png')
+      }
       const link = document.createElement('a')
       link.download = `VNStock_${activeSymbol}_${activePeriod.text}_${new Date().toISOString().slice(0, 10)}.png`
-      link.href = merged.toDataURL('image/png')
+      link.href = dataUrl
       link.click()
     } catch {
       alert('Không thể lưu ảnh biểu đồ.')
@@ -2744,7 +2773,7 @@ export default function App() {
         'candle_pane'
       )
     } catch {}
-  }, [activeScreenerSetup, activeSymbol, isChartLoading, latestBar?.timestamp])
+  }, [activeScreenerSetup, activeSymbol, activePeriod, isChartLoading, latestBar?.timestamp])
 
   // --- PRO FEATURE 3: Price & % Alerts Engine + Alert Lines on Chart ---
   const triggerAlertEvaluation = useCallback((quotesMap) => {
@@ -2801,7 +2830,7 @@ export default function App() {
         )
       } catch {}
     })
-  }, [alerts, activeSymbol])
+  }, [alerts, activeSymbol, activePeriod])
 
   const handleAddAlert = useCallback((newAlert) => {
     setAlerts((prev) => {
@@ -2832,6 +2861,8 @@ export default function App() {
     const chart = chartInstanceRef.current
     if (!chart) return
     if (replayActiveRef.current) {
+      const reqId = ++switchRequestIdRef.current
+      replayActiveRef.current = false
       setReplayPlaying(false)
       setReplayActive(false)
       setPaperPos(null)
@@ -2843,7 +2874,7 @@ export default function App() {
       const perCur = activePeriodRef.current
       if (datafeedRef.current && symCur && perCur) {
         datafeedRef.current.subscribe(symCur, perCur, (bar) => {
-          if (replayActiveRef.current) return
+          if (reqId !== switchRequestIdRef.current || replayActiveRef.current) return
           applyLiveBarToChart(chartInstanceRef.current, bar, perCur, symCur)
           setLatestBar((prev) => {
             const ref = bar.ref_price || prev?.ref_price || bar.open
@@ -2863,12 +2894,14 @@ export default function App() {
     }
     const allBars = chart._chartStore?.getDataList?.() || []
     if (!Array.isArray(allBars) || allBars.length < 40) return
+    ++switchRequestIdRef.current
     const startIdx = Math.max(30, allBars.length - Math.min(80, Math.floor(allBars.length * 0.35)))
     setReplayFullBars(allBars)
     setReplayIdx(startIdx)
     setReplayPlaying(false)
     setPaperPos(null)
     setPaperRealizedPct(0)
+    replayActiveRef.current = true
     setReplayActive(true)
     datafeedRef.current?.unsubscribeAll()
     chart.applyNewData(allBars.slice(0, startIdx + 1))
@@ -2961,32 +2994,32 @@ export default function App() {
         const k = e.key.toLowerCase()
         if (k === 'h') {
           e.preventDefault()
-          handleSelectOverlay('horizontalStraightLine')
+          handleSelectOverlayRef.current?.('horizontalStraightLine')
           return
         }
         if (k === 't') {
           e.preventDefault()
-          handleSelectOverlay('rayLine')
+          handleSelectOverlayRef.current?.('rayLine')
           return
         }
         if (k === 'f') {
           e.preventDefault()
-          handleSelectOverlay('fibonacciLine')
+          handleSelectOverlayRef.current?.('fibonacciLine')
           return
         }
         if (k === 'v') {
           e.preventDefault()
-          handleSelectOverlay('verticalStraightLine')
+          handleSelectOverlayRef.current?.('verticalStraightLine')
           return
         }
         if (k === 'c') {
           e.preventDefault()
-          handleSelectOverlay('crossLine')
+          handleSelectOverlayRef.current?.('crossLine')
           return
         }
         if (k === 'm') {
           e.preventDefault()
-          handleSelectOverlay('datePriceRange')
+          handleSelectOverlayRef.current?.('datePriceRange')
           return
         }
         if (k === 'a') {
@@ -3005,7 +3038,7 @@ export default function App() {
         e.preventDefault()
         const idx = watchlistSymbols.findIndex((s) => s.toUpperCase() === (activeSymbol || '').toUpperCase())
         const nextSym = watchlistSymbols[(idx + 1 + watchlistSymbols.length) % watchlistSymbols.length]
-        if (nextSym) handleSelectSymbol(nextSym)
+        if (nextSym) handleSelectSymbolRef.current?.(nextSym)
         return
       }
       // Typing plain letter A-Z opens Symbol Search immediately (TradingView style!)
@@ -3278,32 +3311,51 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    <span
-                      className={`tv-setup-hud-status ${activeScreenerSetup.trade_setup.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}
-                      style={
-                        activeScreenerSetup.trade_setup.side === 'SHORT'
-                          ? { background: 'rgba(242,54,69,0.2)', color: '#fb7185', borderColor: 'rgba(242,54,69,0.5)' }
-                          : undefined
-                      }
-                    >
-                      {activeScreenerSetup.trade_setup.status_label}
-                    </span>
-                    <span className="tv-setup-hud-strat" title={activeScreenerSetup.trade_setup.note}>
-                      {activeScreenerSetup.strategyLabel}
-                    </span>
-                    <span className="tv-setup-hud-kv entry">
-                      {activeScreenerSetup.trade_setup.side === 'SHORT' ? 'SHORT:' : 'MUA:'}{' '}
-                      <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.entry_low, activeSymbol)}–{formatMarketPrice(activeScreenerSetup.trade_setup.entry_high, activeSymbol)}</strong>
-                    </span>
-                    <span className="tv-setup-hud-kv sl">
-                      SL: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.stop_loss, activeSymbol)}</strong> ({activeScreenerSetup.trade_setup.side === 'SHORT' ? '+' : '-'}{activeScreenerSetup.trade_setup.sl_pct}%)
-                    </span>
-                    <span className="tv-setup-hud-kv tp">
-                      TP1: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.tp1, activeSymbol)}</strong> (+{activeScreenerSetup.trade_setup.tp1_pct}%)
-                    </span>
-                    <span className="tv-setup-hud-kv tp">
-                      TP2: <strong>{formatMarketPrice(activeScreenerSetup.trade_setup.tp2, activeSymbol)}</strong> (1:{activeScreenerSetup.trade_setup.rr_tp2})
-                    </span>
+                    {(() => {
+                      const ts = activeScreenerSetup.trade_setup
+                      const isDangerBanner = ts.side === 'SHORT' || ts.status === 'SELL_ZONE'
+                      const slNum = Number(ts.sl_pct)
+                      const slDiff = ts.side === 'SHORT' ? slNum : -slNum
+                      const slPctStr = Number.isFinite(slNum)
+                        ? ` (${slDiff >= 0 ? '+' : ''}${Number(slDiff.toFixed(2))}%)`
+                        : ''
+                      const tp1Num = Number(ts.tp1_pct)
+                      const tp1PctStr = Number.isFinite(tp1Num)
+                        ? ` (${tp1Num >= 0 ? '+' : ''}${Number(tp1Num.toFixed(2))}%)`
+                        : ''
+                      const rrNum = Number(ts.rr_tp2)
+                      const rrStr = Number.isFinite(rrNum) && rrNum > 0 ? ` (1:${Number(rrNum.toFixed(2))})` : ''
+                      return (
+                        <>
+                          <span
+                            className={`tv-setup-hud-status ${ts.status === 'BUY_ZONE' ? 'buy' : 'wait'}`}
+                            style={
+                              isDangerBanner
+                                ? { background: 'rgba(242,54,69,0.2)', color: '#fb7185', borderColor: 'rgba(242,54,69,0.5)' }
+                                : undefined
+                            }
+                          >
+                            {ts.status_label}
+                          </span>
+                          <span className="tv-setup-hud-strat" title={ts.note}>
+                            {activeScreenerSetup.strategyLabel}
+                          </span>
+                          <span className="tv-setup-hud-kv entry">
+                            {ts.side === 'SHORT' ? 'SHORT:' : 'MUA:'}{' '}
+                            <strong>{formatMarketPrice(ts.entry_low, activeSymbol)}–{formatMarketPrice(ts.entry_high, activeSymbol)}</strong>
+                          </span>
+                          <span className="tv-setup-hud-kv sl">
+                            SL: <strong>{formatMarketPrice(ts.stop_loss, activeSymbol)}</strong>{slPctStr}
+                          </span>
+                          <span className="tv-setup-hud-kv tp">
+                            TP1: <strong>{formatMarketPrice(ts.tp1, activeSymbol)}</strong>{tp1PctStr}
+                          </span>
+                          <span className="tv-setup-hud-kv tp">
+                            TP2: <strong>{formatMarketPrice(ts.tp2, activeSymbol)}</strong>{rrStr}
+                          </span>
+                        </>
+                      )
+                    })()}
                     <button
                       type="button"
                       className="tv-setup-hud-list"

@@ -92,7 +92,7 @@ def _build_htf_trend_masks(
     from indicators import compute_supertrend
 
     htf_key = str(htf_interval or "").strip().upper()
-    rule_map = {"1D": ("1D", 86400 * 1000), "D": ("1D", 86400 * 1000), "4H": ("4h", 4 * 3600 * 1000), "2H": ("2h", 2 * 3600 * 1000), "1W": ("1W", 7 * 86400 * 1000)}
+    rule_map = {"1D": ("1D", 86400 * 1000), "D": ("1D", 86400 * 1000), "4H": ("4h", 4 * 3600 * 1000), "2H": ("2h", 2 * 3600 * 1000), "1W": ("W-MON", 7 * 86400 * 1000)}
     rule, htf_ms = rule_map.get(htf_key, ("1D", 86400 * 1000))
 
     if htf_df is not None and len(htf_df) >= 35:
@@ -225,8 +225,16 @@ def run_backtest(
             except Exception:
                 rmap = None
         if rmap:
-            bar_dates = pd.to_datetime(ts, unit="ms").strftime("%Y-%m-%d")
-            vni_bull_mask = np.array([bool(rmap.get(d, True)) for d in bar_dates], dtype=bool)
+            is_intraday_vn = len(ts) > 1 and float(np.median(np.diff(ts))) < 86400_000
+            if is_intraday_vn:
+                # Avoid same-day 15:00 VN-Index close lookahead on intraday VN bars: use prior trading day's regime
+                sorted_d = sorted(rmap.keys())
+                shifted_rmap = {sorted_d[k]: (bool(rmap[sorted_d[k - 1]]) if k > 0 else True) for k in range(len(sorted_d))}
+                bar_dates = pd.to_datetime(ts, unit="ms").strftime("%Y-%m-%d")
+                vni_bull_mask = np.array([bool(shifted_rmap.get(d, True)) for d in bar_dates], dtype=bool)
+            else:
+                bar_dates = pd.to_datetime(ts, unit="ms").strftime("%Y-%m-%d")
+                vni_bull_mask = np.array([bool(rmap.get(d, True)) for d in bar_dates], dtype=bool)
 
     # Optional 2-Stage Core-5 Momentum Gate (100% causal rolling window, zero lookahead)
     core5_gate_mask = None
@@ -282,7 +290,10 @@ def run_backtest(
     )
     min_hold_bars = 2 if (config.enforce_t_plus_2 and not config.is_global) else 0
     med_close = float(np.nanmedian(closes)) if n > 0 else 1000.0
-    price_dec = 4 if (config.is_global and med_close < 20.0) else (2 if (config.is_global or med_close < 5000.0) else 0)
+    if config.is_global:
+        price_dec = 8 if med_close < 0.001 else (6 if med_close < 0.1 else (4 if med_close < 20.0 else 2))
+    else:
+        price_dec = 2 if med_close < 5000.0 else 0
     money_dec = 2 if config.is_global else 0
 
     fixed_price_scale = 1.0 if config.is_global else (1000.0 if med_close < 500.0 else 1.0)
@@ -431,7 +442,20 @@ def run_backtest(
                 _execute_open(i, opens[i], pending_open_side)
                 pending_open_side = 0
 
-        # 2. Check Stop-Loss / Trailing Stop / Take-Profit if holding & eligible to sell (T+2.5)
+        # 2. Check Liquidation, Stop-Loss / Trailing Stop / Take-Profit if holding & eligible to sell (T+2.5)
+        if shares > 0 and pos_side == 1 and eff_leverage > 1.0:
+            liq_px = entry_price * (1.0 - 1.0 / eff_leverage)
+            if lows[i] <= liq_px:
+                _execute_close(i, min(opens[i], liq_px), "Liquidation (Cháy ký quỹ)")
+                pending_close = False
+                wait_for_buy_reset = True
+        elif shares > 0 and pos_side == -1:
+            liq_px = entry_price * (1.0 + 1.0 / eff_leverage)
+            if highs[i] >= liq_px:
+                _execute_close(i, max(opens[i], liq_px), "Liquidation Short (Cháy ký quỹ)")
+                pending_close = False
+                wait_for_short_reset = True
+
         if shares > 0 and pos_side == 1:
             if config.exit_mode == "chandelier_2atr":
                 # V3.6 VN Sniper Exit: Peak High + BE@+5% (+0.5%) + Chandelier 2.0xATR + Close SL -7% (No TP cap)
@@ -506,49 +530,75 @@ def run_backtest(
                         wait_for_buy_reset = True
 
         elif shares > 0 and pos_side == -1:
-            cur_trough_ref = closes[i] if config.sl_on_close else lows[i]
-            if cur_trough_ref < trough_price:
-                trough_price = cur_trough_ref
-
-            if (i - entry_bar) >= min_hold_bars:
-                if atr_sl_mult > 0 and entry_atr > 0:
-                    sl_price = entry_price + atr_sl_mult * entry_atr
-                else:
-                    sl_price = entry_price * (1.0 + config.stop_loss_pct) if config.stop_loss_pct > 0 else float("inf")
-
-                is_trailing_active = False
-                if config.trailing_stop_pct > 0 and trough_price <= entry_price * 0.94:
-                    trail_sl = min(entry_price * 0.99, trough_price * (1.0 + config.trailing_stop_pct))
-                    if trail_sl < sl_price:
-                        sl_price = trail_sl
-                        is_trailing_active = True
-
-                if atr_tp_mult > 0 and entry_atr > 0:
-                    tp_price = max(0.0, entry_price - atr_tp_mult * entry_atr)
-                else:
-                    tp_price = entry_price * (1.0 - config.take_profit_pct) if config.take_profit_pct > 0 else 0.0
-
-                dis_sl = (entry_price + 4.0 * entry_atr) if (config.sl_on_close and atr_sl_mult > 0 and config.is_global and entry_atr > 0) else float("inf")
-                stop_check_price = closes[i] if config.sl_on_close else highs[i]
-
-                if dis_sl < float("inf") and highs[i] >= dis_sl:
-                    _execute_close(i, max(opens[i], dis_sl), "Disaster Hard SL (4×ATR)")
-                    pending_close = False
-                    wait_for_short_reset = True
-                elif sl_price < float("inf") and stop_check_price >= sl_price:
-                    reason_lbl = "Trailing Stop Short" if is_trailing_active else "Stop Loss Short"
-                    if config.sl_on_close and config.execution_mode == "next_open":
-                        pending_close = True
-                        pending_close_reason = reason_lbl
+            if config.exit_mode == "chandelier_2atr":
+                if lows[i] < trough_price:
+                    trough_price = lows[i]
+                if (i - entry_bar) >= min_hold_bars:
+                    if closes[i] <= entry_price * 0.95:
+                        vn_be_locked = True
+                    base_sl = entry_price * (1.0 + (config.stop_loss_pct if config.stop_loss_pct > 0 else 0.07))
+                    be_sl = (entry_price * 0.995) if vn_be_locked else float("inf")
+                    cur_a = float(atr14[i]) if (np.isfinite(atr14[i]) and atr14[i] > 0) else entry_atr
+                    chand_sl = (trough_price + 2.0 * cur_a) if cur_a > 0 else float("inf")
+                    eff_sl = min(base_sl, be_sl, chand_sl)
+                    if closes[i] >= eff_sl:
+                        if chand_sl <= min(base_sl, be_sl):
+                            reason_lbl = "Chandelier 2.0×ATR Short"
+                        elif vn_be_locked and be_sl <= base_sl:
+                            reason_lbl = "Hòa vốn BE Short (+0.5%)"
+                        else:
+                            reason_lbl = "Stop Loss Short đóng cửa"
+                        if config.execution_mode == "same_close":
+                            _execute_close(i, closes[i], reason_lbl)
+                            pending_close = False
+                        else:
+                            pending_close = True
+                            pending_close_reason = reason_lbl
                         wait_for_short_reset = True
+            else:
+                cur_trough_ref = closes[i] if config.sl_on_close else lows[i]
+                if cur_trough_ref < trough_price:
+                    trough_price = cur_trough_ref
+
+                if (i - entry_bar) >= min_hold_bars:
+                    if atr_sl_mult > 0 and entry_atr > 0:
+                        sl_price = entry_price + atr_sl_mult * entry_atr
                     else:
-                        _execute_close(i, closes[i] if config.sl_on_close else max(opens[i], sl_price), reason_lbl)
+                        sl_price = entry_price * (1.0 + config.stop_loss_pct) if config.stop_loss_pct > 0 else float("inf")
+
+                    is_trailing_active = False
+                    if config.trailing_stop_pct > 0 and trough_price <= entry_price * 0.94:
+                        trail_sl = min(entry_price * 0.99, trough_price * (1.0 + config.trailing_stop_pct))
+                        if trail_sl < sl_price:
+                            sl_price = trail_sl
+                            is_trailing_active = True
+
+                    if atr_tp_mult > 0 and entry_atr > 0:
+                        tp_price = max(0.0, entry_price - atr_tp_mult * entry_atr)
+                    else:
+                        tp_price = entry_price * (1.0 - config.take_profit_pct) if config.take_profit_pct > 0 else 0.0
+
+                    dis_sl = (entry_price + 4.0 * entry_atr) if (config.sl_on_close and atr_sl_mult > 0 and config.is_global and entry_atr > 0) else float("inf")
+                    stop_check_price = closes[i] if config.sl_on_close else highs[i]
+
+                    if dis_sl < float("inf") and highs[i] >= dis_sl:
+                        _execute_close(i, max(opens[i], dis_sl), "Disaster Hard SL (4×ATR)")
                         pending_close = False
                         wait_for_short_reset = True
-                elif tp_price > 0.0 and lows[i] <= tp_price:
-                    _execute_close(i, min(opens[i], tp_price), "Take Profit Short")
-                    pending_close = False
-                    wait_for_short_reset = True
+                    elif sl_price < float("inf") and stop_check_price >= sl_price:
+                        reason_lbl = "Trailing Stop Short" if is_trailing_active else "Stop Loss Short"
+                        if config.sl_on_close and config.execution_mode == "next_open":
+                            pending_close = True
+                            pending_close_reason = reason_lbl
+                            wait_for_short_reset = True
+                        else:
+                            _execute_close(i, closes[i] if config.sl_on_close else max(opens[i], sl_price), reason_lbl)
+                            pending_close = False
+                            wait_for_short_reset = True
+                    elif tp_price > 0.0 and lows[i] <= tp_price:
+                        _execute_close(i, min(opens[i], tp_price), "Take Profit Short")
+                        pending_close = False
+                        wait_for_short_reset = True
 
         # 3. Record end-of-bar equity
         mtm_equity = _mtm_equity(closes[i])
@@ -727,7 +777,7 @@ def run_backtest(
         elif config.exit_mode == "pullback_rebound":
             if pullback_osc_exit:
                 sell_signal, sell_reason = True, pullback_osc_exit
-        elif config.exit_mode == "selected_bearish" or (extra_list and not has_core_trend and config.exit_mode == "macd_or_di"):
+        elif config.exit_mode in ("selected_bearish", "consensus") or (extra_list and not has_core_trend and config.exit_mode == "macd_or_di"):
             if pullback_osc_exit:
                 sell_signal, sell_reason = True, pullback_osc_exit
             elif len(active_bears) >= consensus_needed:
@@ -821,7 +871,7 @@ def run_backtest(
                 if (i - entry_bar) >= min_hold_bars:
                     _execute_close(i, closes[i], sell_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
-            elif (i - entry_bar + 1) >= min_hold_bars:
+            elif (not pending_close) and (i - entry_bar + 1) >= min_hold_bars:
                 pending_close = True
                 pending_close_reason = sell_reason
                 pending_open_side = 0
@@ -830,7 +880,7 @@ def run_backtest(
                 if (i - entry_bar) >= min_hold_bars:
                     _execute_close(i, closes[i], short_exit_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
-            elif (i - entry_bar + 1) >= min_hold_bars:
+            elif (not pending_close) and (i - entry_bar + 1) >= min_hold_bars:
                 pending_close = True
                 pending_close_reason = short_exit_reason
                 pending_open_side = 0
@@ -860,21 +910,40 @@ def run_backtest(
     bh_end = closes[-1]
     buy_hold_return_pct = ((bh_end - bh_start) / bh_start) * 100.0 if bh_start > 0 else 0.0
 
-    # Max Drawdown
-    rolling_max = eq_series.cummax()
-    drawdowns = (eq_series - rolling_max) / rolling_max
-    max_drawdown_pct = abs(float(drawdowns.min())) * 100.0 if len(drawdowns) > 0 else 0.0
+    def _safe_num(val: float, dec: int = 2, default: float = 0.0) -> float:
+        try:
+            f = float(val)
+            return round(f, dec) if math.isfinite(f) else round(float(default), dec)
+        except Exception:
+            return round(float(default), dec)
 
-    # CAGR
+    # Max Drawdown (guard 0.0 peak -> never NaN)
+    rolling_max = eq_series.cummax().replace(0.0, np.nan)
+    drawdowns = (eq_series - rolling_max) / rolling_max
+    max_drawdown_pct = abs(float(drawdowns.min())) * 100.0 if drawdowns.notna().any() else 0.0
+
+    # CAGR (guard OverflowError / inf on short high-return runs)
     days_elapsed = max(1.0, (ts[-1] - ts[0]) / (1000.0 * 86400.0))
     years = days_elapsed / 365.25
-    cagr_pct = ((final_equity / config.initial_capital) ** (1.0 / years) - 1.0) * 100.0 if years > 0.05 and final_equity > 0 else total_return_pct
+    try:
+        if years > 0.05 and final_equity > 0 and config.initial_capital > 0:
+            ratio = final_equity / config.initial_capital
+            cagr_raw = (math.exp(math.log(ratio) / years) - 1.0) * 100.0
+            cagr_pct = cagr_raw if math.isfinite(cagr_raw) else total_return_pct
+        else:
+            cagr_pct = total_return_pct
+    except (OverflowError, ValueError):
+        cagr_pct = total_return_pct
 
-    # Daily Returns & Sharpe Ratio (annualized, Rf = 0)
-    daily_ret = eq_series.pct_change().dropna()
+    # Daily Returns & Sharpe Ratio (annualized, Rf = 0; strip +/-inf from zero-equity transitions)
+    daily_ret = eq_series.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
     sharpe = 0.0
-    if len(daily_ret) > 1 and daily_ret.std() > 0:
-        sharpe = float((daily_ret.mean() / daily_ret.std()) * math.sqrt(252))
+    if len(daily_ret) > 1:
+        ret_std = float(daily_ret.std())
+        if math.isfinite(ret_std) and ret_std > 0:
+            sharpe_raw = float((daily_ret.mean() / ret_std) * math.sqrt(252))
+            if math.isfinite(sharpe_raw):
+                sharpe = sharpe_raw
 
     # Trade stats
     total_trades = len(trades)
@@ -907,19 +976,19 @@ def run_backtest(
         "currency": config.currency,
         "is_global": config.is_global,
         "metrics": {
-            "initial_capital": round(config.initial_capital, money_dec),
-            "final_equity": round(final_equity, money_dec),
-            "net_profit": round(net_profit, money_dec),
-            "total_return_pct": round(total_return_pct, 2),
-            "buy_hold_return_pct": round(buy_hold_return_pct, 2),
-            "cagr_pct": round(cagr_pct, 2),
-            "max_drawdown_pct": round(max_drawdown_pct, 2),
-            "sharpe_ratio": round(sharpe, 2),
+            "initial_capital": _safe_num(config.initial_capital, money_dec),
+            "final_equity": _safe_num(final_equity, money_dec),
+            "net_profit": _safe_num(net_profit, money_dec),
+            "total_return_pct": _safe_num(total_return_pct, 2),
+            "buy_hold_return_pct": _safe_num(buy_hold_return_pct, 2),
+            "cagr_pct": _safe_num(cagr_pct, 2),
+            "max_drawdown_pct": _safe_num(max_drawdown_pct, 2),
+            "sharpe_ratio": _safe_num(sharpe, 2),
             "total_trades": total_trades,
-            "win_rate_pct": round(win_rate_pct, 2),
-            "profit_factor": round(profit_factor, 2),
-            "avg_win_pct": round(avg_win_pct, 2),
-            "avg_loss_pct": round(avg_loss_pct, 2),
+            "win_rate_pct": _safe_num(win_rate_pct, 2),
+            "profit_factor": _safe_num(profit_factor, 2),
+            "avg_win_pct": _safe_num(avg_win_pct, 2),
+            "avg_loss_pct": _safe_num(avg_loss_pct, 2),
             "trade_direction": trade_dir,
             "htf_trend_filter": htf_iv or None,
             "leverage": eff_leverage,

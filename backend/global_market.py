@@ -7,9 +7,11 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -285,7 +287,9 @@ _FX_CCY_CODES = {
     "PLN", "CZK", "HUF", "DKK", "TWD", "MYR", "IDR", "PHP", "BRL",
 }
 
+_GLOBAL_CACHE_LOCK = threading.RLock()
 _YAHOO_SEARCH_CACHE: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
+_MAX_YAHOO_SEARCH_CACHE = 256
 _BINANCE_TOP_USDT_CACHE: Dict[str, Any] = {"ts": 0.0, "pairs": []}
 
 _CRYPTO_STABLE_BASES = {
@@ -316,8 +320,10 @@ def fetch_binance_top_usdt_symbols(
     Returns (selected_symbols, total_usdt_pairs_discovered).
     """
     now = time.time()
-    cached_pairs: List[Tuple[str, float]] = _BINANCE_TOP_USDT_CACHE.get("pairs") or []
-    if cached_pairs and (now - float(_BINANCE_TOP_USDT_CACHE.get("ts", 0.0))) < 300.0:
+    with _GLOBAL_CACHE_LOCK:
+        cached_pairs: List[Tuple[str, float]] = list(_BINANCE_TOP_USDT_CACHE.get("pairs") or [])
+        cached_ts = float(_BINANCE_TOP_USDT_CACHE.get("ts", 0.0))
+    if cached_pairs and (now - cached_ts) < 300.0:
         filtered = [sym for sym, qv in cached_pairs if qv >= min_quote_vol_usd]
         return filtered[:limit], len(cached_pairs)
 
@@ -349,8 +355,9 @@ def fetch_binance_top_usdt_symbols(
                 ranked.append((sym, qvol))
             if ranked:
                 ranked.sort(key=lambda x: x[1], reverse=True)
-                _BINANCE_TOP_USDT_CACHE["ts"] = now
-                _BINANCE_TOP_USDT_CACHE["pairs"] = ranked
+                with _GLOBAL_CACHE_LOCK:
+                    _BINANCE_TOP_USDT_CACHE["pairs"] = ranked
+                    _BINANCE_TOP_USDT_CACHE["ts"] = now
                 break
         except Exception as e:
             logger.debug(f"Binance full 24hr universe fetch failed on {host}: {e}")
@@ -638,7 +645,12 @@ def fetch_binance_ohlcv_with_origin(
     if needs_resample and resample_rule:
         df = resample_fn(df, resample_rule)
 
-    return df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True), origin
+    df = df.sort_values("timestamp").drop_duplicates(subset=["timestamp"])
+    if from_ts > 0:
+        df = df[df["timestamp"] >= int(from_ts) * 1000]
+    if to_ts > 0:
+        df = df[df["timestamp"] <= int(to_ts) * 1000]
+    return df.reset_index(drop=True), origin
 
 
 def fetch_binance_ohlcv(
@@ -786,7 +798,17 @@ def fetch_exchange_crypto_ohlcv(
             else:
                 gran = 86400
                 resample_rule = f"{mult}ME" if mult > 1 else "ME"
-        url = f"https://api.exchange.coinbase.com/products/{urllib.parse.quote(pair_sym)}/candles?granularity={gran}"
+        end_sec = int(to_ts) if to_ts > 0 else int(time.time())
+        max_span = max(gran * 299, 86400)
+        start_sec = max(int(from_ts) if from_ts > 0 else (end_sec - max_span), end_sec - max_span)
+        if start_sec >= end_sec:
+            start_sec = max(0, end_sec - max_span)
+        iso_s = urllib.parse.quote(datetime.fromtimestamp(start_sec, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        iso_e = urllib.parse.quote(datetime.fromtimestamp(end_sec, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        url = (
+            f"https://api.exchange.coinbase.com/products/{urllib.parse.quote(pair_sym)}/candles"
+            f"?granularity={gran}&start={iso_s}&end={iso_e}"
+        )
         try:
             rows = http_get_json(url, headers=_HTTP_HEADERS, timeout=7)
             if isinstance(rows, list) and rows:
@@ -805,7 +827,12 @@ def fetch_exchange_crypto_ohlcv(
                 ]
                 df = _finalize_exchange_df(symbol, recs, resample_fn, needs_resample, resample_rule)
                 if df is not None and not df.empty:
-                    return df, "coinbase:live"
+                    if from_ts > 0:
+                        df = df[df["timestamp"] >= int(from_ts) * 1000]
+                    if to_ts > 0:
+                        df = df[df["timestamp"] <= int(to_ts) * 1000]
+                    if not df.empty:
+                        return df.reset_index(drop=True), "coinbase:live"
         except Exception as e:
             logger.debug(f"Coinbase candles failed for {pair_sym}: {e}")
         return None, "coinbase:empty"
@@ -854,7 +881,12 @@ def fetch_exchange_crypto_ohlcv(
                 ]
                 df = _finalize_exchange_df(symbol, recs, resample_fn, needs_resample, resample_rule)
                 if df is not None and not df.empty:
-                    return df, "bybit:live"
+                    if from_ts > 0:
+                        df = df[df["timestamp"] >= int(from_ts) * 1000]
+                    if to_ts > 0:
+                        df = df[df["timestamp"] <= int(to_ts) * 1000]
+                    if not df.empty:
+                        return df.reset_index(drop=True), "bybit:live"
         except Exception as e:
             logger.debug(f"Bybit kline failed for {pair_sym}: {e}")
         return None, "bybit:empty"
@@ -883,7 +915,10 @@ def fetch_exchange_crypto_ohlcv(
             else:
                 bar = "1D"
                 resample_rule = f"{mult}ME"
-        url = f"https://www.okx.com/api/v5/market/candles?instId={urllib.parse.quote(pair_sym)}&bar={bar}&limit=300"
+        now_sec = int(time.time())
+        okx_ep = "history-candles" if (to_ts > 0 and to_ts < now_sec - 86400) else "candles"
+        after_q = f"&after={int(to_ts) * 1000 + 1}" if to_ts > 0 else ""
+        url = f"https://www.okx.com/api/v5/market/{okx_ep}?instId={urllib.parse.quote(pair_sym)}&bar={bar}&limit=300{after_q}"
         try:
             data = http_get_json(url, headers=_HTTP_HEADERS, timeout=7)
             rows = (data or {}).get("data") or []
@@ -902,7 +937,12 @@ def fetch_exchange_crypto_ohlcv(
                 ]
                 df = _finalize_exchange_df(symbol, recs, resample_fn, needs_resample, resample_rule)
                 if df is not None and not df.empty:
-                    return df, "okx:live"
+                    if from_ts > 0:
+                        df = df[df["timestamp"] >= int(from_ts) * 1000]
+                    if to_ts > 0:
+                        df = df[df["timestamp"] <= int(to_ts) * 1000]
+                    if not df.empty:
+                        return df.reset_index(drop=True), "okx:live"
         except Exception as e:
             logger.debug(f"OKX candles failed for {pair_sym}: {e}")
         return None, "okx:empty"
@@ -1255,13 +1295,17 @@ def fetch_yahoo_quote(symbol: str, yahoo_sym: str) -> Optional[dict]:
             price = float(price)
             prev_close = meta.get("chartPreviousClose") or meta.get("previousClose") or price
             # Prefer penultimate daily bar close if available for true 1-day change
+            # Guard FX/Futures rollover where last forming bar has close=None (so closes[-1] IS yesterday's close!)
             quotes = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
-            closes = [float(x) for x in (quotes.get("close") or []) if x is not None]
+            raw_closes = quotes.get("close") or []
+            closes = [float(x) for x in raw_closes if x is not None]
             opens = [float(x) for x in (quotes.get("open") or []) if x is not None]
             highs = [float(x) for x in (quotes.get("high") or []) if x is not None]
             lows = [float(x) for x in (quotes.get("low") or []) if x is not None]
             vols = [float(x) for x in (quotes.get("volume") or []) if x is not None]
-            if len(closes) >= 2:
+            if raw_closes and raw_closes[-1] is None and closes:
+                prev_close = closes[-1]
+            elif len(closes) >= 2:
                 prev_close = closes[-2]
             else:
                 prev_close = float(prev_close)
@@ -1303,17 +1347,20 @@ def search_yahoo_live(query: str, vn_known_tickers: Optional[set] = None) -> Lis
 
     cache_key = q.upper()
     now = time.time()
-    cached = _YAHOO_SEARCH_CACHE.get(cache_key)
+    with _GLOBAL_CACHE_LOCK:
+        cached = _YAHOO_SEARCH_CACHE.get(cache_key)
     if cached and cached[0] > now:
-        return cached[1]
+        return list(cached[1])
 
     url = (
         "https://query1.finance.yahoo.com/v1/finance/search"
         f"?q={urllib.parse.quote(q)}&quotesCount=10&newsCount=0&enableFuzzyQuery=false"
     )
     results: List[Dict[str, str]] = []
+    fetch_ok = False
     try:
         data = http_get_json(url, headers=_HTTP_HEADERS, timeout=3)
+        fetch_ok = True
         for item in (data.get("quotes") or []):
             sym = str(item.get("symbol") or "").strip().upper()
             if not sym:
@@ -1364,5 +1411,11 @@ def search_yahoo_live(query: str, vn_known_tickers: Optional[set] = None) -> Lis
     except Exception as e:
         logger.debug(f"Yahoo search failed for '{q}': {e}")
 
-    _YAHOO_SEARCH_CACHE[cache_key] = (now + 300, results)
+    if fetch_ok:
+        with _GLOBAL_CACHE_LOCK:
+            _YAHOO_SEARCH_CACHE[cache_key] = (now + 300, results)
+            if len(_YAHOO_SEARCH_CACHE) > _MAX_YAHOO_SEARCH_CACHE:
+                oldest = sorted(_YAHOO_SEARCH_CACHE.items(), key=lambda kv: kv[1][0])[:64]
+                for ok_k, _ in oldest:
+                    _YAHOO_SEARCH_CACHE.pop(ok_k, None)
     return results

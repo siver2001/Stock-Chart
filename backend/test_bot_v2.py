@@ -868,6 +868,144 @@ def test_v36_vn_sniper_and_exit_assistant() -> None:
     print("[PASS] V3.6 VN Sniper Chandelier 2.0xATR + VN Holding Exit Assistant (1000x VND Parity + T+2.5 + BE@+5% + EOD Telegram + Audit Regression Guards)")
 
 
+def test_pass2_forensic_regression_guards():
+    """Pass-2 Full-Codebase Forensic Audit Regression Guards."""
+    import json
+    import numpy as np
+    import pandas as pd
+    import backtester
+    import bot_binance
+    import bot_mt5_bridge
+    import indicators
+
+    # 1. Binance "0.00000" string truthiness & fill price extraction
+    assert bot_binance._first_pos_float("0.00000", "", None, "91.50") == 91.50
+    assert bot_binance._extract_fill_price(
+        {"avgPrice": "0.00000", "price": "0.00000", "cumQuote": "183.0", "executedQty": "2.0"},
+        90.0,
+    ) == 91.50
+    assert bot_binance._extract_fill_price({"avgPrice": "0.00000", "executedQty": "0"}, 88.25) == 88.25
+
+    # 2. MT5 symbol normalization: share classes & 1-letter US tickers without mangling BAC/IBM
+    assert bot_mt5_bridge.normalize_mt5_symbol("BRK.Bm") == "BRK-B"
+    assert bot_mt5_bridge.normalize_mt5_symbol("BRK-Bm") == "BRK-B"
+    assert bot_mt5_bridge.normalize_mt5_symbol("BRKB") == "BRK-B"
+    assert bot_mt5_bridge.normalize_mt5_symbol("BF.Bm") == "BF-B"
+    assert bot_mt5_bridge.normalize_mt5_symbol("Vm") == "V"
+    assert bot_mt5_bridge.normalize_mt5_symbol("Cm") == "C"
+    assert bot_mt5_bridge.normalize_mt5_symbol("Tm") == "T"
+    assert bot_mt5_bridge.normalize_mt5_symbol("Fm") == "F"
+    assert bot_mt5_bridge.normalize_mt5_symbol("BAC") == "BAC"
+    assert bot_mt5_bridge.normalize_mt5_symbol("IBM") == "IBM"
+    assert bot_mt5_bridge.get_mt5_contract_spec("BRK-B")["contract_size"] == 100.0
+
+    # 3. VN holdings: penny stock < 1000 VND scaling, index rejection, be_alerted persistence
+    assert bot_storage._norm_vn_chart_price(700.0) == 0.7
+    assert bot_storage._norm_vn_chart_price(27500.0) == 27.5
+    uid = "u_pass2_audit"
+    _ensure_test_user(uid)
+    idx_rejected = False
+    try:
+        bot_storage.create_vn_holding(uid, "VNINDEX", 1250.0, 100.0)
+    except ValueError:
+        idx_rejected = True
+    assert idx_rejected, "VNINDEX must be rejected from vn_holdings!"
+    hp = bot_storage.create_vn_holding(uid, "HQC", 700.0, 1000.0, buy_date="2026-03-02")
+    assert abs(float(hp["entry_price"]) - 0.7) < 1e-6 and int(hp.get("be_alerted", 0)) == 0
+    bot_storage.delete_vn_holding(hp["id"], uid)
+
+    # 4. Cashflow audit logs survive > 300 routine audit entries (TWR retention guard)
+    a1 = _create_test_account(uid, "P2 Equity A", "bot_gold_4h1d_keltner", "BOTH", 1000.0, 4.0, 2.0, 2)
+    a2 = _create_test_account(uid, "P2 Equity B", "bot_crypto_1d_supertrend", "BOTH", 1000.0, 2.0, 2.0, 3)
+    bot_storage.append_audit_log(uid, "EXCHANGE_DEPOSIT_DETECTED", "Deposit +500", account_id=a1["id"], detail={"delta_usd": 500.0})
+    for k in range(315):
+        bot_storage.append_audit_log(uid, "ROUTINE_CHECK", f"check {k}", account_id=a1["id"])
+    with bot_storage.db_conn() as conn:
+        cf_cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM bot_audit_logs WHERE user_id = ? AND event_type = 'EXCHANGE_DEPOSIT_DETECTED'",
+            (uid,),
+        ).fetchone()["c"]
+    assert cf_cnt >= 1, "Cashflow audit event must NEVER be evicted by 300-row routine cap!"
+
+    # 5. list_equity_snapshots combined portfolio peak (no phantom DD when two wallets peak on different days!)
+    bot_storage.record_equity_snapshot(a1["id"], 1200.0, 1200.0, 0, snap_date="2026-12-01")
+    bot_storage.record_equity_snapshot(a2["id"], 800.0, 800.0, 0, snap_date="2026-12-01")
+    bot_storage.record_equity_snapshot(a1["id"], 1000.0, 1200.0, 0, snap_date="2026-12-02")
+    bot_storage.record_equity_snapshot(a2["id"], 1100.0, 1100.0, 0, snap_date="2026-12-02")
+    snaps = bot_storage.list_equity_snapshots(uid, days=365, account_ids=[a1["id"], a2["id"]])
+    assert len(snaps) == 2
+    assert snaps[-1]["equity_usd"] == 2100.0 and snaps[-1]["peak_equity_usd"] == 2100.0 and snaps[-1]["dd_pct"] == 0.0
+
+    # 6. SuperTrend period == 1 safe (no wrap-around close[-1]), Leveraged liquidation, SHORT chandelier_2atr, JSON-safe NaN/Inf
+    n = 80
+    dts = pd.date_range("2025-01-01", periods=n, freq="D", tz="UTC")
+    px = np.concatenate([np.linspace(100.0, 120.0, 45), np.linspace(118.0, 40.0, 20), np.linspace(45.0, 140.0, 15)])
+    df_crash = pd.DataFrame({
+        "timestamp": (dts.astype("int64") // 10**6).to_numpy(),
+        "open": px, "high": px * 1.02, "low": px * 0.98, "close": px,
+        "volume": np.full(n, 1_000_000.0),
+    })
+    st1 = indicators.compute_supertrend(df_crash, period=1, multiplier=2.0)
+    assert len(st1) == n and not np.isnan(st1["st_trend"].iloc[0])
+
+    # Tiny capital (rounds to 0 at money_dec=0) must STILL serialize cleanly with allow_nan=False
+    tiny_res = backtester.run_backtest(df_crash, backtester.BacktestConfig(initial_capital=0.4))
+    json.dumps(tiny_res, allow_nan=False)
+
+    # Leveraged 5x crash with no SL must liquidate instead of resurrecting zombie equity!
+    liq_res = backtester.run_backtest(
+        df_crash,
+        backtester.BacktestConfig(
+            initial_capital=10_000.0,
+            is_global=True,
+            lot_size=0,
+            leverage=5.0,
+            exit_mode="atr_only",
+            stop_loss_pct=0.0,
+            trailing_stop_pct=0.0,
+            use_macd=False,
+            use_adx=False,
+            use_weis_wave=False,
+            use_supertrend=True,
+        ),
+    )
+    json.dumps(liq_res, allow_nan=False)
+    if liq_res["trades"]:
+        assert any("Liquidation" in t["exit_reason"] for t in liq_res["trades"]), f"Expected Liquidation trade: {liq_res['trades']}"
+        assert liq_res["metrics"]["final_equity"] < 5000.0, f"Zombie account resurrected: {liq_res['metrics']}"
+
+    # Symmetric SHORT chandelier_2atr must exit on bounce (not bleed forever!)
+    px_s = np.concatenate([np.linspace(200.0, 120.0, 50), np.linspace(118.0, 260.0, 30)])
+    df_short = pd.DataFrame({
+        "timestamp": (dts.astype("int64") // 10**6).to_numpy(),
+        "open": px_s, "high": px_s * 1.01, "low": px_s * 0.99, "close": px_s,
+        "volume": np.full(n, 1_000_000.0),
+    })
+    sh_res = backtester.run_backtest(
+        df_short,
+        backtester.BacktestConfig(
+            initial_capital=10_000.0,
+            is_global=True,
+            lot_size=0,
+            trade_direction="SHORT",
+            exit_mode="chandelier_2atr",
+            stop_loss_pct=0.07,
+            use_macd=False,
+            use_adx=False,
+            use_weis_wave=False,
+            use_supertrend=True,
+        ),
+    )
+    json.dumps(sh_res, allow_nan=False)
+    assert sh_res["metrics"]["total_trades"] >= 1, f"SHORT chandelier_2atr failed to close on reversal: {sh_res['metrics']}"
+
+    # Micro-cap crypto precision (PEPEUSDT ~ 0.000009 must NOT round to 0.0!)
+    import screener
+    assert screener._round_px(0.00000912, True) == 0.00000912
+
+    print("[PASS] Pass-2 Full-Codebase Forensic Regression Guards (Binance/MT5/Vault/VN/Backtester/WASM/Precision)")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -881,5 +1019,6 @@ if __name__ == "__main__":
     test_v34_stop_loss_pro_step_sl_and_crypto_mr_sl()
     test_v35_watchdog_telegram_and_twr_analytics()
     test_v36_vn_sniper_and_exit_assistant()
+    test_pass2_forensic_regression_guards()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 AUDIT TESTS PASSED!")

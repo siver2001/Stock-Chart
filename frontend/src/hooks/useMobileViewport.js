@@ -45,14 +45,12 @@ export function useMobileViewport() {
 
   useEffect(() => {
     document.body.classList.toggle('is-mobile-app', vp.isMobile)
-    document.body.classList.toggle('is-mobile-landscape', vp.isLandscapePhone)
     document.body.classList.toggle('is-ios-standalone', vp.isIOS && vp.isStandalone)
     return () => {
       document.body.classList.remove('is-mobile-app')
-      document.body.classList.remove('is-mobile-landscape')
       document.body.classList.remove('is-ios-standalone')
     }
-  }, [vp.isMobile, vp.isLandscapePhone, vp.isIOS, vp.isStandalone])
+  }, [vp.isMobile, vp.isIOS, vp.isStandalone])
 
   return vp
 }

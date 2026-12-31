@@ -103,7 +103,9 @@ export const mfiIndicator = {
       }
 
       let mfi = 50
-      if (sumNeg === 0) {
+      if (sumPos === 0 && sumNeg === 0) {
+        mfi = 50
+      } else if (sumNeg === 0) {
         mfi = 100
       } else {
         const mr = sumPos / sumNeg

@@ -99,8 +99,9 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
   }, [])
 
   const pad = (n) => String(n).padStart(2, '0')
-  const timeStr = `${pad(currentTime.getHours())}:${pad(currentTime.getMinutes())}:${pad(currentTime.getSeconds())}`
-  const dateStr = `${pad(currentTime.getDate())}/${pad(currentTime.getMonth() + 1)}/${currentTime.getFullYear()}`
+  const vnNow = new Date(currentTime.getTime() + 7 * 3600000)
+  const timeStr = `${pad(vnNow.getUTCHours())}:${pad(vnNow.getUTCMinutes())}:${pad(vnNow.getUTCSeconds())}`
+  const dateStr = `${pad(vnNow.getUTCDate())}/${pad(vnNow.getUTCMonth() + 1)}/${vnNow.getUTCFullYear()}`
 
   const session = getVietnamMarketSession(currentTime)
 
@@ -108,13 +109,13 @@ export default function RealtimeMarketBar({ activeSymbol, activePeriod, latestBa
   const isMatchingBar = latestBar && (!latestBar.symbol || latestBar.symbol.toUpperCase() === (activeSymbol || '').toUpperCase())
   const validBar = isMatchingBar ? latestBar : null
 
-  // Format running bar timestamp
+  // Format running bar timestamp strictly in UTC+7 (matches '(UTC+7)' badge regardless of user OS timezone)
   let barTimeStr = '--:--:--'
   let barDateStr = '--/--/----'
   if (validBar && validBar.timestamp) {
-    const bDate = new Date(validBar.timestamp)
-    barTimeStr = `${pad(bDate.getHours())}:${pad(bDate.getMinutes())}:${pad(bDate.getSeconds())}`
-    barDateStr = `${pad(bDate.getDate())}/${pad(bDate.getMonth() + 1)}/${bDate.getFullYear()}`
+    const bDate = new Date(Number(validBar.timestamp) + 7 * 3600000)
+    barTimeStr = `${pad(bDate.getUTCHours())}:${pad(bDate.getUTCMinutes())}:${pad(bDate.getUTCSeconds())}`
+    barDateStr = `${pad(bDate.getUTCDate())}/${pad(bDate.getUTCMonth() + 1)}/${bDate.getUTCFullYear()}`
   }
 
   const formatPrice = (val) => {

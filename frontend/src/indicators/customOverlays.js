@@ -1,6 +1,149 @@
-import { registerOverlay } from 'klinecharts'
+import { registerOverlay as _klineRegisterOverlay } from 'klinecharts'
 
 let registered = false
+
+const hexToRgba = (hex, alpha = 0.16) => {
+  if (typeof hex !== 'string') return hex
+  const m = hex.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)
+  if (!m) return hex
+  let h = m[1]
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
+  const n = parseInt(h, 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
+}
+
+const contrastTextForHex = (hex) => {
+  if (typeof hex !== 'string') return '#ffffff'
+  const m = hex.trim().match(/^#([0-9a-f]{6})$/i)
+  if (!m) return '#ffffff'
+  const n = parseInt(m[1], 16)
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  return lum > 0.62 ? '#111827' : '#ffffff'
+}
+
+// Wrap KLineCharts registerOverlay so ALL 55 custom overlays honor overlay.styles
+// (SelectedOverlayToolbar color/width overrides + dashed orange alert priceLine!)
+// without touching default figures when overlay.styles is empty ({}).
+const registerOverlay = (spec) => {
+  if (!spec || typeof spec.createPointFigures !== 'function') {
+    return _klineRegisterOverlay(spec)
+  }
+  const origCreate = spec.createPointFigures
+  const isHighlighter = spec.name === 'highlighter'
+  return _klineRegisterOverlay({
+    ...spec,
+    createPointFigures: (params) => {
+      const figs = origCreate(params)
+      const userStyles = params?.overlay?.styles
+      if (!userStyles || !Array.isArray(figs) || figs.length === 0) return figs
+      const uLine = userStyles.line
+      const uPoly = userStyles.polygon || userStyles.rect
+      const uCircle = userStyles.circle
+      const uArc = userStyles.arc
+      const uText = userStyles.text
+      const hasLine = Boolean(uLine && (uLine.color || uLine.size != null || uLine.style || uLine.dashedValue))
+      const hasShape = Boolean(
+        (uPoly && (uPoly.color || uPoly.borderColor || uPoly.borderSize != null || uPoly.style)) ||
+        (uCircle && (uCircle.color || uCircle.borderColor || uCircle.borderSize != null)) ||
+        (uArc && (uArc.color || uArc.size != null))
+      )
+      const hasText = Boolean(uText && (uText.color || uText.backgroundColor || uText.size != null))
+      if (!hasLine && !hasShape && !hasText) return figs
+
+      return figs.map((fig) => {
+        if (!fig || !fig.type) return fig
+        if (fig.type === 'line' && hasLine) {
+          const lineColor = uLine.color
+            ? (isHighlighter ? hexToRgba(uLine.color, 0.28) : uLine.color)
+            : undefined
+          const lineSize = uLine.size != null
+            ? (isHighlighter ? Math.max(8, Number(uLine.size) * 4) : uLine.size)
+            : undefined
+          return {
+            ...fig,
+            styles: {
+              ...fig.styles,
+              ...(lineColor ? { color: lineColor } : {}),
+              ...(lineSize != null ? { size: lineSize } : {}),
+              ...(uLine.style ? { style: uLine.style } : {}),
+              ...(uLine.dashedValue ? { dashedValue: uLine.dashedValue } : {}),
+            },
+          }
+        }
+        if ((fig.type === 'polygon' || fig.type === 'rect' || fig.type === 'circle' || fig.type === 'arc') && (hasShape || hasLine)) {
+          if (fig.type === 'circle' && fig.attrs?.r <= 5.5 && fig.styles?.color === '#131722') {
+            const hc = uCircle?.borderColor || uLine?.color
+            return hc ? { ...fig, styles: { ...fig.styles, borderColor: hc } } : fig
+          }
+          const shapeSrc = fig.type === 'circle' ? (uCircle || uPoly) : fig.type === 'arc' ? (uArc || uLine) : uPoly
+          const borderColor = shapeSrc?.borderColor || shapeSrc?.color || uLine?.color
+          const borderSize = shapeSrc?.borderSize ?? shapeSrc?.size ?? uLine?.size
+          const borderStyle = shapeSrc?.borderStyle || uLine?.style
+          const borderDashedValue = shapeSrc?.borderDashedValue || uLine?.dashedValue
+          const isStrokeOnly = fig.type === 'arc' || fig.styles?.style === 'stroke'
+          const fillColor = !isStrokeOnly
+            ? (shapeSrc?.color && shapeSrc.color !== borderColor ? shapeSrc.color : (borderColor ? hexToRgba(borderColor, 0.16) : undefined))
+            : undefined
+          return {
+            ...fig,
+            styles: {
+              ...fig.styles,
+              ...(isStrokeOnly
+                ? {
+                    ...(borderColor ? { color: borderColor, borderColor } : {}),
+                    ...(borderSize != null ? { size: borderSize, borderSize } : {}),
+                  }
+                : {
+                    ...(fillColor ? { color: fillColor } : {}),
+                    ...(borderColor ? { borderColor } : {}),
+                    ...(borderSize != null ? { borderSize } : {}),
+                  }),
+              ...(borderStyle ? { borderStyle } : {}),
+              ...(borderDashedValue ? { borderDashedValue } : {}),
+            },
+          }
+        }
+        if (fig.type === 'text' && (hasText || (hasLine && uLine.color))) {
+          const hasSolidBg = Boolean(fig.styles?.backgroundColor && fig.styles.backgroundColor !== 'transparent')
+          if (uText?.backgroundColor) {
+            return {
+              ...fig,
+              styles: {
+                ...fig.styles,
+                backgroundColor: uText.backgroundColor,
+                ...(uText.color ? { color: uText.color } : {}),
+                ...(uText.size != null ? { size: uText.size } : {}),
+              },
+            }
+          }
+          if (hasSolidBg && uLine?.color) {
+            return {
+              ...fig,
+              styles: {
+                ...fig.styles,
+                backgroundColor: uLine.color,
+                color: contrastTextForHex(uLine.color),
+                ...(uText?.size != null ? { size: uText.size } : {}),
+              },
+            }
+          }
+          return {
+            ...fig,
+            styles: {
+              ...fig.styles,
+              ...(uText?.color || uLine?.color ? { color: uText?.color || uLine?.color } : {}),
+              ...(uText?.size != null ? { size: uText.size } : {}),
+            },
+          }
+        }
+        return fig
+      })
+    },
+  })
+}
 
 const formatNum = (v) =>
   v != null

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'vn-stock-pro-static-v5'
-const STATIC_ASSETS = ['/', '/manifest.webmanifest?v=3', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2', '/wasm/vn_backtest_wasm.wasm']
+const CACHE_NAME = 'vn-stock-pro-static-v6'
+const STATIC_ASSETS = ['/', '/manifest.webmanifest?v=3', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -37,8 +37,24 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Cache-first for Vite content-hashed static assets, icons, and Rust WASM engine
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/') || url.pathname.startsWith('/wasm/')) {
+  // Network-first for unhashed Rust WASM binary so bugfixes deploy immediately (offline fallback to cache)
+  if (url.pathname.startsWith('/wasm/')) {
+    event.respondWith(
+      fetch(req, { cache: 'no-cache' })
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone()
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {})
+          }
+          return res
+        })
+        .catch(() => caches.match(req))
+    )
+    return
+  }
+
+  // Cache-first for Vite content-hashed static assets and icons
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached

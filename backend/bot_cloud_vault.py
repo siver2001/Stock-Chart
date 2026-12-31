@@ -336,13 +336,15 @@ def push_vault_snapshot(db_path: Path) -> bool:
                     file=sys.stderr,
                 )
                 return False
-                raise last_exc
             _LOCAL_REVISION = next_rev
             _LAST_PULL_TS = time.time()
             _LAST_PUSH_STATUS = "ok"
             return True
         except Exception as exc:
             _LAST_PUSH_STATUS = "error"
+            if expected_rev > 0:
+                _LOCAL_REVISION = 0
+                _LAST_PULL_TS = 0.0
             import sys
             print(f"[CloudVault] Push failed: {exc}", file=sys.stderr)
             return False

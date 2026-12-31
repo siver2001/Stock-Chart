@@ -28,6 +28,7 @@ Audited Champion Strategies:
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import threading
@@ -67,6 +68,7 @@ from bot_storage import (
     set_runtime_setting,
     update_vn_holding,
     vault_batch,
+    VaultOccConflictError,
 )
 from bot_telegram import (
     defer_telegram_notifications,
@@ -354,6 +356,8 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
 }
 
 
+_REGIME_LOCK = threading.RLock()
+
 _SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ema50_up": True, "ann_vol_20": 0.14, "is_death_cross": False}
 _BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0, "st_dir": 1, "ann_vol_20": 0.50, "ann_vol_10": 0.50}
 _GOLD_MACRO_CACHE: Dict[str, Any] = {"ts": 0.0, "is_hawkish": False, "dxy_bull": False, "tnx_bull": False, "ok": False}
@@ -363,6 +367,7 @@ _US_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _VN_DYNAMIC_CACHE: Dict[str, Any] = {"ts": 0.0, "symbols": []}
 _YAHOO_CRUMB_CACHE: Dict[str, Any] = {"ts": 0.0, "opener": None, "crumb": ""}
 _US_EARNINGS_CACHE: Dict[str, Tuple[float, List[str]]] = {}
+_MAX_EARNINGS_CACHE_ENTRIES = 512
 
 
 def _get_yahoo_crumb_opener() -> Tuple[Any, str]:
@@ -401,7 +406,8 @@ def _check_us_earnings_blackout(symbol: str, days_before: int = 3, days_after: i
     if not sym:
         return False, ""
     now_ts = time.time()
-    cached = _US_EARNINGS_CACHE.get(sym)
+    with _REGIME_LOCK:
+        cached = _US_EARNINGS_CACHE.get(sym)
     earn_dates: List[str] = []
     if cached and (now_ts - cached[0]) < 24 * 3600.0:
         earn_dates = cached[1]
@@ -418,7 +424,12 @@ def _check_us_earnings_blackout(symbol: str, days_before: int = 3, days_after: i
             if res:
                 cal = ((res[0].get("calendarEvents") or {}).get("earnings") or {}).get("earningsDate") or []
                 earn_dates = [str(x.get("fmt")) for x in cal if isinstance(x, dict) and x.get("fmt")]
-            _US_EARNINGS_CACHE[sym] = (now_ts, earn_dates)
+            with _REGIME_LOCK:
+                _US_EARNINGS_CACHE[sym] = (now_ts, earn_dates)
+                if len(_US_EARNINGS_CACHE) > _MAX_EARNINGS_CACHE_ENTRIES:
+                    oldest_keys = sorted(_US_EARNINGS_CACHE.items(), key=lambda kv: kv[1][0])[:64]
+                    for ok_k, _ in oldest_keys:
+                        _US_EARNINGS_CACHE.pop(ok_k, None)
         except Exception:
             return False, ""
 
@@ -471,9 +482,11 @@ def _get_crypto_dynamic_universe() -> List[str]:
     - Falls back cleanly to Blue-Chip-17 + Extra-15 if Binance Futures ticker is unreachable.
     """
     now_ts = _utc_now().timestamp()
-    cached = _CRYPTO_TOP30_CACHE.get("symbols") or []
-    if cached and (now_ts - float(_CRYPTO_TOP30_CACHE.get("ts", 0.0))) < 6 * 3600.0:
-        return list(cached)
+    with _REGIME_LOCK:
+        cached = list(_CRYPTO_TOP30_CACHE.get("symbols") or [])
+        cached_ts = float(_CRYPTO_TOP30_CACHE.get("ts", 0.0))
+    if cached and (now_ts - cached_ts) < 6 * 3600.0:
+        return cached
 
     merged: List[str] = list(_CRYPTO_BLUECHIP_ANCHORS)
     live_ok = False
@@ -548,9 +561,10 @@ def _get_crypto_dynamic_universe() -> List[str]:
             if s not in merged:
                 merged.append(s)
 
-    # Retry in 5 minutes if live fetch failed; cache 6h on live success
-    _CRYPTO_TOP30_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
-    _CRYPTO_TOP30_CACHE["symbols"] = list(merged)
+    # Retry in 5 minutes if live fetch failed; cache 6h on live success (write symbols BEFORE ts under lock!)
+    with _REGIME_LOCK:
+        _CRYPTO_TOP30_CACHE["symbols"] = list(merged)
+        _CRYPTO_TOP30_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
     return merged
 
 
@@ -567,9 +581,11 @@ def _get_us_dynamic_universe() -> List[str]:
     - Cached 6h on success (retries in 5m if Yahoo screener is transiently unreachable).
     """
     now_ts = _utc_now().timestamp()
-    cached = _US_DYNAMIC_CACHE.get("symbols") or []
-    if cached and (now_ts - float(_US_DYNAMIC_CACHE.get("ts", 0.0))) < 6 * 3600.0:
-        return list(cached)
+    with _REGIME_LOCK:
+        cached = list(_US_DYNAMIC_CACHE.get("symbols") or [])
+        cached_ts = float(_US_DYNAMIC_CACHE.get("ts", 0.0))
+    if cached and (now_ts - cached_ts) < 6 * 3600.0:
+        return cached
 
     base = list(SCREENER_PRESET_UNIVERSES["US_ALL"])
     seen = set(base)
@@ -613,17 +629,20 @@ def _get_us_dynamic_universe() -> List[str]:
             continue
 
     merged = base + extras
-    _US_DYNAMIC_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
-    _US_DYNAMIC_CACHE["symbols"] = list(merged)
+    with _REGIME_LOCK:
+        _US_DYNAMIC_CACHE["symbols"] = list(merged)
+        _US_DYNAMIC_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
     return merged
 
 
 def _get_vn_dynamic_universe() -> List[str]:
     """Dynamic VN100 universe via SSI iBoard (cached 6h), falling back to full VN30 (all 30 stocks)."""
     now_ts = _utc_now().timestamp()
-    cached = _VN_DYNAMIC_CACHE.get("symbols") or []
-    if cached and (now_ts - float(_VN_DYNAMIC_CACHE.get("ts", 0.0))) < 6 * 3600.0:
-        return list(cached)
+    with _REGIME_LOCK:
+        cached = list(_VN_DYNAMIC_CACHE.get("symbols") or [])
+        cached_ts = float(_VN_DYNAMIC_CACHE.get("ts", 0.0))
+    if cached and (now_ts - cached_ts) < 6 * 3600.0:
+        return cached
 
     live_ok = False
     vn_syms: List[str] = []
@@ -638,12 +657,10 @@ def _get_vn_dynamic_universe() -> List[str]:
     if not vn_syms:
         vn_syms = list(SCREENER_PRESET_UNIVERSES["VN30"])
 
-    _VN_DYNAMIC_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
-    _VN_DYNAMIC_CACHE["symbols"] = list(vn_syms)
+    with _REGIME_LOCK:
+        _VN_DYNAMIC_CACHE["symbols"] = list(vn_syms)
+        _VN_DYNAMIC_CACHE["ts"] = now_ts if live_ok else (now_ts - 6 * 3600.0 + 300.0)
     return vn_syms
-
-
-_REGIME_LOCK = threading.Lock()
 
 
 def _get_btc_regime_data() -> Dict[str, Any]:
@@ -1656,6 +1673,19 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             take_profit = 0.0  # No +20% cap: ride VN super-waves with BE@+5% + Chandelier 2.0xATR!
             score_text = f"V3.6 Bắn Tỉa 5CB ({c5_b20_max}/5 trong 20p) + VNI↑ + MA100↑ + OBV↑ + Z={z_val:.2f} · BE@+5% + Chand 2×ATR"
 
+    # Previous bar close & liquidity/volume stats (for accurate 1D % change & VN screener quality filters)
+    prev_close = float(close_s.iloc[live_idx - 1]) if live_idx >= 1 and np.isfinite(close_s.iloc[live_idx - 1]) else eval_close
+    vol_s = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0) if "volume" in df.columns else pd.Series(np.zeros(len(df)))
+    tail20_vol = vol_s.iloc[max(0, live_idx - 19):live_idx + 1]
+    avg_vol20 = float(tail20_vol.mean()) if len(tail20_vol) > 0 else 0.0
+    cur_vol = float(vol_s.iloc[live_idx]) if len(vol_s) > live_idx else 0.0
+    vol_ratio = round(cur_vol / avg_vol20, 2) if avg_vol20 > 0 else 1.0
+    active_days_20 = int((tail20_vol > 0).sum()) if len(tail20_vol) > 0 else 0
+    vn_px_mult = 1000.0 if (mkt == "VN_STOCK" and live_price < 500.0) else 1.0
+    tail20_close = close_s.iloc[max(0, live_idx - 19):live_idx + 1]
+    avg_val_bn = float((tail20_close * vn_px_mult * tail20_vol).mean() / 1e9) if len(tail20_vol) > 0 else 0.0
+    adx_val_out = float(df["adx"].iloc[eval_idx]) if ("adx" in df.columns and np.isfinite(df["adx"].iloc[eval_idx])) else 0.0
+
     return {
         "symbol": symbol,
         "origin": origin,
@@ -1663,9 +1693,15 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
         "eval_bar_close_ms": eval_bar_close_ms,
         "live_bar_ts": live_bar_ts,
         "live_price": live_price,
+        "prev_close": prev_close,
         "eval_close": eval_close,
         "eval_high": eval_high,
         "eval_low": eval_low,
+        "avg_vol20": round(avg_vol20, 2),
+        "vol_ratio": vol_ratio,
+        "avg_val_bn": round(avg_val_bn, 3),
+        "active_days_20": active_days_20,
+        "adx": round(adx_val_out, 2),
         "atr": atr_val,
         "bar_range_atr": round(float(bar_range_atr), 2),
         "zscore": round(z_val, 2),
@@ -3441,9 +3477,13 @@ def _run_bot_cycle_impl(
     now_iso = _utc_iso()
 
     for acct in accounts:
+     is_binance_live_acct = _is_live_binance_account(acct)
+     _occ_max = 1 if is_binance_live_acct else 3
+     for _occ_try in range(_occ_max):
       tg_defer_ctx = None
       acct_batch_ctx = None
       deferred_mtm_rows: List[Tuple[Any, ...]] = []
+      _snap_counters = (total_signals, total_opened, total_closed)
       try:
         aid = acct["id"]
         uid = acct["user_id"]
@@ -3452,12 +3492,11 @@ def _run_bot_cycle_impl(
 
         # Coalesce fast local/MT5/Paper account DB mutations into ONE atomic Cloud Vault pull+push
         # AFTER the slow parallel market scan finishes, deferring Telegram HTTP until AFTER push!
-        # (Shrinks OCC window from ~2000ms to ~10ms and eliminates 10-25x write storm with MT5 EAs!)
-        is_binance_live_acct = _is_live_binance_account(acct)
+        # On OCC conflict, abort without sending fake Telegram fill alerts, re-pull fresh state, and retry!
         if not is_binance_live_acct:
             tg_defer_ctx = defer_telegram_notifications()
             tg_defer_ctx.__enter__()
-            acct_batch_ctx = vault_batch(force_pull=(inject_evaluations is None))
+            acct_batch_ctx = vault_batch(force_pull=(inject_evaluations is None or _occ_try > 0), raise_on_occ=True)
             acct_batch_ctx.__enter__()
             acct = get_account(aid, uid) or acct
 
@@ -4010,11 +4049,22 @@ def _run_bot_cycle_impl(
                                     f"Binance từ chối cập nhật STOP_MARKET ({side}) về {be_lock_sl:,.4f} cho {sym}. SL cũ vẫn đang được giữ — hãy kiểm tra trực tiếp trên app Binance!",
                                     3600.0,
                                 )
+                        elif _is_mt5_bridge_account(acct):
+                            # MT5 LIVE: ONLY advance DB SL & fire BE alert when session is open and UPDATE_SL is queued!
+                            if mt5_sess_open_for_acct:
+                                new_hard_sl = be_lock_sl
+                                new_close_sl = max(new_close_sl, be_lock_sl) if side == "LONG" else (min(new_close_sl, be_lock_sl) if new_close_sl > 0 else be_lock_sl)
+                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
+                                _notify_security_throttled(
+                                    uid,
+                                    f"be_lock:{aid}:{pos['id']}",
+                                    f"🔒 ĐÃ KHÓA LÃI +{be_plus_r_cfg:g}R · {sym}",
+                                    f"{sym} ({side}) đạt +{be_lock_r_cfg:g}R — Bot đã dời SL về {be_lock_sl:,.4f} (khóa lãi +{be_plus_r_cfg:g}R, giữ 100% vị thế gồng sóng lớn!).",
+                                    86400.0,
+                                )
                         else:
                             new_hard_sl = be_lock_sl
                             new_close_sl = max(new_close_sl, be_lock_sl) if side == "LONG" else (min(new_close_sl, be_lock_sl) if new_close_sl > 0 else be_lock_sl)
-                            if _is_mt5_bridge_account(acct) and mt5_sess_open_for_acct:
-                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                             _notify_security_throttled(
                                 uid,
                                 f"be_lock:{aid}:{pos['id']}",
@@ -4068,11 +4118,22 @@ def _run_bot_cycle_impl(
                                     f"{sym} ({side}) đạt +{step_trig_cfg:g}R — Bot đã kéo SL về {step_sl:,.4f} (giảm rủi ro còn -{step_loss_cfg:g}R mà vẫn chừa đệm retest trước mốc Hòa vốn +{be_lock_r_cfg:g}R!).",
                                     86400.0,
                                 )
+                        elif _is_mt5_bridge_account(acct):
+                            # MT5 LIVE: ONLY advance DB SL & fire Step-SL alert when session is open and UPDATE_SL is queued!
+                            if mt5_sess_open_for_acct:
+                                new_hard_sl = step_sl
+                                new_close_sl = max(new_close_sl, step_sl) if side == "LONG" else (min(new_close_sl, step_sl) if new_close_sl > 0 else step_sl)
+                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
+                                _notify_security_throttled(
+                                    uid,
+                                    f"step_sl:{aid}:{pos['id']}",
+                                    f"🛡️ GIẢM {cut_pct_disp}% RỦI RO SL (-{step_loss_cfg:g}R) · {sym}",
+                                    f"{sym} ({side}) đạt +{step_trig_cfg:g}R — Bot đã kéo SL về {step_sl:,.4f} (giảm rủi ro còn -{step_loss_cfg:g}R mà vẫn chừa đệm retest trước mốc Hòa vốn +{be_lock_r_cfg:g}R!).",
+                                    86400.0,
+                                )
                         else:
                             new_hard_sl = step_sl
                             new_close_sl = max(new_close_sl, step_sl) if side == "LONG" else (min(new_close_sl, step_sl) if new_close_sl > 0 else step_sl)
-                            if _is_mt5_bridge_account(acct) and mt5_sess_open_for_acct:
-                                enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                             _notify_security_throttled(
                                 uid,
                                 f"step_sl:{aid}:{pos['id']}",
@@ -4292,11 +4353,15 @@ def _run_bot_cycle_impl(
                                             f"Binance từ chối dời STOP_MARKET ({side}) về {cand_sl:,.4f} cho {sym}. SL cũ vẫn được giữ — vui lòng kiểm tra sàn!",
                                             3600.0,
                                         )
+                            elif _is_mt5_bridge_account(acct):
+                                # MT5 LIVE: ONLY advance DB SL when step_ok (>=0.25%) AND session is open so smooth trends never silently skip UPDATE_SL!
+                                if step_ok and mt5_sess_open_for_acct:
+                                    new_hard_sl = cand_sl
+                                    new_close_sl = cand_sl
+                                    enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                             else:
                                 new_hard_sl = cand_sl
                                 new_close_sl = cand_sl
-                                if _is_mt5_bridge_account(acct) and step_ok and mt5_sess_open_for_acct:
-                                    enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                 else:
                     # V3.3 SHORT Adaptive Trail + MFE Profit-Lock Floor (locks 60% of peak open profit once MFE >= +2.5R!)
                     mfe_s_minr = float(strat.get("short_mfe_lock_min_r") or 0.0)
@@ -4330,11 +4395,15 @@ def _run_bot_cycle_impl(
                                             f"Binance từ chối dời STOP_MARKET ({side}) về {cand_sl:,.4f} cho {sym}. SL cũ vẫn được giữ — vui lòng kiểm tra sàn!",
                                             3600.0,
                                         )
+                            elif _is_mt5_bridge_account(acct):
+                                # MT5 LIVE: ONLY advance DB SL when step_ok (>=0.25%) AND session is open so smooth trends never silently skip UPDATE_SL!
+                                if step_ok and mt5_sess_open_for_acct:
+                                    new_hard_sl = cand_sl
+                                    new_close_sl = cand_sl
+                                    enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
                             else:
                                 new_hard_sl = cand_sl
                                 new_close_sl = cand_sl
-                                if _is_mt5_bridge_account(acct) and step_ok and mt5_sess_open_for_acct:
-                                    enqueue_mt5_command(account_id=aid, action="UPDATE_SL", symbol=sym, side=side, stop_loss=new_hard_sl, position_id=pos["id"])
 
                 open_symbols[sym] = side
                 open_kinds[sym] = pos_kind
@@ -4938,12 +5007,47 @@ def _run_bot_cycle_impl(
                     deferred_mtm_rows,
                 )
             conn.execute("UPDATE bot_accounts SET last_scan_at = ? WHERE id = ?", (now_iso, aid))
-      except Exception as acct_exc:
+        # Commit Cloud Vault FIRST (raises VaultOccConflictError on OCC before flushing Telegram!)
         if acct_batch_ctx is not None:
-            acct_batch_ctx.__exit__(type(acct_exc), acct_exc, acct_exc.__traceback__)
+            _b_ctx = acct_batch_ctx
+            acct_batch_ctx = None
+            _b_ctx.__exit__(None, None, None)
+        if tg_defer_ctx is not None:
+            _t_ctx = tg_defer_ctx
+            tg_defer_ctx = None
+            _t_ctx.__exit__(None, None, None)
+        break
+      except VaultOccConflictError as occ_exc:
+        total_signals, total_opened, total_closed = _snap_counters
+        if acct_batch_ctx is not None:
+            try:
+                acct_batch_ctx.__exit__(type(occ_exc), occ_exc, occ_exc.__traceback__)
+            except BaseException:
+                pass
             acct_batch_ctx = None
         if tg_defer_ctx is not None:
-            tg_defer_ctx.__exit__(type(acct_exc), acct_exc, acct_exc.__traceback__)
+            try:
+                tg_defer_ctx.__exit__(type(occ_exc), occ_exc, occ_exc.__traceback__)
+            except BaseException:
+                pass
+            tg_defer_ctx = None
+        if _occ_try < _occ_max - 1:
+            time.sleep(0.15 * (_occ_try + 1))
+            continue
+        account_errors.append(f"{acct.get('name', acct.get('id', '?'))}: Cloud Vault OCC conflict after {_occ_max} attempts")
+        break
+      except Exception as acct_exc:
+        if acct_batch_ctx is not None:
+            try:
+                acct_batch_ctx.__exit__(type(acct_exc), acct_exc, acct_exc.__traceback__)
+            except BaseException:
+                pass
+            acct_batch_ctx = None
+        if tg_defer_ctx is not None:
+            try:
+                tg_defer_ctx.__exit__(type(acct_exc), acct_exc, acct_exc.__traceback__)
+            except BaseException:
+                pass
             tg_defer_ctx = None
         err_lbl = f"{acct.get('name', acct.get('id', '?'))}: {acct_exc}"
         account_errors.append(err_lbl)
@@ -4965,11 +5069,18 @@ def _run_bot_cycle_impl(
             )
         except Exception:
             pass
+        break
       finally:
         if acct_batch_ctx is not None:
-            acct_batch_ctx.__exit__(None, None, None)
+            try:
+                acct_batch_ctx.__exit__(None, None, None)
+            except BaseException:
+                pass
         if tg_defer_ctx is not None:
-            tg_defer_ctx.__exit__(None, None, None)
+            try:
+                tg_defer_ctx.__exit__(None, None, None)
+            except BaseException:
+                pass
 
     if inject_evaluations is None:
         seen_uids = {str(a.get("user_id") or "") for a in accounts if a.get("user_id")}
@@ -6289,7 +6400,7 @@ def build_live_analytics(
                     SELECT p.*
                     FROM bot_positions p
                     WHERE p.account_id IN ({ph}) AND p.status = 'CLOSED'
-                      AND (p.closed_at = '' OR p.closed_at >= ?)
+                      AND COALESCE(NULLIF(p.closed_at, ''), p.opened_at) >= ?
                       AND COALESCE(p.exit_reason, '') NOT IN ('MT5_OPEN_REJECTED', 'MT5_OPEN_EXPIRED_TTL', 'MT5_OPEN_UNACKED_EXPIRED')
                     ORDER BY p.closed_at DESC
                     """,
@@ -6527,7 +6638,7 @@ def handle_telegram_command(
                 eq_v = float(a.get("live_equity_usd") or a.get("equity_usd") or 0.0)
                 mb = a.get("mt5_bridge") or {}
                 ea_tag = (" · 🟢 EA" if mb.get("online") else " · 🔴 EA OFFLINE") if mb.get("configured") else ""
-                lines.append(f"  • {a['name']}: <code>${eq_v:,.2f}</code> (DD {float(a.get('current_dd_pct') or 0.0):.1f}%{ea_tag})")
+                lines.append(f"  • {html.escape(str(a['name']), quote=False)}: <code>${eq_v:,.2f}</code> (DD {float(a.get('current_dd_pct') or 0.0):.1f}%{ea_tag})")
         if vps["exness_live_total"] > 0:
             idle_d = vps["days_since_last_trade"]
             idle_txt = f"{idle_d}/30 ngày trống lệnh" if idle_d is not None else "chưa có dữ liệu"
@@ -6561,7 +6672,7 @@ def handle_telegram_command(
                 tp_p = float(r.get("take_profit_price") or 0.0)
                 tp_s = f" | TP <code>{tp_p:,.4f}</code>" if tp_p > 0 else ""
                 lines.append(
-                    f"{side_ic} <b>{r['symbol']}</b> [{r['account_mode']}] · {r['side']} x{float(r.get('leverage') or 1):g}\n"
+                    f"{side_ic} <b>{html.escape(str(r['symbol']), quote=False)}</b> [{html.escape(str(r['account_mode']), quote=False)}] · {html.escape(str(r['side']), quote=False)} x{float(r.get('leverage') or 1):g}\n"
                     f"   Vào <code>{float(r['entry_price']):,.4f}</code> → <code>{float(r['current_price']):,.4f}</code> · "
                     f"<b>{up:+,.2f}$ ({up_p:+.2f}%)</b>\n"
                     f"   SL <code>{sl_p:,.4f}</code>{tp_s}"
@@ -6595,15 +6706,15 @@ def handle_telegram_command(
         z = "LIVE" if any(_is_live_zone_account(a) for a in accts) else "TEST"
         plan = compute_rebalance_plan(user_id, zone=z)
         lines = [
-            f"<b>⚖️ KẾ HOẠCH REBALANCE V3.4 ({z} · {plan['weights_label']})</b>",
-            f"Tổng vốn: <b>${plan['total_usd']:,.2f}</b> · Chế độ: {plan['profile_short_label']}",
+            f"<b>⚖️ KẾ HOẠCH REBALANCE V3.4 ({html.escape(str(z), quote=False)} · {html.escape(str(plan['weights_label']), quote=False)})</b>",
+            f"Tổng vốn: <b>${plan['total_usd']:,.2f}</b> · Chế độ: {html.escape(str(plan['profile_short_label']), quote=False)}",
         ]
         for p in plan.get("pillars") or []:
-            lines.append(f"• {p['rank']} {p['label']}: <code>${p['current_usd']:,.2f}</code> ({p['current_pct']:.1f}% → {p['target_pct']:.1f}%)")
+            lines.append(f"• {html.escape(str(p['rank']), quote=False)} {html.escape(str(p['label']), quote=False)}: <code>${p['current_usd']:,.2f}</code> ({p['current_pct']:.1f}% → {p['target_pct']:.1f}%)")
         if plan.get("transfers"):
             lines.append("<b>Đề xuất chuyển:</b>")
             for t in plan["transfers"]:
-                lines.append(f"→ <code>${t['amount_usd']:,.2f}</code>: {t['from_label']} ⟶ {t['to_label']}")
+                lines.append(f"→ <code>${t['amount_usd']:,.2f}</code>: {html.escape(str(t['from_label']), quote=False)} ⟶ {html.escape(str(t['to_label']), quote=False)}")
         else:
             lines.append("✅ Danh mục đang bám sát tỷ trọng chuẩn — chưa cần điều chuyển.")
         reply = "\n".join(lines)
@@ -6616,7 +6727,7 @@ def handle_telegram_command(
         append_audit_log(user_id=user_id, event_type="TELEGRAM_CMD_RESUME", severity="INFO", summary="Đã BẬT LẠI Auto 24/7 qua lệnh /resume trên Telegram.")
         reply = "<b>▶️ ĐÃ BẬT LẠI BOT AUTO 24/7</b>\nBot sẽ tự động quét nến và giám sát vị thế ở chu kỳ tiếp theo!"
     else:
-        reply = f"Không nhận diện được lệnh <code>{cmd}</code>. Nhắn <code>/help</code> để xem danh sách lệnh."
+        reply = f"Không nhận diện được lệnh <code>{html.escape(cmd, quote=False)}</code>. Nhắn <code>/help</code> để xem danh sách lệnh."
 
     ok, msg = send_telegram_raw(tok, saved_cid, reply)
     return {"ok": bool(ok), "handled": True, "command": cmd, "message": msg}
@@ -6777,10 +6888,11 @@ def evaluate_vn_holdings(
 
         if df is not None and len(df) >= 15:
             d = df.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
-            # CRITICAL UNIT PARITY: data_provider.fetch_ohlcv multiplies VN stock OHLC by 1000 (full VND, e.g. 27500),
-            # whereas vn_holdings stores entry_price on thousands-VND chart scale (e.g. 27.5). Normalize cleanly!
+            # CRITICAL UNIT PARITY: data_provider.fetch_ohlcv ALWAYS multiplies non-index VN stock OHLC by 1000
+            # (full VND, including penny stocks < 1,000 VND!), whereas vn_holdings stores chart scale (thousands VND).
+            from_live_fetch = (inject_ohlcv is None)
             med_c = float(pd.to_numeric(d["close"], errors="coerce").median() or 0.0)
-            if med_c >= 500.0:
+            if from_live_fetch or med_c >= 500.0:
                 for col_px in ("open", "high", "low", "close"):
                     if col_px in d.columns:
                         d[col_px] = pd.to_numeric(d[col_px], errors="coerce") / 1000.0
@@ -6957,6 +7069,7 @@ def evaluate_vn_holdings(
             "be_lock_pct": be_lock_pct,
             "trail_atr_mult": trail_mult,
             "be_locked": be_locked,
+            "be_alerted": bool(int(r.get("be_alerted") or 0)),
             "newly_be_locked": hid in newly_be_locked_ids,
             "hard_close_sl": hard_close_sl,
             "be_trigger_price": be_trigger_price,
@@ -7050,7 +7163,9 @@ def format_vn_holdings_telegram_html(eval_res: Dict[str, Any], only_actionable: 
     if only_actionable:
         holdings = [
             h for h in holdings
-            if h["signal_code"].startswith("SELL_") or h["signal_code"] == "WARN_NEAR_STOP" or h.get("newly_be_locked")
+            if h["signal_code"].startswith("SELL_")
+            or h["signal_code"] == "WARN_NEAR_STOP"
+            or (h.get("be_locked") and not h.get("be_alerted"))
         ]
     vni_ic = "🟢 TĂNG (&gt;MA50)" if vni.get("is_bullish", True) else "🔴 PHÒNG THỦ (&lt;MA50)"
     vni_px = f" · {float(vni.get('close') or 0):,.1f} ({float(vni.get('diff_pct') or 0):+.1f}%)" if float(vni.get("close") or 0) > 0 else ""
@@ -7132,7 +7247,7 @@ def maybe_send_vn_holdings_eod_alert(
             ev_type = h["signal_code"]
         elif h["signal_code"] == "WARN_NEAR_STOP":
             ev_type = "WARN_NEAR_STOP"
-        elif h.get("newly_be_locked"):
+        elif h.get("be_locked") and not h.get("be_alerted"):
             ev_type = "BE_UNLOCKED"
         if not ev_type:
             continue
@@ -7148,7 +7263,10 @@ def maybe_send_vn_holdings_eod_alert(
     if ok and actionable:
         for h, ev_type in actionable:
             try:
-                update_vn_holding(h["id"], user_id, {"last_alert_date": vn_today, "last_alert_type": ev_type})
+                upd_al: Dict[str, Any] = {"last_alert_date": vn_today, "last_alert_type": ev_type}
+                if h.get("be_locked") and not h.get("be_alerted"):
+                    upd_al["be_alerted"] = True
+                update_vn_holding(h["id"], user_id, upd_al)
             except Exception:
                 pass
         append_audit_log(

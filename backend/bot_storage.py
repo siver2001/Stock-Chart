@@ -433,6 +433,7 @@ def init_bot_db() -> None:
                 buy_date TEXT NOT NULL,
                 peak_price REAL NOT NULL DEFAULT 0.0,
                 be_locked INTEGER NOT NULL DEFAULT 0,
+                be_alerted INTEGER NOT NULL DEFAULT 0,
                 sl_pct REAL NOT NULL DEFAULT 7.0,
                 be_trigger_pct REAL NOT NULL DEFAULT 5.0,
                 be_lock_pct REAL NOT NULL DEFAULT 0.5,
@@ -522,6 +523,11 @@ def init_bot_db() -> None:
             if col_name not in order_cols:
                 conn.execute(f"ALTER TABLE bot_orders ADD COLUMN {col_name} {col_def}")
 
+        vn_cols = {r["name"] for r in conn.execute("PRAGMA table_info(vn_holdings)").fetchall()}
+        if "be_alerted" not in vn_cols:
+            conn.execute("ALTER TABLE vn_holdings ADD COLUMN be_alerted INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE vn_holdings SET be_alerted = be_locked")
+
 
 # ---------------------------------------------------------------------------
 # Audit Logging (Append-Only Trail)
@@ -529,6 +535,16 @@ def init_bot_db() -> None:
 
 _MAX_AUDIT_LOGS = 300
 _MAX_CRON_AUDIT_LOGS = 60
+_MAX_CASHFLOW_AUDIT_LOGS = 500
+_CASHFLOW_AUDIT_EVENTS = (
+    "EXCHANGE_DEPOSIT_DETECTED",
+    "EXCHANGE_WITHDRAWAL_DETECTED",
+    "MT5_DEPOSIT_DETECTED",
+    "MT5_WITHDRAWAL_DETECTED",
+    "BALANCE_DEPOSIT",
+    "BALANCE_WITHDRAWAL",
+    "BALANCE_SET_BALANCE",
+)
 _MAX_SIGNALS = 300
 
 
@@ -567,17 +583,34 @@ def append_audit_log(
                 """,
                 (_MAX_CRON_AUDIT_LOGS,),
             )
-        # Global retention cap keeps SQLite + Supabase Free Tier tiny permanently (~100 KB)
+        # Global retention cap keeps SQLite + Supabase Free Tier tiny permanently (~100 KB),
+        # while exempting cashflow events so TWR Deposit/Withdrawal analytics survive >12 days!
+        cf_ph = ",".join("?" for _ in _CASHFLOW_AUDIT_EVENTS)
         conn.execute(
-            """
+            f"""
             DELETE FROM bot_audit_logs
-            WHERE id NOT IN (
+            WHERE event_type NOT IN ({cf_ph})
+              AND id NOT IN (
                 SELECT id FROM bot_audit_logs
+                WHERE event_type NOT IN ({cf_ph})
                 ORDER BY created_at DESC, rowid DESC LIMIT ?
             )
             """,
-            (_MAX_AUDIT_LOGS,),
+            (*_CASHFLOW_AUDIT_EVENTS, *_CASHFLOW_AUDIT_EVENTS, _MAX_AUDIT_LOGS),
         )
+        if event_type in _CASHFLOW_AUDIT_EVENTS:
+            conn.execute(
+                f"""
+                DELETE FROM bot_audit_logs
+                WHERE event_type IN ({cf_ph})
+                  AND id NOT IN (
+                    SELECT id FROM bot_audit_logs
+                    WHERE event_type IN ({cf_ph})
+                    ORDER BY created_at DESC, rowid DESC LIMIT ?
+                )
+                """,
+                (*_CASHFLOW_AUDIT_EVENTS, *_CASHFLOW_AUDIT_EVENTS, _MAX_CASHFLOW_AUDIT_LOGS),
+            )
     return {
         "id": log_id,
         "user_id": user_id,
@@ -2354,6 +2387,12 @@ def rollback_rejected_mt5_pyramid(account_id: str, position_id: str) -> bool:
             if cur_sl > be_sl_est and abs(cur_sl - pyr_sl_est) <= max(0.5, pyr_sl_est * 0.001):
                 cur_sl = be_sl_est
                 cur_csl = be_sl_est
+        elif sl_dist > 0 and str(pos["side"]).upper() == "SHORT":
+            pyr_sl_est = init_entry - 0.25 * sl_dist
+            be_sl_est = round(init_entry - 0.15 * sl_dist, 5)
+            if cur_sl > 0 and cur_sl < be_sl_est and abs(cur_sl - pyr_sl_est) <= max(0.5, pyr_sl_est * 0.001):
+                cur_sl = be_sl_est
+                cur_csl = be_sl_est
         conn.execute(
             """
             UPDATE bot_positions
@@ -2916,9 +2955,8 @@ def list_equity_snapshots(
         for aid, vals in by_date_acct.get(d, {}).items():
             latest_by_acct[aid] = vals
         total_eq = round(sum(v["equity_usd"] for v in latest_by_acct.values()), 2)
-        sum_peaks = round(sum(v["peak_equity_usd"] for v in latest_by_acct.values()), 2)
         total_open = sum(v["open_positions_count"] for v in latest_by_acct.values())
-        running_peak = max(running_peak, total_eq, sum_peaks)
+        running_peak = max(running_peak, total_eq)
         dd_pct = round(((total_eq - running_peak) / running_peak) * 100.0, 2) if running_peak > 0 else 0.0
         points.append({
             "date": d,
@@ -2934,10 +2972,13 @@ def list_equity_snapshots(
 # V3.6 VN Stock Holding Exit Assistant CRUD (Chandelier 2.0xATR + BE@+5% + T+2.5)
 # ---------------------------------------------------------------------------
 
+_VN_INDEX_BLACKLIST = {"VNINDEX", "VN30", "HNXINDEX", "HNX30", "UPCOMINDEX"}
+
+
 def _norm_vn_chart_price(price: float) -> float:
-    """Normalizes VND input (e.g. 27500 -> 27.50) to VNDIRECT chart scale (thousands VND)."""
+    """Normalizes VND input (e.g. 27500 -> 27.50, 700 -> 0.70) to VNDIRECT chart scale (thousands VND)."""
     p = float(price or 0.0)
-    if p >= 1000.0:
+    if p >= 500.0:
         p = p / 1000.0
     return round(max(0.0, p), 3)
 
@@ -2983,6 +3024,8 @@ def create_vn_holding(
 ) -> Dict[str, Any]:
     init_bot_db()
     sym = str(symbol or "").upper().strip()
+    if sym in _VN_INDEX_BLACKLIST:
+        raise ValueError(f"{sym} là chỉ số thị trường, không phải mã cổ phiếu giao dịch.")
     ep = _norm_vn_chart_price(entry_price)
     if not sym or ep <= 0 or float(qty or 0) <= 0:
         raise ValueError("Mã cổ phiếu, giá vốn và khối lượng phải hợp lệ (> 0).")
@@ -2998,12 +3041,12 @@ def create_vn_holding(
         conn.execute(
             """
             INSERT INTO vn_holdings (
-                id, user_id, symbol, entry_price, qty, buy_date, peak_price, be_locked,
+                id, user_id, symbol, entry_price, qty, buy_date, peak_price, be_locked, be_alerted,
                 sl_pct, be_trigger_pct, be_lock_pct, trail_atr_mult, status,
                 exit_price, exit_date, exit_reason, note, last_alert_date, last_alert_type,
                 created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'OPEN', 0.0, '', '', ?, '', '', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'OPEN', 0.0, '', '', ?, '', '', ?, ?)
             """,
             (
                 hid, user_id, sym, ep, float(qty), bdate, ep,
@@ -3029,7 +3072,10 @@ def update_vn_holding(
         return None
     updates: Dict[str, Any] = {}
     if "symbol" in fields and fields["symbol"]:
-        updates["symbol"] = str(fields["symbol"]).upper().strip()
+        sym_u = str(fields["symbol"]).upper().strip()
+        if sym_u in _VN_INDEX_BLACKLIST:
+            raise ValueError(f"{sym_u} là chỉ số thị trường, không phải mã cổ phiếu giao dịch.")
+        updates["symbol"] = sym_u
     if "entry_price" in fields and fields["entry_price"] is not None:
         ep = _norm_vn_chart_price(float(fields["entry_price"]))
         if ep > 0:
@@ -3056,6 +3102,8 @@ def update_vn_holding(
             updates["peak_price"] = float(updates.get("entry_price") or cur.get("entry_price") or 0.0)
         if "be_locked" not in fields:
             updates["be_locked"] = 0
+        if "be_alerted" not in fields:
+            updates["be_alerted"] = 0
         if "last_alert_date" not in fields:
             updates["last_alert_date"] = ""
         if "last_alert_type" not in fields:
@@ -3066,6 +3114,8 @@ def update_vn_holding(
             updates["peak_price"] = pk
     if "be_locked" in fields and fields["be_locked"] is not None:
         updates["be_locked"] = 1 if bool(fields["be_locked"]) else 0
+    if "be_alerted" in fields and fields["be_alerted"] is not None:
+        updates["be_alerted"] = 1 if bool(fields["be_alerted"]) else 0
     if "sl_pct" in fields and fields["sl_pct"] is not None:
         updates["sl_pct"] = max(1.0, min(float(fields["sl_pct"]), 30.0))
     if "be_trigger_pct" in fields and fields["be_trigger_pct"] is not None:

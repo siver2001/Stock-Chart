@@ -60,7 +60,11 @@ def get_mt5_contract_spec(symbol: str, market: str = "") -> Dict[str, Any]:
             "min_lot": 0.01,
             "max_lot": 50.0,
         }
-    if m in ("US_STOCK", "US_STOCKS") or (not s.endswith("USDT") and len(s) <= 5 and s.isalpha()):
+    if m in ("US_STOCK", "US_STOCKS") or (
+        not s.endswith("USDT")
+        and len(s) <= 6
+        and s.replace("-", "").replace(".", "").isalpha()
+    ):
         return {
             "mt5_base": s,
             "contract_size": 100.0,  # Exness MT5 US Stock CFD: 1.00 Lot = 100 shares (0.01 Lot = 1 share)
@@ -124,13 +128,17 @@ def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any
 
 
 def normalize_mt5_symbol(broker_symbol: str) -> str:
-    """Normalizes broker-suffixed MT5 symbols (e.g. XAUUSDm, XAUUSDc, XAUUSD.raw, AAPLm, BACm) -> canonical symbol."""
+    """Normalizes broker-suffixed MT5 symbols (e.g. XAUUSDm, XAUUSDc, XAUUSD.raw, AAPLm, Vm, BRK.Bm, BAC) -> canonical symbol."""
     raw = str(broker_symbol or "").strip()
+    # Preserve US share-class tickers (BRK-B, BRK-A, BF-B) BEFORE splitting on '.' or '-'!
+    m_sc = re.match(r"^(BRK|BF)[.\-]?(B|A)(?:[mcz]|[._][A-Za-z0-9]+)?$", raw)
+    if m_sc and not (m_sc.group(1) == "BF" and m_sc.group(2) == "A"):
+        return f"{m_sc.group(1)}-{m_sc.group(2)}"
     for sep in (".", "_", "-"):
         if sep in raw:
             raw = raw.split(sep, 1)[0]
-    # Strip lowercase Exness mini/cent/zero suffix BEFORE uppercasing so 'BAC' is NEVER mangled into 'BA' (Boeing)!
-    if len(raw) >= 3 and raw[-1] in ("m", "c", "z") and raw[:-1].isupper():
+    # Strip lowercase Exness mini/cent/zero suffix BEFORE uppercasing so 'BAC' stays 'BAC' while 'Vm' -> 'V'!
+    if len(raw) >= 2 and raw[-1] in ("m", "c", "z") and raw[:-1].isupper():
         raw = raw[:-1]
     s = raw.upper()
     if s.startswith("XAUUSD"):
@@ -339,35 +347,59 @@ string JsonEscape(string s) {{
 }}
 
 string ResolveBrokerSymbol(string canonical) {{
-   if(StringLen(InpSymbolSuffix) > 0) {{
-      string explicitSym = canonical + InpSymbolSuffix;
-      if(SymbolSelect(explicitSym, true)) return explicitSym;
+   string bases[3];
+   int baseCount = 1;
+   bases[0] = canonical;
+   if(StringFind(canonical, "-") > 0) {{
+      string dotVar = canonical;
+      StringReplace(dotVar, "-", ".");
+      string flatVar = canonical;
+      StringReplace(flatVar, "-", "");
+      bases[1] = dotVar;
+      bases[2] = flatVar;
+      baseCount = 3;
    }}
-   string candidates[6];
-   candidates[0] = canonical;
-   candidates[1] = canonical + "m";
-   candidates[2] = canonical + "c";
-   candidates[3] = canonical + ".raw";
-   candidates[4] = canonical + "z";
-   candidates[5] = canonical + "_i";
-   for(int i = 0; i < 6; i++) {{
-      if(SymbolSelect(candidates[i], true)) return candidates[i];
+   if(StringLen(InpSymbolSuffix) > 0) {{
+      for(int b = 0; b < baseCount; b++) {{
+         string explicitSym = bases[b] + InpSymbolSuffix;
+         if(SymbolSelect(explicitSym, true)) return explicitSym;
+      }}
+   }}
+   string suffixes[6];
+   suffixes[0] = "";
+   suffixes[1] = "m";
+   suffixes[2] = "c";
+   suffixes[3] = ".raw";
+   suffixes[4] = "z";
+   suffixes[5] = "_i";
+   for(int b = 0; b < baseCount; b++) {{
+      for(int i = 0; i < 6; i++) {{
+         string cand = bases[b] + suffixes[i];
+         if(SymbolSelect(cand, true)) return cand;
+      }}
    }}
    return canonical;
 }}
 
 string StripBrokerSuffix(string brokerSym) {{
    string s = brokerSym;
+   // Preserve share-class tickers (BRK.B / BRK-B / BRKB / BF.B / BF-B / BFB) before splitting on '.'
+   string up = s;
+   StringToUpper(up);
+   if(StringFind(up, "BRK.B") == 0 || StringFind(up, "BRK-B") == 0 || StringFind(up, "BRKB") == 0) return "BRK-B";
+   if(StringFind(up, "BRK.A") == 0 || StringFind(up, "BRK-A") == 0 || StringFind(up, "BRKA") == 0) return "BRK-A";
+   if(StringFind(up, "BF.B") == 0 || StringFind(up, "BF-B") == 0 || StringFind(up, "BFB") == 0) return "BF-B";
    int posDot = StringFind(s, ".");
    if(posDot > 0) s = StringSubstr(s, 0, posDot);
    int posUnd = StringFind(s, "_");
    if(posUnd > 0) s = StringSubstr(s, 0, posUnd);
-   // Strip lowercase Exness suffix 'm' / 'c' (e.g. AAPLm -> AAPL, XAUUSDm -> XAUUSD) BEFORE uppercasing
+   // Strip lowercase Exness suffix 'm' / 'c' / 'z' (e.g. AAPLm -> AAPL, Vm -> V, XAUUSDm -> XAUUSD) BEFORE uppercasing
    // so uppercase tickers ending in M/C like IBM or BAC stay intact!
    int n = StringLen(s);
-   if(n >= 3) {{
+   if(n >= 2) {{
       ushort lastCh = StringGetCharacter(s, n - 1);
-      if(lastCh == 'm' || lastCh == 'c' || lastCh == 'z') {{
+      ushort prevCh = StringGetCharacter(s, n - 2);
+      if((lastCh == 'm' || lastCh == 'c' || lastCh == 'z') && ((prevCh >= 'A' && prevCh <= 'Z') || (prevCh >= '0' && prevCh <= '9'))) {{
          s = StringSubstr(s, 0, n - 1);
       }}
    }}
@@ -393,9 +425,9 @@ double NormalizeLot(string sym, double rawLot) {{
    double maxLot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
    double stepLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
    if(stepLot <= 0) stepLot = 0.01;
-   double lots = MathFloor(rawLot / stepLot) * stepLot;
-   if(lots < minLot) lots = minLot;
-   if(lots > maxLot) lots = maxLot;
+   double lots = MathFloor(rawLot / stepLot + 1e-9) * stepLot;
+   if(minLot > 0.0 && lots < minLot) lots = minLot;
+   if(maxLot > 0.0 && lots > maxLot) lots = maxLot;
    int lotDigits = (stepLot < 1.0) ? MathMax(1, (int)MathRound(-MathLog10(stepLot))) : 0;
    return NormalizeDouble(lots, lotDigits);
 }}
@@ -597,7 +629,11 @@ void SendAck(string cmdId, bool ok, double fillPx, double fillLots, double actua
       JsonEscape(cmdId), (ok ? "true" : "false"), fillPx, fillLots, actualSl, actualTp, JsonEscape(errMsg)
    );
    string dummyResp;
-   PostJsonUtf8(url, headers, body, 8000, dummyResp);
+   for(int ackTry = 0; ackTry < 3; ackTry++) {{
+      int code = PostJsonUtf8(url, headers, body, 8000, dummyResp);
+      if(code == 200) break;
+      if(ackTry < 2) Sleep(500 * (ackTry + 1));
+   }}
 }}
 
 void ExecuteCommandObject(string cmdObj) {{
@@ -676,7 +712,7 @@ void ExecuteCommandObject(string cmdObj) {{
       }}
       if(slPrice > 0) slPrice = NormalizeDouble(slPrice, digits);
       if(tpPrice > 0) tpPrice = NormalizeDouble(tpPrice, digits);
-      // Never open a PYRAMID_ADD ticket with a looser SL than an already-protected base ticket!
+      // Never open a PYRAMID_ADD ticket with a looser SL than an already-protected base ticket (still clamped by minGap)!
       if(action == "PYRAMID_ADD" && slPrice > 0) {{
          for(int p0 = PositionsTotal() - 1; p0 >= 0; p0--) {{
             ulong tk0 = PositionGetTicket(p0);
@@ -686,6 +722,8 @@ void ExecuteCommandObject(string cmdObj) {{
                if(curSl0 > 0.0 && ((side == "LONG" && curSl0 > slPrice) || (side == "SHORT" && curSl0 < slPrice))) slPrice = curSl0;
             }}
          }}
+         if(side == "LONG" && bid > 0 && slPrice >= bid - minGap) slPrice = bid - minGap;
+         if(side == "SHORT" && ask > 0 && slPrice <= ask + minGap) slPrice = ask + minGap;
          slPrice = NormalizeDouble(slPrice, digits);
       }}
       double vol = NormalizeLot(sym, lots);
@@ -697,12 +735,22 @@ void ExecuteCommandObject(string cmdObj) {{
             bid = SymbolInfoDouble(sym, SYMBOL_BID);
             ask = SymbolInfoDouble(sym, SYMBOL_ASK);
             minGap = GetMinStopDistance(sym, bid, ask);
-            if(side == "LONG" && ask > 0 && slDist > 0) {{
-               slPrice = NormalizeDouble(MathMin(ask - MathMax(slDist, minGap), bid - minGap), digits);
-               if(action == "PYRAMID_ADD" && pyrFloorSl > 0 && pyrFloorSl < bid - minGap) slPrice = MathMax(slPrice, pyrFloorSl);
-            }} else if(side == "SHORT" && bid > 0 && slDist > 0) {{
-               slPrice = NormalizeDouble(MathMax(bid + MathMax(slDist, minGap), ask + minGap), digits);
-               if(action == "PYRAMID_ADD" && pyrFloorSl > 0 && pyrFloorSl > ask + minGap) slPrice = MathMin(slPrice, pyrFloorSl);
+            if(side == "LONG" && ask > 0) {{
+               if(slDist > 0) {{
+                  slPrice = NormalizeDouble(MathMin(ask - MathMax(slDist, minGap), bid - minGap), digits);
+                  if(action == "PYRAMID_ADD" && pyrFloorSl > 0 && pyrFloorSl < bid - minGap) slPrice = MathMax(slPrice, pyrFloorSl);
+               }} else if(slPrice > 0 && bid > 0 && slPrice >= bid - minGap) {{
+                  slPrice = NormalizeDouble(bid - minGap, digits);
+               }}
+               if(tpDist > 0) tpPrice = NormalizeDouble(MathMax(ask + MathMax(tpDist, minGap), ask + minGap), digits);
+            }} else if(side == "SHORT" && bid > 0) {{
+               if(slDist > 0) {{
+                  slPrice = NormalizeDouble(MathMax(bid + MathMax(slDist, minGap), ask + minGap), digits);
+                  if(action == "PYRAMID_ADD" && pyrFloorSl > 0 && pyrFloorSl > ask + minGap) slPrice = MathMin(slPrice, pyrFloorSl);
+               }} else if(slPrice > 0 && ask > 0 && slPrice <= ask + minGap) {{
+                  slPrice = NormalizeDouble(ask + minGap, digits);
+               }}
+               if(tpDist > 0) tpPrice = NormalizeDouble(MathMin(bid - MathMax(tpDist, minGap), bid - minGap), digits);
             }}
          }}
          if(side == "LONG") ok = g_trade.Buy(vol, sym, 0.0, slPrice, tpPrice, cmt);
@@ -785,8 +833,9 @@ void ExecuteCommandObject(string cmdObj) {{
    }}
    else if(action == "UPDATE_SL") {{
       // Update SL across ALL bot tickets on this symbol (supports risk-free Pyramiding!)
-      // Monotonic guard: NEVER loosen an existing protective SL & ignore no-op retcode 10025!
+      // Monotonic guard: NEVER loosen an existing protective SL & accept no-op retcode 10025!
       bool anyFound = false;
+      bool allOk = true;
       double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
@@ -804,7 +853,6 @@ void ExecuteCommandObject(string cmdObj) {{
             bool worse = (curSl > 0.0) && ((ptype == POSITION_TYPE_BUY && tkSl < curSl) || (ptype == POSITION_TYPE_SELL && tkSl > curSl));
             bool sameSl = (curSl > 0.0) && (MathAbs(tkSl - curSl) < MathMax(pt * 2.0, 1e-6));
             if(worse || sameSl) {{
-               ok = true;
                outSl = curSl;
                outTp = curTp;
                continue;
@@ -812,14 +860,19 @@ void ExecuteCommandObject(string cmdObj) {{
             bool modOk = false;
             for(int slTry = 0; slTry < 3; slTry++) {{
                modOk = g_trade.PositionModify(tk, tkSl, curTp);
-               if(modOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+               if(modOk || g_trade.ResultRetcode() == 10025) {{ modOk = true; break; }}
+               if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                Sleep(300);
             }}
-            if(modOk) {{ ok = true; outSl = tkSl; outTp = curTp; }}
-            else if(StringLen(err) == 0) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
+            if(modOk) {{ outSl = tkSl; outTp = curTp; }}
+            else {{
+               allOk = false;
+               if(StringLen(err) == 0) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
+            }}
          }}
       }}
       if(!anyFound) {{ ok = true; err = "Already closed on MT5"; }}
+      else ok = allOk;
    }}
    else if(action == "CLOSE") {{
       // Close ALL bot tickets on this symbol (base + pyramid tickets!) with transient requote retry!

@@ -941,34 +941,48 @@ export default function TradingViewWatchlist({
 
     loadQuotes(true)
     const globalOnlySyms = symbols.filter((s) => isGlobalSymbol(s))
-    const vnOpen = isVietnamMarketOpen()
 
-    // Poll ALL symbols every 3s during VN market hours (or every 25s outside VN hours)
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      loadQuotes(false)
-    }, vnOpen ? 3000 : 25000)
+    // Self-rescheduling timers dynamically re-evaluate isVietnamMarketOpen() on every tick
+    // so tabs kept open across 09:00 / 15:00 VN seamlessly switch between 3s and 25s polling!
+    let mainTimer = null
+    const scheduleMain = () => {
+      if (!isMounted) return
+      const vnOpenNow = isVietnamMarketOpen()
+      mainTimer = setTimeout(async () => {
+        if (!isMounted) return
+        if (typeof document === 'undefined' || !document.hidden) {
+          await loadQuotes(false)
+        }
+        scheduleMain()
+      }, vnOpenNow ? 3000 : 25000)
+    }
+    scheduleMain()
 
     // Keep 24/7 global markets (Crypto, Gold/Silver, Forex, US) crisp every 4s even when VN is closed
-    let globalInterval = null
+    let globalTimer = null
     let globalFetching = false
-    if (!vnOpen && globalOnlySyms.length > 0) {
-      globalInterval = setInterval(async () => {
-        if (globalFetching || (typeof document !== 'undefined' && document.hidden)) return
-        globalFetching = true
-        const seqAtStart = quoteFetchSeqRef.current
-        try {
-          const data = await fetchQuotes(globalOnlySyms)
-          if (isMounted && seqAtStart === quoteFetchSeqRef.current && data) {
-            applyQuoteChunk(data)
+    const scheduleGlobal = () => {
+      if (!isMounted || globalOnlySyms.length === 0) return
+      globalTimer = setTimeout(async () => {
+        if (!isMounted) return
+        if (!isVietnamMarketOpen() && !globalFetching && (typeof document === 'undefined' || !document.hidden)) {
+          globalFetching = true
+          const seqAtStart = quoteFetchSeqRef.current
+          try {
+            const data = await fetchQuotes(globalOnlySyms)
+            if (isMounted && seqAtStart === quoteFetchSeqRef.current && data) {
+              applyQuoteChunk(data)
+            }
+          } catch {
+            // silent ignore
+          } finally {
+            globalFetching = false
           }
-        } catch {
-          // silent ignore
-        } finally {
-          globalFetching = false
         }
+        scheduleGlobal()
       }, 4000)
     }
+    scheduleGlobal()
 
     const onVis = () => {
       if (!document.hidden && isMounted) loadQuotes(false)
@@ -980,8 +994,8 @@ export default function TradingViewWatchlist({
     return () => {
       isMounted = false
       isFetchingQuotesRef.current = false
-      clearInterval(interval)
-      if (globalInterval) clearInterval(globalInterval)
+      if (mainTimer) clearTimeout(mainTimer)
+      if (globalTimer) clearTimeout(globalTimer)
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)
       }
@@ -1508,8 +1522,8 @@ export default function TradingViewWatchlist({
       if (e.ctrlKey || e.metaKey || e.altKey) return
       const tag = (e.target?.tagName || '').toUpperCase()
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return
-      // Do not hijack arrow keys when any modal (SymbolSearch, Indicators, Settings, CloudSync) is open
-      if (document.querySelector('.tv-modal-backdrop')) return
+      // Do not hijack arrow keys when any modal, bot workspace, or mobile sheet is open
+      if (document.querySelector('.tv-modal-backdrop, .tv-bot-workspace, .tv-bot-modal-backdrop, .tv-mob-sheet-backdrop')) return
       if (!navigableSymbols || navigableSymbols.length === 0) return
 
       e.preventDefault()

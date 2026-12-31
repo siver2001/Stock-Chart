@@ -584,6 +584,7 @@ export const smiIndicator = {
   calc: (dataList, indicator) => {
     const kLen = Math.max(2, Number(indicator.calcParams[0]) || 10)
     const dLen = Math.max(2, Number(indicator.calcParams[1]) || 3)
+    const sigLen = Math.max(1, Number(indicator.calcParams[2]) || 3)
     const dRel = dataList.map((d, i) => {
       if (i < kLen - 1) return null
       let hi = -Infinity
@@ -607,7 +608,7 @@ export const smiIndicator = {
     const num = calcEma(calcEma(dRel, dLen), dLen)
     const den = calcEma(calcEma(hlDiff, dLen), dLen)
     const smi = dataList.map((_, i) => (num[i] != null && den[i] ? (num[i] / (den[i] / 2)) * 100 : null))
-    const sig = calcEma(smi, 10)
+    const sig = calcEma(smi, sigLen)
     return dataList.map((_, i) => (smi[i] != null ? { smi: smi[i], sig: sig[i], ob: 40, os: -40 } : {}))
   },
 }

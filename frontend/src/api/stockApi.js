@@ -260,11 +260,12 @@ export async function fetchLatest({ symbol, interval = '1D' }) {
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
 
-  // Fast browser-direct path for Binance Spot ONLY (other exchanges route via /api/latest)
+  // Fast browser-direct path for Binance Spot ONLY (perpetuals & other exchanges route via /api/latest)
   if (isCryptoSymbol(ticker)) {
     const hasPrefix = ticker.includes(':')
     const [pref, rawSym] = hasPrefix ? ticker.split(':', 2) : ['BINANCE', ticker]
-    const isBinanceSpot = pref === 'BINANCE' || pref === 'CRYPTO'
+    const isPerp = /(\.P|-?PERP)$/i.test(rawSym)
+    const isBinanceSpot = !isPerp && (pref === 'BINANCE' || pref === 'CRYPTO')
     const bInt = intKey === '1M' ? '1M' : intKey.toLowerCase()
     if (isBinanceSpot && BINANCE_REST_INTERVALS.has(bInt)) {
       try {

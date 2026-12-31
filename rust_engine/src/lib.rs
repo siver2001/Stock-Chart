@@ -122,6 +122,14 @@ fn ts_ms_to_ymd(ts_ms: i64) -> String {
     format!("{:04}-{:02}-{:02}", yr, m, d)
 }
 
+fn ts_ms_to_ymd_hm(ts_ms: i64) -> String {
+    let rem_ms = ts_ms.rem_euclid(86_400_000);
+    let total_min = rem_ms / 60_000;
+    let hh = total_min / 60;
+    let mm = total_min % 60;
+    format!("{} {:02}:{:02}", ts_ms_to_ymd(ts_ms), hh, mm)
+}
+
 fn calc_ema(vals: &[f64], length: usize, min_periods: usize) -> Vec<f64> {
     let n = vals.len();
     let mut out = vec![f64::NAN; n];
@@ -409,7 +417,7 @@ fn compute_supertrend(highs: &[f64], lows: &[f64], closes: &[f64], period: usize
     let mut lower_band = vec![0.0; n];
     let mut trend = vec![1i32; n];
     for i in 0..n {
-        if i + 1 < period {
+        if i == 0 || i + 1 < period {
             upper_band[i] = highs[i];
             lower_band[i] = lows[i];
             trend[i] = 1;
@@ -952,24 +960,31 @@ pub extern "C" fn run_backtest_json(
         valid_closes[valid_closes.len() / 2]
     };
 
-    let price_dec: i32 = if is_global && med_close < 20.0 {
-        4
-    } else if is_global || med_close < 5000.0 {
+    let price_dec: i32 = if is_global {
+        if med_close < 0.001 {
+            8
+        } else if med_close < 0.1 {
+            6
+        } else if med_close < 20.0 {
+            4
+        } else {
+            2
+        }
+    } else if med_close < 5000.0 {
         2
     } else {
         0
     };
     let money_dec: i32 = if is_global { 2 } else { 0 };
 
-    let price_scale = |p: f64| -> f64 {
-        if is_global {
-            1.0
-        } else if p < 500.0 {
-            1000.0
-        } else {
-            1.0
-        }
+    let fixed_price_scale: f64 = if is_global {
+        1.0
+    } else if med_close < 500.0 {
+        1000.0
+    } else {
+        1.0
     };
+    let price_scale = |_p: f64| -> f64 { fixed_price_scale };
 
     let mut cash = initial_capital;
     let mut shares = 0.0_f64;
@@ -1133,12 +1148,12 @@ pub extern "C" fn run_backtest_json(
                 } else {
                     "Stop Loss"
                 };
-                if sl_on_close {
+                if sl_on_close && !same_close {
                     pending_sell = true;
                     pending_sell_reason = reason_lbl.to_string();
                     wait_for_buy_reset = true;
                 } else {
-                    let fill_p = opens[i].min(sl_price);
+                    let fill_p = if sl_on_close { closes[i] } else { opens[i].min(sl_price) };
                     execute_sell(
                         i, fill_p, reason_lbl,
                         &mut cash, &mut shares, &mut entry_price, &mut entry_bar, &mut entry_ts, &mut entry_fee, &mut peak_price,
@@ -1331,7 +1346,7 @@ pub extern "C" fn run_backtest_json(
                     &mut cash, &mut shares, &mut entry_price, &mut entry_bar, &mut entry_ts, &mut entry_fee, &mut peak_price,
                 );
                 if let Some(last_eq) = eq_vals.last_mut() {
-                    *last_eq = round_py(cash + shares * closes[i], 0);
+                    *last_eq = round_np(cash + shares * closes[i] * fixed_price_scale, money_dec);
                 }
             } else {
                 pending_buy = true;
@@ -1346,10 +1361,10 @@ pub extern "C" fn run_backtest_json(
                         &mut trades,
                     );
                     if let Some(last_eq) = eq_vals.last_mut() {
-                        *last_eq = round_py(cash, 0);
+                        *last_eq = round_np(cash, money_dec);
                     }
                 }
-            } else {
+            } else if !pending_sell && (i_i32 - entry_bar + 1) >= min_hold_bars {
                 pending_sell = true;
                 pending_sell_reason = sell_reason;
                 pending_buy = false;
@@ -1472,8 +1487,8 @@ pub extern "C" fn run_backtest_json(
         let unreal = (closes[n - 1] - entry_price) * shares * last_scale - entry_fee;
         let _ = write!(
             out,
-            "{{\"entry_date\":\"{}\",\"shares\":{},\"entry_price\":{},\"current_price\":{},\"unrealized_pnl\":{}}}",
-            ts_ms_to_ymd(entry_ts),
+            "{{\"side\":\"LONG\",\"entry_date\":\"{}\",\"shares\":{},\"entry_price\":{},\"current_price\":{},\"unrealized_pnl\":{}}}",
+            if is_global { ts_ms_to_ymd_hm(entry_ts) } else { ts_ms_to_ymd(entry_ts) },
             if is_global { fmt_num(shares, 4) } else { format!("{}", shares as i64) },
             fmt_num(entry_price, price_dec),
             fmt_num(closes[n - 1], price_dec),
@@ -1491,11 +1506,11 @@ pub extern "C" fn run_backtest_json(
         let escaped_reason = t.exit_reason.replace('\\', "\\\\").replace('"', "\\\"");
         let _ = write!(
             out,
-            "{{\"entry_time\":{},\"exit_time\":{},\"entry_date\":\"{}\",\"exit_date\":\"{}\",\"shares\":{},\"entry_price\":{},\"exit_price\":{},\"fees_and_tax\":{},\"net_pnl\":{},\"pnl_pct\":{},\"holding_bars\":{},\"exit_reason\":\"{}\"}}",
+            "{{\"side\":\"LONG\",\"entry_time\":{},\"exit_time\":{},\"entry_date\":\"{}\",\"exit_date\":\"{}\",\"shares\":{},\"entry_price\":{},\"exit_price\":{},\"fees_and_tax\":{},\"net_pnl\":{},\"pnl_pct\":{},\"holding_bars\":{},\"exit_reason\":\"{}\"}}",
             t.entry_time,
             t.exit_time,
-            ts_ms_to_ymd(t.entry_time),
-            ts_ms_to_ymd(t.exit_time),
+            if is_global { ts_ms_to_ymd_hm(t.entry_time) } else { ts_ms_to_ymd(t.entry_time) },
+            if is_global { ts_ms_to_ymd_hm(t.exit_time) } else { ts_ms_to_ymd(t.exit_time) },
             if is_global { fmt_np(t.shares, 4) } else { format!("{}", t.shares as i64) },
             fmt_np(t.entry_price, price_dec),
             fmt_np(t.exit_price, price_dec),

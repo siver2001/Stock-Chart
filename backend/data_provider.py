@@ -228,6 +228,7 @@ _ENRICHED_VN_SYMBOLS: List[Dict[str, str]] = [
 
 ALL_CATALOG_SYMBOLS: List[Dict[str, str]] = _ENRICHED_VN_SYMBOLS + GLOBAL_SYMBOLS_CATALOG
 
+_VN_EXCHANGE_LOCK = threading.RLock()
 _VN_EXCHANGE_CACHE: Dict[str, Any] = {
     "ts": 0.0,
     "HOSE": [],
@@ -246,16 +247,17 @@ def _load_vn_exchange_listings(force: bool = False) -> Dict[str, List[Dict[str, 
     Fallback: Vietcap symbols/getAll API.
     """
     now = time.time()
-    if (
-        not force
-        and _VN_EXCHANGE_CACHE.get("HOSE")
-        and (now - float(_VN_EXCHANGE_CACHE.get("ts", 0.0))) < _VN_EXCHANGE_TTL
-    ):
-        return {
-            "HOSE": _VN_EXCHANGE_CACHE["HOSE"],
-            "HNX": _VN_EXCHANGE_CACHE["HNX"],
-            "UPCOM": _VN_EXCHANGE_CACHE["UPCOM"],
-        }
+    with _VN_EXCHANGE_LOCK:
+        if (
+            not force
+            and _VN_EXCHANGE_CACHE.get("HOSE")
+            and (now - float(_VN_EXCHANGE_CACHE.get("ts", 0.0))) < _VN_EXCHANGE_TTL
+        ):
+            return {
+                "HOSE": list(_VN_EXCHANGE_CACHE["HOSE"]),
+                "HNX": list(_VN_EXCHANGE_CACHE["HNX"]),
+                "UPCOM": list(_VN_EXCHANGE_CACHE["UPCOM"]),
+            }
 
     ssi_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -334,16 +336,18 @@ def _load_vn_exchange_listings(force: bool = False) -> Dict[str, List[Dict[str, 
             logger.debug(f"Vietcap fallback listing failed: {e}")
 
     if result["HOSE"] or result["HNX"]:
-        _VN_EXCHANGE_CACHE["ts"] = now
-        _VN_EXCHANGE_CACHE["HOSE"] = result["HOSE"]
-        _VN_EXCHANGE_CACHE["HNX"] = result["HNX"]
-        _VN_EXCHANGE_CACHE["UPCOM"] = result["UPCOM"]
-        # Dynamically register discovered VN tickers without hijacking explicit global US/ETF symbols
-        for ex_list in (result["HOSE"], result["HNX"], result["UPCOM"]):
-            for item in ex_list:
-                sym = item["symbol"]
-                if sym not in GLOBAL_BY_TICKER:
-                    _VN_KNOWN_TICKERS.add(sym)
+        with _VN_EXCHANGE_LOCK:
+            _VN_EXCHANGE_CACHE["HOSE"] = result["HOSE"]
+            _VN_EXCHANGE_CACHE["HNX"] = result["HNX"]
+            _VN_EXCHANGE_CACHE["UPCOM"] = result["UPCOM"]
+            # Dynamically register discovered VN tickers without hijacking explicit global US/ETF symbols
+            for ex_list in (result["HOSE"], result["HNX"], result["UPCOM"]):
+                for item in ex_list:
+                    sym = item["symbol"]
+                    if sym not in GLOBAL_BY_TICKER:
+                        _VN_KNOWN_TICKERS.add(sym)
+            # Publish timestamp strictly AFTER updating exchange lists so readers never observe torn state
+            _VN_EXCHANGE_CACHE["ts"] = now
 
     return result
 
@@ -352,9 +356,10 @@ def fetch_vn_index_group(group_name: str) -> List[str]:
     """Fetch live index constituents from SSI iBoard (VN100, VN30, HNX30). Cached 6h."""
     g = str(group_name or "").strip().upper()
     now = time.time()
-    cached_ts = float(_VN_EXCHANGE_CACHE["groups_ts"].get(g, 0.0))
-    if g in _VN_EXCHANGE_CACHE["groups"] and (now - cached_ts) < _VN_EXCHANGE_TTL:
-        return list(_VN_EXCHANGE_CACHE["groups"][g])
+    with _VN_EXCHANGE_LOCK:
+        cached_ts = float(_VN_EXCHANGE_CACHE["groups_ts"].get(g, 0.0))
+        if g in _VN_EXCHANGE_CACHE["groups"] and (now - cached_ts) < _VN_EXCHANGE_TTL:
+            return list(_VN_EXCHANGE_CACHE["groups"][g])
 
     ssi_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -372,11 +377,13 @@ def fetch_vn_index_group(group_name: str) -> List[str]:
                 if len(sym) == 3 and sym.isalpha() and sym not in seen:
                     seen.add(sym)
                     syms.append(sym)
-                    if sym not in GLOBAL_BY_TICKER:
-                        _VN_KNOWN_TICKERS.add(sym)
             if syms:
-                _VN_EXCHANGE_CACHE["groups"][g] = syms
-                _VN_EXCHANGE_CACHE["groups_ts"][g] = now
+                with _VN_EXCHANGE_LOCK:
+                    for sym in syms:
+                        if sym not in GLOBAL_BY_TICKER:
+                            _VN_KNOWN_TICKERS.add(sym)
+                    _VN_EXCHANGE_CACHE["groups"][g] = syms
+                    _VN_EXCHANGE_CACHE["groups_ts"][g] = now
                 return list(syms)
     except Exception as e:
         logger.debug(f"SSI group {g} fetch failed: {e}")
@@ -910,30 +917,33 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     missing_syms: List[str] = []
     seen = set()
 
-    for s in symbols:
-        sym = s.strip().upper()
-        if not sym or sym in seen:
-            continue
-        seen.add(sym)
-        cached = _QUOTES_CACHE.get(sym)
-        if cached and cached[0] > now:
-            results[sym] = cached[1].copy()
-        else:
-            missing_syms.append(sym)
+    with _CACHE_LOCK:
+        for s in symbols:
+            sym = s.strip().upper()
+            if not sym or sym in seen:
+                continue
+            seen.add(sym)
+            cached = _QUOTES_CACHE.get(sym)
+            if cached and cached[0] > now:
+                results[sym] = cached[1].copy()
+            else:
+                missing_syms.append(sym)
 
     if not missing_syms:
         return results
 
     now_ts = int(now)
     from_ts = now_ts - 7 * 86400
-    # Align daily live quote timestamp to VN trading day 00:00:00 UTC (matches VNDIRECT DChart)
-    vn_dt = datetime.utcfromtimestamp(now_ts + 7 * 3600)
-    day_ts_ms = int(datetime(vn_dt.year, vn_dt.month, vn_dt.day).timestamp()) * 1000
-    try:
-        from datetime import timezone
-        day_ts_ms = int(datetime(vn_dt.year, vn_dt.month, vn_dt.day, tzinfo=timezone.utc).timestamp()) * 1000
-    except Exception:
-        pass
+    # Align daily live quote timestamp to latest VN trading day 00:00:00 UTC (never stamp phantom Sat/Sun bars!)
+    vn_dt = datetime.fromtimestamp(now_ts + 7 * 3600, tz=timezone.utc)
+    if vn_dt.weekday() == 5:  # Saturday -> Friday
+        vn_dt = vn_dt - timedelta(days=1)
+    elif vn_dt.weekday() == 6:  # Sunday -> Friday
+        vn_dt = vn_dt - timedelta(days=2)
+    is_vn_premarket = vn_dt.hour < 9
+    prev_bday_dt = vn_dt - timedelta(days=(3 if vn_dt.weekday() == 0 else 1))
+    day_ts_ms = int(datetime(vn_dt.year, vn_dt.month, vn_dt.day, tzinfo=timezone.utc).timestamp()) * 1000
+    prev_bday_ts_ms = int(datetime(prev_bday_dt.year, prev_bday_dt.month, prev_bday_dt.day, tzinfo=timezone.utc).timestamp()) * 1000
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -987,6 +997,7 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                 diff = round(last_c - ref_price, 0)
                 pct = round((diff / ref_price * 100.0), 2) if ref_price != 0 else 0.0
 
+                q_ts_ms = prev_bday_ts_ms if (is_vn_premarket and open_raw <= 0 and last_v <= 0) else day_ts_ms
                 chunk_res[sym] = {
                     "symbol": sym,
                     "close": last_c,
@@ -994,7 +1005,7 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                     "high": last_h,
                     "low": last_l,
                     "volume": last_v,
-                    "timestamp": day_ts_ms,
+                    "timestamp": q_ts_ms,
                     "ref_price": ref_price,
                     "change": diff,
                     "pct_change": pct,
@@ -1034,7 +1045,7 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                     "high": max(last_c, ref_price),
                     "low": min(last_c, ref_price),
                     "volume": last_v,
-                    "timestamp": day_ts_ms,
+                    "timestamp": prev_bday_ts_ms if (is_vn_premarket and last_v <= 0) else day_ts_ms,
                     "ref_price": ref_price,
                     "change": diff,
                     "pct_change": pct,
@@ -1113,8 +1124,10 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
         except Exception as e:
             logger.debug(f"Direct quote fetch failed for {sym}: {e}")
 
-        if sym in _QUOTES_CACHE:
-            return sym, _QUOTES_CACHE[sym][1].copy()
+        with _CACHE_LOCK:
+            stale_q = _QUOTES_CACHE.get(sym)
+        if stale_q:
+            return sym, stale_q[1].copy()
 
         try:
             bench_price = REAL_BENCHMARK_PRICES.get(sym)
@@ -1185,10 +1198,11 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     if crypto_missing:
         try:
             crypto_res = fetch_binance_quotes(crypto_missing)
-            for sym, q_data in crypto_res.items():
-                if q_data:
-                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
-                    results[sym] = q_data
+            with _CACHE_LOCK:
+                for sym, q_data in crypto_res.items():
+                    if q_data:
+                        _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                        results[sym] = q_data
         except Exception as e:
             logger.debug(f"Crypto bulk quote error: {e}")
 
@@ -1198,7 +1212,9 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
             return orig, fetch_exchange_crypto_quote(exch, orig, p_sym)
 
         with ThreadPoolExecutor(max_workers=min(len(alt_crypto_missing), 8)) as executor:
-            for sym, q_data in executor.map(_fetch_alt_crypto, alt_crypto_missing):
+            fetched_alt = list(executor.map(_fetch_alt_crypto, alt_crypto_missing))
+        with _CACHE_LOCK:
+            for sym, q_data in fetched_alt:
                 if q_data:
                     _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
                     results[sym] = q_data
@@ -1231,7 +1247,9 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
             return orig, fetch_yahoo_quote(orig, exness_to_yahoo_symbol(canon))
 
         with ThreadPoolExecutor(max_workers=min(len(exness_missing), 6)) as executor:
-            for sym, q_data in executor.map(_fetch_exness_quote, exness_missing):
+            fetched_ex = list(executor.map(_fetch_exness_quote, exness_missing))
+        with _CACHE_LOCK:
+            for sym, q_data in fetched_ex:
                 if q_data:
                     _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
                     results[sym] = q_data
@@ -1242,7 +1260,9 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
             return orig, fetch_yahoo_quote(orig, y_sym)
 
         with ThreadPoolExecutor(max_workers=min(len(yahoo_missing), 12)) as executor:
-            for sym, q_data in executor.map(_fetch_one_yahoo, yahoo_missing):
+            fetched_yh = list(executor.map(_fetch_one_yahoo, yahoo_missing))
+        with _CACHE_LOCK:
+            for sym, q_data in fetched_yh:
                 if q_data:
                     _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
                     results[sym] = q_data
@@ -1263,10 +1283,11 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
                 for fut in futures:
                     try:
                         fetched_map = fut.result()
-                        for sym, q_data in fetched_map.items():
-                            if sym in seen and q_data:
-                                _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
-                                results[sym] = q_data
+                        with _CACHE_LOCK:
+                            for sym, q_data in fetched_map.items():
+                                if sym in seen and q_data:
+                                    _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
+                                    results[sym] = q_data
                     except Exception as e:
                         logger.debug(f"Bulk future error: {e}")
 
@@ -1275,7 +1296,9 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     if remaining_syms:
         max_workers = min(len(remaining_syms), 20)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for sym, q_data in executor.map(_fetch_one_quote, remaining_syms):
+            fetched_rem = list(executor.map(_fetch_one_quote, remaining_syms))
+        with _CACHE_LOCK:
+            for sym, q_data in fetched_rem:
                 if q_data:
                     if not q_data.get("is_demo"):
                         _QUOTES_CACHE[sym] = (now + CACHE_TTL_QUOTES, q_data)
@@ -1302,10 +1325,10 @@ def fetch_ohlcv(
     norm_interval = _normalize_interval(interval)
     now_ts = int(time.time())
 
-    # Calculate epoch seconds from_ts and to_ts
+    # Calculate epoch seconds from_ts and to_ts (+86399 stays strictly within end_date UTC, no next-day leak!)
     if end_date:
         try:
-            to_ts = int(datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400
+            to_ts = int(datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86399
         except Exception:
             to_ts = now_ts
     elif bypass_cache:
@@ -1427,7 +1450,8 @@ def fetch_ohlcv(
             with _CACHE_LOCK:
                 _CACHE[cache_key] = (now + ttl, live_df)
             _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
-        if norm_interval == "1D" and len(live_df) >= 1:
+        # Only populate live _QUOTES_CACHE when fetching current window (never pollute live quotes from historical backtest/scroll!)
+        if norm_interval == "1D" and len(live_df) >= 1 and (end_date is None or to_ts >= now_ts - 86400):
             try:
                 last_bar = live_df.iloc[-1]
                 c_val = float(last_bar["close"])
@@ -1435,18 +1459,20 @@ def fetch_ohlcv(
                 ref_val = float(live_df.iloc[-2]["close"]) if len(live_df) >= 2 else o_val
                 diff_val = round(c_val - ref_val, 2)
                 pct_val = round(diff_val / ref_val * 100.0, 2) if ref_val != 0 else 0.0
-                _QUOTES_CACHE[symbol] = (now + CACHE_TTL_QUOTES, {
-                    "symbol": symbol,
-                    "close": c_val,
-                    "open": o_val,
-                    "high": float(last_bar["high"]),
-                    "low": float(last_bar["low"]),
-                    "volume": float(last_bar["volume"]),
-                    "timestamp": int(last_bar["timestamp"]),
-                    "ref_price": ref_val,
-                    "change": diff_val,
-                    "pct_change": pct_val,
-                })
+                with _CACHE_LOCK:
+                    _QUOTES_CACHE[symbol] = (now + CACHE_TTL_QUOTES, {
+                        "symbol": symbol,
+                        "close": c_val,
+                        "open": o_val,
+                        "high": float(last_bar["high"]),
+                        "low": float(last_bar["low"]),
+                        "volume": float(last_bar["volume"]),
+                        "timestamp": int(last_bar["timestamp"]),
+                        "ref_price": ref_val,
+                        "change": diff_val,
+                        "pct_change": pct_val,
+                    })
+                _prune_cache(_QUOTES_CACHE, _MAX_QUOTES_CACHE_ENTRIES)
             except Exception:
                 pass
         return live_df.copy(), "vndirect:live"
@@ -1457,8 +1483,8 @@ def fetch_ohlcv(
         for src in ["VCI", "TCBS"]:
             try:
                 stock = Vnstock().stock(symbol=symbol, source=src)
-                s_date = datetime.fromtimestamp(from_ts).strftime("%Y-%m-%d")
-                e_date = datetime.fromtimestamp(to_ts).strftime("%Y-%m-%d")
+                s_date = datetime.fromtimestamp(from_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+                e_date = datetime.fromtimestamp(to_ts, tz=timezone.utc).strftime("%Y-%m-%d")
                 raw = stock.quote.history(start=s_date, end=e_date, interval=norm_interval)
                 if raw is not None and not raw.empty:
                     col_map = {c.lower(): c for c in raw.columns}
@@ -1473,7 +1499,7 @@ def fetch_ohlcv(
                         "volume": pd.to_numeric(raw[col_map["volume"]], errors="coerce").fillna(0),
                     }).dropna(subset=["open", "high", "low", "close"])
 
-                    if symbol not in ("VNINDEX", "VN30", "HNXINDEX", "UPCOMINDEX"):
+                    if symbol not in _INDEX_SYMBOLS:
                         if out["close"].median() < 500:
                             for col in ("open", "high", "low", "close"):
                                 out[col] = (out[col] * 1000.0).round(0)
@@ -1484,7 +1510,11 @@ def fetch_ohlcv(
                         for col in ("open", "high", "low", "close"):
                             out[col] = out[col].round(2)
 
-                    _CACHE[cache_key] = (now + CACHE_TTL_DAILY, out)
+                    out = out.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
+                    if not bypass_cache:
+                        with _CACHE_LOCK:
+                            _CACHE[cache_key] = (now + CACHE_TTL_DAILY, out)
+                        _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
                     return out.copy(), f"vnstock:{src}"
             except Exception:
                 continue
@@ -1495,9 +1525,12 @@ def fetch_ohlcv(
     if end_date and to_ts < now_ts - 7 * 86400:
         return pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume"]), "vndirect:empty"
 
-    # Fallback to realistic generator with real prices & current dates on live outage
-    s_date = datetime.fromtimestamp(from_ts).strftime("%Y-%m-%d")
-    e_date = datetime.fromtimestamp(to_ts).strftime("%Y-%m-%d")
+    # Fallback to realistic generator with real prices & current dates on live outage (never poison cache on bypass_cache!)
+    s_date = datetime.fromtimestamp(from_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    e_date = datetime.fromtimestamp(to_ts, tz=timezone.utc).strftime("%Y-%m-%d")
     demo_df = generate_demo_ohlcv(symbol, s_date, e_date, norm_interval)
-    _CACHE[cache_key] = (now + 60, demo_df)
+    if not bypass_cache:
+        with _CACHE_LOCK:
+            _CACHE[cache_key] = (now + 10, demo_df)
+        _prune_cache(_CACHE, _MAX_OHLCV_CACHE_ENTRIES)
     return demo_df.copy(), "demo_fallback"

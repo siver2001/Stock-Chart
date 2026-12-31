@@ -56,7 +56,7 @@ export const volumeProfileIndicator = {
     }
   },
 
-  draw: ({ ctx, kLineDataList, visibleRange, bounding, yAxis }) => {
+  draw: ({ ctx, kLineDataList, visibleRange, bounding, yAxis, indicator }) => {
     if (!kLineDataList || kLineDataList.length === 0) return true
 
     const { from, to } = visibleRange
@@ -79,8 +79,10 @@ export const volumeProfileIndicator = {
 
     if (minPrice >= maxPrice || totalVol <= 0) return true
 
-    // 2. Chia các phân vùng giá (Buckets)
-    const rowCount = 36
+    // 2. Chia các phân vùng giá (Buckets) theo calcParams người dùng tùy chỉnh
+    const params = Array.isArray(indicator?.calcParams) ? indicator.calcParams : [36, 70]
+    const rowCount = Math.max(10, Math.min(100, Math.round(Number(params[0]) || 36)))
+    const vaPct = Math.max(10, Math.min(95, Number(params[1]) || 70))
     const step = (maxPrice - minPrice) / rowCount
     const buckets = Array.from({ length: rowCount }, (_, idx) => ({
       low: minPrice + idx * step,
@@ -118,8 +120,8 @@ export const volumeProfileIndicator = {
     })
     const pocPrice = buckets[pocIdx].mid
 
-    // 5. Tính Value Area (70% Volume xung quanh POC)
-    const targetVol = totalVol * 0.70
+    // 5. Tính Value Area (mặc định 70% Volume xung quanh POC)
+    const targetVol = totalVol * (vaPct / 100)
     let curVaVol = buckets[pocIdx].totalVol
     let vaLowIdx = pocIdx
     let vaHighIdx = pocIdx
@@ -136,6 +138,14 @@ export const volumeProfileIndicator = {
         curVaVol += buckets[vaLowIdx].totalVol
       } else {
         break
+      }
+    }
+
+    if (indicator) {
+      indicator.profileMeta = {
+        pocPrice,
+        vahPrice: buckets[vaHighIdx].high,
+        valPrice: buckets[vaLowIdx].low,
       }
     }
 

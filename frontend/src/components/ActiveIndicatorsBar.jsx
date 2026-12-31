@@ -171,6 +171,17 @@ function IndicatorLegendRow({
         }
       } catch {}
 
+      const prec = indInstance.precision ?? 2
+      const fmtVal = (v) => {
+        if (indInstance.shouldFormatBigNumber) {
+          const av = Math.abs(v)
+          if (av >= 1e9) return `${(v / 1e9).toFixed(2)}B`
+          if (av >= 1e6) return `${(v / 1e6).toFixed(2)}M`
+          if (av >= 1e3) return `${(v / 1e3).toFixed(1)}K`
+        }
+        return formatNumber(v, prec)
+      }
+
       const vals = []
       figures.forEach((fig, fIdx) => {
         const val = row[fig.key]
@@ -180,9 +191,10 @@ function IndicatorLegendRow({
           if (fig.key === 'macd') {
             color = val >= 0 ? '#089981' : '#f23645'
           }
+          const cleanTitle = (fig.title || '').replace(/:\s*$/, '')
           vals.push({
-            title: fig.title ? `${fig.title}: ` : '',
-            value: formatNumber(val, indInstance.precision || 2),
+            title: cleanTitle ? `${cleanTitle}: ` : '',
+            value: fmtVal(val),
             color,
           })
         }

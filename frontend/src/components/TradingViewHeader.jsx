@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   Search,
   CandlestickChart,
@@ -110,10 +110,30 @@ export default function TradingViewHeader({
   chartLayout = '1',
   onChangeChartLayout,
 }) {
-  const [showPeriodDropdown, setShowPeriodDropdown] = useState(false)
-  const [showChartTypeDropdown, setShowChartTypeDropdown] = useState(false)
-  const [showPresetDropdown, setShowPresetDropdown] = useState(false)
-  const [showLayoutDropdown, setShowLayoutDropdown] = useState(false)
+  const [openMenu, setOpenMenu] = useState(null) // null | 'period' | 'chartType' | 'preset' | 'layout'
+  const headerRef = useRef(null)
+  const showPeriodDropdown = openMenu === 'period'
+  const showChartTypeDropdown = openMenu === 'chartType'
+  const showPresetDropdown = openMenu === 'preset'
+  const showLayoutDropdown = openMenu === 'layout'
+
+  useEffect(() => {
+    if (!openMenu) return
+    const onDocMouseDown = (e) => {
+      if (headerRef.current && !headerRef.current.contains(e.target)) {
+        setOpenMenu(null)
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setOpenMenu(null)
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openMenu])
 
   // Starred / Pinned favorite timeframes
   const [favPeriodTexts, setFavPeriodTexts] = useState(() => {
@@ -252,7 +272,7 @@ export default function TradingViewHeader({
   const isCurrentInTopbar = topbarPeriods.some((p) => isPeriodActive(p))
 
   return (
-    <header className="tv-header">
+    <header ref={headerRef} className="tv-header">
       {/* Left: Brand & Symbol */}
       <div className="tv-header-left">
         <div className="tv-brand">
@@ -306,7 +326,7 @@ export default function TradingViewHeader({
           <div className="tv-dropdown-wrap">
             <button
               className={`tv-period-btn tv-dropdown-arrow-btn ${showPeriodDropdown ? 'open' : ''}`}
-              onClick={() => setShowPeriodDropdown((s) => !s)}
+              onClick={() => setOpenMenu((m) => (m === 'period' ? null : 'period'))}
               title="Mở tất cả khung thời gian (Phút, Giờ, Ngày, Tuần, Tháng, Tùy chỉnh...)"
             >
               <Clock size={13} style={{ marginRight: 2 }} />
@@ -332,7 +352,7 @@ export default function TradingViewHeader({
                               className={`tv-tf-card ${isActive ? 'active' : ''}`}
                               onClick={() => {
                                 onPeriodChange(p)
-                                setShowPeriodDropdown(false)
+                                setOpenMenu(null)
                               }}
                             >
                               <span className="tv-tf-name">{p.text}</span>
@@ -395,14 +415,14 @@ export default function TradingViewHeader({
         <div className="tv-dropdown-wrap">
           <button
             className="tv-tool-btn"
-            onClick={() => setShowChartTypeDropdown((s) => !s)}
+            onClick={() => setOpenMenu((m) => (m === 'chartType' ? null : 'chartType'))}
             title="Kiểu biểu đồ (Nến, Thanh, Đường, Vùng)"
           >
             <CandlestickChart size={16} />
             <ChevronDown size={11} className="tv-icon-dim" />
           </button>
           {showChartTypeDropdown && (
-            <div className="tv-dropdown-menu" onClick={() => setShowChartTypeDropdown(false)}>
+            <div className="tv-dropdown-menu" onClick={() => setOpenMenu(null)}>
               {chartTypes.map((t) => (
                 <button
                   key={t.id}
@@ -435,7 +455,7 @@ export default function TradingViewHeader({
         <div className="tv-dropdown-wrap">
           <button
             className="tv-tool-btn"
-            onClick={() => setShowPresetDropdown((s) => !s)}
+            onClick={() => setOpenMenu((m) => (m === 'preset' ? null : 'preset'))}
             title="Bộ mẫu chỉ báo (Presets)"
           >
             <Layers size={14} />
@@ -443,7 +463,7 @@ export default function TradingViewHeader({
             <ChevronDown size={11} className="tv-icon-dim" />
           </button>
           {showPresetDropdown && (
-            <div className="tv-dropdown-menu tv-preset-menu" onClick={() => setShowPresetDropdown(false)}>
+            <div className="tv-dropdown-menu tv-preset-menu" onClick={() => setOpenMenu(null)}>
               <div className="tv-dropdown-header">Bộ mẫu chỉ báo khuyên dùng</div>
               {presets.map((pr) => (
                 <button
@@ -544,13 +564,13 @@ export default function TradingViewHeader({
         <div className="tv-dropdown-wrap">
           <button
             className={`tv-icon-btn ${chartLayout !== '1' ? 'active' : ''}`}
-            onClick={() => setShowLayoutDropdown((v) => !v)}
+            onClick={() => setOpenMenu((m) => (m === 'layout' ? null : 'layout'))}
             title="Bố cục Đa biểu đồ (1 / 2 / 4 khung)"
           >
             <LayoutGrid size={16} />
           </button>
           {showLayoutDropdown && (
-            <div className="tv-dropdown-menu tv-layout-menu" onClick={() => setShowLayoutDropdown(false)}>
+            <div className="tv-dropdown-menu tv-layout-menu" onClick={() => setOpenMenu(null)}>
               <div className="tv-dropdown-header">Bố cục Biểu đồ</div>
               {[
                 { id: '1', label: '1 Biểu đồ (Mặc định)' },

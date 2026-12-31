@@ -329,8 +329,11 @@ export class VNStockDatafeed {
     }
 
     const [tickerPrefix, rawTickerBase] = ticker.includes(':') ? ticker.split(':', 2) : ['BINANCE', ticker]
-    const isBinanceSpot = isCryptoSymbol(ticker) && (tickerPrefix === 'BINANCE' || tickerPrefix === 'CRYPTO')
-    const isBinanceFutures = isCryptoSymbol(ticker) && (tickerPrefix === 'BINANCEF' || tickerPrefix === 'BINANCE_FUTURES' || tickerPrefix === 'BINANCEPERP')
+    const hasPerpSuffix = /(\.P|-?PERP)$/i.test(rawTickerBase)
+    const isBinanceFutures =
+      isCryptoSymbol(ticker) &&
+      (tickerPrefix === 'BINANCEF' || tickerPrefix === 'BINANCE_FUTURES' || tickerPrefix === 'BINANCEPERP' || (hasPerpSuffix && (tickerPrefix === 'BINANCE' || tickerPrefix === 'CRYPTO')))
+    const isBinanceSpot = isCryptoSymbol(ticker) && !isBinanceFutures && (tickerPrefix === 'BINANCE' || tickerPrefix === 'CRYPTO')
     const wsTf = (isBinanceSpot || isBinanceFutures) ? toBinanceWsInterval(interval) : null
     const wsBaseUrl = isBinanceFutures ? 'wss://fstream.binance.com/ws' : 'wss://stream.binance.com:9443/ws'
     const cleanWsSym = rawTickerBase.replace(/(\.P|-?PERP)$/i, '').replace(/[-/]/g, '')

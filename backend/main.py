@@ -8,15 +8,17 @@ import re
 from typing import Optional, List
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from data_provider import search_symbols, fetch_ohlcv, fetch_live_quotes
 from backtester import BacktestConfig, run_backtest
 from screener import run_signal_screener, rank_strategies_for_symbol, get_vni_regime_data
 from bot_router import bot_router
 from bot_scheduler import start_bot_scheduler
+from bot_storage import VaultOccConflictError
 
 _IS_PROD = (
     os.environ.get("VERCEL") == "1"
@@ -83,6 +85,17 @@ async def _security_headers_middleware(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
     return response
 
+@app.exception_handler(VaultOccConflictError)
+async def _vault_occ_conflict_handler(request: Request, exc: VaultOccConflictError):
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "Xung đột đồng bộ Cloud Vault tạm thời, vui lòng thử lại sau vài giây.",
+            "retryable": True,
+        },
+    )
+
+
 router = APIRouter()
 
 _VALID_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^=:/-]{1,36}$")
@@ -98,6 +111,7 @@ def _clean_symbol_param(raw: str, default: str = "VNINDEX") -> str:
 
 
 class BacktestRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     symbol: str = Field(default="MWG", description="Mã cổ phiếu VN (VD: MWG, FPT, VCB)")
     start_date: str = Field(default="2023-01-01")
     end_date: str = Field(default="2026-11-01")
@@ -203,14 +217,23 @@ def get_history(
 
         start_date = None
         end_date = None
+        f_ms = None
+        t_ms = None
         if f_val:
             sec = f_val / 1000.0 if f_val > 10_000_000_000 else float(f_val)
+            f_ms = int(round(sec * 1000.0))
             start_date = datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%d")
         if t_val:
             sec = t_val / 1000.0 if t_val > 10_000_000_000 else float(t_val)
+            t_ms = int(round(sec * 1000.0))
             end_date = datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%d")
 
         df, _ = fetch_ohlcv(symbol=sym_str, start_date=start_date, end_date=end_date, interval=int_str)
+        if not df.empty and not is_dwm:
+            if f_ms is not None:
+                df = df[df["timestamp"] >= f_ms]
+            if t_ms is not None:
+                df = df[df["timestamp"] <= t_ms]
         return df.to_dict(orient="records")
     except HTTPException:
         raise
@@ -281,9 +304,11 @@ def get_latest(
 
         diff = c - ref_price
         pct = (diff / ref_price * 100.0) if ref_price != 0 else 0.0
+        abs_c = abs(c)
+        chg_dec = 8 if abs_c < 0.001 else (6 if abs_c < 0.1 else (5 if abs_c < 20 else 2))
 
         last_bar["ref_price"] = ref_price
-        last_bar["change"] = round(diff, 2)
+        last_bar["change"] = round(diff, chg_dec)
         last_bar["pct_change"] = round(pct, 2)
         return last_bar
     except HTTPException:
@@ -451,6 +476,7 @@ def post_backtest(req: BacktestRequest):
 
 
 class ScreenerRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     symbols: List[str] = Field(default_factory=list)
     universe: str = Field(default="VN_ALL")
     indicators: List[str] = Field(default_factory=lambda: ["OBV", "WR"])
@@ -479,6 +505,7 @@ class ScreenerRequest(BaseModel):
 
 
 class RankStrategiesRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     symbol: str = Field(default="VNINDEX")
     start_date: str = Field(default="2024-01-01")
     end_date: str = Field(default="2026-12-01")

@@ -6,6 +6,94 @@ import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 // Màu sắc mặc định cho các đường MA/EMA
 const DEFAULT_LINE_COLORS = ['#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#10b981', '#06b6d4']
 
+// Thông số mặc định đầy đủ cho TOÀN BỘ 69 chỉ báo (khôi phục "Mặc định" hoạt động cho mọi chỉ báo!)
+const DEFAULT_CALC_PARAMS = {
+  MA: [10, 20, 50, 100],
+  EMA: [12, 26, 50],
+  SMA: [12, 2],
+  BBI: [3, 6, 12, 24],
+  BOLL: [20, 2],
+  SAR: [2, 2, 20],
+  MACD: [12, 26, 9],
+  CM_MACD_MTF: [12, 26, 9],
+  KDJ: [9, 3, 3],
+  RSI: [14],
+  RSI2: [2, 5, 70],
+  BIAS: [6, 12, 24],
+  BRAR: [26],
+  CCI: [20],
+  DMI: [14, 6],
+  ADX_DI: [14, 20],
+  ADX_DI_BO: [14, 20],
+  CR: [26, 10, 20, 40, 60],
+  PSY: [12, 6],
+  DMA: [10, 50, 10],
+  TRIX: [12, 9],
+  OBV: [30],
+  VR: [26, 6],
+  WR: [14],
+  MTM: [12, 6],
+  EMV: [14, 9],
+  ROC: [12, 6],
+  AO: [5, 34],
+  PVT: [],
+  AVP: [],
+  VOL: [],
+  VOLUME_PROFILE: [36, 70],
+  WEIS_WAVE: [2, 0],
+  SUPERTREND: [10, 3.0],
+  ICHIMOKU: [9, 26, 52],
+  VWAP: [1, 2],
+  MFI: [14],
+  SQUEEZE_MOMENTUM: [20, 2.0, 1.5],
+  WAVETREND: [10, 21],
+  STOCH_RSI: [3, 3, 14, 14],
+  WILLIAMS_VIX_FIX: [22, 20, 2, 50],
+  STC: [10, 23, 50],
+  CMF: [20],
+  TSI: [25, 13, 13],
+  UO: [7, 14, 28],
+  ELDER_RAY: [13],
+  CMO: [14],
+  FORCE_INDEX: [13],
+  CHOP: [14],
+  VORTEX: [14],
+  RVI: [10],
+  ATR: [14],
+  AC_OSC: [5, 34, 5],
+  AD_LINE: [20],
+  ALLIGATOR: [13, 8, 5],
+  ALPHA_TREND: [1, 14],
+  AROON: [14],
+  BOP: [14],
+  CHAIKIN_OSC: [3, 10],
+  CONNORS_RSI: [3, 2, 100],
+  COPPOCK: [10, 14, 11],
+  DEMA: [20, 50],
+  DONCHIAN: [20],
+  DPO: [20],
+  EOM: [14],
+  FISHER: [9],
+  HALF_TREND: [2, 2],
+  HULL_SUITE: [55],
+  KELTNER: [20, 2, 10],
+  KVO: [34, 55, 13],
+  LINREG_SLOPE: [20, 5],
+  MASS_INDEX: [9, 25],
+  MCGINLEY: [14],
+  PMO: [35, 20, 10],
+  PPO: [12, 26, 9],
+  QQE_MOD: [6, 5, 3],
+  RMI: [14, 5],
+  SMI: [10, 3, 3],
+  SSL_CHANNEL: [10],
+  TEMA: [20, 50],
+  UT_BOT: [1, 10],
+  WAE: [150, 20, 40, 20, 2],
+  ZLMA: [20],
+  ZSCORE: [20],
+}
+
 export default function IndicatorSettingsModal({
   isOpen,
   onClose,
@@ -36,39 +124,7 @@ export default function IndicatorSettingsModal({
         }
       }
     } catch {}
-    if (indName === 'MA') return [10, 20, 50, 100]
-    if (indName === 'EMA') return [12, 26, 50]
-    if (indName === 'BOLL') return [20, 2]
-    if (indName === 'RSI') return [14]
-    if (indName === 'MACD') return [12, 26, 9]
-    if (indName === 'KDJ') return [9, 3, 3]
-    if (indName === 'WEIS_WAVE') return [2, 0]
-    if (indName === 'ADX_DI' || indName === 'ADX_DI_BO') return [14, 20]
-    if (indName === 'SUPERTREND') return [10, 3]
-    if (indName === 'ICHIMOKU') return [9, 26, 52]
-    if (indName === 'MFI') return [14]
-    if (indName === 'VWAP') return [1, 2]
-    if (indName === 'SQUEEZE_MOMENTUM') return [20, 2.0, 1.5]
-    if (indName === 'WAVETREND') return [10, 21]
-    if (indName === 'STOCH_RSI') return [3, 3, 14, 14]
-    if (indName === 'WILLIAMS_VIX_FIX') return [22, 20, 2, 50]
-    if (indName === 'STC') return [10, 23, 50]
-    if (indName === 'CMF') return [20]
-    if (indName === 'TSI') return [25, 13, 13]
-    if (indName === 'UO') return [7, 14, 28]
-    if (indName === 'ELDER_RAY') return [13]
-    if (indName === 'CMO') return [14]
-    if (indName === 'FORCE_INDEX') return [13]
-    if (indName === 'CHOP') return [14]
-    if (indName === 'VORTEX') return [14]
-    if (indName === 'RVI') return [10]
-    if (indName === 'ATR') return [14]
-    if (indName === 'CCI') return [20]
-    if (indName === 'WR') return [14]
-    if (indName === 'AO') return [5, 34]
-    if (indName === 'ROC') return [12]
-    if (indName === 'TRIX') return [12, 9]
-    return []
+    return DEFAULT_CALC_PARAMS[indName] ? [...DEFAULT_CALC_PARAMS[indName]] : []
   })
 
   // State riêng cho Volume Overlay
@@ -92,18 +148,16 @@ export default function IndicatorSettingsModal({
   if (!isOpen || !indicator) return null
 
   const handleParamChange = (index, val) => {
-    const num = Number(val)
-    if (isNaN(num)) return
     setCalcParams((prev) => {
       const next = [...prev]
-      next[index] = num
+      next[index] = val
       return next
     })
   }
 
   const handleAddParam = (defaultVal = 50) => {
     if (calcParams.length >= 6) return
-    const lastVal = calcParams[calcParams.length - 1] || defaultVal
+    const lastVal = Number(calcParams[calcParams.length - 1]) || defaultVal
     setCalcParams([...calcParams, lastVal * 2])
   }
 
@@ -122,33 +176,13 @@ export default function IndicatorSettingsModal({
       }
     } catch {}
 
-    if (indName === 'MA') {
-      setCalcParams([10, 20, 50, 100])
-    } else if (indName === 'EMA') {
-      setCalcParams([12, 26, 50])
-    } else if (indName === 'BOLL') {
-      setCalcParams([20, 2])
-    } else if (indName === 'RSI') {
-      setCalcParams([14])
-    } else if (indName === 'MACD') {
-      setCalcParams([12, 26, 9])
-    } else if (indName === 'VOL') {
+    if (indName === 'VOL') {
       setVolHeightRatio(18)
       setVolOpacity(65)
-    } else if (indName === 'WEIS_WAVE') {
-      setCalcParams([2, 0])
-    } else if (indName === 'SUPERTREND') {
-      setCalcParams([10, 3])
-    } else if (indName === 'ICHIMOKU') {
-      setCalcParams([9, 26, 52])
-    } else if (indName === 'MFI') {
-      setCalcParams([14])
-    } else if (indName === 'VWAP') {
-      setCalcParams([1, 2])
-    } else if (indName === 'SQUEEZE_MOMENTUM') {
-      setCalcParams([20, 2.0, 1.5])
-    } else if (indName === 'WAVETREND') {
-      setCalcParams([10, 21])
+    } else if (DEFAULT_CALC_PARAMS[indName]) {
+      setCalcParams([...DEFAULT_CALC_PARAMS[indName]])
+    } else if (currentIndInstance?.calcParams) {
+      setCalcParams([...currentIndInstance.calcParams])
     }
   }
 
@@ -172,13 +206,16 @@ export default function IndicatorSettingsModal({
       }
       onApplySettings?.()
     } else {
+      const defArr = DEFAULT_CALC_PARAMS[indName] || []
       const validParams = calcParams.map((p, idx) => {
-        const num = Number(p)
+        const rawStr = String(p ?? '').trim()
+        const fallback = defArr[idx] ?? 1
+        const num = rawStr === '' ? fallback : Number(rawStr)
         // Preserve boolean 0 (showDistributionBelowZero = false) for WEIS_WAVE[1]
         if (indName === 'WEIS_WAVE' && idx === 1) {
           return num > 0 ? 1 : 0
         }
-        if (!Number.isFinite(num) || num <= 0) return 1
+        if (!Number.isFinite(num) || num <= 0) return fallback
         return Number.isInteger(num) ? Math.max(1, Math.round(num)) : Number(num.toFixed(4))
       })
       try {
@@ -486,7 +523,7 @@ export default function IndicatorSettingsModal({
                         min="5"
                         max="200"
                         className="tv-setting-input"
-                        value={calcParams[0] || 20}
+                        value={calcParams[0] ?? ''}
                         onChange={(e) => handleParamChange(0, e.target.value)}
                       />
                     </div>
@@ -504,7 +541,7 @@ export default function IndicatorSettingsModal({
                         min="0.5"
                         max="10"
                         className="tv-setting-input"
-                        value={calcParams[1] || 2}
+                        value={calcParams[1] ?? ''}
                         onChange={(e) => handleParamChange(1, e.target.value)}
                       />
                     </div>
@@ -539,7 +576,7 @@ export default function IndicatorSettingsModal({
                         min="2"
                         max="100"
                         className="tv-setting-input"
-                        value={calcParams[0] || 14}
+                        value={calcParams[0] ?? ''}
                         onChange={(e) => handleParamChange(0, e.target.value)}
                       />
                     </div>
@@ -574,7 +611,7 @@ export default function IndicatorSettingsModal({
                         min="2"
                         max="100"
                         className="tv-setting-input"
-                        value={calcParams[0] || 12}
+                        value={calcParams[0] ?? ''}
                         onChange={(e) => handleParamChange(0, e.target.value)}
                       />
                     </div>
@@ -591,7 +628,7 @@ export default function IndicatorSettingsModal({
                         min="5"
                         max="200"
                         className="tv-setting-input"
-                        value={calcParams[1] || 26}
+                        value={calcParams[1] ?? ''}
                         onChange={(e) => handleParamChange(1, e.target.value)}
                       />
                     </div>
@@ -608,7 +645,7 @@ export default function IndicatorSettingsModal({
                         min="1"
                         max="50"
                         className="tv-setting-input"
-                        value={calcParams[2] || 9}
+                        value={calcParams[2] ?? ''}
                         onChange={(e) => handleParamChange(2, e.target.value)}
                       />
                     </div>

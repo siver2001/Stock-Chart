@@ -52,7 +52,12 @@ def compute_cm_macd_mtf(
     if mtf_rule:
         dt_index = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
         temp = pd.DataFrame({"close": df["close"].values}, index=dt_index)
-        htf_close = temp["close"].resample(mtf_rule).last().dropna()
+        raw_rule = str(mtf_rule).strip()
+        norm_rule = {
+            "W": "W-MON", "1W": "W-MON", "w": "W-MON", "1w": "W-MON",
+            "M": "MS", "1M": "MS", "ME": "MS", "1ME": "MS",
+        }.get(raw_rule, raw_rule)
+        htf_close = temp["close"].resample(norm_rule, label="left", closed="left").last().dropna()
         htf_macd = _core_macd(htf_close)
         if no_lookahead:
             htf_macd = htf_macd.shift(1)
@@ -272,7 +277,7 @@ def compute_supertrend(
     trend = np.ones(n, dtype=int)
 
     for i in range(n):
-        if i < period - 1:
+        if i == 0 or i < period - 1:
             upper_band[i] = high[i]
             lower_band[i] = low[i]
             trend[i] = 1

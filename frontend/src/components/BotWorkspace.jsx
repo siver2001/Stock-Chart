@@ -891,12 +891,21 @@ export default function BotWorkspace({
     if (!unlockTarget) return
     setUnlockBusy(true)
     try {
-      await botToggleLock(unlockTarget.id, unlockCode.trim())
       const name = unlockTarget.name
+      const isResume = unlockTarget._action === 'resume'
+      if (isResume) {
+        await botUpdateAccount(unlockTarget.id, {
+          is_paused: false,
+          circuit_breaker_reason: '',
+          confirm_code: unlockCode.trim(),
+        })
+      } else {
+        await botToggleLock(unlockTarget.id, unlockCode.trim())
+      }
       setUnlockTarget(null)
       setUnlockCode('')
       await loadAllData()
-      notifyToast('success', `🔓 Đã xác thực & MỞ KHÓA ví LIVE "${name}".`)
+      notifyToast('success', isResume ? `▶️ Đã xác thực & tiếp tục chạy ví LIVE "${name}".` : `🔓 Đã xác thực & MỞ KHÓA ví LIVE "${name}".`)
     } catch (err) {
       notifyToast('error', extractApiError(err))
     } finally {
@@ -905,6 +914,11 @@ export default function BotWorkspace({
   }
 
   const handleTogglePause = async (acct) => {
+    if (acct.is_paused && acct.mode === 'LIVE' && (user?.totp_enabled || user?.pin_configured)) {
+      setUnlockTarget({ ...acct, _action: 'resume' })
+      setUnlockCode('')
+      return
+    }
     try {
       await botUpdateAccount(acct.id, {
         is_paused: !acct.is_paused,
@@ -1640,7 +1654,7 @@ export default function BotWorkspace({
       const rawTp = Number(posObj.take_profit_price || 0)
       const tp1 = rawTp > 0 ? rawTp : isLong ? ep + 1.5 * risk : Math.max(ep * 0.1, ep - 2.5 * risk)
       const tp2 = isLong ? ep + 3.0 * risk : Math.max(ep * 0.05, rawTp > 0 ? rawTp : ep - 4.0 * risk)
-      const slPct = Number(((Math.abs(ep - sl) / Math.max(ep, 1e-9)) * 100).toFixed(2))
+      const slPct = Number((((isLong ? (ep - sl) : (sl - ep)) / Math.max(ep, 1e-9)) * 100).toFixed(2))
       const tp1Pct = Number(((Math.abs(tp1 - ep) / Math.max(ep, 1e-9)) * 100).toFixed(2))
       const tp2Pct = Number(((Math.abs(tp2 - ep) / Math.max(ep, 1e-9)) * 100).toFixed(2))
       const rrTp2 = Number((Math.abs(tp2 - ep) / Math.max(risk, 1e-9)).toFixed(2))
@@ -4373,6 +4387,9 @@ export default function BotWorkspace({
                             <strong style={{ fontSize: 15 }}>{h.symbol}</strong>
                             <span className={`tv-bot-pill ${pillCls}`}>{h.signal_label}</span>
                             <span className="tv-bot-pill muted">{h.t25_label}</span>
+                            {h.data_ok === false && (
+                              <span className="tv-bot-pill amber">⚠️ Không lấy được giá live</span>
+                            )}
                           </div>
                           <div className={`tv-bot-pnl ${Number(h.net_pnl_vnd) >= 0 ? 'pos' : 'neg'}`}>
                             {fmtVndShort(h.net_pnl_vnd)} ({Number(h.net_pnl_pct) >= 0 ? '+' : ''}{Number(h.net_pnl_pct).toFixed(2)}%)
@@ -5827,11 +5844,11 @@ export default function BotWorkspace({
         <div className="tv-bot-modal-backdrop" {...makeBackdropCloseProps(() => !unlockBusy && setUnlockTarget(null))}>
           <form className="tv-bot-modal" style={{ maxWidth: 430 }} onSubmit={handleConfirmUnlockLive} onClick={(e) => e.stopPropagation()}>
             <div className="tv-bot-modal-head">
-              <h3>🔓 Xác nhận MỞ KHÓA ví LIVE</h3>
+              <h3>{unlockTarget._action === 'resume' ? '▶️ Xác nhận CHẠY TIẾP ví LIVE' : '🔓 Xác nhận MỞ KHÓA ví LIVE'}</h3>
               <button type="button" disabled={unlockBusy} onClick={() => setUnlockTarget(null)}><X size={16} /></button>
             </div>
             <p className="tv-bot-muted" style={{ marginBottom: 12 }}>
-              Ví <strong>{unlockTarget.name}</strong> đang ở chế độ <strong>TIỀN THẬT (LIVE)</strong> và đã khóa an toàn.
+              Ví <strong>{unlockTarget.name}</strong> đang ở chế độ <strong>TIỀN THẬT (LIVE)</strong>{unlockTarget._action === 'resume' ? ' và đang tạm dừng' : ' và đã khóa an toàn'}.
               Nhập mã PIN hoặc mã 6 số 2FA để cho phép Bot tiếp tục khớp lệnh.
             </p>
             <label className="tv-bot-field">
@@ -5848,7 +5865,7 @@ export default function BotWorkspace({
             <div className="tv-bot-modal-foot">
               <button type="button" className="tv-bot-ghost-btn" disabled={unlockBusy} onClick={() => setUnlockTarget(null)}>Hủy</button>
               <button type="submit" className="tv-bot-primary-btn compact" disabled={unlockBusy}>
-                {unlockBusy ? 'Đang xác thực...' : 'Xác nhận Mở khóa'}
+                {unlockBusy ? 'Đang xác thực...' : (unlockTarget._action === 'resume' ? 'Xác nhận Chạy tiếp' : 'Xác nhận Mở khóa')}
               </button>
             </div>
           </form>

@@ -17,6 +17,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -92,6 +93,7 @@ from bot_storage import (
     create_session,
     create_user,
     create_vn_holding,
+    db_conn,
     delete_account,
     delete_account_credentials,
     delete_saved_key,
@@ -143,6 +145,7 @@ from bot_storage import (
     upsert_mt5_quotes,
     validate_session,
     vault_batch,
+    VaultOccConflictError,
 )
 from bot_telegram import (
     defer_telegram_notifications,
@@ -1267,6 +1270,14 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
                 live_risk_changed_fields.append(fk)
         if updates.get("is_locked") is False and bool(existing.get("is_locked")):
             live_risk_changed_fields.append("is_locked")
+        if updates.get("is_paused") is False and bool(existing.get("is_paused")):
+            live_risk_changed_fields.append("is_paused")
+        if (
+            "circuit_breaker_reason" in updates
+            and not str(updates.get("circuit_breaker_reason") or "").strip()
+            and bool(str(existing.get("circuit_breaker_reason") or "").strip())
+        ):
+            live_risk_changed_fields.append("circuit_breaker_reason")
         if live_risk_changed_fields and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
             _verify_sensitive_action(
                 ctx["user"],
@@ -1771,24 +1782,29 @@ def bot_telegram_webhook_setup(
         return {"ok": True, "enabled": False, "message": msg}
 
     # Security: NEVER trust an arbitrary attacker-supplied base_url (could hijack webhook + secret!).
-    # Always resolve from trusted server env (VERCEL_PROJECT_PRODUCTION_URL / request origin).
-    trusted_hosts = set()
-    for env_k in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
-        h_v = (os.environ.get(env_k) or "").strip().strip("/")
-        if h_v:
-            trusted_hosts.add(h_v if h_v.startswith("https://") else f"https://{h_v}")
+    # Always resolve in strict priority order: VERCEL_PROJECT_PRODUCTION_URL -> ALLOWED_ORIGINS -> req_origin -> VERCEL_URL.
+    trusted_ordered: List[str] = []
+    def _add_trusted(u: str) -> None:
+        cleaned = (u or "").strip().rstrip("/")
+        if cleaned and not cleaned.startswith("https://"):
+            cleaned = f"https://{cleaned.lstrip('/')}" if not cleaned.startswith("http://") else ""
+        if cleaned.startswith("https://") and cleaned not in trusted_ordered:
+            trusted_ordered.append(cleaned)
+
+    _add_trusted(os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or "")
     for orig in (os.environ.get("ALLOWED_ORIGINS") or "").split(","):
-        o_c = orig.strip().rstrip("/")
-        if o_c.startswith("https://"):
-            trusted_hosts.add(o_c)
+        if orig.strip().startswith("https://"):
+            _add_trusted(orig)
     req_origin = str(request.base_url).rstrip("/")
     if req_origin.startswith("https://"):
-        trusted_hosts.add(req_origin)
+        _add_trusted(req_origin)
+    _add_trusted(os.environ.get("VERCEL_URL") or "")
+    trusted_hosts = set(trusted_ordered)
 
     cand_base = (req.base_url or "").strip().rstrip("/")
     if cand_base and trusted_hosts and cand_base not in trusted_hosts:
         raise HTTPException(status_code=400, detail="URL Webhook phải khớp tên miền HTTPS chính thức của máy chủ.")
-    raw_base = cand_base if (cand_base and cand_base in trusted_hosts) else (next(iter(sorted(trusted_hosts)), req_origin))
+    raw_base = cand_base if (cand_base and cand_base in trusted_hosts) else (trusted_ordered[0] if trusted_ordered else req_origin)
     if not raw_base.startswith("https://"):
         raise HTTPException(
             status_code=400,
@@ -1805,28 +1821,47 @@ def bot_telegram_webhook_setup(
 
 
 @bot_router.post("/telegram/webhook/{user_id}")
-def bot_telegram_webhook_receive(
+async def bot_telegram_webhook_receive(
     user_id: str,
-    body: Dict[str, Any],
+    request: Request,
     x_telegram_bot_api_secret_token: Optional[str] = Header(default=None),
 ):
-    """Receives instant 2-way Telegram commands via Webhook (sync threadpool + atomic vault + HMAC secret + chat_id lock)."""
-    pull_vault_if_needed(get_db_path(), force=False)
-    init_bot_db()
-    creds = get_user_telegram_credentials(user_id)
-    tok = str(creds.get("bot_token") or "").strip()
-    if not tok:
-        raise HTTPException(status_code=404, detail="Telegram chưa cấu hình.")
-    expected = derive_webhook_secret(tok)
+    """Receives instant 2-way Telegram commands via Webhook (HMAC secret checked BEFORE JSON body parse + atomic vault + deferred TG)."""
     provided = str(x_telegram_bot_api_secret_token or "").strip()
-    if not expected or not provided or not hmac.compare_digest(provided, expected):
-        raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret.")
-    msg_obj = (body or {}).get("message") or {}
+
+    def _verify_webhook_secret() -> None:
+        pull_vault_if_needed(get_db_path(), force=False)
+        init_bot_db()
+        creds = get_user_telegram_credentials(user_id)
+        tok = str(creds.get("bot_token") or "").strip()
+        if not tok:
+            raise HTTPException(status_code=404, detail="Telegram chưa cấu hình.")
+        expected = derive_webhook_secret(tok)
+        if not expected or not provided or not hmac.compare_digest(provided, expected):
+            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret.")
+
+    await run_in_threadpool(_verify_webhook_secret)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("body must be JSON object")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid Telegram webhook JSON payload.")
+
+    msg_obj = body.get("message") or {}
     txt = str(msg_obj.get("text") or "").strip()
     from_cid = str((msg_obj.get("chat") or {}).get("id") or "").strip()
     if not txt or not from_cid:
         return {"ok": True, "handled": False}
-    res = run_vault_atomic(lambda: handle_telegram_command(user_id, from_cid, txt), max_retries=2)
+
+    def _exec_cmd() -> Dict[str, Any]:
+        with defer_telegram_notifications():
+            return run_vault_atomic(lambda: handle_telegram_command(user_id, from_cid, txt), max_retries=2)
+
+    try:
+        res = await run_in_threadpool(_exec_cmd)
+    except VaultOccConflictError:
+        return {"ok": True, "handled": False, "retryable": True}
     return {"ok": True, **res}
 
 
@@ -2281,72 +2316,88 @@ def bot_auto_allocate(
     plan: List[Dict[str, Any]] = []
     updated_names: List[str] = []
 
-    for p in _ALLOC_PILLARS:
-        sid = p["strategy"]
-        target_usd = float(targets[sid])
-        acct = primary_by_strat.get(sid)
-        cur_usd = round(float(acct.get("equity_usd") or acct.get("capital_usd") or 0.0), 2) if acct else 0.0
-        pct_of_total = round((target_usd / total_in) * 100.0, 1) if total_in > 0 else round(p["weight_global"] * 100.0, 1)
-        synced_flag = bool(acct and acct.get("last_exchange_sync_at"))
+    msg = f"Xem trước phân bổ vốn tối ưu ({w_lbl})."
 
-        if req.apply_changes and target_usd >= 50.0:
-            if not acct:
-                strat_cfg = STRATEGY_CATALOG[sid]
-                new_name = p["default_name_live"] if zone == "LIVE" else p["default_name_test"]
-                created = create_account(
-                    uid,
-                    {
-                        "name": new_name,
-                        "exchange": p["exchange"],
-                        "mode": "PAPER",
-                        "strategy": sid,
-                        "market": p["market"],
-                        "timeframe": strat_cfg["timeframe"],
-                        "htf_timeframe": strat_cfg["htf_timeframe"],
-                        "direction": p["default_direction"],
-                        "capital_usd": round(target_usd, 2),
-                        "leverage": float(p["default_leverage"]),
-                        "max_slots": int(strat_cfg["default_slots"]),
-                        "max_same_dir_slots": int(strat_cfg["default_same_dir"]),
-                        "risk_per_trade_pct": float(p["default_risk_pct"]),
-                        "cooldown_bars": int(strat_cfg["default_cooldown"]),
-                        "spike_guard_atr": float(strat_cfg["default_spike_guard"]),
-                    },
-                )
-                acct = created
-                updated_names.append(f"+Tạo {p['rank']} (${target_usd:,.0f})")
-            else:
-                # Keep Binance wallet strictly matched to real exchange balance if in SYNCED_PER_EXCHANGE mode
-                if abs(cur_usd - target_usd) >= 1.0:
-                    adjust_account_balance(acct["id"], uid, "SET_BALANCE", round(target_usd, 2))
-                updated_names.append(f"{p['rank']} → ${target_usd:,.0f}")
+    def _apply_auto_alloc() -> None:
+        nonlocal plan, updated_names, msg
+        plan = []
+        updated_names = []
+        for p in _ALLOC_PILLARS:
+            sid = p["strategy"]
+            target_usd = float(targets[sid])
+            acct = primary_by_strat.get(sid)
+            cur_usd = round(float(acct.get("equity_usd") or acct.get("capital_usd") or 0.0), 2) if acct else 0.0
+            pct_of_total = round((target_usd / total_in) * 100.0, 1) if total_in > 0 else round(p["weight_global"] * 100.0, 1)
+            synced_flag = bool(acct and acct.get("last_exchange_sync_at"))
 
-        plan.append({
-            "strategy": sid,
-            "rank": p["rank"],
-            "title": p["title"],
-            "exchange": p["exchange"],
-            "account_id": acct["id"] if acct else "",
-            "account_name": acct["name"] if acct else (p["default_name_live"] if zone == "LIVE" else p["default_name_test"]),
-            "exists": bool(acct),
-            "synced_from_exchange": synced_flag,
-            "current_usd": cur_usd,
-            "target_usd": round(target_usd, 2),
-            "pct_of_total": pct_of_total,
-        })
+            if req.apply_changes and target_usd >= 50.0:
+                if not acct:
+                    strat_cfg = STRATEGY_CATALOG[sid]
+                    new_name = p["default_name_live"] if zone == "LIVE" else p["default_name_test"]
+                    created = create_account(
+                        uid,
+                        {
+                            "name": new_name,
+                            "exchange": p["exchange"],
+                            "mode": "PAPER",
+                            "strategy": sid,
+                            "market": p["market"],
+                            "timeframe": strat_cfg["timeframe"],
+                            "htf_timeframe": strat_cfg["htf_timeframe"],
+                            "direction": p["default_direction"],
+                            "capital_usd": round(target_usd, 2),
+                            "leverage": float(p["default_leverage"]),
+                            "max_slots": int(strat_cfg["default_slots"]),
+                            "max_same_dir_slots": int(strat_cfg["default_same_dir"]),
+                            "risk_per_trade_pct": float(p["default_risk_pct"]),
+                            "cooldown_bars": int(strat_cfg["default_cooldown"]),
+                            "spike_guard_atr": float(strat_cfg["default_spike_guard"]),
+                        },
+                    )
+                    acct = created
+                    updated_names.append(f"+Tạo {p['rank']} (${target_usd:,.0f})")
+                else:
+                    # If two wallets share ONE Exness login (or CUSTOM_TOTAL split), disable sync_exchange_balance
+                    # so the next 10s MT5 heartbeat does NOT clobber the virtual split back to full shared equity!
+                    need_virtual_split = (
+                        (shared_exness_info and sid in ("bot_gold_4h1d_keltner", "us_mega15_1d_rsi2"))
+                        or (mode == "CUSTOM_TOTAL" and bool(acct.get("sync_exchange_balance", True)))
+                    )
+                    if need_virtual_split and bool(acct.get("sync_exchange_balance", True)):
+                        update_account(acct["id"], uid, {"sync_exchange_balance": False})
+                    if abs(cur_usd - target_usd) >= 1.0:
+                        adjust_account_balance(acct["id"], uid, "SET_BALANCE", round(target_usd, 2))
+                    updated_names.append(f"{p['rank']} → ${target_usd:,.0f}")
+
+            plan.append({
+                "strategy": sid,
+                "rank": p["rank"],
+                "title": p["title"],
+                "exchange": p["exchange"],
+                "account_id": acct["id"] if acct else "",
+                "account_name": acct["name"] if acct else (p["default_name_live"] if zone == "LIVE" else p["default_name_test"]),
+                "exists": bool(acct),
+                "synced_from_exchange": synced_flag,
+                "current_usd": cur_usd,
+                "target_usd": round(target_usd, 2),
+                "pct_of_total": pct_of_total,
+            })
+
+        if req.apply_changes:
+            msg = f"⚖️ Đã tự động phân bổ vốn tối ưu ({zone} · ${total_in:,.2f}): " + " · ".join(updated_names)
+            append_audit_log(
+                user_id=uid,
+                event_type="AUTO_ALLOCATE_APPLIED",
+                severity="INFO",
+                ip_address=_client_ip(request),
+                summary=msg,
+                detail={"zone": zone, "mode": mode, "total_usd": total_in, "targets": targets},
+            )
 
     if req.apply_changes:
-        msg = f"⚖️ Đã tự động phân bổ vốn tối ưu ({zone} · ${total_in:,.2f}): " + " · ".join(updated_names)
-        append_audit_log(
-            user_id=uid,
-            event_type="AUTO_ALLOCATE_APPLIED",
-            severity="INFO",
-            ip_address=_client_ip(request),
-            summary=msg,
-            detail={"zone": zone, "mode": mode, "total_usd": total_in, "targets": targets},
-        )
+        run_vault_atomic(_apply_auto_alloc, max_retries=3)
     else:
-        msg = "Xem trước phân bổ vốn tối ưu 25/35/40."
+        _apply_auto_alloc()
 
     return {
         "ok": True,
@@ -2693,6 +2744,17 @@ def bot_mt5_ack(
                     actual_sl=req.actual_sl,
                     contract_size=float(spec["contract_size"]),
                 )
+        elif req.ok and act_u == "PARTIAL_CLOSE" and float(req.fill_lots or 0.0) <= 0.0 and cmd.get("position_id"):
+            # EA skipped partial close because remaining lot < minLot (e.g. 0.01 lot -> SL-to-BE only):
+            # Restore optimistic DB qty/margin/realized_partial so DB stays 100% synced with Exness, preserving actual_sl!
+            pid_pc = str(cmd["position_id"])
+            rollback_rejected_mt5_partial_close(acct["id"], pid_pc)
+            if float(req.actual_sl or 0.0) > 0.0:
+                with db_conn() as conn:
+                    conn.execute(
+                        "UPDATE bot_positions SET hard_stop_price = ?, stop_loss_price = ? WHERE id = ? AND account_id = ?",
+                        (round(float(req.actual_sl), 5), round(float(req.actual_sl), 5), pid_pc, acct["id"]),
+                    )
         if not req.ok:
             if act_u == "OPEN" and cmd.get("position_id"):
                 cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
