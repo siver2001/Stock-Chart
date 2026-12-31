@@ -29,6 +29,7 @@ Audited Champion Strategies:
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import urllib.request
@@ -67,10 +68,12 @@ from bot_storage import (
 )
 from bot_telegram import (
     defer_telegram_notifications,
+    fetch_telegram_updates,
     notify_daily_digest,
     notify_security_event,
     notify_signal,
     notify_trade_execution,
+    send_telegram_raw,
 )
 from data_provider import fetch_ohlcv, fetch_vn_exchange_universe
 from global_market import fetch_yahoo_ohlcv
@@ -2827,14 +2830,20 @@ def reconcile_binance_account(
                     f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} USDT vào ví Binance Futures ({fresh['name']})! "
                     f"Số dư mới: ${wallet_bal:,.2f} USDT (Khả dụng: ${avail_bal:,.2f}) — Bot đã tự động nâng vốn tính khối lượng các lệnh tiếp theo."
                 )
-                append_audit_log(user_id=uid, account_id=aid, event_type="EXCHANGE_DEPOSIT_DETECTED", severity="INFO", summary=msg)
+                append_audit_log(
+                    user_id=uid, account_id=aid, event_type="EXCHANGE_DEPOSIT_DETECTED", severity="INFO", summary=msg,
+                    detail={"delta_usd": round(float(balance_delta), 2)},
+                )
                 notify_security_event(uid, f"💰 ĐÃ ĐỒNG BỘ TIỀN NẠP · {fresh['name']}", msg)
             elif flow_event == "WITHDRAWAL":
                 msg = (
                     f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} USDT khỏi ví Binance Futures ({fresh['name']})! "
                     f"Số dư mới: ${wallet_bal:,.2f} USDT — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
                 )
-                append_audit_log(user_id=uid, account_id=aid, event_type="EXCHANGE_WITHDRAWAL_DETECTED", severity="INFO", summary=msg)
+                append_audit_log(
+                    user_id=uid, account_id=aid, event_type="EXCHANGE_WITHDRAWAL_DETECTED", severity="INFO", summary=msg,
+                    detail={"delta_usd": round(-abs(float(balance_delta)), 2)},
+                )
                 notify_security_event(uid, f"💸 ĐÃ ĐỒNG BỘ TIỀN RÚT · {fresh['name']}", msg)
 
     # STEP C: Collect external manual positions on Binance that Bot doesn't own (so Bot never collides with them)
@@ -3279,7 +3288,10 @@ def reconcile_mt5_heartbeat(
             f"💰 Phát hiện NẠP THÊM +${balance_delta:,.2f} vào tài khoản Exness/MT5 ({fresh['name']})! "
             f"Số dư mới: ${wallet_bal:,.2f} (Free Margin: ${avail_bal:,.2f}) — Bot đã tự nâng Lot cho các lệnh tiếp theo."
         )
-        append_audit_log(user_id=uid, account_id=aid, event_type="MT5_DEPOSIT_DETECTED", severity="INFO", summary=msg)
+        append_audit_log(
+            user_id=uid, account_id=aid, event_type="MT5_DEPOSIT_DETECTED", severity="INFO", summary=msg,
+            detail={"delta_usd": round(float(balance_delta), 2)},
+        )
         if emit_notifications:
             notify_security_event(uid, f"💰 ĐỒNG BỘ TIỀN NẠP EXNESS/MT5 · {fresh['name']}", msg)
         else:
@@ -3289,7 +3301,10 @@ def reconcile_mt5_heartbeat(
             f"💸 Phát hiện RÚT BỚT -${abs(balance_delta):,.2f} khỏi tài khoản Exness/MT5 ({fresh['name']})! "
             f"Số dư mới: ${wallet_bal:,.2f} — Đã tự điều chỉnh mốc Peak/Ngày để KHÔNG báo lỗi Drawdown giả."
         )
-        append_audit_log(user_id=uid, account_id=aid, event_type="MT5_WITHDRAWAL_DETECTED", severity="INFO", summary=msg)
+        append_audit_log(
+            user_id=uid, account_id=aid, event_type="MT5_WITHDRAWAL_DETECTED", severity="INFO", summary=msg,
+            detail={"delta_usd": round(-abs(float(balance_delta)), 2)},
+        )
         if emit_notifications:
             notify_security_event(uid, f"💸 ĐỒNG BỘ TIỀN RÚT EXNESS/MT5 · {fresh['name']}", msg)
         else:
@@ -4904,7 +4919,19 @@ def _run_bot_cycle_impl(
                 except Exception:
                     pass
                 try:
+                    check_mt5_ea_watchdog(uid_rem, now_dt=now_dt)
+                except Exception:
+                    pass
+                try:
+                    check_exness_vps_inactivity(uid_rem, now_dt=now_dt)
+                except Exception:
+                    pass
+                try:
                     maybe_send_monthly_rebalance_reminder(uid_rem, now_dt=now_dt)
+                except Exception:
+                    pass
+                try:
+                    maybe_send_drift_rebalance_alert(uid_rem, now_dt=now_dt)
                 except Exception:
                     pass
                 try:
@@ -5603,24 +5630,54 @@ def build_equity_curve(
         selected = accts
 
     aids = [str(a["id"]) for a in selected]
-    points = list_equity_snapshots(user_id, days=days, account_ids=aids)
-    latest_eq = float(points[-1]["equity_usd"]) if points else round(
+    clean_days = max(7, min(int(days or 90), 365))
+    points = list_equity_snapshots(user_id, days=clean_days, account_ids=aids)
+    cf_by_date: Dict[str, float] = {}
+    if aids and points:
+        ph = ",".join("?" for _ in aids)
+        ev_ph = ",".join("?" for _ in _CASHFLOW_AUDIT_EVENTS)
+        cutoff_iso = (_utc_now() - timedelta(days=clean_days + 2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with db_conn() as conn:
+            cf_rows = conn.execute(
+                f"""
+                SELECT event_type, summary, detail_json, created_at
+                FROM bot_audit_logs
+                WHERE user_id = ? AND account_id IN ({ph})
+                  AND event_type IN ({ev_ph}) AND created_at >= ?
+                ORDER BY created_at ASC
+                """,
+                (user_id, *aids, *_CASHFLOW_AUDIT_EVENTS, cutoff_iso),
+            ).fetchall()
+            for r in cf_rows:
+                delta = _extract_cashflow_delta(r["event_type"], r["summary"], r["detail_json"])
+                if abs(delta) >= 0.01:
+                    d_key = str(r["created_at"] or "")[:10]
+                    if len(d_key) == 10:
+                        cf_by_date[d_key] = cf_by_date.get(d_key, 0.0) + delta
+    twr_points, twr_pct, twr_max_dd_pct, net_cashflow_usd = _compute_twr_series(points, cf_by_date)
+    latest_eq = float(twr_points[-1]["equity_usd"]) if twr_points else round(
         sum(float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0) for a in selected),
         2,
     )
-    first_eq = float(points[0]["equity_usd"]) if points else latest_eq
-    change_usd = round(latest_eq - first_eq, 2)
-    change_pct = round(((latest_eq - first_eq) / first_eq) * 100.0, 2) if first_eq > 0 else 0.0
-    max_dd = round(min((float(p.get("dd_pct") or 0.0) for p in points), default=0.0), 2)
+    first_eq = float(twr_points[0]["equity_usd"]) if twr_points else latest_eq
+    change_usd = round(latest_eq - first_eq - net_cashflow_usd, 2)
+    change_pct = twr_pct if abs(net_cashflow_usd) >= 0.01 else (
+        round(((latest_eq - first_eq) / first_eq) * 100.0, 2) if first_eq > 0 else 0.0
+    )
+    max_dd = twr_max_dd_pct if abs(net_cashflow_usd) >= 0.01 else round(
+        min((float(p.get("dd_pct") or 0.0) for p in twr_points), default=0.0), 2
+    )
     return {
         "zone": z,
-        "days": max(7, min(int(days or 90), 365)),
+        "days": clean_days,
         "accounts_count": len(selected),
-        "points": points,
+        "points": twr_points,
         "latest_equity_usd": latest_eq,
         "first_equity_usd": first_eq,
         "change_usd": change_usd,
         "change_pct": change_pct,
+        "twr_pct": twr_pct,
+        "net_cashflow_usd": net_cashflow_usd,
         "max_dd_pct": max_dd,
     }
 
@@ -5762,3 +5819,773 @@ def check_and_alert_cron_stale(
             summary=f"Cảnh báo dead-man's switch: Cron 24/7 đã ngừng {age_min} phút (từ {last_vn}).",
         )
     return {"stale": True, "alerted": alerted_any, "age_sec": age_sec, "age_min": age_min}
+
+
+# ---------------------------------------------------------------------------
+# V3.5 PRODUCTION OPS: MT5 EA WATCHDOG, EXNESS VPS GUARD, DRIFT REBALANCE,
+# CASHFLOW-ADJUSTED LIVE TWR ANALYTICS & 2-WAY INTERACTIVE TELEGRAM COMMANDS
+# ---------------------------------------------------------------------------
+
+_CASHFLOW_AUDIT_EVENTS = (
+    "EXCHANGE_DEPOSIT_DETECTED",
+    "EXCHANGE_WITHDRAWAL_DETECTED",
+    "MT5_DEPOSIT_DETECTED",
+    "MT5_WITHDRAWAL_DETECTED",
+    "BALANCE_DEPOSIT",
+    "BALANCE_WITHDRAWAL",
+    "BALANCE_SET_BALANCE",
+)
+
+
+def _extract_cashflow_delta(event_type: str, summary: str, detail_json: str) -> float:
+    """Extracts signed external cashflow delta (+deposit / -withdrawal) from audit detail or summary."""
+    try:
+        d = json.loads(detail_json or "{}")
+        if isinstance(d, dict) and d.get("delta_usd") is not None:
+            return float(d["delta_usd"])
+    except Exception:
+        pass
+    m = re.search(r"([+-])\$([0-9,]+(?:\.[0-9]+)?)", str(summary or ""))
+    if m:
+        val = float(m.group(2).replace(",", ""))
+        return val if m.group(1) == "+" else -val
+    if "WITHDRAW" in str(event_type or "").upper():
+        m2 = re.search(r"\$([0-9,]+(?:\.[0-9]+)?)", str(summary or ""))
+        if m2:
+            return -float(m2.group(1).replace(",", ""))
+    if "DEPOSIT" in str(event_type or "").upper():
+        m2 = re.search(r"\$([0-9,]+(?:\.[0-9]+)?)", str(summary or ""))
+        if m2:
+            return float(m2.group(1).replace(",", ""))
+    return 0.0
+
+
+def _compute_twr_series(
+    points: List[Dict[str, Any]],
+    cashflows_by_date: Dict[str, float],
+) -> Tuple[List[Dict[str, Any]], float, float, float]:
+    """
+    Computes institutional Cashflow-Adjusted Time-Weighted Return (TWR) across daily snapshots.
+    Strips external deposits/withdrawals so depositing +$500 NEVER inflates return or fakes drawdown!
+    Returns (enriched_points, twr_pct, max_twr_dd_pct, net_cashflow_usd).
+    """
+    if not points:
+        return [], 0.0, 0.0, 0.0
+    out: List[Dict[str, Any]] = []
+    cum_factor = 1.0
+    peak_factor = 1.0
+    max_twr_dd = 0.0
+    net_cf = 0.0
+    prev_eq: Optional[float] = None
+    for idx, p in enumerate(points):
+        d_str = str(p.get("date") or "")
+        eq_v = float(p.get("equity_usd") or 0.0)
+        cf_v = float(cashflows_by_date.get(d_str, 0.0)) if idx > 0 else 0.0
+        net_cf += cf_v
+        if prev_eq is not None and prev_eq > 1.0:
+            # Modified Dietz / start-of-day cashflow adjustment: (E_t - CF_t) / E_{t-1}
+            adj_end = eq_v - cf_v
+            if adj_end > 0.0:
+                daily_r = (adj_end - prev_eq) / prev_eq
+                daily_r = max(-0.95, min(5.0, daily_r))
+                cum_factor *= (1.0 + daily_r)
+        if cum_factor > peak_factor:
+            peak_factor = cum_factor
+        twr_dd = ((cum_factor - peak_factor) / peak_factor) * 100.0 if peak_factor > 0 else 0.0
+        if twr_dd < max_twr_dd:
+            max_twr_dd = twr_dd
+        row = dict(p)
+        row["cashflow_usd"] = round(cf_v, 2)
+        row["twr_pct"] = round((cum_factor - 1.0) * 100.0, 2)
+        row["twr_dd_pct"] = round(twr_dd, 2)
+        out.append(row)
+        prev_eq = eq_v
+    return out, round((cum_factor - 1.0) * 100.0, 2), round(max_twr_dd, 2), round(net_cf, 2)
+
+
+def check_mt5_ea_watchdog(
+    user_id: str,
+    offline_threshold_sec: int = 900,
+    re_alert_cooldown_sec: float = 14400.0,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Active Dead-Man Switch for Exness MT5 EA / VPS connectivity:
+    - Alerts Telegram immediately if any active MT5-configured LIVE/TESTNET account stops heartbeating >= 15 min
+    - Automatically sends a recovery notification the moment EA reconnects!
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    accts = list_accounts(user_id)
+    mt5_accts = [
+        a for a in accts
+        if (a.get("mt5_bridge") or {}).get("configured")
+        and str(a.get("mode") or "").upper() in ("LIVE", "TESTNET")
+        and not bool(a.get("is_paused"))
+        and not bool(a.get("is_locked"))
+    ]
+    online_cnt = 0
+    offline_items: List[Dict[str, Any]] = []
+    alerted: List[str] = []
+    recovered: List[str] = []
+
+    for a in mt5_accts:
+        aid = str(a["id"])
+        mb = a.get("mt5_bridge") or {}
+        raw_conn = str(mb.get("connected_at") or "").strip()
+        if not raw_conn:
+            continue
+        try:
+            conn_dt = datetime.fromisoformat(raw_conn.replace("Z", "+00:00"))
+            if conn_dt.tzinfo is None:
+                conn_dt = conn_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+        age_sec = max(0, int((dt - conn_dt).total_seconds()))
+        state_key = f"mt5_ea_offline_since:{aid}"
+        prev_outage_ts = get_runtime_setting(state_key, "")
+
+        if age_sec <= 180:
+            online_cnt += 1
+            if prev_outage_ts:
+                set_runtime_setting(state_key, "")
+                outage_min = max(1, int((dt - datetime.fromisoformat(prev_outage_ts.replace("Z", "+00:00"))).total_seconds() // 60)) if "T" in prev_outage_ts else 0
+                dur_txt = f" (gián đoạn ~{outage_min} phút)" if outage_min > 0 else ""
+                msg = f"MT5 EA của ví '{a['name']}' đã kết nối lại và đang đồng bộ bình thường{dur_txt}."
+                notify_security_event(user_id, f"✅ VPS EXNESS / MT5 EA ONLINE LẠI · {a['name']}", msg)
+                append_audit_log(user_id=user_id, account_id=aid, event_type="MT5_EA_RECOVERED", severity="INFO", summary=msg)
+                recovered.append(aid)
+        elif age_sec >= int(offline_threshold_sec):
+            age_min = max(1, age_sec // 60)
+            open_cnt = int(a.get("open_positions_count") or 0)
+            offline_items.append({
+                "account_id": aid,
+                "name": a["name"],
+                "mode": a["mode"],
+                "offline_min": age_min,
+                "open_positions": open_cnt,
+                "last_seen_vn": _fmt_vn_time(conn_dt),
+            })
+            if not prev_outage_ts:
+                set_runtime_setting(state_key, conn_dt.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            sent = _notify_security_throttled(
+                user_id,
+                f"mt5_ea_offline:{aid}",
+                f"🚨 VPS EXNESS / MT5 EA MẤT KẾT NỐI ({age_min} PHÚT) · {a['name']}",
+                (
+                    f"Lần nhận nhịp cuối: {_fmt_vn_time(conn_dt)} (cách đây {age_min} phút).\n"
+                    f"Số vị thế đang mở: {open_cnt} lệnh.\n"
+                    "Hãy kiểm tra ngay VPS Exness (Windows Update tự khởi động lại, mất mạng hoặc nút Algo Trading bị tắt)!"
+                ),
+                float(re_alert_cooldown_sec),
+            )
+            if sent:
+                alerted.append(aid)
+                append_audit_log(
+                    user_id=user_id,
+                    account_id=aid,
+                    event_type="MT5_EA_OFFLINE_ALERT",
+                    severity="CRITICAL",
+                    summary=f"Cảnh báo MT5 EA mất kết nối {age_min} phút trên ví '{a['name']}' ({open_cnt} vị thế mở).",
+                )
+        else:
+            # Between 3m and 15m: soft-stale, count as pending/not yet dead
+            pass
+
+    return {
+        "mt5_total": len(mt5_accts),
+        "mt5_online": online_cnt,
+        "offline_accounts": offline_items,
+        "alerted_ids": alerted,
+        "recovered_ids": recovered,
+    }
+
+
+def check_exness_vps_inactivity(
+    user_id: str,
+    warn_days: int = 20,
+    urgent_days: int = 25,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Monitors trading activity across ALL LIVE Exness MT5 accounts of the user so Exness's
+    30-day VPS inactivity rule NEVER catches the user off guard!
+    Sends 1 warning at >= 20 days and 1 urgent alert at >= 25 days (auto-resets on any new fill).
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    accts = list_accounts(user_id)
+    ex_live = [
+        a for a in accts
+        if (a.get("mt5_bridge") or {}).get("configured")
+        and str(a.get("mode") or "").upper() == "LIVE"
+    ]
+    if not ex_live:
+        return {"monitored": False, "days_since_last_trade": None, "status": "no_exness_live"}
+
+    aids = [str(a["id"]) for a in ex_live]
+    placeholders = ",".join("?" for _ in aids)
+    with db_conn() as conn:
+        row_ord = conn.execute(
+            f"SELECT MAX(created_at) AS ts FROM bot_orders WHERE account_id IN ({placeholders})",
+            tuple(aids),
+        ).fetchone()
+        row_pos = conn.execute(
+            f"SELECT MAX(CASE WHEN closed_at != '' THEN closed_at ELSE opened_at END) AS ts FROM bot_positions WHERE account_id IN ({placeholders})",
+            tuple(aids),
+        ).fetchone()
+
+    candidates: List[str] = []
+    if row_ord and row_ord["ts"]:
+        candidates.append(str(row_ord["ts"]))
+    if row_pos and row_pos["ts"]:
+        candidates.append(str(row_pos["ts"]))
+    if not candidates:
+        for a in ex_live:
+            if a.get("created_at"):
+                candidates.append(str(a["created_at"]))
+
+    last_ts = max(candidates) if candidates else ""
+    if not last_ts:
+        return {"monitored": True, "days_since_last_trade": 0, "status": "ok"}
+
+    try:
+        last_dt = datetime.fromisoformat(last_ts.replace("Z", "+00:00"))
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return {"monitored": True, "days_since_last_trade": 0, "status": "ok"}
+
+    days_idle = max(0, int((dt - last_dt).total_seconds() // 86400))
+    milestone = 0
+    if days_idle >= int(urgent_days):
+        milestone = int(urgent_days)
+    elif days_idle >= int(warn_days):
+        milestone = int(warn_days)
+
+    state_key = f"exness_vps_idle_warn:{user_id}"
+    last_warn_token = get_runtime_setting(state_key, "")
+    alerted = False
+    if milestone > 0:
+        cur_token = f"{last_ts[:10]}:{milestone}"
+        if last_warn_token != cur_token:
+            rem_days = max(0, 30 - days_idle)
+            sev_icon = "🚨 KHẨN CẤP" if milestone >= int(urgent_days) else "⏰ LƯU Ý"
+            total_ex_bal = sum(float(a.get("live_equity_usd") or a.get("equity_usd") or 0.0) for a in ex_live)
+            msg = (
+                f"Các tài khoản LIVE Exness của bạn đã {days_idle} ngày chưa phát sinh lệnh khớp mới "
+                f"(lần cuối: {_fmt_vn_time(last_dt)}).\n"
+                f"Còn khoảng ~{rem_days} ngày trước mốc 30 ngày không hoạt động của VPS miễn phí Exness.\n"
+                f"Tổng số dư Exness hiện tại: ${total_ex_bal:,.2f}."
+            )
+            ok, _ = notify_security_event(
+                user_id,
+                f"{sev_icon} DUY TRÌ VPS EXNESS ({days_idle}/30 NGÀY)",
+                msg,
+            )
+            if ok:
+                set_runtime_setting(state_key, cur_token)
+                append_audit_log(
+                    user_id=user_id,
+                    event_type="EXNESS_VPS_INACTIVITY_ALERT",
+                    severity="WARN" if milestone < int(urgent_days) else "CRITICAL",
+                    summary=f"Cảnh báo trống lệnh Exness {days_idle}/30 ngày (lần cuối {last_ts[:10]}).",
+                )
+                alerted = True
+    elif last_warn_token:
+        set_runtime_setting(state_key, "")
+
+    status = "urgent" if days_idle >= int(urgent_days) else ("warn" if days_idle >= int(warn_days) else "ok")
+    return {
+        "monitored": True,
+        "exness_live_accounts": len(ex_live),
+        "days_since_last_trade": days_idle,
+        "last_trade_at": last_ts,
+        "last_trade_vn": _fmt_vn_time(last_dt),
+        "days_remaining_30d": max(0, 30 - days_idle),
+        "status": status,
+        "alerted": alerted,
+    }
+
+
+def maybe_send_drift_rebalance_alert(
+    user_id: str,
+    drift_pct_threshold: float = 12.0,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Intra-month rebalance heads-up: if any LIVE pillar drifts >= 12% away from its target weight
+    (e.g. Crypto surges mid-month), sends at most 1 Telegram alert per 7 days with exact transfer plan.
+    """
+    plan = compute_rebalance_plan(user_id, zone="LIVE")
+    if float(plan.get("total_usd") or 0.0) < 200.0 or not plan.get("needs_rebalance"):
+        return {"alerted": False, "max_drift_pct": 0.0}
+    max_drift_pct = max(
+        (abs(float(p.get("current_pct") or 0.0) - float(p.get("target_pct") or 0.0)) for p in (plan.get("pillars") or [])),
+        default=0.0,
+    )
+    if max_drift_pct < float(drift_pct_threshold):
+        return {"alerted": False, "max_drift_pct": round(max_drift_pct, 1)}
+
+    lines = [
+        f"Một trụ LIVE đang lệch {max_drift_pct:.1f}% so với mục tiêu {plan['weights_label']} (vượt ngưỡng ±{drift_pct_threshold:g}%).",
+        f"Tổng vốn LIVE: ${plan['total_usd']:,.2f}",
+        "",
+    ]
+    for p in plan["pillars"]:
+        lines.append(f"• {p['rank']} {p['label']}: ${p['current_usd']:,.2f} ({p['current_pct']:.1f}% vs chuẩn {p['target_pct']:.1f}%)")
+    if plan.get("transfers"):
+        lines.append("")
+        lines.append("Gợi ý cân bằng để khóa lãi & giữ DD ≤ 13%:")
+        for t in plan["transfers"]:
+            lines.append(f"→ ${t['amount_usd']:,.2f}: {t['from_label']} ⟶ {t['to_label']}")
+    sent = _notify_security_throttled(
+        user_id,
+        "live_rebal_drift_alert",
+        f"⚖️ LỆCH TỶ TRỌNG LIVE ({max_drift_pct:.1f}%) — GỢI Ý REBALANCE",
+        "\n".join(lines),
+        7 * 86400.0,
+    )
+    return {"alerted": bool(sent), "max_drift_pct": round(max_drift_pct, 1)}
+
+
+def build_live_analytics(
+    user_id: str,
+    days: int = 90,
+    zone: str = "ALL",
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Comprehensive Live vs Backtest Performance Analytics & Cashflow-Adjusted Time-Weighted Return (TWR):
+    - Immune to Deposits & Withdrawals (strips external cashflows from equity return)
+    - Realized Win Rate, Profit Factor, Expectancy, Avg Win/Loss, LONG vs SHORT breakdown
+    - Monthly PnL table, Per-Account breakdown, Execution Slippage & Exness VPS Health status
+    """
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    z = str(zone or "ALL").upper()
+    if z not in ("LIVE", "TEST", "ALL"):
+        z = "ALL"
+    clean_days = max(7, min(int(days or 90), 365))
+
+    accts = list_accounts(user_id)
+    if z == "LIVE":
+        selected = [a for a in accts if _is_live_zone_account(a)]
+    elif z == "TEST":
+        selected = [a for a in accts if not _is_live_zone_account(a)]
+    else:
+        selected = accts
+
+    aids = [str(a["id"]) for a in selected]
+    acct_map = {str(a["id"]): a for a in selected}
+    points = list_equity_snapshots(user_id, days=clean_days, account_ids=aids)
+
+    # Fetch external cashflows from bot_audit_logs for selected accounts
+    cf_by_date: Dict[str, float] = {}
+    closed_positions: List[Dict[str, Any]] = []
+    open_positions: List[Dict[str, Any]] = []
+    if aids:
+        ph = ",".join("?" for _ in aids)
+        ev_ph = ",".join("?" for _ in _CASHFLOW_AUDIT_EVENTS)
+        cutoff_iso = (dt - timedelta(days=clean_days + 2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with db_conn() as conn:
+            cf_rows = conn.execute(
+                f"""
+                SELECT event_type, summary, detail_json, created_at
+                FROM bot_audit_logs
+                WHERE user_id = ? AND account_id IN ({ph})
+                  AND event_type IN ({ev_ph}) AND created_at >= ?
+                ORDER BY created_at ASC
+                """,
+                (user_id, *aids, *_CASHFLOW_AUDIT_EVENTS, cutoff_iso),
+            ).fetchall()
+            for r in cf_rows:
+                delta = _extract_cashflow_delta(r["event_type"], r["summary"], r["detail_json"])
+                if abs(delta) >= 0.01:
+                    d_key = str(r["created_at"] or "")[:10]
+                    if len(d_key) == 10:
+                        cf_by_date[d_key] = cf_by_date.get(d_key, 0.0) + delta
+
+            closed_positions = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT p.*
+                    FROM bot_positions p
+                    WHERE p.account_id IN ({ph}) AND p.status = 'CLOSED'
+                    ORDER BY p.closed_at DESC
+                    """,
+                    tuple(aids),
+                ).fetchall()
+            ]
+            open_positions = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT p.*
+                    FROM bot_positions p
+                    WHERE p.account_id IN ({ph}) AND p.status = 'OPEN'
+                    ORDER BY p.opened_at DESC
+                    """,
+                    tuple(aids),
+                ).fetchall()
+            ]
+
+    twr_points, twr_pct, twr_max_dd_pct, net_cashflow_usd = _compute_twr_series(points, cf_by_date)
+
+    def _agg_trades(rows_in: List[Dict[str, Any]]) -> Dict[str, Any]:
+        n = len(rows_in)
+        wins = [r for r in rows_in if float(r.get("realized_pnl_usd") or 0.0) > 0]
+        losses = [r for r in rows_in if float(r.get("realized_pnl_usd") or 0.0) < 0]
+        gp = sum(float(r.get("realized_pnl_usd") or 0.0) for r in wins)
+        gl = abs(sum(float(r.get("realized_pnl_usd") or 0.0) for r in losses))
+        net = sum(float(r.get("realized_pnl_usd") or 0.0) for r in rows_in)
+        fees = sum(float(r.get("fee_paid_usd") or 0.0) for r in rows_in)
+        funding = sum(float(r.get("funding_paid_usd") or 0.0) for r in rows_in)
+        wr = (len(wins) / n * 100.0) if n else 0.0
+        pf = (gp / gl) if gl > 1e-9 else (99.0 if gp > 0 else 0.0)
+        return {
+            "trades": n,
+            "wins": len(wins),
+            "losses": len(losses),
+            "wr_pct": round(wr, 1),
+            "pf": round(min(pf, 99.0), 2),
+            "net_pnl_usd": round(net, 2),
+            "gross_profit_usd": round(gp, 2),
+            "gross_loss_usd": round(-gl, 2),
+            "avg_win_usd": round(gp / len(wins), 2) if wins else 0.0,
+            "avg_loss_usd": round(-gl / len(losses), 2) if losses else 0.0,
+            "expectancy_usd": round(net / n, 2) if n else 0.0,
+            "fees_usd": round(fees, 2),
+            "funding_usd": round(funding, 2),
+            "best_trade_usd": round(max((float(r.get("realized_pnl_usd") or 0.0) for r in rows_in), default=0.0), 2),
+            "worst_trade_usd": round(min((float(r.get("realized_pnl_usd") or 0.0) for r in rows_in), default=0.0), 2),
+        }
+
+    overall = _agg_trades(closed_positions)
+    long_stats = _agg_trades([r for r in closed_positions if str(r.get("side") or "").upper() == "LONG"])
+    short_stats = _agg_trades([r for r in closed_positions if str(r.get("side") or "").upper() == "SHORT"])
+    upnl_total = round(sum(float(r.get("unrealized_pnl_usd") or 0.0) for r in open_positions), 2)
+    live_equity_total = round(
+        sum(float(a.get("live_equity_usd") if a.get("live_equity_usd") is not None else a.get("equity_usd") or 0.0) for a in selected),
+        2,
+    )
+
+    # Monthly PnL table
+    by_month: Dict[str, List[Dict[str, Any]]] = {}
+    for r in closed_positions:
+        ym = str(r.get("closed_at") or r.get("opened_at") or "")[:7]
+        if len(ym) == 7:
+            by_month.setdefault(ym, []).append(r)
+    monthly = []
+    for ym in sorted(by_month.keys(), reverse=True)[:12]:
+        ms = _agg_trades(by_month[ym])
+        monthly.append({"month": ym, **ms})
+
+    # Per-account summary
+    by_acct: Dict[str, List[Dict[str, Any]]] = {}
+    for r in closed_positions:
+        by_acct.setdefault(str(r.get("account_id") or ""), []).append(r)
+    per_account = []
+    for a in selected:
+        aid = str(a["id"])
+        st = _agg_trades(by_acct.get(aid, []))
+        per_account.append({
+            "account_id": aid,
+            "name": a["name"],
+            "strategy": a["strategy"],
+            "mode": a["mode"],
+            "exchange": a["exchange"],
+            "live_equity_usd": float(a.get("live_equity_usd") or a.get("equity_usd") or 0.0),
+            "current_dd_pct": float(a.get("current_dd_pct") or 0.0),
+            "open_positions": int(a.get("open_positions_count") or 0),
+            **st,
+        })
+
+    slippage = get_slippage_summary(user_id, days=clean_days)
+    # Read-only Exness VPS status (does NOT fire alerts on dashboard read)
+    ex_live = [
+        a for a in accts
+        if (a.get("mt5_bridge") or {}).get("configured")
+        and str(a.get("mode") or "").upper() == "LIVE"
+    ]
+    mt5_online_cnt = sum(1 for a in ex_live if (a.get("mt5_bridge") or {}).get("online"))
+    ex_days_idle: Optional[int] = None
+    if ex_live:
+        ex_ids = [str(a["id"]) for a in ex_live]
+        ph_e = ",".join("?" for _ in ex_ids)
+        with db_conn() as conn:
+            r_o = conn.execute(f"SELECT MAX(created_at) AS ts FROM bot_orders WHERE account_id IN ({ph_e})", tuple(ex_ids)).fetchone()
+            r_p = conn.execute(
+                f"SELECT MAX(CASE WHEN closed_at != '' THEN closed_at ELSE opened_at END) AS ts FROM bot_positions WHERE account_id IN ({ph_e})",
+                tuple(ex_ids),
+            ).fetchone()
+        cands = [str(x["ts"]) for x in (r_o, r_p) if x and x["ts"]]
+        if not cands:
+            cands = [str(a["created_at"]) for a in ex_live if a.get("created_at")]
+        if cands:
+            try:
+                l_dt = datetime.fromisoformat(max(cands).replace("Z", "+00:00"))
+                if l_dt.tzinfo is None:
+                    l_dt = l_dt.replace(tzinfo=timezone.utc)
+                ex_days_idle = max(0, int((dt - l_dt).total_seconds() // 86400))
+            except Exception:
+                ex_days_idle = 0
+
+    return {
+        "zone": z,
+        "days": clean_days,
+        "live_equity_usd": live_equity_total,
+        "unrealized_pnl_usd": upnl_total,
+        "total_pnl_usd": round(overall["net_pnl_usd"] + upnl_total, 2),
+        "twr_pct": twr_pct,
+        "twr_max_dd_pct": twr_max_dd_pct,
+        "net_cashflow_usd": net_cashflow_usd,
+        "summary": overall,
+        "by_side": {"LONG": long_stats, "SHORT": short_stats},
+        "monthly": monthly,
+        "per_account": per_account,
+        "slippage": slippage,
+        "twr_points": twr_points,
+        "vps_health": {
+            "exness_live_total": len(ex_live),
+            "exness_live_online": mt5_online_cnt,
+            "days_since_last_trade": ex_days_idle,
+            "days_remaining_30d": max(0, 30 - ex_days_idle) if ex_days_idle is not None else None,
+            "status": (
+                "offline" if (len(ex_live) > 0 and mt5_online_cnt < len(ex_live))
+                else ("urgent" if (ex_days_idle is not None and ex_days_idle >= 25)
+                      else ("warn" if (ex_days_idle is not None and ex_days_idle >= 20) else "ok"))
+            ),
+        },
+        "journal_rows": [
+            {
+                "id": str(r.get("id") or ""),
+                "account_name": str((acct_map.get(str(r.get("account_id") or "")) or {}).get("name") or ""),
+                "mode": str((acct_map.get(str(r.get("account_id") or "")) or {}).get("mode") or ""),
+                "strategy": str(r.get("strategy") or ""),
+                "symbol": str(r.get("symbol") or ""),
+                "side": str(r.get("side") or ""),
+                "entry_price": float(r.get("entry_price") or 0.0),
+                "exit_price": float(r.get("exit_price") or 0.0),
+                "qty": float(r.get("qty") or 0.0),
+                "leverage": float(r.get("leverage") or 1.0),
+                "realized_pnl_usd": round(float(r.get("realized_pnl_usd") or 0.0), 2),
+                "realized_pnl_pct": round(float(r.get("realized_pnl_pct") or 0.0), 2),
+                "fee_paid_usd": round(float(r.get("fee_paid_usd") or 0.0), 4),
+                "funding_paid_usd": round(float(r.get("funding_paid_usd") or 0.0), 4),
+                "opened_at": str(r.get("opened_at") or ""),
+                "closed_at": str(r.get("closed_at") or ""),
+                "exit_reason": str(r.get("exit_reason") or ""),
+            }
+            for r in closed_positions[:250]
+        ],
+    }
+
+
+def handle_telegram_command(
+    user_id: str,
+    chat_id: str,
+    text: str,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Zero-Trust 2-Way Telegram Bot Command Handler.
+    Strictly enforces `str(chat_id) == saved_chat_id`; rejects all other senders silently.
+    Supported commands: /help, /start, /status, /pos, /pnl, /rebal, /pause, /resume
+    """
+    from bot_scheduler import get_scheduler_status, set_scheduler_enabled
+    from bot_storage import get_user_telegram_credentials
+
+    creds = get_user_telegram_credentials(user_id)
+    tok = str(creds.get("bot_token") or "").strip()
+    saved_cid = str(creds.get("chat_id") or "").strip()
+    if not tok or not saved_cid:
+        return {"ok": False, "handled": False, "reason": "telegram_not_configured"}
+    if str(chat_id or "").strip() != saved_cid:
+        append_audit_log(
+            user_id=user_id,
+            event_type="TELEGRAM_UNAUTHORIZED_CMD",
+            severity="WARN",
+            summary=f"Từ chối lệnh Telegram từ chat_id lạ ({str(chat_id)[:24]}).",
+        )
+        return {"ok": False, "handled": False, "reason": "unauthorized_chat_id"}
+
+    raw_cmd = str(text or "").strip()
+    if not raw_cmd.startswith("/"):
+        return {"ok": True, "handled": False, "reason": "not_a_command"}
+    cmd = raw_cmd.split()[0].split("@")[0].lower()
+    dt = now_dt or _utc_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+
+    reply = ""
+    if cmd in ("/start", "/help"):
+        reply = (
+            "<b>🤖 ĐIỀU KHIỂN BOT TRADE V3.4 (2 CHIỀU)</b>\n"
+            "• <code>/status</code> — Số dư 3 ví LIVE, trạng thái VPS Exness &amp; pha thị trường\n"
+            "• <code>/pos</code> — Toàn bộ vị thế đang mở, PnL nổi, SL/StepSL/TP\n"
+            "• <code>/pnl</code> — Lãi/lỗ thực tế, TWR%, Win Rate, PF, Slippage\n"
+            "• <code>/rebal</code> — Tính số tiền cân bằng vốn 3 ví (Rebalance V3.4)\n"
+            "• <code>/pause</code> — Tạm dừng quét tự động 24/7\n"
+            "• <code>/resume</code> — Bật lại quét tự động 24/7"
+        )
+    elif cmd == "/status":
+        accts = list_accounts(user_id)
+        live_a = [a for a in accts if _is_live_zone_account(a)]
+        sched = get_scheduler_status()
+        an = build_live_analytics(user_id, days=30, zone="LIVE" if live_a else "ALL", now_dt=dt)
+        vps = an["vps_health"]
+        lines = [
+            f"<b>📡 TRẠNG THÁI HỆ THỐNG BOT V3.4</b>",
+            f"⏱ Giờ VN: <code>{_fmt_vn_time(dt)}</code>",
+            f"⚙️ Auto 24/7: <b>{'🟢 ĐANG BẬT' if sched.get('enabled') else '⏸ ĐANG TẠM DỪNG'}</b>",
+        ]
+        if live_a:
+            tot_eq = sum(float(a.get("live_equity_usd") or a.get("equity_usd") or 0.0) for a in live_a)
+            lines.append(f"💰 Tổng vốn LIVE: <b>${tot_eq:,.2f}</b> ({len(live_a)} ví)")
+            for a in live_a:
+                eq_v = float(a.get("live_equity_usd") or a.get("equity_usd") or 0.0)
+                mb = a.get("mt5_bridge") or {}
+                ea_tag = (" · 🟢 EA" if mb.get("online") else " · 🔴 EA OFFLINE") if mb.get("configured") else ""
+                lines.append(f"  • {a['name']}: <code>${eq_v:,.2f}</code> (DD {float(a.get('current_dd_pct') or 0.0):.1f}%{ea_tag})")
+        if vps["exness_live_total"] > 0:
+            idle_d = vps["days_since_last_trade"]
+            idle_txt = f"{idle_d}/30 ngày trống lệnh" if idle_d is not None else "chưa có dữ liệu"
+            lines.append(f"🖥 VPS Exness: <b>{vps['exness_live_online']}/{vps['exness_live_total']} EA Online</b> · {idle_txt}")
+        reply = "\n".join(lines)
+    elif cmd == "/pos":
+        with db_conn() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT p.*, a.name AS account_name, a.mode AS account_mode
+                    FROM bot_positions p
+                    JOIN bot_accounts a ON a.id = p.account_id
+                    WHERE a.user_id = ? AND p.status = 'OPEN'
+                    ORDER BY p.opened_at DESC
+                    """,
+                    (user_id,),
+                ).fetchall()
+            ]
+        if not rows:
+            reply = "<b>📌 VỊ THẾ ĐANG MỞ (0)</b>\nHiện chưa có vị thế nào đang mở — Bot đang giữ tiền mặt bảo toàn vốn."
+        else:
+            tot_u = sum(float(r.get("unrealized_pnl_usd") or 0.0) for r in rows)
+            lines = [f"<b>📌 VỊ THẾ ĐANG MỞ ({len(rows)} lệnh · uPnL {tot_u:+,.2f} USD)</b>"]
+            for r in rows[:15]:
+                side_ic = "🟢" if str(r.get("side") or "").upper() == "LONG" else "🔴"
+                up = float(r.get("unrealized_pnl_usd") or 0.0)
+                up_p = float(r.get("unrealized_pnl_pct") or 0.0)
+                sl_p = float(r.get("hard_stop_price") or r.get("stop_loss_price") or 0.0)
+                tp_p = float(r.get("take_profit_price") or 0.0)
+                tp_s = f" | TP <code>{tp_p:,.4f}</code>" if tp_p > 0 else ""
+                lines.append(
+                    f"{side_ic} <b>{r['symbol']}</b> [{r['account_mode']}] · {r['side']} x{float(r.get('leverage') or 1):g}\n"
+                    f"   Vào <code>{float(r['entry_price']):,.4f}</code> → <code>{float(r['current_price']):,.4f}</code> · "
+                    f"<b>{up:+,.2f}$ ({up_p:+.2f}%)</b>\n"
+                    f"   SL <code>{sl_p:,.4f}</code>{tp_s}"
+                )
+            reply = "\n".join(lines)
+    elif cmd == "/pnl":
+        accts = list_accounts(user_id)
+        z = "LIVE" if any(_is_live_zone_account(a) for a in accts) else "ALL"
+        an = build_live_analytics(user_id, days=90, zone=z, now_dt=dt)
+        sm = an["summary"]
+        ls = an["by_side"]["LONG"]
+        ss = an["by_side"]["SHORT"]
+        slp = an["slippage"]
+        lines = [
+            f"<b>📊 HIỆU SUẤT THỰC CHIẾN ({z} · 90 ngày)</b>",
+            f"💰 Equity: <b>${an['live_equity_usd']:,.2f}</b> · TWR (tách nạp/rút): <b>{an['twr_pct']:+.2f}%</b>",
+            f"💵 Lãi đã chốt: <b>{sm['net_pnl_usd']:+,.2f}$</b> · uPnL nổi: <b>{an['unrealized_pnl_usd']:+,.2f}$</b>",
+            f"🎯 Lệnh đóng: <b>{sm['trades']}</b> · Win Rate: <b>{sm['wr_pct']:.1f}%</b> · PF: <b>{sm['pf']:.2f}</b>",
+            f"   • LONG: {ls['trades']}L · WR {ls['wr_pct']:.1f}% · {ls['net_pnl_usd']:+,.2f}$",
+            f"   • SHORT: {ss['trades']}L · WR {ss['wr_pct']:.1f}% · {ss['net_pnl_usd']:+,.2f}$",
+            f"📉 TWR Max DD: <b>{an['twr_max_dd_pct']:.2f}%</b> · Phí+Fund: -${sm['fees_usd'] + sm['funding_usd']:,.2f}",
+        ]
+        if slp.get("samples_count", 0) > 0:
+            lines.append(f"⚡ Trượt giá TB: <b>{slp['avg_slippage_bps']:+.1f} bps</b> ({slp['samples_count']} mẫu)")
+        reply = "\n".join(lines)
+    elif cmd == "/rebal":
+        accts = list_accounts(user_id)
+        z = "LIVE" if any(_is_live_zone_account(a) for a in accts) else "TEST"
+        plan = compute_rebalance_plan(user_id, zone=z)
+        lines = [
+            f"<b>⚖️ KẾ HOẠCH REBALANCE V3.4 ({z} · {plan['weights_label']})</b>",
+            f"Tổng vốn: <b>${plan['total_usd']:,.2f}</b> · Chế độ: {plan['profile_short_label']}",
+        ]
+        for p in plan.get("pillars") or []:
+            lines.append(f"• {p['rank']} {p['label']}: <code>${p['current_usd']:,.2f}</code> ({p['current_pct']:.1f}% → {p['target_pct']:.1f}%)")
+        if plan.get("transfers"):
+            lines.append("<b>Đề xuất chuyển:</b>")
+            for t in plan["transfers"]:
+                lines.append(f"→ <code>${t['amount_usd']:,.2f}</code>: {t['from_label']} ⟶ {t['to_label']}")
+        else:
+            lines.append("✅ Danh mục đang bám sát tỷ trọng chuẩn — chưa cần điều chuyển.")
+        reply = "\n".join(lines)
+    elif cmd == "/pause":
+        set_scheduler_enabled(False)
+        append_audit_log(user_id=user_id, event_type="TELEGRAM_CMD_PAUSE", severity="WARN", summary="Đã TẠM DỪNG Auto 24/7 qua lệnh /pause trên Telegram.")
+        reply = "<b>⏸ ĐÃ TẠM DỪNG BOT AUTO 24/7</b>\nCác lệnh đang mở vẫn giữ SL/TP đã đặt trên sàn. Nhắn <code>/resume</code> bất kỳ lúc nào để bật lại!"
+    elif cmd == "/resume":
+        set_scheduler_enabled(True)
+        append_audit_log(user_id=user_id, event_type="TELEGRAM_CMD_RESUME", severity="INFO", summary="Đã BẬT LẠI Auto 24/7 qua lệnh /resume trên Telegram.")
+        reply = "<b>▶️ ĐÃ BẬT LẠI BOT AUTO 24/7</b>\nBot sẽ tự động quét nến và giám sát vị thế ở chu kỳ tiếp theo!"
+    else:
+        reply = f"Không nhận diện được lệnh <code>{cmd}</code>. Nhắn <code>/help</code> để xem danh sách lệnh."
+
+    ok, msg = send_telegram_raw(tok, saved_cid, reply)
+    return {"ok": bool(ok), "handled": True, "command": cmd, "message": msg}
+
+
+def poll_telegram_commands_all_users(now_dt: Optional[datetime] = None) -> Dict[str, Any]:
+    """
+    Polls incoming 2-way Telegram commands for all users with Telegram configured
+    (silently skips users whose bot uses instant Webhook mode on HTTP 409).
+    Safe to run even when Auto 24/7 is PAUSED so /resume & /status always work!
+    """
+    from bot_storage import get_user_telegram_credentials
+
+    with db_conn() as conn:
+        uids = [str(r["id"]) for r in conn.execute("SELECT id FROM bot_users").fetchall()]
+
+    processed = 0
+    for uid in uids:
+        creds = get_user_telegram_credentials(uid)
+        tok = str(creds.get("bot_token") or "").strip()
+        cid = str(creds.get("chat_id") or "").strip()
+        if not tok or not cid:
+            continue
+        offset_key = f"tg_last_update_id:{uid}"
+        raw_off = get_runtime_setting(offset_key, "0")
+        try:
+            next_off = int(raw_off) + 1 if int(raw_off) > 0 else 0
+        except Exception:
+            next_off = 0
+
+        ok, updates, status = fetch_telegram_updates(tok, offset=next_off, limit=20)
+        if not ok or not updates:
+            continue
+
+        max_uid = 0
+        for upd in updates:
+            uid_num = int(upd.get("update_id") or 0)
+            if uid_num > max_uid:
+                max_uid = uid_num
+            msg_obj = upd.get("message") or {}
+            txt = str(msg_obj.get("text") or "").strip()
+            from_cid = str((msg_obj.get("chat") or {}).get("id") or "").strip()
+            if txt.startswith("/") and from_cid:
+                try:
+                    handle_telegram_command(uid, from_cid, txt, now_dt=now_dt)
+                    processed += 1
+                except Exception:
+                    pass
+        if max_uid > 0:
+            set_runtime_setting(offset_key, str(max_uid))
+    return {"ok": True, "processed": processed}

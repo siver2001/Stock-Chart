@@ -1,0 +1,200 @@
+{
+  "us_base": {
+    "trades": 548,
+    "short_trades": 0,
+    "wr_pct": 69.71,
+    "ret_pct": 755.94,
+    "pnl_usd": 5828.18,
+    "cagr_pct": 43.2,
+    "max_dd_pct": -17.61,
+    "calmar": 2.45,
+    "sharpe": 1.88,
+    "pf": 2.55,
+    "start_eq": 770.98,
+    "end_eq": 6599.16
+  },
+  "us_with_bear_short": {
+    "trades": 570,
+    "short_trades": 22,
+    "wr_pct": 68.42,
+    "ret_pct": 737.7,
+    "pnl_usd": 5687.51,
+    "cagr_pct": 42.68,
+    "max_dd_pct": -17.61,
+    "calmar": 2.42,
+    "sharpe": 1.79,
+    "pf": 2.43,
+    "start_eq": 770.98,
+    "end_eq": 6458.49
+  },
+  "us_with_bear_short_2x": {
+    "trades": 565,
+    "short_trades": 22,
+    "wr_pct": 67.43,
+    "ret_pct": 547.5,
+    "pnl_usd": 4221.13,
+    "cagr_pct": 36.67,
+    "max_dd_pct": -17.74,
+    "calmar": 2.07,
+    "sharpe": 1.64,
+    "pf": 2.19,
+    "start_eq": 770.98,
+    "end_eq": 4992.11
+  },
+  "macro_pillar4": {
+    "full": {
+      "trades": 31,
+      "short_trades": 15,
+      "wr_pct": 41.94,
+      "ret_pct": -11.6,
+      "pnl_usd": -115.99,
+      "cagr_pct": -2.04,
+      "max_dd_pct": -20.6,
+      "calmar": -0.1,
+      "sharpe": -0.29,
+      "pf": 0.63,
+      "start_eq": 1000.0,
+      "end_eq": 884.01
+    },
+    "stress_2x": {
+      "trades": 31,
+      "short_trades": 15,
+      "wr_pct": 41.94,
+      "ret_pct": -16.11,
+      "pnl_usd": -161.1,
+      "cagr_pct": -2.89,
+      "max_dd_pct": -24.02,
+      "calmar": -0.12,
+      "sharpe": -0.42,
+      "pf": 0.51,
+      "start_eq": 1000.0,
+      "end_eq": 838.9
+    },
+    "is": {
+      "trades": 14,
+      "short_trades": 10,
+      "wr_pct": 50.0,
+      "ret_pct": 1.73,
+      "pnl_usd": 17.26,
+      "cagr_pct": 0.57,
+      "max_dd_pct": -11.41,
+      "calmar": 0.05,
+      "sharpe": 0.12,
+      "pf": 1.13,
+      "start_eq": 1000.0,
+      "end_eq": 1017.26
+    },
+    "oos": {
+      "trades": 17,
+      "short_trades": 5,
+      "wr_pct": 35.29,
+      "ret_pct": -13.1,
+      "pnl_usd": -130.99,
+      "cagr_pct": -4.58,
+      "max_dd_pct": -13.92,
+      "calmar": -0.33,
+      "sharpe": -0.7,
+      "pf": 0.26,
+      "start_eq": 1000.0,
+      "end_eq": 869.01
+    }
+  },
+  "portfolios": {
+    "p3_r30": {
+      "trades": 1150,
+      "short_trades": 270,
+      "wr_pct": 66.17,
+      "ret_pct": 3201.23,
+      "pnl_usd": 113367.36,
+      "cagr_pct": 79.37,
+      "max_dd_pct": -15.45,
+      "calmar": 5.14,
+      "sharpe": 2.4,
+      "pf": 3.83,
+      "start_eq": 3541.37,
+      "end_eq": 116908.73
+    },
+    "p3b_r30": {
+      "trades": 1172,
+      "short_trades": 292,
+      "wr_pct": 65.61,
+      "ret_pct": 3178.84,
+      "pnl_usd": 112574.41,
+      "cagr_pct": 79.17,
+      "max_dd_pct": -15.46,
+      "calmar": 5.12,
+      "sharpe": 2.38,
+      "pf": 3.82,
+      "start_eq": 3541.37,
+      "end_eq": 116115.78
+    },
+    "p4_r25": {
+      "trades": 1181,
+      "short_trades": 285,
+      "wr_pct": 65.54,
+      "ret_pct": 1794.37,
+      "pnl_usd": 63545.45,
+      "cagr_pct": 63.44,
+      "max_dd_pct": -13.87,
+      "calmar": 4.57,
+      "sharpe": 2.29,
+      "pf": 3.82,
+      "start_eq": 3541.37,
+      "end_eq": 67086.82
+    },
+    "p3_rp": {
+      "trades": 1150,
+      "short_trades": 270,
+      "wr_pct": 66.17,
+      "ret_pct": 2488.81,
+      "pnl_usd": 88138.13,
+      "cagr_pct": 72.23,
+      "max_dd_pct": -10.72,
+      "calmar": 6.74,
+      "sharpe": 2.68,
+      "pf": 3.83,
+      "start_eq": 3541.37,
+      "end_eq": 91679.5
+    },
+    "p4_rp": {
+      "trades": 1181,
+      "short_trades": 285,
+      "wr_pct": 65.54,
+      "ret_pct": 479.95,
+      "pnl_usd": 16996.81,
+      "cagr_pct": 34.12,
+      "max_dd_pct": -7.14,
+      "calmar": 4.78,
+      "sharpe": 2.38,
+      "pf": 3.82,
+      "start_eq": 3541.37,
+      "end_eq": 20538.18
+    }
+  },
+  "correlation": {
+    "Gold": {
+      "Gold": 1.0,
+      "Crypto": -0.002,
+      "US_Stocks": 0.024,
+      "Macro_FX_Oil": 0.039
+    },
+    "Crypto": {
+      "Gold": -0.002,
+      "Crypto": 1.0,
+      "US_Stocks": 0.055,
+      "Macro_FX_Oil": 0.024
+    },
+    "US_Stocks": {
+      "Gold": 0.024,
+      "Crypto": 0.055,
+      "US_Stocks": 1.0,
+      "Macro_FX_Oil": 0.033
+    },
+    "Macro_FX_Oil": {
+      "Gold": 0.039,
+      "Crypto": 0.024,
+      "US_Stocks": 0.033,
+      "Macro_FX_Oil": 1.0
+    }
+  }
+}

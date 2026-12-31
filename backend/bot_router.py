@@ -25,11 +25,14 @@ from bot_engine import (
     SIZING_PROFILES,
     STRATEGY_CATALOG,
     build_equity_curve,
+    build_live_analytics,
     check_and_alert_cron_gap,
     check_and_alert_cron_stale,
     close_position_manual,
     compute_rebalance_plan,
+    handle_telegram_command,
     panic_close_accounts,
+    poll_telegram_commands_all_users,
     reconcile_binance_account,
     reconcile_mt5_heartbeat,
     record_user_equity_snapshots,
@@ -133,7 +136,15 @@ from bot_storage import (
     validate_session,
     vault_batch,
 )
-from bot_telegram import defer_telegram_notifications, notify_security_event, send_telegram_raw, send_test_telegram
+from bot_telegram import (
+    defer_telegram_notifications,
+    delete_telegram_webhook,
+    derive_webhook_secret,
+    notify_security_event,
+    send_telegram_raw,
+    send_test_telegram,
+    set_telegram_webhook,
+)
 
 register_rate_limit_store(get_runtime_setting, set_runtime_setting)
 
@@ -1717,6 +1728,79 @@ def bot_telegram_test(req: TelegramTestRequest, ctx: Dict[str, Any] = Depends(_r
     return {"ok": True, "message": msg}
 
 
+class TelegramWebhookSetupRequest(BaseModel):
+    enable: bool = Field(default=True)
+    base_url: Optional[str] = Field(default=None, max_length=300)
+
+
+@bot_router.post("/telegram/webhook-setup")
+def bot_telegram_webhook_setup(
+    req: TelegramWebhookSetupRequest,
+    request: Request,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """Enables or disables instant 2-way Telegram Webhook for the authenticated user."""
+    uid = ctx["user"]["id"]
+    creds = get_user_telegram_credentials(uid)
+    tok = str(creds.get("bot_token") or "").strip()
+    if not tok:
+        raise HTTPException(status_code=400, detail="Vui lòng lưu Telegram Bot Token & Chat ID trước.")
+    if not req.enable:
+        ok, msg = delete_telegram_webhook(tok)
+        if not ok:
+            raise HTTPException(status_code=400, detail=msg)
+        set_runtime_setting(f"tg_webhook_enabled:{uid}", "0")
+        append_audit_log(user_id=uid, event_type="TELEGRAM_WEBHOOK_DISABLED", severity="INFO", ip_address=_client_ip(request), summary=msg)
+        return {"ok": True, "enabled": False, "message": msg}
+
+    raw_base = (req.base_url or "").strip().rstrip("/")
+    if not raw_base:
+        raw_base = str(request.base_url).rstrip("/")
+    if not raw_base.startswith("https://"):
+        raise HTTPException(
+            status_code=400,
+            detail="Webhook tức thì cần URL HTTPS công khai (VD bản web Vercel). Trên máy local, Bot đã tự chạy chế độ polling 2 chiều không cần bật Webhook!",
+        )
+    webhook_url = f"{raw_base}/api/bot/telegram/webhook/{uid}"
+    secret_tok = derive_webhook_secret(tok)
+    ok, msg = set_telegram_webhook(tok, webhook_url, secret_token=secret_tok)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    set_runtime_setting(f"tg_webhook_enabled:{uid}", "1")
+    append_audit_log(user_id=uid, event_type="TELEGRAM_WEBHOOK_ENABLED", severity="INFO", ip_address=_client_ip(request), summary=f"Đã bật Telegram Webhook 2 chiều: {webhook_url}")
+    return {"ok": True, "enabled": True, "webhook_url": webhook_url, "message": msg}
+
+
+@bot_router.post("/telegram/webhook/{user_id}")
+async def bot_telegram_webhook_receive(
+    user_id: str,
+    request: Request,
+    x_telegram_bot_api_secret_token: Optional[str] = Header(default=None),
+):
+    """Receives instant 2-way Telegram commands via Webhook (Zero-Trust HMAC secret + strict chat_id verify)."""
+    pull_vault_if_needed(get_db_path(), force=False)
+    init_bot_db()
+    creds = get_user_telegram_credentials(user_id)
+    tok = str(creds.get("bot_token") or "").strip()
+    if not tok:
+        raise HTTPException(status_code=404, detail="Telegram chưa cấu hình.")
+    expected = derive_webhook_secret(tok)
+    provided = str(x_telegram_bot_api_secret_token or "").strip()
+    if not expected or not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret.")
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": True, "handled": False}
+    msg_obj = (body or {}).get("message") or {}
+    txt = str(msg_obj.get("text") or "").strip()
+    from_cid = str((msg_obj.get("chat") or {}).get("id") or "").strip()
+    if not txt or not from_cid:
+        return {"ok": True, "handled": False}
+    res = handle_telegram_command(user_id, from_cid, txt)
+    return {"ok": True, **res}
+
+
 # ---------------------------------------------------------------------------
 # 5. Binance Testnet / Live Connection Test & 24/7 Auto-Scheduler Control
 # ---------------------------------------------------------------------------
@@ -1840,6 +1924,7 @@ def bot_adjust_balance(
         severity="INFO",
         ip_address=_client_ip(request),
         summary=summary,
+        detail={"delta_usd": round(delta, 2), "action": act, "new_equity_usd": float(res["new_equity_usd"])},
     )
     return {"ok": True, "account": acct, "delta_usd": delta, "message": summary}
 
@@ -2614,6 +2699,16 @@ def bot_equity_curve(
     return build_equity_curve(uid, days=days, zone=zone, account_id=account_id)
 
 
+@bot_router.get("/analytics")
+def bot_live_analytics(
+    days: int = Query(90, ge=7, le=365),
+    zone: str = Query("ALL"),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    """Returns cashflow-adjusted TWR, live Win Rate/PF, LONG vs SHORT, Monthly PnL, Slippage & Exness VPS health."""
+    return build_live_analytics(ctx["user"]["id"], days=days, zone=zone)
+
+
 @bot_router.get("/health")
 def bot_health():
     """
@@ -2706,12 +2801,19 @@ def bot_cron_tick(
     init_bot_db()
     if count_users() == 0:
         return {"ok": True, "skipped": True, "reason": "no_users_initialized", "storage": get_storage_status()}
+    # Always poll 2-way Telegram commands EVEN when Auto 24/7 is PAUSED so /resume & /status work anytime!
+    tg_cmd_res = {"processed": 0}
+    try:
+        tg_cmd_res = poll_telegram_commands_all_users()
+    except Exception:
+        pass
     auto_cfg = get_auto_scan_config()
     if not auto_cfg.get("enabled", True):
         return {
             "ok": True,
             "skipped": True,
             "reason": "auto_scan_paused_by_user",
+            "telegram_commands_processed": int(tg_cmd_res.get("processed") or 0),
             "scheduler": get_scheduler_status(),
             "storage": get_storage_status(),
         }

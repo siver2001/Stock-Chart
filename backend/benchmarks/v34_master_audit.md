@@ -1,6 +1,6 @@
 # Báo cáo Kiểm toán Tổng thể Hệ thống Bot Trade **V3.4 Full-Stack Pro**
 
-- **Thời điểm kiểm thử (UTC)**: `2026-12-30T07:52:21Z`
+- **Thời điểm kiểm thử (UTC)**: `2026-12-31T02:40:12Z`
 - **Vốn & Phân bổ LIVE thực tế**: Tổng **`$3,541.37`** = Vàng & Bạc **`$1,250.00` (`35.3%`)** · Crypto **`$1,520.39` (`42.9%`)** · Cổ phiếu Mỹ **`$770.98` (`21.8%`)**
 - **Độ chính xác kiểm thử**: 0.0-diff Indicator & Wilder ADX parity, Zero-Lookahead, kiểm tra SL trước TP, đúng bước `0.01 Lot` Exness & bỏ 15 ETF Exness không hỗ trợ, `0` thanh lý.
 

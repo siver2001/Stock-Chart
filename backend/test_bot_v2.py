@@ -633,6 +633,85 @@ def test_v34_stop_loss_pro_step_sl_and_crypto_mr_sl() -> None:
     print("[PASS] V3.4 Stop-Loss Pro: Crypto MR SL 2.0x + LONG/SHORT Stepping-Stone SL (+1.0R->-0.40R) -> BE-Lock")
 
 
+def test_v35_watchdog_telegram_and_twr_analytics() -> None:
+    from datetime import datetime, timedelta, timezone
+    import bot_scheduler
+
+    uid = "u_v35_ops"
+    acct = _create_test_account(uid, "LIVE Exness Gold V3.5", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 8.0, 2.5, 2, custom_symbols=["XAUUSD"])
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    d_prev = (now - timedelta(days=2)).strftime("%Y-%m-%d")
+    d_curr = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    # Configure LIVE + MT5 bridge + Telegram credentials
+    with bot_storage.db_conn() as conn:
+        conn.execute(
+            "UPDATE bot_accounts SET mode = 'LIVE', exchange = 'EXNESS_CFD', mt5_token_hash = 'hash123', mt5_token_mask = 'mt5_***', mt5_connected_at = ? WHERE id = ?",
+            ((now - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%SZ"), acct["id"]),
+        )
+    bot_storage.update_user_telegram(uid, bot_token="123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345", chat_id="99887766", notify_security=True, notify_signals=True, notify_trades=True)
+
+    sent_alerts = []
+    sent_raw = []
+    orig_sec = bot_engine.notify_security_event
+    orig_raw = bot_engine.send_telegram_raw
+    try:
+        bot_engine.notify_security_event = lambda u, t, d, ip="": (sent_alerts.append((u, t, d)), (True, "ok"))[1]
+        bot_engine.send_telegram_raw = lambda tok, cid, txt, parse_mode="HTML": (sent_raw.append((cid, txt)), (True, "ok"))[1]
+
+        # 1. MT5 EA Offline Watchdog (>= 15 min -> alert once, then recovery alert when online!)
+        wd1 = bot_engine.check_mt5_ea_watchdog(uid, offline_threshold_sec=900, now_dt=now)
+        assert len(wd1["alerted_ids"]) == 1 and wd1["mt5_online"] == 0, f"Expected offline alert, got {wd1}"
+        # Re-check 5 min later -> cooldown blocks duplicate spam
+        wd2 = bot_engine.check_mt5_ea_watchdog(uid, offline_threshold_sec=900, now_dt=now + timedelta(minutes=5))
+        assert len(wd2["alerted_ids"]) == 0
+        # Bring MT5 EA back online -> recovery notification MUST fire!
+        with bot_storage.db_conn() as conn:
+            conn.execute("UPDATE bot_accounts SET mt5_connected_at = ? WHERE id = ?", (now.strftime("%Y-%m-%dT%H:%M:%SZ"), acct["id"]))
+        wd3 = bot_engine.check_mt5_ea_watchdog(uid, offline_threshold_sec=900, now_dt=now + timedelta(seconds=30))
+        assert len(wd3["recovered_ids"]) == 1 and wd3["mt5_online"] == 1, f"Expected recovery alert, got {wd3}"
+
+        # 2. Exness VPS 30-day inactivity guard (21 days idle -> warn once; 26 days -> urgent once)
+        with bot_storage.db_conn() as conn:
+            conn.execute(
+                "UPDATE bot_accounts SET created_at = ? WHERE id = ?",
+                ((now - timedelta(days=21)).strftime("%Y-%m-%dT%H:%M:%SZ"), acct["id"]),
+            )
+        vp1 = bot_engine.check_exness_vps_inactivity(uid, now_dt=now)
+        assert vp1["status"] == "warn" and vp1["days_since_last_trade"] == 21 and vp1["alerted"] is True, f"Got {vp1}"
+        vp2 = bot_engine.check_exness_vps_inactivity(uid, now_dt=now)
+        assert vp2["alerted"] is False, "Must not duplicate 20d warning on same streak!"
+        vp3 = bot_engine.check_exness_vps_inactivity(uid, now_dt=now + timedelta(days=5))
+        assert vp3["status"] == "urgent" and vp3["alerted"] is True, f"Expected 25d urgent alert, got {vp3}"
+
+        # 3. Cashflow-Adjusted Time-Weighted Return (TWR): +$500 deposit MUST NOT distort return or create fake profit!
+        bot_storage.record_equity_snapshot(acct["id"], 1000.0, 1000.0, 0, snap_date=d_prev)
+        # Day 2: +$500 deposit AND +$50 trading profit -> end equity = $1,550 -> true TWR = +5.00% (NOT +55%!)
+        bot_storage.record_equity_snapshot(acct["id"], 1550.0, 1550.0, 0, snap_date=d_curr)
+        with bot_storage.db_conn() as conn:
+            conn.execute(
+                "INSERT INTO bot_audit_logs (id, user_id, account_id, event_type, severity, summary, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("cf_1", uid, acct["id"], "MT5_DEPOSIT_DETECTED", "INFO", "Nạp +$500.00", '{"delta_usd": 500.0}', f"{d_curr}T05:00:00Z"),
+            )
+        an = bot_engine.build_live_analytics(uid, days=30, zone="LIVE", now_dt=now)
+        assert abs(float(an["net_cashflow_usd"]) - 500.0) < 0.01, f"Expected net_cashflow=500, got {an['net_cashflow_usd']}"
+        assert abs(float(an["twr_pct"]) - 5.0) < 0.05, f"Cashflow-adjusted TWR must be +5.0% (not +55%!), got {an['twr_pct']}"
+
+        # 4. Zero-Trust 2-Way Telegram Commands: unauthorized chat_id rejected, /status /pos /pnl /pause /resume work!
+        r_bad = bot_engine.handle_telegram_command(uid, "11111111", "/pause", now_dt=now)
+        assert r_bad["handled"] is False and r_bad["reason"] == "unauthorized_chat_id"
+        r_st = bot_engine.handle_telegram_command(uid, "99887766", "/status", now_dt=now)
+        assert r_st["ok"] and r_st["handled"] and any("VPS Exness" in m[1] for m in sent_raw)
+        r_ps = bot_engine.handle_telegram_command(uid, "99887766", "/pause", now_dt=now)
+        assert r_ps["ok"] and bot_scheduler.get_scheduler_status()["enabled"] is False
+        r_rs = bot_engine.handle_telegram_command(uid, "99887766", "/resume", now_dt=now)
+        assert r_rs["ok"] and bot_scheduler.get_scheduler_status()["enabled"] is True
+    finally:
+        bot_engine.notify_security_event = orig_sec
+        bot_engine.send_telegram_raw = orig_raw
+
+    print("[PASS] V3.5 Production Ops: MT5 EA Watchdog + Exness VPS 30d Guard + Cashflow-Adjusted TWR + 2-Way Telegram Zero-Trust")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -644,5 +723,6 @@ if __name__ == "__main__":
     test_v32_entry_pro_filters_and_wilder_adx_parity()
     test_v33_exit_pro_short_tp_mfe_and_us_prev_high()
     test_v34_stop_loss_pro_step_sl_and_crypto_mr_sl()
+    test_v35_watchdog_telegram_and_twr_analytics()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 BOT ENGINE TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 BOT ENGINE TESTS PASSED!")

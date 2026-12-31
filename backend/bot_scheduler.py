@@ -93,7 +93,7 @@ def set_scheduler_enabled(enabled: bool) -> Dict[str, Any]:
 
 def _scheduler_loop() -> None:
     import bot_mt5_bridge
-    from bot_engine import run_bot_cycle
+    from bot_engine import poll_telegram_commands_all_users, run_bot_cycle
     from bot_storage import count_users, db_conn, get_auto_scan_config, init_bot_db, record_auto_scan_run
 
     # Initial grace wait so server boots instantly
@@ -102,6 +102,12 @@ def _scheduler_loop() -> None:
     while True:
         try:
             init_bot_db()
+            # Always poll 2-way Telegram commands EVEN when auto-scan is paused (so /resume & /status always work!)
+            if count_users() > 0:
+                try:
+                    poll_telegram_commands_all_users()
+                except Exception:
+                    pass
             persisted = get_auto_scan_config()
             with _SCHED_LOCK:
                 is_enabled = bool(persisted.get("enabled", True))

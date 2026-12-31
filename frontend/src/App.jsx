@@ -3695,6 +3695,7 @@ export default function App() {
             isOpen={showBotWorkspace}
             onClose={() => setShowBotWorkspace(false)}
             isMobile={isMobile}
+            onApplyTradeSetup={isMobile ? handleMobileOpenFromScreener : handleOpenFromScreener}
             onOpenChartSymbol={async (sym, tf) => {
               const raw = String(tf || '4h').trim()
               const digits = parseInt(raw.replace(/\D/g, ''), 10) || 1

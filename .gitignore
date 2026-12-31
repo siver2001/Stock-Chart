@@ -54,6 +54,7 @@ rust_engine/target/
 
 # Auto-Trading Bot encrypted vault & master keys (NEVER commit)
 backend/data/
+backend/benchmarks/cache/
 *.bot_master.key
 bot_vault.db
 bot_vault.db-wal

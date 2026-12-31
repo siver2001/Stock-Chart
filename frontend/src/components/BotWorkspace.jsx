@@ -66,6 +66,7 @@ import {
   botListAuditLogs,
   botSaveTelegram,
   botTestTelegram,
+  botSetupTelegramWebhook,
   botTestExchange,
   botSyncExchange,
   botAdjustBalance,
@@ -74,6 +75,7 @@ import {
   botGetRebalancePlan,
   botSetRebalanceProfile,
   botGetEquityCurve,
+  botGetAnalytics,
   botGenerateMt5Token,
   botRevokeMt5Token,
   botDownloadMt5Ea,
@@ -364,6 +366,7 @@ export default function BotWorkspace({
   onClose,
   isMobile = false,
   onOpenChartSymbol,
+  onApplyTradeSetup,
 }) {
   const [bootLoading, setBootLoading] = useState(true)
   const [initialized, setInitialized] = useState(true)
@@ -462,6 +465,8 @@ export default function BotWorkspace({
   const [hideCronLogs, setHideCronLogs] = useState(true)
   const [auditSearch, setAuditSearch] = useState('')
   const [equityCurve, setEquityCurve] = useState(null)
+  const [liveAnalytics, setLiveAnalytics] = useState(null)
+  const [tgWebhookBusy, setTgWebhookBusy] = useState(false)
   const [eqDays, setEqDays] = useState(90)
   const [eqZone, setEqZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST' | 'ALL'
   const [eqHoverIdx, setEqHoverIdx] = useState(null)
@@ -571,8 +576,12 @@ export default function BotWorkspace({
             ? 'TEST'
             : 'ALL'
           : curEqZone
-      const eqRes = await botGetEquityCurve(curEqDays, resolvedZ).catch(() => null)
+      const [eqRes, anRes] = await Promise.all([
+        botGetEquityCurve(curEqDays, resolvedZ).catch(() => null),
+        botGetAnalytics(curEqDays, resolvedZ).catch(() => null),
+      ])
       if (eqRes) setEquityCurve(eqRes)
+      if (anRes) setLiveAnalytics(anRes)
       if (positionsTab !== 'ORDERS') {
         setPositions(posRes.positions || [])
       }
@@ -1584,11 +1593,89 @@ export default function BotWorkspace({
     notifyToast('info', 'Đã khôi phục bộ tham số mặc định chuẩn theo Backtest! Bấm "Lưu thay đổi" để áp dụng.')
   }
 
-  const handleJumpChart = (symbol, timeframe = '4h') => {
-    if (onOpenChartSymbol) {
+  const handleJumpChart = (symbol, timeframe = '4h', posObj = null) => {
+    if (posObj && onApplyTradeSetup && Number(posObj.entry_price) > 0) {
+      const side = String(posObj.side || 'LONG').toUpperCase()
+      const ep = Number(posObj.entry_price)
+      const sl = Number(posObj.hard_stop_price || posObj.stop_loss_price || 0)
+      const risk = sl > 0 ? Math.abs(ep - sl) : ep * 0.03
+      const rawTp = Number(posObj.take_profit_price || 0)
+      const isLong = side === 'LONG'
+      const tp1 = rawTp > 0 ? rawTp : isLong ? ep + 1.5 * risk : Math.max(ep * 0.1, ep - 2.5 * risk)
+      const tp2 = isLong ? ep + 3.0 * risk : Math.max(ep * 0.05, rawTp > 0 ? rawTp : ep - 4.0 * risk)
+      onApplyTradeSetup({
+        symbol,
+        interval: timeframe,
+        strategyLabel: STRATEGY_META[posObj.strategy]?.shortLabel || 'Bot V3.4',
+        trade_setup: {
+          side,
+          status: isLong ? 'BUY_ZONE' : 'SHORT_ZONE',
+          status_label: `Vị thế ${side} đang mở`,
+          entry_low: ep,
+          entry_high: ep,
+          stop_loss: sl > 0 ? sl : isLong ? ep - risk : ep + risk,
+          tp1,
+          tp2,
+          note: `Lệnh LIVE/Bot ${side} x${posObj.leverage || 1} · Vào ${ep} · SL ${sl || '—'} · uPnL ${fmtUsd(posObj.unrealized_pnl_usd, true)}`,
+        },
+      })
+    } else if (onOpenChartSymbol) {
       onOpenChartSymbol(symbol, timeframe)
     }
     onClose?.()
+  }
+
+  const handleExportJournalCsv = () => {
+    const rows = Array.isArray(liveAnalytics?.journal_rows) ? liveAnalytics.journal_rows : []
+    if (rows.length === 0) {
+      notifyToast('info', 'Chưa có giao dịch đã đóng nào để xuất CSV.')
+      return
+    }
+    const headers = [
+      'ID', 'TaiKhoan', 'CheDo', 'ChienLuoc', 'Ma', 'Chieu',
+      'GiaVao', 'GiaDong', 'KhoiLuong', 'DonBay',
+      'PnL_USD', 'PnL_Pct', 'Phi_USD', 'Funding_USD', 'MoLuc', 'DongLuc', 'LyDoDong',
+    ]
+    const esc = (v) => {
+      const s = String(v ?? '').replace(/"/g, '""')
+      return /[",\n]/.test(s) ? `"${s}"` : s
+    }
+    const csvLines = [
+      headers.join(','),
+      ...rows.map((r) =>
+        [
+          r.id, r.account_name, r.mode, r.strategy, r.symbol, r.side,
+          r.entry_price, r.exit_price, r.qty, r.leverage,
+          r.realized_pnl_usd, r.realized_pnl_pct, r.fee_paid_usd, r.funding_paid_usd,
+          r.opened_at, r.closed_at, r.exit_reason,
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ]
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `bot_v34_journal_${(liveAnalytics?.zone || 'ALL').toLowerCase()}_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    notifyToast('success', `Đã xuất ${rows.length} giao dịch ra file CSV (mở trực tiếp bằng Excel)!`)
+  }
+
+  const handleToggleTelegramWebhook = async (enable) => {
+    setTgWebhookBusy(true)
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : ''
+      const res = await botSetupTelegramWebhook(enable, origin)
+      notifyToast('success', res.message || (enable ? 'Đã bật Webhook 2 chiều!' : 'Đã tắt Webhook.'))
+    } catch (err) {
+      notifyToast('error', extractApiError(err, 'Không thể cập nhật Webhook Telegram.'))
+    } finally {
+      setTgWebhookBusy(false)
+    }
   }
 
   const accounts = overview?.accounts || []
@@ -2411,14 +2498,22 @@ export default function BotWorkspace({
               const handleZoneChange = async (z) => {
                 setEqZone(z)
                 setEqHoverIdx(null)
-                const res = await botGetEquityCurve(eqDays, z).catch(() => null)
+                const [res, anRes] = await Promise.all([
+                  botGetEquityCurve(eqDays, z).catch(() => null),
+                  botGetAnalytics(eqDays, z).catch(() => null),
+                ])
                 if (res) setEquityCurve(res)
+                if (anRes) setLiveAnalytics(anRes)
               }
               const handleDaysChange = async (d) => {
                 setEqDays(d)
                 setEqHoverIdx(null)
-                const res = await botGetEquityCurve(d, resolvedEqZone).catch(() => null)
+                const [res, anRes] = await Promise.all([
+                  botGetEquityCurve(d, resolvedEqZone).catch(() => null),
+                  botGetAnalytics(d, resolvedEqZone).catch(() => null),
+                ])
                 if (res) setEquityCurve(res)
+                if (anRes) setLiveAnalytics(anRes)
               }
 
               return (
@@ -2438,6 +2533,14 @@ export default function BotWorkspace({
                       <span className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-slate-100 dark:tw-bg-slate-800 tw-text-slate-600 dark:tw-text-slate-300 tw-tabular-nums">
                         Max DD: {maxDd.toFixed(2)}%
                       </span>
+                      {Math.abs(Number(equityCurve?.net_cashflow_usd || 0)) >= 1 && (
+                        <span
+                          className="tw-text-[11px] tw-font-medium tw-px-2 tw-py-0.5 tw-rounded-full tw-bg-sky-500/15 tw-text-sky-700 dark:tw-text-sky-300 tw-tabular-nums"
+                          title="TWR đã tự động loại bỏ tiền Nạp/Rút để phản ánh đúng hiệu suất giao dịch thực tế"
+                        >
+                          TWR tách nạp/rút (CF {Number(equityCurve.net_cashflow_usd) >= 0 ? '+' : ''}{fmtUsd(equityCurve.net_cashflow_usd)})
+                        </span>
+                      )}
                     </div>
 
                     <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-1.5">
@@ -2584,6 +2687,115 @@ export default function BotWorkspace({
                       Uptime endpoint: <code>/api/bot/health</code>
                     </span>
                   </div>
+                </div>
+              )
+            })()}
+
+            {/* Live Performance Analytics, Exness VPS Watchdog & CSV Trade Journal */}
+            {liveAnalytics && (() => {
+              const sm = liveAnalytics.summary || {}
+              const ls = liveAnalytics.by_side?.LONG || {}
+              const ss = liveAnalytics.by_side?.SHORT || {}
+              const slp = liveAnalytics.slippage || {}
+              const vps = liveAnalytics.vps_health || {}
+              const monthly = Array.isArray(liveAnalytics.monthly) ? liveAnalytics.monthly : []
+              const vpsTone =
+                vps.status === 'offline' || vps.status === 'urgent'
+                  ? 'tw-bg-rose-500/15 tw-text-rose-600 dark:tw-text-rose-300 tw-border-rose-500/35'
+                  : vps.status === 'warn'
+                  ? 'tw-bg-amber-500/15 tw-text-amber-700 dark:tw-text-amber-300 tw-border-amber-500/35'
+                  : 'tw-bg-emerald-500/15 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/30'
+
+              return (
+                <div className="tw-rounded-xl tw-border tw-border-solid tw-border-slate-200 dark:tw-border-slate-700/70 tw-bg-white/95 dark:tw-bg-[#151b26]/90 tw-p-4 tw-shadow-sm">
+                  <div className="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-2 tw-mb-3">
+                    <div className="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+                      <span className="tw-text-sm tw-font-semibold tw-text-slate-900 dark:tw-text-slate-100">
+                        📊 Hiệu suất Thực chiến ({liveAnalytics.zone}) &amp; Giám sát VPS Exness
+                      </span>
+                      {vps.exness_live_total > 0 && (
+                        <span
+                          className={`tw-text-[11px] tw-font-semibold tw-px-2.5 tw-py-0.5 tw-rounded-full tw-border tw-border-solid tw-tabular-nums ${vpsTone}`}
+                          title="Watchdog tự động báo Telegram nếu MT5 EA mất kết nối >= 15 phút hoặc trống lệnh Exness >= 20/25 ngày"
+                        >
+                          🖥 VPS Exness: {vps.exness_live_online}/{vps.exness_live_total} EA Online
+                          {vps.days_since_last_trade != null ? ` · ${vps.days_since_last_trade}/30 ngày trống lệnh` : ''}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="tv-bot-mini-btn"
+                      onClick={handleExportJournalCsv}
+                      title="Xuất toàn bộ nhật ký giao dịch đã đóng ra file CSV mở trực tiếp trên Excel"
+                    >
+                      📥 Xuất Nhật ký CSV ({(liveAnalytics.journal_rows || []).length})
+                    </button>
+                  </div>
+
+                  <div className="tw-grid tw-grid-cols-2 sm:tw-grid-cols-5 tw-gap-2.5">
+                    <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/45 tw-p-2.5">
+                      <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">TWR (Tách nạp/rút)</div>
+                      <div className={`tw-text-sm tw-font-bold tw-tabular-nums ${Number(liveAnalytics.twr_pct || 0) >= 0 ? 'tw-text-emerald-600 dark:tw-text-emerald-400' : 'tw-text-rose-500'}`}>
+                        {Number(liveAnalytics.twr_pct || 0) >= 0 ? '+' : ''}{Number(liveAnalytics.twr_pct || 0).toFixed(2)}%
+                      </div>
+                      <div className="tw-text-[10px] tw-text-slate-500 tw-tabular-nums">TWR DD: {Number(liveAnalytics.twr_max_dd_pct || 0).toFixed(2)}%</div>
+                    </div>
+
+                    <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/45 tw-p-2.5">
+                      <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Lãi chốt / uPnL nổi</div>
+                      <div className={`tw-text-sm tw-font-bold tw-tabular-nums ${Number(sm.net_pnl_usd || 0) >= 0 ? 'tw-text-emerald-600 dark:tw-text-emerald-400' : 'tw-text-rose-500'}`}>
+                        {fmtUsd(sm.net_pnl_usd || 0, true)}
+                      </div>
+                      <div className="tw-text-[10px] tw-text-slate-500 tw-tabular-nums">uPnL: {fmtUsd(liveAnalytics.unrealized_pnl_usd || 0, true)}</div>
+                    </div>
+
+                    <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/45 tw-p-2.5">
+                      <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Win Rate · PF</div>
+                      <div className="tw-text-sm tw-font-bold tw-text-slate-900 dark:tw-text-slate-100 tw-tabular-nums">
+                        {Number(sm.wr_pct || 0).toFixed(1)}% · PF {Number(sm.pf || 0).toFixed(2)}
+                      </div>
+                      <div className="tw-text-[10px] tw-text-slate-500 tw-tabular-nums">{sm.trades || 0} lệnh ({sm.wins || 0}W / {sm.losses || 0}L)</div>
+                    </div>
+
+                    <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/45 tw-p-2.5">
+                      <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">LONG vs SHORT</div>
+                      <div className="tw-text-[11.5px] tw-font-semibold tw-text-emerald-600 dark:tw-text-emerald-400 tw-tabular-nums">
+                        L: {ls.trades || 0}L · {fmtUsd(ls.net_pnl_usd || 0, true)}
+                      </div>
+                      <div className="tw-text-[11.5px] tw-font-semibold tw-text-rose-500 tw-tabular-nums">
+                        S: {ss.trades || 0}L · {fmtUsd(ss.net_pnl_usd || 0, true)}
+                      </div>
+                    </div>
+
+                    <div className="tw-rounded-lg tw-border tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/60 tw-bg-slate-50/70 dark:tw-bg-slate-900/45 tw-p-2.5">
+                      <div className="tw-text-[10.5px] tw-text-slate-500 dark:tw-text-slate-400">Slippage &amp; Phí</div>
+                      <div className="tw-text-sm tw-font-bold tw-text-slate-900 dark:tw-text-slate-100 tw-tabular-nums">
+                        {slp.samples_count > 0 ? `${Number(slp.avg_slippage_bps || 0) >= 0 ? '+' : ''}${Number(slp.avg_slippage_bps || 0).toFixed(1)} bps` : 'Chưa có mẫu'}
+                      </div>
+                      <div className="tw-text-[10px] tw-text-slate-500 tw-tabular-nums">
+                        Phí+Fund: -{fmtUsd((sm.fees_usd || 0) + (sm.funding_usd || 0))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {monthly.length > 0 && (
+                    <div className="tw-mt-3 tw-pt-2.5 tw-border-0 tw-border-t tw-border-solid tw-border-slate-200/80 dark:tw-border-slate-700/50 tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+                      <span className="tw-text-[11px] tw-font-semibold tw-text-slate-500 dark:tw-text-slate-400">Theo tháng:</span>
+                      {monthly.slice(0, 6).map((m) => (
+                        <span
+                          key={m.month}
+                          className={`tw-text-[11px] tw-font-semibold tw-px-2 tw-py-0.5 tw-rounded-md tw-border tw-border-solid tw-tabular-nums ${
+                            m.net_pnl_usd >= 0
+                              ? 'tw-bg-emerald-500/10 tw-text-emerald-700 dark:tw-text-emerald-300 tw-border-emerald-500/25'
+                              : 'tw-bg-rose-500/10 tw-text-rose-600 dark:tw-text-rose-300 tw-border-rose-500/25'
+                          }`}
+                        >
+                          {m.month}: {fmtUsd(m.net_pnl_usd, true)} ({m.trades}L · WR {m.wr_pct}%)
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )
             })()}
@@ -2833,7 +3045,7 @@ export default function BotWorkspace({
                     type="button"
                     className="tv-bot-scan-btn"
                     onClick={handleOpenAutoAllocate}
-                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu theo chế độ Rebalance V3.1 đang chọn (mặc định 30/40/30)"
+                    title="Tự đọc số dư thật từ Binance & Exness và chia tỷ trọng tối ưu theo chế độ Rebalance V3.4 đang chọn (mặc định 30/40/30)"
                   >
                     <span>⚖️ Tự động Chia vốn Tối ưu</span>
                   </button>
@@ -3562,7 +3774,8 @@ export default function BotWorkspace({
                             <button
                               type="button"
                               className="tv-bot-mini-btn"
-                              onClick={() => handleJumpChart(pos.symbol, STRATEGY_META[pos.strategy]?.timeframe || '4h')}
+                              onClick={() => handleJumpChart(pos.symbol, STRATEGY_META[pos.strategy]?.timeframe || '4h', positionsTab === 'OPEN' ? pos : null)}
+                              title={positionsTab === 'OPEN' ? 'Mở biểu đồ & tự vẽ sẵn đường Giá vào, SL bảo vệ, TP của vị thế này' : 'Mở biểu đồ mã này'}
                             >
                               <ExternalLink size={13} />
                               <span>Xem Chart</span>
@@ -3753,6 +3966,40 @@ export default function BotWorkspace({
                   <Send size={14} />
                   <span>Gửi tin test ngay</span>
                 </button>
+                {user.telegram?.configured && (
+                  <>
+                    <button
+                      type="button"
+                      className="tv-bot-ghost-btn"
+                      disabled={tgWebhookBusy}
+                      onClick={() => handleToggleTelegramWebhook(true)}
+                      title="Kích hoạt phản hồi tức thì dưới 1 giây cho lệnh /status, /pos, /pnl, /rebal, /pause, /resume trên bản web HTTPS"
+                    >
+                      <Zap size={14} />
+                      <span>Bật Bot 2 Chiều Tức Thì (Webhook)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tv-bot-ghost-btn"
+                      disabled={tgWebhookBusy}
+                      onClick={() => handleToggleTelegramWebhook(false)}
+                      title="Chuyển về chế độ polling tự động theo nhịp Cron (không cần HTTPS công khai)"
+                    >
+                      <span>Tắt Webhook</span>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className="tv-bot-guide-box" style={{ marginTop: 12 }}>
+                <div className="tv-bot-guide-title">📱 Lệnh điều khiển Bot 2 chiều ngay trên Telegram (chỉ chấp nhận đúng Chat ID của bạn):</div>
+                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.7 }}>
+                  <code>/status</code> (Số dư LIVE + trạng thái VPS Exness) ·{' '}
+                  <code>/pos</code> (Lệnh đang mở + PnL + SL/TP) ·{' '}
+                  <code>/pnl</code> (Hiệu suất TWR + Win Rate + PF) ·{' '}
+                  <code>/rebal</code> (Tính chuyển tiền cân bằng 3 ví) ·{' '}
+                  <code>/pause</code> / <code>/resume</code> (Tạm dừng / Bật lại Auto 24/7)
+                </div>
               </div>
             </form>
 
@@ -4374,7 +4621,7 @@ export default function BotWorkspace({
             <div className="tv-bot-param-chips" style={{ marginBottom: 10 }}>
               <span>✨ Tự động cài chuẩn:</span>
               <span>Vào lệnh: <b>{newAcct.entry_style === 'NEXT_OPEN_MARKET' ? 'Market tức thì' : 'Limit Retest (phí thấp)'}</b></span>
-              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'V2 L: 5CB+PYR1×+Trail5@4R / BullMR(IBS≤0.3) | S: Bear RSI>88+IBS≥0.7' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'V2 L: ST+KER+AntiChase+OpenR≤8%+Vol55 | S: Bear ST/EMA20+ShPYR (≤3)' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'V2 >EMA50 + SPY↑ + Vol16% · RSI2<20/CRSI<18 · BOTH: DeathCross SHORT' : newAcct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
+              <span>Chốt lời: <b>{newAcct.strategy === 'bot_gold_4h1d_keltner' ? 'V3.4 L: 5CB+ExtE20≤2.5+PYR1×+Trail5@4R+🛡DXY/TNX / BullMR | S: Bear RSI>88+IBS≥0.7' : newAcct.strategy === 'bot_crypto_1d_supertrend' ? 'V3.4 L: ST+Vol≥1×+StepSL(-0.4R@+1R)+MR SL2.0× | S: Bear SL2.0×+StepSL+TP4R+MFE60%@2.5R' : newAcct.strategy === 'us_mega15_1d_rsi2' ? 'V3.4 >EMA50 + ADX≥22 + ATR≤5% + SPY↑ + Thoát >High[-1] (Larry Williams)' : newAcct.strategy === 'vn_sniper_1d' ? '🛡️ Bảo toàn lãi EMA20 (≥3%) / MACD+OBV (≥2%) · Z≥1.5 · TP +20%' : newAcct.use_partial_tp_runner ? 'BE-Lock + Runner theo tín hiệu' : 'Thoát theo tín hiệu'}</b></span>
               <span>Cooldown: <b>{newAcct.cooldown_bars} nến</b></span>
               <span>Spike Guard: <b>{Number(newAcct.spike_guard_atr || 0) > 0 ? `>${newAcct.spike_guard_atr}×ATR` : 'Tắt'}</b></span>
             </div>

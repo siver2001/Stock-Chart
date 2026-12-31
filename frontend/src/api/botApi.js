@@ -100,6 +100,8 @@ export const botListAuditLogs = async (limit = 80) => (await botHttp.get('/audit
 // Independent Telegram Channel
 export const botSaveTelegram = async (payload) => (await botHttp.post('/telegram/config', payload)).data
 export const botTestTelegram = async (payload = {}) => (await botHttp.post('/telegram/test', payload)).data
+export const botSetupTelegramWebhook = async (enable = true, base_url = null) =>
+  (await botHttp.post('/telegram/webhook-setup', { enable, ...(base_url ? { base_url } : {}) })).data
 
 // Phase 3: Binance Testnet/Live Connection Test, Exchange Sync, Balance Adjust & Exness MT5 EA Bridge
 export const botTestExchange = async (accountId) => (await botHttp.post(`/accounts/${accountId}/test-exchange`)).data
@@ -116,6 +118,8 @@ export const botSetRebalanceProfile = async (profile) =>
   (await botHttp.post('/rebalance-profile', { profile })).data
 export const botGetEquityCurve = async (days = 90, zone = 'ALL') =>
   (await botHttp.get('/equity-curve', { params: { days, zone } })).data
+export const botGetAnalytics = async (days = 90, zone = 'ALL') =>
+  (await botHttp.get('/analytics', { params: { days, zone } })).data
 export const botGetHealth = async () =>
   (await botHttp.get('/health')).data
 export const botGenerateMt5Token = async (accountId, confirm_code = '') =>

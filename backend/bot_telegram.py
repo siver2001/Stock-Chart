@@ -9,6 +9,8 @@ Architectural guarantee:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import json
 import re
@@ -225,3 +227,108 @@ def notify_daily_digest(user_id: str, date_label: str, body_lines: list[str]) ->
         f"{safe_body}"
     )
     return send_telegram_raw(creds["bot_token"], creds["chat_id"], msg)
+
+
+def derive_webhook_secret(bot_token: str) -> str:
+    """Derives a deterministic Telegram-safe secret token (1-256 chars, [A-Za-z0-9_-]) from bot_token."""
+    tok = (bot_token or "").strip()
+    if not tok:
+        return ""
+    return hmac.new(
+        b"vn_stock_bot_tg_webhook_v1",
+        tok.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:48]
+
+
+def fetch_telegram_updates(
+    bot_token: str,
+    offset: int = 0,
+    limit: int = 20,
+) -> Tuple[bool, List[Dict[str, Any]], str]:
+    """
+    Non-blocking getUpdates(timeout=0) poll for 2-way Telegram commands.
+    Gracefully reports 'webhook_active' on HTTP 409 Conflict when a webhook is configured.
+    """
+    tok = (bot_token or "").strip()
+    if not tok or not _TG_TOKEN_RE.fullmatch(tok):
+        return False, [], "invalid_token"
+    url = f"https://api.telegram.org/bot{tok}/getUpdates"
+    payload = {
+        "offset": max(0, int(offset)),
+        "limit": max(1, min(int(limit), 50)),
+        "timeout": 0,
+        "allowed_updates": ["message"],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "VNStockProBot/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if body.get("ok"):
+                return True, list(body.get("result") or []), "ok"
+            return False, [], _scrub_tg_secret(str(body.get("description") or "error"), tok)
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            return False, [], "webhook_active"
+        try:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            return False, [], _scrub_tg_secret(f"HTTP {e.code}: {err_body[:140]}", tok)
+        except Exception:
+            return False, [], f"HTTP {e.code}"
+    except Exception as e:
+        return False, [], _scrub_tg_secret(str(e), tok)
+
+
+def set_telegram_webhook(bot_token: str, webhook_url: str, secret_token: str = "") -> Tuple[bool, str]:
+    tok = (bot_token or "").strip()
+    if not tok or not _TG_TOKEN_RE.fullmatch(tok):
+        return False, "Bot Token không hợp lệ."
+    wurl = (webhook_url or "").strip()
+    if not wurl.startswith("https://"):
+        return False, "Telegram Webhook bắt buộc dùng địa chỉ HTTPS công khai."
+    payload: Dict[str, Any] = {
+        "url": wurl,
+        "allowed_updates": ["message"],
+        "drop_pending_updates": False,
+    }
+    if secret_token:
+        payload["secret_token"] = secret_token
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{tok}/setWebhook",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "VNStockProBot/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if body.get("ok"):
+                return True, "Đã bật Telegram Webhook 2 chiều tức thì thành công!"
+            return False, _scrub_tg_secret(str(body.get("description") or "Không bật được Webhook."), tok)
+    except Exception as e:
+        return False, _scrub_tg_secret(f"Lỗi gọi Telegram setWebhook: {e}", tok)
+
+
+def delete_telegram_webhook(bot_token: str) -> Tuple[bool, str]:
+    tok = (bot_token or "").strip()
+    if not tok or not _TG_TOKEN_RE.fullmatch(tok):
+        return False, "Bot Token không hợp lệ."
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{tok}/deleteWebhook",
+        data=json.dumps({"drop_pending_updates": False}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "VNStockProBot/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            if body.get("ok"):
+                return True, "Đã tắt Webhook (chuyển sang chế độ tự động polling 2 chiều mỗi chu kỳ)."
+            return False, _scrub_tg_secret(str(body.get("description") or "Không tắt được Webhook."), tok)
+    except Exception as e:
+        return False, _scrub_tg_secret(f"Lỗi gọi Telegram deleteWebhook: {e}", tok)
