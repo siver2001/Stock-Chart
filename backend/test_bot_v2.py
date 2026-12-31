@@ -356,18 +356,19 @@ def test_v3_gold_hawkish_crypto_funding_and_rebalance_profiles() -> None:
 
 
 def test_v31_golden_zero_liq_upgrades() -> None:
-    # 1. Verify STRATEGY_CATALOG V3.1 Golden Zero-Liq parameters
+    # 1. Verify STRATEGY_CATALOG V3.5 Institutional Sizing Pro (DREAM X2 · 0 Liq) parameters
     g_cat = bot_engine.STRATEGY_CATALOG["bot_gold_4h1d_keltner"]
     c_cat = bot_engine.STRATEGY_CATALOG["bot_crypto_1d_supertrend"]
     u_cat = bot_engine.STRATEGY_CATALOG["us_mega15_1d_rsi2"]
-    assert float(g_cat["hard_max_leverage"]) == 8.0 and float(g_cat["default_leverage"]) == 8.0 and float(g_cat["default_risk_pct"]) == 2.5
-    assert float(c_cat["default_risk_pct"]) == 3.0 and float(c_cat["short_sl_atr_mult"]) == 2.0 and float(c_cat["long_sl_atr_mult"]) == 2.5
-    assert float(u_cat["default_risk_pct"]) == 3.0 and float(u_cat["default_leverage"]) == 2.0
+    assert float(g_cat["hard_max_leverage"]) == 8.0 and float(g_cat["default_leverage"]) == 8.0 and float(g_cat["default_risk_pct"]) == 3.0
+    assert abs(float(g_cat["hawkish_long_risk_mult"]) - 0.40) < 1e-6 and abs(float(g_cat["carver_vol_floor_mult"]) - 0.85) < 1e-6
+    assert float(c_cat["default_risk_pct"]) == 3.0 and float(c_cat["short_risk_pct"]) == 3.0 and float(c_cat["short_sl_atr_mult"]) == 2.0 and float(c_cat["long_sl_atr_mult"]) == 2.5
+    assert float(u_cat["default_risk_pct"]) == 3.0 and float(u_cat["default_leverage"]) == 2.0 and float(u_cat["slot_notional_mult"]) == 2.0
 
-    # 2. Verify Dynamic Short Risk & Dynamic Same-Side Open Risk Cap across P1 / P6 Golden / P7 Turbo
+    # 2. Verify Dynamic Side Risk & Dynamic Same-Side Open Risk Cap across Crypto / US
     assert bot_engine._resolve_effective_side_risk(c_cat, "LONG", 2.5) == 2.5
-    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 2.5) == 2.0
-    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 3.0) == 2.5
+    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 2.5) == 2.5
+    assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 3.0) == 3.0
     assert bot_engine._resolve_effective_side_risk(c_cat, "SHORT", 3.5) == 3.0
     assert bot_engine._resolve_effective_side_risk(u_cat, "SHORT", 3.0) == 1.8
 
@@ -394,16 +395,16 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     r2 = bot_engine.run_bot_cycle(user_id=uid, account_id=acct_c31["id"], inject_evaluations=evs2)
     assert r2["opened"] == 1, f"At R3.0% (Cap 10%), 3rd LONG (9.0%) must open & 4th (12.0%) must block! Got {r2['opened']}"
 
-    # 4. Verify Crypto V3.1 SHORT sizing uses 2.5% risk at R3.0% & Altcoin hard-capped at x1.5 (0 Liq)!
-    acct_sh = _create_test_account(uid, "Crypto V3.1 Short Size", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 3.0, 5, custom_symbols=["AAVEUSDT"])
-    # Price 90.0, ATR 6.3 -> 2.0x ATR SHORT SL = 102.6 (sd = 12.6, +14% vs old +17.5%)
-    # Risk = 2.5% of $1520.39 = $38.01 -> qty = 38.01 / 12.6 = 3.0167 AAVE -> Notional = $271.50 -> Margin @ x1.5 = $181.00
+    # 4. Verify Crypto V3.5 SHORT sizing uses equalized 3.0% risk at R3.0% & Altcoin hard-capped at x1.5 (0 Liq)!
+    acct_sh = _create_test_account(uid, "Crypto V3.5 Short Size", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 3.0, 5, custom_symbols=["AAVEUSDT"])
+    # Price 90.0, ATR 6.3 -> 2.0x ATR SHORT SL = 102.6 (sd = 12.6)
+    # Risk = 3.0% of $1520.39 = $45.61 -> qty = 45.61 / 12.6 = 3.62 AAVE -> Notional = $325.80 -> Margin @ x1.5 = $217.20
     ev_aave = _make_ev("AAVEUSDT", 90.0, 6.3, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="SHORT", entry_kind="TR", stop_loss=102.6, hard_stop=102.6, signal_score=120.0)
     assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_sh["id"], inject_evaluations={"AAVEUSDT": ev_aave})["opened"] == 1
     with bot_storage.db_conn() as conn:
         ap = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'AAVEUSDT'", (acct_sh["id"],)).fetchone())
     assert abs(float(ap["leverage"]) - 1.5) < 0.05, f"Altcoin leverage must stay strictly <= 1.5x (0 Liq)! Got {ap['leverage']}"
-    assert float(ap["qty"]) > 2.95 and float(ap["qty"]) < 3.08, f"Expected AAVE V3.1 Short qty ~3.02 (2.5% risk / 2.0x ATR SL), got {ap['qty']}"
+    assert float(ap["qty"]) > 3.55 and float(ap["qty"]) < 3.68, f"Expected AAVE V3.5 Short qty ~3.62 (3.0% risk / 2.0x ATR SL), got {ap['qty']}"
 
     # 5. Verify unified V31_STANDARD profile + rename_to_standard + legacy alias P6_GOLDEN_0LIQ
     import bot_router
@@ -423,14 +424,14 @@ def test_v31_golden_zero_liq_upgrades() -> None:
     assert res_std["ok"] is True and res_std["updated_count"] == 3 and res_std["profile"] == "V31_STANDARD"
     accts_after = {a["strategy"]: a for a in bot_storage.list_accounts(uid_sp)}
     assert abs(float(accts_after["bot_gold_4h1d_keltner"]["leverage"]) - 8.0) < 1e-6
-    assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 2.5) < 1e-6
-    assert "V3.4" in accts_after["bot_gold_4h1d_keltner"]["name"]
+    assert abs(float(accts_after["bot_gold_4h1d_keltner"]["risk_per_trade_pct"]) - 3.0) < 1e-6
+    assert "V3.5" in accts_after["bot_gold_4h1d_keltner"]["name"]
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["bot_crypto_1d_supertrend"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.4" in accts_after["bot_crypto_1d_supertrend"]["name"]
+    assert "V3.5" in accts_after["bot_crypto_1d_supertrend"]["name"]
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["risk_per_trade_pct"]) - 3.0) < 1e-6
     assert abs(float(accts_after["us_mega15_1d_rsi2"]["leverage"]) - 2.0) < 1e-6
-    assert "V3.4" in accts_after["us_mega15_1d_rsi2"]["name"]
+    assert "V3.5" in accts_after["us_mega15_1d_rsi2"]["name"]
     # Legacy alias P6_GOLDEN_0LIQ still resolves cleanly with 0 changes
     res_alias = bot_router.bot_apply_sizing_profile(
         bot_router.ApplySizingProfileRequest(profile="P6_GOLDEN_0LIQ", zone="TEST", rename_to_standard=True),
@@ -1024,6 +1025,108 @@ def test_pass2_forensic_regression_guards():
     print("[PASS] Pass-2 Full-Codebase Forensic Regression Guards (Binance/MT5/Vault/VN/Backtester/WASM/Precision/Cashflow-PnL)")
 
 
+def test_v35_institutional_sizing_pro() -> None:
+    from datetime import datetime, timezone
+    import numpy as np
+    import study_v35_institutional_sizing as v35_bench
+
+    # 1. Exact 0.0-diff parity: _calc_wilder_atr_at & _calc_yang_zhang_px_at vs study_v35_institutional_sizing.py
+    rng = np.random.default_rng(77)
+    n = 160
+    c = 100.0 * np.exp(np.cumsum(rng.normal(0.0005, 0.018, size=n)))
+    o = c * np.exp(rng.normal(0.0, 0.008, size=n))
+    h = np.maximum(o, c) * (1.0 + rng.uniform(0.002, 0.018, size=n))
+    l = np.minimum(o, c) * (1.0 - rng.uniform(0.002, 0.018, size=n))
+    atr50_vec = v35_bench._calc_wilder_atr(h, l, c, 50)
+    yz20_vec = v35_bench._calc_yang_zhang_px(o, h, l, c, 20)
+    for idx in (60, 100, 159):
+        assert abs(bot_engine._calc_wilder_atr_at(h, l, c, idx, 50) - float(atr50_vec[idx])) < 1e-9, "Wilder ATR50 parity mismatch!"
+        assert abs(bot_engine._calc_yang_zhang_px_at(o, h, l, c, idx, 20, 1.25) - float(yz20_vec[idx])) < 1e-9, "Yang-Zhang 20D parity mismatch!"
+
+    # 2. Causal 60D Beta vs BTC: high-beta coin shrinks (2.0 -> 0.707x), low-beta coin boosts (0.64 -> 1.25x)
+    t_start = 1_700_000_000_000
+    ts_arr = np.array([t_start + i * 86_400_000 for i in range(80)], dtype=np.int64)
+    btc_lr = rng.normal(0.0, 0.025, size=80)
+    btc_map = {
+        datetime.fromtimestamp(int(ts_arr[i]) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d"): float(btc_lr[i])
+        for i in range(1, 80)
+    }
+    hi_c = 100.0 * np.exp(np.cumsum(2.0 * btc_lr))
+    lo_c = 100.0 * np.exp(np.cumsum(0.64 * btc_lr))
+    b_hi = bot_engine._calc_btc_beta_60d_at(ts_arr, hi_c, 79, btc_map)
+    b_lo = bot_engine._calc_btc_beta_60d_at(ts_arr, lo_c, 79, btc_map)
+    assert abs(b_hi - 2.0) < 0.05, f"Expected high beta ~2.0, got {b_hi}"
+    assert abs(b_lo - 0.64) < 0.05, f"Expected low beta ~0.64, got {b_lo}"
+
+    # 3. US SlotCap 2.0x allows safe low-ATR blue chips to achieve full 3.0% risk at x2 leverage!
+    # Price $100, sizing SL $96.5 (sd=$3.5), Eq $10,000, R3% ($300) -> raw notional = $8,571
+    # At old slot_notional_mult=1.5x -> capped at ($10k/5)*2*1.5 = $6,000; at V3.5 2.0x -> $8,000!
+    q_old, n_old, _, _ = bot_engine.compute_risk_sized_order(10000.0, 100.0, 96.5, 3.0, 2.0, 5, 0.0, 1.0, slot_notional_mult=1.5)
+    q_v35, n_v35, _, _ = bot_engine.compute_risk_sized_order(10000.0, 100.0, 96.5, 3.0, 2.0, 5, 0.0, 1.0, slot_notional_mult=2.0)
+    assert abs(n_old - 6000.0) < 1.0 and abs(n_v35 - 8000.0) < 1.0, f"SlotCap 2.0x mismatch: old={n_old}, v35={n_v35}"
+
+    # 4. Van Tharp Locked-Profit House Money on Crypto (compounds using profit locked above BE while capping port_equity_cap!)
+    uid = "u_v35_sizing"
+    acct_hm = _create_test_account(uid, "Crypto V3.5 HouseMoney", "bot_crypto_1d_supertrend", "BOTH", 10000.0, 2.0, 3.0, 5, custom_symbols=["BTCUSDT", "ETHUSDT"])
+    t0 = 1_960_000_000_000
+    ev_btc_open = _make_ev("BTCUSDT", 100000.0, 2000.0, t0, eval_bar_close_ms=t0 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=95000.0, hard_stop=95000.0, signal_score=140.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_hm["id"], inject_evaluations={"BTCUSDT": ev_btc_open})["opened"] == 1
+    # Simulate BTC runner locking +$2,000 profit strictly above entry (SL trailed up to $133,333 on 0.06 BTC!)
+    with bot_storage.db_conn() as conn:
+        bp = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'BTCUSDT'", (acct_hm["id"],)).fetchone())
+        locked_sl = round(float(bp["entry_price"]) + 2000.0 / max(float(bp["qty"]), 1e-9), 2)
+        conn.execute("UPDATE bot_positions SET stop_loss_price = ?, hard_stop_price = ?, best_price = ? WHERE id = ?", (locked_sl, locked_sl, locked_sl + 10000.0, bp["id"]))
+    t1 = t0 + 86_400_000
+    ev_btc_hold = _make_ev("BTCUSDT", locked_sl + 8000.0, 2000.0, t1, eval_bar_close_ms=t1 + 86_400_000)
+    # ETH entry @ 3000, SL 2700 (sd=300): at $10k eq 3%=$300 -> 1.0 ETH; with +$2k locked House Money ($12k) 3%=$360 -> 1.2 ETH!
+    ev_eth_open = _make_ev("ETHUSDT", 3000.0, 120.0, t1, eval_bar_close_ms=t1 + 86_400_000, signal_side="LONG", entry_kind="TR", stop_loss=2700.0, hard_stop=2700.0, signal_score=135.0)
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_hm["id"], inject_evaluations={"BTCUSDT": ev_btc_hold, "ETHUSDT": ev_eth_open})["opened"] == 1
+    with bot_storage.db_conn() as conn:
+        ep = dict(conn.execute("SELECT * FROM bot_positions WHERE account_id = ? AND symbol = 'ETHUSDT'", (acct_hm["id"],)).fetchone())
+    assert abs(float(ep["qty"]) - 1.20) < 0.05, f"Expected House-Money ETH qty ~1.20 (on $12k eff_eq), got {ep['qty']}"
+
+    # 5. US Causal Market Breadth (>=20 scanned stocks: 80% > EMA50 => 1.15x boost; 25% > EMA50 => 0.75x trim!)
+    syms_20 = [f"STK{i:02d}" for i in range(20)]
+    acct_br_hi = _create_test_account(uid, "US Breadth High", "us_mega15_1d_rsi2", "LONG", 10000.0, 2.0, 3.0, 5, custom_symbols=syms_20)
+    acct_br_lo = _create_test_account(uid, "US Breadth Low", "us_mega15_1d_rsi2", "LONG", 10000.0, 2.0, 3.0, 5, custom_symbols=syms_20)
+    evs_hi = {}
+    evs_lo = {}
+    for i, s in enumerate(syms_20):
+        evs_hi[s] = {**_make_ev(s, 100.0, 4.0, t0, eval_bar_close_ms=t0 + 86_400_000), "above_ema50": i < 16}  # 80% > EMA50
+        evs_lo[s] = {**_make_ev(s, 100.0, 4.0, t0, eval_bar_close_ms=t0 + 86_400_000), "above_ema50": i < 5}   # 25% > EMA50
+    # STK00 triggers LONG @ 100, sizing SL 90 (sd=10), hard SL 82 -> base 3% ($300) = 30 shares; Hi=34.5, Lo=22.5!
+    evs_hi["STK00"].update({"signal_side": "LONG", "entry_kind": "MR", "stop_loss": 82.0, "hard_stop": 82.0, "sizing_stop": 90.0, "sizing_mult": 1.0, "signal_score": 95.0})
+    evs_lo["STK00"].update({"signal_side": "LONG", "entry_kind": "MR", "stop_loss": 82.0, "hard_stop": 82.0, "sizing_stop": 90.0, "sizing_mult": 1.0, "signal_score": 95.0})
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_br_hi["id"], inject_evaluations=evs_hi)["opened"] == 1
+    assert bot_engine.run_bot_cycle(user_id=uid, account_id=acct_br_lo["id"], inject_evaluations=evs_lo)["opened"] == 1
+    with bot_storage.db_conn() as conn:
+        q_hi = float(conn.execute("SELECT qty FROM bot_positions WHERE account_id = ? AND symbol = 'STK00'", (acct_br_hi["id"],)).fetchone()["qty"])
+        q_lo = float(conn.execute("SELECT qty FROM bot_positions WHERE account_id = ? AND symbol = 'STK00'", (acct_br_lo["id"],)).fetchone()["qty"])
+    assert abs(q_hi - 34.5) < 0.2 and abs(q_lo - 22.5) < 0.2, f"US Breadth sizing mismatch: hi={q_hi} (exp 34.5), lo={q_lo} (exp 22.5)"
+
+    # 6. Sortino Downside-Vol Parity 60D: pillar with huge upside vol (Crypto total 60%) but low downside vol (15%)
+    # gets MUCH higher weight under SORTINO_PARITY_60D than under total-vol RISK_PARITY_INVVOL!
+    uid_sp2 = "u_sortino_p"
+    _create_test_account(uid_sp2, "LIVE Gold S", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 8.0, 3.0, 2)
+    _create_test_account(uid_sp2, "LIVE Crypto S", "bot_crypto_1d_supertrend", "BOTH", 1520.39, 2.0, 3.0, 5)
+    _create_test_account(uid_sp2, "LIVE US S", "us_mega15_1d_rsi2", "LONG", 770.98, 2.0, 3.0, 5)
+    p_inv = bot_engine.compute_rebalance_plan(
+        uid_sp2, zone="LIVE", profile="RISK_PARITY_INVVOL",
+        vols_override={"gold": 0.20, "crypto": 0.60, "us": 0.16},
+        downside_vols_override={"gold": 0.14, "crypto": 0.15, "us": 0.14},
+    )
+    p_sor = bot_engine.compute_rebalance_plan(
+        uid_sp2, zone="LIVE", profile="SORTINO_PARITY_60D",
+        vols_override={"gold": 0.20, "crypto": 0.60, "us": 0.16},
+        downside_vols_override={"gold": 0.14, "crypto": 0.15, "us": 0.14},
+    )
+    w_c_inv = p_inv["target_weights"]["bot_crypto_1d_supertrend"]
+    w_c_sor = p_sor["target_weights"]["bot_crypto_1d_supertrend"]
+    assert w_c_sor > w_c_inv + 0.10, f"Sortino Parity must NOT penalize upside Crypto vol! inv={w_c_inv}, sortino={w_c_sor}"
+    assert "pillar_downside_vols_60d" in p_sor and p_sor["profile"] == "SORTINO_PARITY_60D"
+    print("[PASS] V3.5 Institutional Sizing Pro: Carver ATR50 + Yang-Zhang Parity + 60D Beta + House Money + Slot2x + US Breadth + Sortino Parity 60D")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -1038,5 +1141,6 @@ if __name__ == "__main__":
     test_v35_watchdog_telegram_and_twr_analytics()
     test_v36_vn_sniper_and_exit_assistant()
     test_pass2_forensic_regression_guards()
+    test_v35_institutional_sizing_pro()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 AUDIT TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING AUDIT TESTS PASSED!")

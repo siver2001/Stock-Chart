@@ -1,0 +1,2412 @@
+{
+  "generated_utc": "2026-12-31T15:59:23Z",
+  "live_capital": {
+    "gold": 1250.0,
+    "crypto": 1520.39,
+    "us": 770.98,
+    "total": 3541.37
+  },
+  "us_yz_cal_ratio": 0.997,
+  "profiles": [
+    {
+      "name": "01_V34_CURRENT",
+      "desc": "Current deployed V3.4 (C:L3/MR3/S2.5 x2/1.5, G:R2.5 x8 H0.6, U:R3 x2)",
+      "liqs": 0,
+      "worst_1tr_pct": -5.33,
+      "live": {
+        "R30": {
+          "trades": 1145,
+          "short_trades": 270,
+          "wr_pct": 65.85,
+          "ret_pct": 3118.3,
+          "pnl_usd": 110430.42,
+          "cagr_pct": 78.47,
+          "max_dd_pct": -14.44,
+          "calmar": 5.43,
+          "sharpe": 2.38,
+          "pf": 3.83,
+          "start_eq": 3541.37,
+          "end_eq": 113971.79,
+          "ulcer": 4.43,
+          "sortino": 3.69
+        },
+        "R25_35_40": {
+          "trades": 1145,
+          "short_trades": 270,
+          "wr_pct": 65.85,
+          "ret_pct": 2685.5,
+          "pnl_usd": 95103.35,
+          "cagr_pct": 74.22,
+          "max_dd_pct": -13.07,
+          "calmar": 5.68,
+          "sharpe": 2.46,
+          "pf": 3.83,
+          "start_eq": 3541.37,
+          "end_eq": 98644.72,
+          "ulcer": 3.79,
+          "sortino": 3.83
+        },
+        "SORTINO_60D": {
+          "trades": 1145,
+          "short_trades": 270,
+          "wr_pct": 65.85,
+          "ret_pct": 2556.06,
+          "pnl_usd": 90519.59,
+          "cagr_pct": 72.84,
+          "max_dd_pct": -10.46,
+          "calmar": 6.97,
+          "sharpe": 2.7,
+          "pf": 3.83,
+          "start_eq": 3541.37,
+          "end_eq": 94060.96,
+          "ulcer": 3.38,
+          "sortino": 4.39
+        },
+        "HYBRID": {
+          "trades": 1145,
+          "short_trades": 270,
+          "wr_pct": 65.85,
+          "ret_pct": 2860.16,
+          "pnl_usd": 101288.92,
+          "cagr_pct": 75.99,
+          "max_dd_pct": -11.11,
+          "calmar": 6.84,
+          "sharpe": 2.57,
+          "pf": 3.83,
+          "start_eq": 3541.37,
+          "end_eq": 104830.29,
+          "ulcer": 3.66,
+          "sortino": 4.14
+        },
+        "NO_REBAL": {
+          "trades": 1145,
+          "short_trades": 270,
+          "wr_pct": 65.85,
+          "ret_pct": 6413.14,
+          "pnl_usd": 227112.95,
+          "cagr_pct": 100.74,
+          "max_dd_pct": -35.42,
+          "calmar": 2.84,
+          "sharpe": 1.88,
+          "pf": 3.83,
+          "start_eq": 3541.37,
+          "end_eq": 230654.32,
+          "ulcer": 11.62,
+          "sortino": 2.74
+        },
+        "DAILY_R30_LEGACY": {
+          "trades": 1145,
+          "short_trades": 270,
+          "wr_pct": 65.85,
+          "ret_pct": 2328.53,
+          "pnl_usd": 82461.95,
+          "cagr_pct": 70.28,
+          "max_dd_pct": -13.31,
+          "calmar": 5.28,
+          "sharpe": 2.49,
+          "pf": 3.83,
+          "start_eq": 3541.37,
+          "end_eq": 86003.32,
+          "ulcer": 4.2,
+          "sortino": 3.73
+        }
+      },
+      "s30k": {
+        "R30": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 4489.34,
+          "pnl_usd": 1346802.5,
+          "cagr_pct": 89.35,
+          "max_dd_pct": -14.47,
+          "calmar": 6.17,
+          "sharpe": 2.54,
+          "pf": 3.69,
+          "start_eq": 30000.0,
+          "end_eq": 1376802.5,
+          "ulcer": 4.39,
+          "sortino": 3.95
+        },
+        "SORTINO_60D": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 4245.64,
+          "pnl_usd": 1273690.94,
+          "cagr_pct": 87.64,
+          "max_dd_pct": -11.6,
+          "calmar": 7.55,
+          "sharpe": 2.83,
+          "pf": 3.69,
+          "start_eq": 30000.0,
+          "end_eq": 1303690.94,
+          "ulcer": 3.57,
+          "sortino": 4.67
+        },
+        "HYBRID": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 4417.7,
+          "pnl_usd": 1325309.7,
+          "cagr_pct": 88.86,
+          "max_dd_pct": -11.53,
+          "calmar": 7.7,
+          "sharpe": 2.73,
+          "pf": 3.69,
+          "start_eq": 30000.0,
+          "end_eq": 1355309.7,
+          "ulcer": 3.78,
+          "sortino": 4.43
+        },
+        "NO_REBAL": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 5308.06,
+          "pnl_usd": 1592418.65,
+          "cagr_pct": 94.61,
+          "max_dd_pct": -29.36,
+          "calmar": 3.22,
+          "sharpe": 1.95,
+          "pf": 3.69,
+          "start_eq": 30000.0,
+          "end_eq": 1622418.65,
+          "ulcer": 9.97,
+          "sortino": 2.8
+        }
+      },
+      "mc_live": {
+        "R30": {
+          "p5_cagr": 46.7,
+          "p50_cagr": 77.2,
+          "p95_cagr": 123.9,
+          "p50_dd": -16.1,
+          "p95_dd": -24.2,
+          "p99_dd": -27.4,
+          "prob_dd20": 19.5,
+          "prob_dd30": 0.3
+        },
+        "SORTINO_60D": {
+          "p5_cagr": 47.8,
+          "p50_cagr": 70.8,
+          "p95_cagr": 107.9,
+          "p50_dd": -11.5,
+          "p95_dd": -16.4,
+          "p99_dd": -20.4,
+          "prob_dd20": 1.1,
+          "prob_dd30": 0.0
+        }
+      },
+      "is30": {
+        "R30": {
+          "trades": 522,
+          "short_trades": 179,
+          "wr_pct": 63.41,
+          "ret_pct": 335.27,
+          "pnl_usd": 100580.82,
+          "cagr_pct": 63.4,
+          "max_dd_pct": -13.04,
+          "calmar": 4.86,
+          "sharpe": 2.28,
+          "pf": 1.87,
+          "start_eq": 30000.0,
+          "end_eq": 130580.82,
+          "ulcer": 4.35,
+          "sortino": 3.36
+        },
+        "SORTINO_60D": {
+          "trades": 522,
+          "short_trades": 179,
+          "wr_pct": 63.41,
+          "ret_pct": 283.39,
+          "pnl_usd": 85016.87,
+          "cagr_pct": 56.62,
+          "max_dd_pct": -10.2,
+          "calmar": 5.55,
+          "sharpe": 2.47,
+          "pf": 1.87,
+          "start_eq": 30000.0,
+          "end_eq": 115016.87,
+          "ulcer": 3.48,
+          "sortino": 3.7
+        }
+      },
+      "oos30": {
+        "R30": {
+          "trades": 644,
+          "short_trades": 97,
+          "wr_pct": 68.01,
+          "ret_pct": 1004.52,
+          "pnl_usd": 301357.25,
+          "cagr_pct": 122.99,
+          "max_dd_pct": -11.78,
+          "calmar": 10.44,
+          "sharpe": 2.88,
+          "pf": 3.13,
+          "start_eq": 30000.0,
+          "end_eq": 331357.25,
+          "ulcer": 3.76,
+          "sortino": 4.88
+        },
+        "SORTINO_60D": {
+          "trades": 644,
+          "short_trades": 97,
+          "wr_pct": 68.01,
+          "ret_pct": 1019.77,
+          "pnl_usd": 305930.3,
+          "cagr_pct": 124.01,
+          "max_dd_pct": -11.6,
+          "calmar": 10.69,
+          "sharpe": 3.19,
+          "pf": 3.13,
+          "start_eq": 30000.0,
+          "end_eq": 335930.3,
+          "ulcer": 3.6,
+          "sortino": 5.49
+        }
+      },
+      "s2x": {
+        "R30": {
+          "trades": 1144,
+          "short_trades": 269,
+          "wr_pct": 64.86,
+          "ret_pct": 2802.92,
+          "pnl_usd": 99261.85,
+          "cagr_pct": 75.42,
+          "max_dd_pct": -15.01,
+          "calmar": 5.02,
+          "sharpe": 2.3,
+          "pf": 3.58,
+          "start_eq": 3541.37,
+          "end_eq": 102803.22,
+          "ulcer": 4.65,
+          "sortino": 3.54
+        },
+        "SORTINO_60D": {
+          "trades": 1144,
+          "short_trades": 269,
+          "wr_pct": 64.86,
+          "ret_pct": 2392.35,
+          "pnl_usd": 84722.03,
+          "cagr_pct": 71.01,
+          "max_dd_pct": -10.72,
+          "calmar": 6.62,
+          "sharpe": 2.62,
+          "pf": 3.58,
+          "start_eq": 3541.37,
+          "end_eq": 88263.4,
+          "ulcer": 3.53,
+          "sortino": 4.25
+        }
+      },
+      "gcsi": {
+        "R30": {
+          "trades": 417,
+          "short_trades": 105,
+          "wr_pct": 69.54,
+          "ret_pct": 309.99,
+          "pnl_usd": 10977.81,
+          "cagr_pct": 102.97,
+          "max_dd_pct": -16.34,
+          "calmar": 6.3,
+          "sharpe": 2.88,
+          "pf": 3.27,
+          "start_eq": 3541.37,
+          "end_eq": 14519.18,
+          "ulcer": 4.02,
+          "sortino": 3.82
+        },
+        "SORTINO_60D": {
+          "trades": 417,
+          "short_trades": 105,
+          "wr_pct": 69.54,
+          "ret_pct": 204.28,
+          "pnl_usd": 7234.3,
+          "cagr_pct": 74.77,
+          "max_dd_pct": -11.93,
+          "calmar": 6.27,
+          "sharpe": 2.96,
+          "pf": 3.27,
+          "start_eq": 3541.37,
+          "end_eq": 10775.67,
+          "ulcer": 2.73,
+          "sortino": 3.91
+        }
+      },
+      "yearly_r30": {
+        "2021": {
+          "ret": 44.1,
+          "dd": -7.7
+        },
+        "2022": {
+          "ret": 14.8,
+          "dd": -8.8
+        },
+        "2023": {
+          "ret": 142.2,
+          "dd": -12.8
+        },
+        "2024": {
+          "ret": 174.6,
+          "dd": -11.5
+        },
+        "2025": {
+          "ret": 68.2,
+          "dd": -11.6
+        },
+        "2026": {
+          "ret": 73.9,
+          "dd": -6.1
+        }
+      },
+      "yearly_sp": {
+        "2021": {
+          "ret": 51.9,
+          "dd": -10.5
+        },
+        "2022": {
+          "ret": 5.9,
+          "dd": -6.6
+        },
+        "2023": {
+          "ret": 107.0,
+          "dd": -8.9
+        },
+        "2024": {
+          "ret": 140.6,
+          "dd": -10.1
+        },
+        "2025": {
+          "ret": 93.2,
+          "dd": -6.5
+        },
+        "2026": {
+          "ret": 71.5,
+          "dd": -3.8
+        }
+      },
+      "pillars_10k": {
+        "gold": {
+          "trades": 336,
+          "short_trades": 206,
+          "wr_pct": 63.99,
+          "ret_pct": 749.93,
+          "pnl_usd": 74993.2,
+          "cagr_pct": 42.91,
+          "max_dd_pct": -26.29,
+          "calmar": 1.63,
+          "sharpe": 1.32,
+          "pf": 2.43,
+          "start_eq": 10000.0,
+          "end_eq": 84993.2,
+          "ulcer": 11.78,
+          "sortino": 1.36
+        },
+        "crypto": {
+          "trades": 282,
+          "short_trades": 70,
+          "wr_pct": 62.77,
+          "ret_pct": 14412.64,
+          "pnl_usd": 1441263.7,
+          "cagr_pct": 129.46,
+          "max_dd_pct": -42.09,
+          "calmar": 3.08,
+          "sharpe": 1.91,
+          "pf": 4.01,
+          "start_eq": 10000.0,
+          "end_eq": 1451263.7,
+          "ulcer": 14.29,
+          "sortino": 2.79
+        },
+        "us": {
+          "trades": 551,
+          "short_trades": 0,
+          "wr_pct": 68.97,
+          "ret_pct": 761.62,
+          "pnl_usd": 76161.75,
+          "cagr_pct": 43.36,
+          "max_dd_pct": -19.62,
+          "calmar": 2.21,
+          "sharpe": 1.76,
+          "pf": 2.38,
+          "start_eq": 10000.0,
+          "end_eq": 86161.75,
+          "ulcer": 7.24,
+          "sortino": 2.0
+        }
+      },
+      "pillars_live": {
+        "gold": {
+          "trades": 320,
+          "short_trades": 200,
+          "wr_pct": 62.81,
+          "ret_pct": 279.52,
+          "pnl_usd": 3494.03,
+          "cagr_pct": 24.93,
+          "max_dd_pct": -28.83,
+          "calmar": 0.86,
+          "sharpe": 1.0,
+          "pf": 1.95,
+          "start_eq": 1250.0,
+          "end_eq": 4744.03,
+          "ulcer": 14.06,
+          "sortino": 0.93
+        },
+        "crypto": {
+          "trades": 281,
+          "short_trades": 70,
+          "wr_pct": 62.99,
+          "ret_pct": 14416.94,
+          "pnl_usd": 219193.74,
+          "cagr_pct": 129.47,
+          "max_dd_pct": -42.09,
+          "calmar": 3.08,
+          "sharpe": 1.91,
+          "pf": 4.01,
+          "start_eq": 1520.39,
+          "end_eq": 220714.13,
+          "ulcer": 14.29,
+          "sortino": 2.79
+        },
+        "us": {
+          "trades": 544,
+          "short_trades": 0,
+          "wr_pct": 69.12,
+          "ret_pct": 573.97,
+          "pnl_usd": 4425.19,
+          "cagr_pct": 37.59,
+          "max_dd_pct": -17.61,
+          "calmar": 2.13,
+          "sharpe": 1.72,
+          "pf": 2.34,
+          "start_eq": 770.98,
+          "end_eq": 5196.17,
+          "ulcer": 5.87,
+          "sortino": 1.9
+        }
+      }
+    },
+    {
+      "name": "02_P_CLEAN_PLUS",
+      "desc": "Simple param fix (C:S3.0, G:R3 x8 H0.4, U:R3.5 x3)",
+      "liqs": 0,
+      "worst_1tr_pct": -6.25,
+      "live": {
+        "R30": {
+          "trades": 1154,
+          "short_trades": 271,
+          "wr_pct": 66.03,
+          "ret_pct": 4769.45,
+          "pnl_usd": 168903.9,
+          "cagr_pct": 91.24,
+          "max_dd_pct": -14.4,
+          "calmar": 6.34,
+          "sharpe": 2.56,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 172445.27,
+          "ulcer": 4.25,
+          "sortino": 4.01
+        },
+        "R25_35_40": {
+          "trades": 1154,
+          "short_trades": 271,
+          "wr_pct": 66.03,
+          "ret_pct": 4259.12,
+          "pnl_usd": 150831.26,
+          "cagr_pct": 87.73,
+          "max_dd_pct": -13.05,
+          "calmar": 6.73,
+          "sharpe": 2.65,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 154372.63,
+          "ulcer": 3.75,
+          "sortino": 4.13
+        },
+        "SORTINO_60D": {
+          "trades": 1154,
+          "short_trades": 271,
+          "wr_pct": 66.03,
+          "ret_pct": 4561.41,
+          "pnl_usd": 161536.29,
+          "cagr_pct": 89.85,
+          "max_dd_pct": -10.38,
+          "calmar": 8.66,
+          "sharpe": 2.83,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 165077.66,
+          "ulcer": 3.47,
+          "sortino": 4.6
+        },
+        "HYBRID": {
+          "trades": 1154,
+          "short_trades": 271,
+          "wr_pct": 66.03,
+          "ret_pct": 4725.3,
+          "pnl_usd": 167340.38,
+          "cagr_pct": 90.94,
+          "max_dd_pct": -11.65,
+          "calmar": 7.81,
+          "sharpe": 2.74,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 170881.75,
+          "ulcer": 3.62,
+          "sortino": 4.42
+        },
+        "NO_REBAL": {
+          "trades": 1154,
+          "short_trades": 271,
+          "wr_pct": 66.03,
+          "ret_pct": 7643.54,
+          "pnl_usd": 270686.0,
+          "cagr_pct": 106.62,
+          "max_dd_pct": -34.55,
+          "calmar": 3.09,
+          "sharpe": 1.95,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 274227.37,
+          "ulcer": 11.23,
+          "sortino": 2.85
+        },
+        "DAILY_R30_LEGACY": {
+          "trades": 1154,
+          "short_trades": 271,
+          "wr_pct": 66.03,
+          "ret_pct": 3544.35,
+          "pnl_usd": 125518.68,
+          "cagr_pct": 82.21,
+          "max_dd_pct": -13.38,
+          "calmar": 6.14,
+          "sharpe": 2.67,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 129060.05,
+          "ulcer": 4.01,
+          "sortino": 4.05
+        }
+      },
+      "s30k": {
+        "R30": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 5955.72,
+          "pnl_usd": 1786717.22,
+          "cagr_pct": 98.32,
+          "max_dd_pct": -14.78,
+          "calmar": 6.65,
+          "sharpe": 2.62,
+          "pf": 3.73,
+          "start_eq": 30000.0,
+          "end_eq": 1816717.22,
+          "ulcer": 4.47,
+          "sortino": 4.07
+        },
+        "SORTINO_60D": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 6563.96,
+          "pnl_usd": 1969188.86,
+          "cagr_pct": 101.51,
+          "max_dd_pct": -13.25,
+          "calmar": 7.66,
+          "sharpe": 2.84,
+          "pf": 3.73,
+          "start_eq": 30000.0,
+          "end_eq": 1999188.86,
+          "ulcer": 4.0,
+          "sortino": 4.62
+        },
+        "HYBRID": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 6316.78,
+          "pnl_usd": 1895034.9,
+          "cagr_pct": 100.25,
+          "max_dd_pct": -12.27,
+          "calmar": 8.17,
+          "sharpe": 2.78,
+          "pf": 3.73,
+          "start_eq": 30000.0,
+          "end_eq": 1925034.9,
+          "ulcer": 4.03,
+          "sortino": 4.46
+        },
+        "NO_REBAL": {
+          "trades": 1169,
+          "short_trades": 276,
+          "wr_pct": 66.04,
+          "ret_pct": 6356.57,
+          "pnl_usd": 1906970.54,
+          "cagr_pct": 100.45,
+          "max_dd_pct": -27.2,
+          "calmar": 3.69,
+          "sharpe": 2.04,
+          "pf": 3.73,
+          "start_eq": 30000.0,
+          "end_eq": 1936970.54,
+          "ulcer": 9.34,
+          "sortino": 2.95
+        }
+      },
+      "mc_live": {
+        "R30": {
+          "p5_cagr": 55.9,
+          "p50_cagr": 89.5,
+          "p95_cagr": 140.9,
+          "p50_dd": -16.1,
+          "p95_dd": -23.9,
+          "p99_dd": -27.5,
+          "prob_dd20": 17.4,
+          "prob_dd30": 0.2
+        },
+        "SORTINO_60D": {
+          "p5_cagr": 59.3,
+          "p50_cagr": 88.2,
+          "p95_cagr": 131.3,
+          "p50_dd": -12.5,
+          "p95_dd": -17.6,
+          "p99_dd": -21.2,
+          "prob_dd20": 2.2,
+          "prob_dd30": 0.0
+        }
+      },
+      "is30": {
+        "R30": {
+          "trades": 522,
+          "short_trades": 179,
+          "wr_pct": 63.41,
+          "ret_pct": 370.63,
+          "pnl_usd": 111188.41,
+          "cagr_pct": 67.72,
+          "max_dd_pct": -13.6,
+          "calmar": 4.98,
+          "sharpe": 2.29,
+          "pf": 1.83,
+          "start_eq": 30000.0,
+          "end_eq": 141188.41,
+          "ulcer": 4.55,
+          "sortino": 3.39
+        },
+        "SORTINO_60D": {
+          "trades": 522,
+          "short_trades": 179,
+          "wr_pct": 63.41,
+          "ret_pct": 331.86,
+          "pnl_usd": 99556.52,
+          "cagr_pct": 62.97,
+          "max_dd_pct": -11.34,
+          "calmar": 5.55,
+          "sharpe": 2.45,
+          "pf": 1.83,
+          "start_eq": 30000.0,
+          "end_eq": 129556.52,
+          "ulcer": 3.86,
+          "sortino": 3.6
+        }
+      },
+      "oos30": {
+        "R30": {
+          "trades": 644,
+          "short_trades": 97,
+          "wr_pct": 68.01,
+          "ret_pct": 1247.77,
+          "pnl_usd": 374331.15,
+          "cagr_pct": 138.31,
+          "max_dd_pct": -11.83,
+          "calmar": 11.69,
+          "sharpe": 3.01,
+          "pf": 3.06,
+          "start_eq": 30000.0,
+          "end_eq": 404331.15,
+          "ulcer": 3.77,
+          "sortino": 5.09
+        },
+        "SORTINO_60D": {
+          "trades": 644,
+          "short_trades": 97,
+          "wr_pct": 68.01,
+          "ret_pct": 1389.25,
+          "pnl_usd": 416775.39,
+          "cagr_pct": 146.39,
+          "max_dd_pct": -13.25,
+          "calmar": 11.05,
+          "sharpe": 3.21,
+          "pf": 3.06,
+          "start_eq": 30000.0,
+          "end_eq": 446775.39,
+          "ulcer": 4.12,
+          "sortino": 5.44
+        }
+      },
+      "s2x": {
+        "R30": {
+          "trades": 1151,
+          "short_trades": 269,
+          "wr_pct": 65.07,
+          "ret_pct": 3932.24,
+          "pnl_usd": 139255.34,
+          "cagr_pct": 85.31,
+          "max_dd_pct": -14.98,
+          "calmar": 5.69,
+          "sharpe": 2.43,
+          "pf": 3.7,
+          "start_eq": 3541.37,
+          "end_eq": 142796.71,
+          "ulcer": 4.56,
+          "sortino": 3.77
+        },
+        "SORTINO_60D": {
+          "trades": 1151,
+          "short_trades": 269,
+          "wr_pct": 65.07,
+          "ret_pct": 3922.49,
+          "pnl_usd": 138909.88,
+          "cagr_pct": 85.23,
+          "max_dd_pct": -11.76,
+          "calmar": 7.25,
+          "sharpe": 2.72,
+          "pf": 3.7,
+          "start_eq": 3541.37,
+          "end_eq": 142451.25,
+          "ulcer": 3.82,
+          "sortino": 4.38
+        }
+      },
+      "gcsi": {
+        "R30": {
+          "trades": 421,
+          "short_trades": 105,
+          "wr_pct": 69.36,
+          "ret_pct": 356.37,
+          "pnl_usd": 12620.29,
+          "cagr_pct": 114.19,
+          "max_dd_pct": -16.26,
+          "calmar": 7.02,
+          "sharpe": 3.02,
+          "pf": 2.98,
+          "start_eq": 3541.37,
+          "end_eq": 16161.66,
+          "ulcer": 3.91,
+          "sortino": 4.08
+        },
+        "SORTINO_60D": {
+          "trades": 421,
+          "short_trades": 105,
+          "wr_pct": 69.36,
+          "ret_pct": 246.74,
+          "pnl_usd": 8738.07,
+          "cagr_pct": 86.61,
+          "max_dd_pct": -11.76,
+          "calmar": 7.36,
+          "sharpe": 3.06,
+          "pf": 2.98,
+          "start_eq": 3541.37,
+          "end_eq": 12279.44,
+          "ulcer": 2.67,
+          "sortino": 4.11
+        }
+      },
+      "yearly_r30": {
+        "2021": {
+          "ret": 47.5,
+          "dd": -8.7
+        },
+        "2022": {
+          "ret": 17.4,
+          "dd": -8.8
+        },
+        "2023": {
+          "ret": 143.9,
+          "dd": -13.2
+        },
+        "2024": {
+          "ret": 199.5,
+          "dd": -11.4
+        },
+        "2025": {
+          "ret": 105.5,
+          "dd": -11.5
+        },
+        "2026": {
+          "ret": 87.4,
+          "dd": -5.7
+        }
+      },
+      "yearly_sp": {
+        "2021": {
+          "ret": 51.3,
+          "dd": -10.4
+        },
+        "2022": {
+          "ret": 8.1,
+          "dd": -7.9
+        },
+        "2023": {
+          "ret": 124.3,
+          "dd": -10.2
+        },
+        "2024": {
+          "ret": 175.7,
+          "dd": -10.3
+        },
+        "2025": {
+          "ret": 156.1,
+          "dd": -6.8
+        },
+        "2026": {
+          "ret": 80.1,
+          "dd": -3.3
+        }
+      },
+      "pillars_10k": {
+        "gold": {
+          "trades": 336,
+          "short_trades": 206,
+          "wr_pct": 63.99,
+          "ret_pct": 863.25,
+          "pnl_usd": 86325.12,
+          "cagr_pct": 45.93,
+          "max_dd_pct": -26.42,
+          "calmar": 1.74,
+          "sharpe": 1.31,
+          "pf": 2.29,
+          "start_eq": 10000.0,
+          "end_eq": 96325.12,
+          "ulcer": 12.1,
+          "sortino": 1.32
+        },
+        "crypto": {
+          "trades": 282,
+          "short_trades": 70,
+          "wr_pct": 62.77,
+          "ret_pct": 16811.0,
+          "pnl_usd": 1681100.21,
+          "cagr_pct": 135.39,
+          "max_dd_pct": -43.44,
+          "calmar": 3.12,
+          "sharpe": 1.94,
+          "pf": 4.19,
+          "start_eq": 10000.0,
+          "end_eq": 1691100.21,
+          "ulcer": 14.36,
+          "sortino": 2.86
+        },
+        "us": {
+          "trades": 551,
+          "short_trades": 0,
+          "wr_pct": 68.97,
+          "ret_pct": 1395.45,
+          "pnl_usd": 139545.22,
+          "cagr_pct": 57.21,
+          "max_dd_pct": -25.86,
+          "calmar": 2.21,
+          "sharpe": 1.76,
+          "pf": 2.45,
+          "start_eq": 10000.0,
+          "end_eq": 149545.22,
+          "ulcer": 9.26,
+          "sortino": 1.99
+        }
+      },
+      "pillars_live": {
+        "gold": {
+          "trades": 324,
+          "short_trades": 201,
+          "wr_pct": 63.27,
+          "ret_pct": 467.98,
+          "pnl_usd": 5849.76,
+          "cagr_pct": 33.62,
+          "max_dd_pct": -29.17,
+          "calmar": 1.15,
+          "sharpe": 1.17,
+          "pf": 2.24,
+          "start_eq": 1250.0,
+          "end_eq": 7099.76,
+          "ulcer": 13.47,
+          "sortino": 1.14
+        },
+        "crypto": {
+          "trades": 281,
+          "short_trades": 70,
+          "wr_pct": 62.99,
+          "ret_pct": 16816.29,
+          "pnl_usd": 255673.18,
+          "cagr_pct": 135.4,
+          "max_dd_pct": -43.44,
+          "calmar": 3.12,
+          "sharpe": 1.94,
+          "pf": 4.19,
+          "start_eq": 1520.39,
+          "end_eq": 257193.57,
+          "ulcer": 14.36,
+          "sortino": 2.86
+        },
+        "us": {
+          "trades": 549,
+          "short_trades": 0,
+          "wr_pct": 69.22,
+          "ret_pct": 1188.49,
+          "pnl_usd": 9163.06,
+          "cagr_pct": 53.34,
+          "max_dd_pct": -22.18,
+          "calmar": 2.4,
+          "sharpe": 1.82,
+          "pf": 2.49,
+          "start_eq": 770.98,
+          "end_eq": 9934.04,
+          "ulcer": 7.79,
+          "sortino": 2.1
+        }
+      }
+    },
+    {
+      "name": "03_V35_DREAM_X2 (0 Lev Hike!)",
+      "desc": "C:S3+Beta60+YZFloor+House10 | G:R3 x8 H0.4+Carver50 | U:R3 x2+Slot2.0+Prado30+Breadth+YZCal",
+      "liqs": 0,
+      "worst_1tr_pct": -6.77,
+      "live": {
+        "R30": {
+          "trades": 1141,
+          "short_trades": 271,
+          "wr_pct": 65.73,
+          "ret_pct": 4873.86,
+          "pnl_usd": 172601.5,
+          "cagr_pct": 91.91,
+          "max_dd_pct": -15.06,
+          "calmar": 6.1,
+          "sharpe": 2.5,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 176142.87,
+          "ulcer": 4.26,
+          "sortino": 4.03
+        },
+        "R25_35_40": {
+          "trades": 1141,
+          "short_trades": 271,
+          "wr_pct": 65.73,
+          "ret_pct": 4188.56,
+          "pnl_usd": 148332.4,
+          "cagr_pct": 87.22,
+          "max_dd_pct": -13.65,
+          "calmar": 6.39,
+          "sharpe": 2.59,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 151873.77,
+          "ulcer": 3.72,
+          "sortino": 4.16
+        },
+        "SORTINO_60D": {
+          "trades": 1141,
+          "short_trades": 271,
+          "wr_pct": 65.73,
+          "ret_pct": 4264.72,
+          "pnl_usd": 151029.48,
+          "cagr_pct": 87.78,
+          "max_dd_pct": -10.76,
+          "calmar": 8.16,
+          "sharpe": 2.8,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 154570.85,
+          "ulcer": 3.49,
+          "sortino": 4.73
+        },
+        "HYBRID": {
+          "trades": 1141,
+          "short_trades": 271,
+          "wr_pct": 65.73,
+          "ret_pct": 4631.33,
+          "pnl_usd": 164012.42,
+          "cagr_pct": 90.32,
+          "max_dd_pct": -11.62,
+          "calmar": 7.77,
+          "sharpe": 2.69,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 167553.79,
+          "ulcer": 3.64,
+          "sortino": 4.49
+        },
+        "NO_REBAL": {
+          "trades": 1141,
+          "short_trades": 271,
+          "wr_pct": 65.73,
+          "ret_pct": 8928.42,
+          "pnl_usd": 316188.29,
+          "cagr_pct": 111.99,
+          "max_dd_pct": -35.67,
+          "calmar": 3.14,
+          "sharpe": 1.94,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 319729.66,
+          "ulcer": 11.33,
+          "sortino": 2.93
+        },
+        "DAILY_R30_LEGACY": {
+          "trades": 1141,
+          "short_trades": 271,
+          "wr_pct": 65.73,
+          "ret_pct": 3429.06,
+          "pnl_usd": 121435.83,
+          "cagr_pct": 81.23,
+          "max_dd_pct": -13.93,
+          "calmar": 5.83,
+          "sharpe": 2.64,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 124977.2,
+          "ulcer": 4.0,
+          "sortino": 4.06
+        }
+      },
+      "s30k": {
+        "R30": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 6057.38,
+          "pnl_usd": 1817215.06,
+          "cagr_pct": 98.87,
+          "max_dd_pct": -15.25,
+          "calmar": 6.48,
+          "sharpe": 2.58,
+          "pf": 4.08,
+          "start_eq": 30000.0,
+          "end_eq": 1847215.06,
+          "ulcer": 4.42,
+          "sortino": 4.13
+        },
+        "SORTINO_60D": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 5867.87,
+          "pnl_usd": 1760361.52,
+          "cagr_pct": 97.84,
+          "max_dd_pct": -11.97,
+          "calmar": 8.17,
+          "sharpe": 2.83,
+          "pf": 4.08,
+          "start_eq": 30000.0,
+          "end_eq": 1790361.52,
+          "ulcer": 3.85,
+          "sortino": 4.81
+        },
+        "HYBRID": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 6038.78,
+          "pnl_usd": 1811632.62,
+          "cagr_pct": 98.77,
+          "max_dd_pct": -11.78,
+          "calmar": 8.39,
+          "sharpe": 2.75,
+          "pf": 4.08,
+          "start_eq": 30000.0,
+          "end_eq": 1841632.62,
+          "ulcer": 3.96,
+          "sortino": 4.58
+        },
+        "NO_REBAL": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 7269.81,
+          "pnl_usd": 2180943.17,
+          "cagr_pct": 104.93,
+          "max_dd_pct": -28.34,
+          "calmar": 3.7,
+          "sharpe": 2.02,
+          "pf": 4.08,
+          "start_eq": 30000.0,
+          "end_eq": 2210943.17,
+          "ulcer": 9.56,
+          "sortino": 3.0
+        }
+      },
+      "mc_live": {
+        "R30": {
+          "p5_cagr": 54.9,
+          "p50_cagr": 89.5,
+          "p95_cagr": 144.9,
+          "p50_dd": -16.3,
+          "p95_dd": -24.2,
+          "p99_dd": -27.8,
+          "prob_dd20": 20.8,
+          "prob_dd30": 0.3
+        },
+        "SORTINO_60D": {
+          "p5_cagr": 56.7,
+          "p50_cagr": 85.4,
+          "p95_cagr": 133.0,
+          "p50_dd": -12.2,
+          "p95_dd": -17.3,
+          "p99_dd": -21.2,
+          "prob_dd20": 1.4,
+          "prob_dd30": 0.0
+        }
+      },
+      "is30": {
+        "R30": {
+          "trades": 514,
+          "short_trades": 179,
+          "wr_pct": 62.45,
+          "ret_pct": 363.43,
+          "pnl_usd": 109029.01,
+          "cagr_pct": 66.86,
+          "max_dd_pct": -11.58,
+          "calmar": 5.77,
+          "sharpe": 2.29,
+          "pf": 1.84,
+          "start_eq": 30000.0,
+          "end_eq": 139029.01,
+          "ulcer": 4.29,
+          "sortino": 3.36
+        },
+        "SORTINO_60D": {
+          "trades": 514,
+          "short_trades": 179,
+          "wr_pct": 62.45,
+          "ret_pct": 323.04,
+          "pnl_usd": 96910.66,
+          "cagr_pct": 61.86,
+          "max_dd_pct": -10.78,
+          "calmar": 5.74,
+          "sharpe": 2.45,
+          "pf": 1.84,
+          "start_eq": 30000.0,
+          "end_eq": 126910.66,
+          "ulcer": 3.83,
+          "sortino": 3.63
+        }
+      },
+      "oos30": {
+        "R30": {
+          "trades": 631,
+          "short_trades": 97,
+          "wr_pct": 68.15,
+          "ret_pct": 1293.25,
+          "pnl_usd": 387974.46,
+          "cagr_pct": 140.96,
+          "max_dd_pct": -12.21,
+          "calmar": 11.54,
+          "sharpe": 2.93,
+          "pf": 3.26,
+          "start_eq": 30000.0,
+          "end_eq": 417974.46,
+          "ulcer": 3.83,
+          "sortino": 5.28
+        },
+        "SORTINO_60D": {
+          "trades": 631,
+          "short_trades": 97,
+          "wr_pct": 68.15,
+          "ret_pct": 1242.79,
+          "pnl_usd": 372836.52,
+          "cagr_pct": 138.01,
+          "max_dd_pct": -11.97,
+          "calmar": 11.53,
+          "sharpe": 3.17,
+          "pf": 3.26,
+          "start_eq": 30000.0,
+          "end_eq": 402836.52,
+          "ulcer": 3.78,
+          "sortino": 5.77
+        }
+      },
+      "s2x": {
+        "R30": {
+          "trades": 1137,
+          "short_trades": 269,
+          "wr_pct": 64.73,
+          "ret_pct": 4128.99,
+          "pnl_usd": 146222.7,
+          "cagr_pct": 86.79,
+          "max_dd_pct": -15.52,
+          "calmar": 5.59,
+          "sharpe": 2.39,
+          "pf": 4.01,
+          "start_eq": 3541.37,
+          "end_eq": 149764.07,
+          "ulcer": 4.58,
+          "sortino": 3.82
+        },
+        "SORTINO_60D": {
+          "trades": 1137,
+          "short_trades": 269,
+          "wr_pct": 64.73,
+          "ret_pct": 3730.09,
+          "pnl_usd": 132096.24,
+          "cagr_pct": 83.73,
+          "max_dd_pct": -11.07,
+          "calmar": 7.56,
+          "sharpe": 2.69,
+          "pf": 4.01,
+          "start_eq": 3541.37,
+          "end_eq": 135637.61,
+          "ulcer": 3.77,
+          "sortino": 4.51
+        }
+      },
+      "gcsi": {
+        "R30": {
+          "trades": 416,
+          "short_trades": 105,
+          "wr_pct": 69.71,
+          "ret_pct": 345.6,
+          "pnl_usd": 12238.88,
+          "cagr_pct": 111.63,
+          "max_dd_pct": -15.78,
+          "calmar": 7.07,
+          "sharpe": 3.04,
+          "pf": 3.01,
+          "start_eq": 3541.37,
+          "end_eq": 15780.25,
+          "ulcer": 3.9,
+          "sortino": 4.07
+        },
+        "SORTINO_60D": {
+          "trades": 416,
+          "short_trades": 105,
+          "wr_pct": 69.71,
+          "ret_pct": 239.54,
+          "pnl_usd": 8482.96,
+          "cagr_pct": 84.65,
+          "max_dd_pct": -12.37,
+          "calmar": 6.84,
+          "sharpe": 3.14,
+          "pf": 3.01,
+          "start_eq": 3541.37,
+          "end_eq": 12024.33,
+          "ulcer": 2.67,
+          "sortino": 4.11
+        }
+      },
+      "yearly_r30": {
+        "2021": {
+          "ret": 44.9,
+          "dd": -8.1
+        },
+        "2022": {
+          "ret": 18.4,
+          "dd": -9.0
+        },
+        "2023": {
+          "ret": 144.5,
+          "dd": -11.7
+        },
+        "2024": {
+          "ret": 232.5,
+          "dd": -12.3
+        },
+        "2025": {
+          "ret": 92.4,
+          "dd": -10.6
+        },
+        "2026": {
+          "ret": 85.4,
+          "dd": -7.3
+        }
+      },
+      "yearly_sp": {
+        "2021": {
+          "ret": 52.1,
+          "dd": -10.1
+        },
+        "2022": {
+          "ret": 8.5,
+          "dd": -7.6
+        },
+        "2023": {
+          "ret": 121.7,
+          "dd": -10.2
+        },
+        "2024": {
+          "ret": 196.6,
+          "dd": -10.8
+        },
+        "2025": {
+          "ret": 131.9,
+          "dd": -6.8
+        },
+        "2026": {
+          "ret": 73.5,
+          "dd": -4.4
+        }
+      },
+      "pillars_10k": {
+        "gold": {
+          "trades": 336,
+          "short_trades": 206,
+          "wr_pct": 63.99,
+          "ret_pct": 807.33,
+          "pnl_usd": 80732.74,
+          "cagr_pct": 44.48,
+          "max_dd_pct": -25.2,
+          "calmar": 1.77,
+          "sharpe": 1.29,
+          "pf": 2.27,
+          "start_eq": 10000.0,
+          "end_eq": 90732.74,
+          "ulcer": 11.9,
+          "sortino": 1.31
+        },
+        "crypto": {
+          "trades": 286,
+          "short_trades": 70,
+          "wr_pct": 62.59,
+          "ret_pct": 19992.55,
+          "pnl_usd": 1999254.82,
+          "cagr_pct": 142.26,
+          "max_dd_pct": -43.67,
+          "calmar": 3.26,
+          "sharpe": 1.96,
+          "pf": 4.53,
+          "start_eq": 10000.0,
+          "end_eq": 2009254.82,
+          "ulcer": 14.16,
+          "sortino": 2.95
+        },
+        "us": {
+          "trades": 526,
+          "short_trades": 0,
+          "wr_pct": 68.44,
+          "ret_pct": 1009.56,
+          "pnl_usd": 100955.6,
+          "cagr_pct": 49.55,
+          "max_dd_pct": -19.36,
+          "calmar": 2.56,
+          "sharpe": 1.8,
+          "pf": 2.43,
+          "start_eq": 10000.0,
+          "end_eq": 110955.6,
+          "ulcer": 7.58,
+          "sortino": 2.17
+        }
+      },
+      "pillars_live": {
+        "gold": {
+          "trades": 326,
+          "short_trades": 201,
+          "wr_pct": 63.5,
+          "ret_pct": 457.25,
+          "pnl_usd": 5715.67,
+          "cagr_pct": 33.19,
+          "max_dd_pct": -29.17,
+          "calmar": 1.14,
+          "sharpe": 1.17,
+          "pf": 2.21,
+          "start_eq": 1250.0,
+          "end_eq": 6965.67,
+          "ulcer": 13.27,
+          "sortino": 1.14
+        },
+        "crypto": {
+          "trades": 286,
+          "short_trades": 70,
+          "wr_pct": 62.59,
+          "ret_pct": 19992.55,
+          "pnl_usd": 303964.7,
+          "cagr_pct": 142.26,
+          "max_dd_pct": -43.67,
+          "calmar": 3.26,
+          "sharpe": 1.96,
+          "pf": 4.53,
+          "start_eq": 1520.39,
+          "end_eq": 305485.09,
+          "ulcer": 14.16,
+          "sortino": 2.95
+        },
+        "us": {
+          "trades": 529,
+          "short_trades": 0,
+          "wr_pct": 68.81,
+          "ret_pct": 844.11,
+          "pnl_usd": 6507.92,
+          "cagr_pct": 45.57,
+          "max_dd_pct": -20.09,
+          "calmar": 2.27,
+          "sharpe": 1.76,
+          "pf": 2.41,
+          "start_eq": 770.98,
+          "end_eq": 7278.9,
+          "ulcer": 6.93,
+          "sortino": 2.08
+        }
+      }
+    },
+    {
+      "name": "04_V35_DREAM_X2_G10 (Flagship!)",
+      "desc": "C:S3+Beta60+YZFloor+House10 | G:R3 x10 H0.4 | U:R3 x2+Slot2.0+Prado30+Breadth+YZCal",
+      "liqs": 0,
+      "worst_1tr_pct": -6.77,
+      "live": {
+        "R30": {
+          "trades": 1139,
+          "short_trades": 271,
+          "wr_pct": 65.67,
+          "ret_pct": 4929.9,
+          "pnl_usd": 174585.93,
+          "cagr_pct": 92.27,
+          "max_dd_pct": -15.05,
+          "calmar": 6.13,
+          "sharpe": 2.5,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 178127.3,
+          "ulcer": 4.31,
+          "sortino": 4.03
+        },
+        "R25_35_40": {
+          "trades": 1139,
+          "short_trades": 271,
+          "wr_pct": 65.67,
+          "ret_pct": 4230.82,
+          "pnl_usd": 149829.01,
+          "cagr_pct": 87.53,
+          "max_dd_pct": -13.64,
+          "calmar": 6.42,
+          "sharpe": 2.58,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 153370.38,
+          "ulcer": 3.77,
+          "sortino": 4.15
+        },
+        "SORTINO_60D": {
+          "trades": 1139,
+          "short_trades": 271,
+          "wr_pct": 65.67,
+          "ret_pct": 4233.48,
+          "pnl_usd": 149923.08,
+          "cagr_pct": 87.55,
+          "max_dd_pct": -10.76,
+          "calmar": 8.14,
+          "sharpe": 2.77,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 153464.45,
+          "ulcer": 3.66,
+          "sortino": 4.66
+        },
+        "HYBRID": {
+          "trades": 1139,
+          "short_trades": 271,
+          "wr_pct": 65.67,
+          "ret_pct": 4641.64,
+          "pnl_usd": 164377.81,
+          "cagr_pct": 90.39,
+          "max_dd_pct": -11.62,
+          "calmar": 7.78,
+          "sharpe": 2.68,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 167919.18,
+          "ulcer": 3.72,
+          "sortino": 4.46
+        },
+        "NO_REBAL": {
+          "trades": 1139,
+          "short_trades": 271,
+          "wr_pct": 65.67,
+          "ret_pct": 8932.63,
+          "pnl_usd": 316337.47,
+          "cagr_pct": 112.0,
+          "max_dd_pct": -35.74,
+          "calmar": 3.13,
+          "sharpe": 1.94,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 319878.84,
+          "ulcer": 11.34,
+          "sortino": 2.93
+        },
+        "DAILY_R30_LEGACY": {
+          "trades": 1139,
+          "short_trades": 271,
+          "wr_pct": 65.67,
+          "ret_pct": 3462.7,
+          "pnl_usd": 122627.08,
+          "cagr_pct": 81.52,
+          "max_dd_pct": -13.92,
+          "calmar": 5.86,
+          "sharpe": 2.64,
+          "pf": 4.29,
+          "start_eq": 3541.37,
+          "end_eq": 126168.45,
+          "ulcer": 4.05,
+          "sortino": 4.05
+        }
+      },
+      "s30k": {
+        "R30": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 6460.07,
+          "pnl_usd": 1938019.62,
+          "cagr_pct": 100.99,
+          "max_dd_pct": -15.25,
+          "calmar": 6.62,
+          "sharpe": 2.6,
+          "pf": 4.06,
+          "start_eq": 30000.0,
+          "end_eq": 1968019.62,
+          "ulcer": 4.42,
+          "sortino": 4.16
+        },
+        "SORTINO_60D": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 6354.1,
+          "pnl_usd": 1906230.51,
+          "cagr_pct": 100.44,
+          "max_dd_pct": -11.97,
+          "calmar": 8.39,
+          "sharpe": 2.85,
+          "pf": 4.06,
+          "start_eq": 30000.0,
+          "end_eq": 1936230.51,
+          "ulcer": 3.85,
+          "sortino": 4.86
+        },
+        "HYBRID": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 6494.69,
+          "pnl_usd": 1948406.36,
+          "cagr_pct": 101.16,
+          "max_dd_pct": -11.79,
+          "calmar": 8.58,
+          "sharpe": 2.77,
+          "pf": 4.06,
+          "start_eq": 30000.0,
+          "end_eq": 1978406.36,
+          "ulcer": 3.96,
+          "sortino": 4.62
+        },
+        "NO_REBAL": {
+          "trades": 1148,
+          "short_trades": 276,
+          "wr_pct": 65.68,
+          "ret_pct": 7324.48,
+          "pnl_usd": 2197343.24,
+          "cagr_pct": 105.18,
+          "max_dd_pct": -28.17,
+          "calmar": 3.73,
+          "sharpe": 2.02,
+          "pf": 4.06,
+          "start_eq": 30000.0,
+          "end_eq": 2227343.24,
+          "ulcer": 9.5,
+          "sortino": 3.01
+        }
+      },
+      "mc_live": {
+        "R30": {
+          "p5_cagr": 55.1,
+          "p50_cagr": 89.6,
+          "p95_cagr": 145.6,
+          "p50_dd": -16.3,
+          "p95_dd": -24.3,
+          "p99_dd": -28.1,
+          "prob_dd20": 21.1,
+          "prob_dd30": 0.4
+        },
+        "SORTINO_60D": {
+          "p5_cagr": 56.1,
+          "p50_cagr": 85.7,
+          "p95_cagr": 131.7,
+          "p50_dd": -12.5,
+          "p95_dd": -17.9,
+          "p99_dd": -21.7,
+          "prob_dd20": 1.9,
+          "prob_dd30": 0.0
+        }
+      },
+      "is30": {
+        "R30": {
+          "trades": 514,
+          "short_trades": 179,
+          "wr_pct": 62.45,
+          "ret_pct": 371.66,
+          "pnl_usd": 111497.25,
+          "cagr_pct": 67.84,
+          "max_dd_pct": -11.58,
+          "calmar": 5.86,
+          "sharpe": 2.3,
+          "pf": 1.85,
+          "start_eq": 30000.0,
+          "end_eq": 141497.25,
+          "ulcer": 4.3,
+          "sortino": 3.36
+        },
+        "SORTINO_60D": {
+          "trades": 514,
+          "short_trades": 179,
+          "wr_pct": 62.45,
+          "ret_pct": 328.35,
+          "pnl_usd": 98505.98,
+          "cagr_pct": 62.53,
+          "max_dd_pct": -10.78,
+          "calmar": 5.8,
+          "sharpe": 2.46,
+          "pf": 1.85,
+          "start_eq": 30000.0,
+          "end_eq": 128505.98,
+          "ulcer": 3.84,
+          "sortino": 3.64
+        }
+      },
+      "oos30": {
+        "R30": {
+          "trades": 631,
+          "short_trades": 97,
+          "wr_pct": 68.15,
+          "ret_pct": 1358.45,
+          "pnl_usd": 407534.9,
+          "cagr_pct": 144.67,
+          "max_dd_pct": -12.21,
+          "calmar": 11.85,
+          "sharpe": 2.97,
+          "pf": 3.25,
+          "start_eq": 30000.0,
+          "end_eq": 437534.9,
+          "ulcer": 3.83,
+          "sortino": 5.33
+        },
+        "SORTINO_60D": {
+          "trades": 631,
+          "short_trades": 97,
+          "wr_pct": 68.15,
+          "ret_pct": 1331.73,
+          "pnl_usd": 399520.01,
+          "cagr_pct": 143.17,
+          "max_dd_pct": -11.97,
+          "calmar": 11.96,
+          "sharpe": 3.2,
+          "pf": 3.25,
+          "start_eq": 30000.0,
+          "end_eq": 429520.01,
+          "ulcer": 3.78,
+          "sortino": 5.85
+        }
+      },
+      "s2x": {
+        "R30": {
+          "trades": 1138,
+          "short_trades": 270,
+          "wr_pct": 64.76,
+          "ret_pct": 4348.72,
+          "pnl_usd": 154004.17,
+          "cagr_pct": 88.37,
+          "max_dd_pct": -15.52,
+          "calmar": 5.69,
+          "sharpe": 2.42,
+          "pf": 4.02,
+          "start_eq": 3541.37,
+          "end_eq": 157545.54,
+          "ulcer": 4.57,
+          "sortino": 3.86
+        },
+        "SORTINO_60D": {
+          "trades": 1138,
+          "short_trades": 270,
+          "wr_pct": 64.76,
+          "ret_pct": 4111.29,
+          "pnl_usd": 145596.05,
+          "cagr_pct": 86.66,
+          "max_dd_pct": -11.07,
+          "calmar": 7.83,
+          "sharpe": 2.71,
+          "pf": 4.02,
+          "start_eq": 3541.37,
+          "end_eq": 149137.42,
+          "ulcer": 3.77,
+          "sortino": 4.57
+        }
+      },
+      "gcsi": {
+        "R30": {
+          "trades": 416,
+          "short_trades": 105,
+          "wr_pct": 69.71,
+          "ret_pct": 346.22,
+          "pnl_usd": 12261.09,
+          "cagr_pct": 111.78,
+          "max_dd_pct": -15.78,
+          "calmar": 7.08,
+          "sharpe": 3.04,
+          "pf": 3.02,
+          "start_eq": 3541.37,
+          "end_eq": 15802.46,
+          "ulcer": 3.89,
+          "sortino": 4.08
+        },
+        "SORTINO_60D": {
+          "trades": 416,
+          "short_trades": 105,
+          "wr_pct": 69.71,
+          "ret_pct": 239.98,
+          "pnl_usd": 8498.55,
+          "cagr_pct": 84.77,
+          "max_dd_pct": -12.37,
+          "calmar": 6.85,
+          "sharpe": 3.14,
+          "pf": 3.02,
+          "start_eq": 3541.37,
+          "end_eq": 12039.92,
+          "ulcer": 2.67,
+          "sortino": 4.11
+        }
+      },
+      "yearly_r30": {
+        "2021": {
+          "ret": 44.9,
+          "dd": -8.1
+        },
+        "2022": {
+          "ret": 17.9,
+          "dd": -9.0
+        },
+        "2023": {
+          "ret": 147.8,
+          "dd": -11.6
+        },
+        "2024": {
+          "ret": 230.1,
+          "dd": -12.3
+        },
+        "2025": {
+          "ret": 92.3,
+          "dd": -10.6
+        },
+        "2026": {
+          "ret": 87.2,
+          "dd": -7.3
+        }
+      },
+      "yearly_sp": {
+        "2021": {
+          "ret": 52.1,
+          "dd": -10.1
+        },
+        "2022": {
+          "ret": 7.6,
+          "dd": -7.6
+        },
+        "2023": {
+          "ret": 123.6,
+          "dd": -9.9
+        },
+        "2024": {
+          "ret": 188.9,
+          "dd": -10.8
+        },
+        "2025": {
+          "ret": 130.9,
+          "dd": -6.8
+        },
+        "2026": {
+          "ret": 77.6,
+          "dd": -4.5
+        }
+      },
+      "pillars_10k": {
+        "gold": {
+          "trades": 336,
+          "short_trades": 206,
+          "wr_pct": 63.99,
+          "ret_pct": 971.33,
+          "pnl_usd": 97132.81,
+          "cagr_pct": 48.54,
+          "max_dd_pct": -26.42,
+          "calmar": 1.84,
+          "sharpe": 1.33,
+          "pf": 2.34,
+          "start_eq": 10000.0,
+          "end_eq": 107132.81,
+          "ulcer": 12.27,
+          "sortino": 1.36
+        },
+        "crypto": {
+          "trades": 286,
+          "short_trades": 70,
+          "wr_pct": 62.59,
+          "ret_pct": 19992.55,
+          "pnl_usd": 1999254.82,
+          "cagr_pct": 142.26,
+          "max_dd_pct": -43.67,
+          "calmar": 3.26,
+          "sharpe": 1.96,
+          "pf": 4.53,
+          "start_eq": 10000.0,
+          "end_eq": 2009254.82,
+          "ulcer": 14.16,
+          "sortino": 2.95
+        },
+        "us": {
+          "trades": 526,
+          "short_trades": 0,
+          "wr_pct": 68.44,
+          "ret_pct": 1009.56,
+          "pnl_usd": 100955.6,
+          "cagr_pct": 49.55,
+          "max_dd_pct": -19.36,
+          "calmar": 2.56,
+          "sharpe": 1.8,
+          "pf": 2.43,
+          "start_eq": 10000.0,
+          "end_eq": 110955.6,
+          "ulcer": 7.58,
+          "sortino": 2.17
+        }
+      },
+      "pillars_live": {
+        "gold": {
+          "trades": 324,
+          "short_trades": 201,
+          "wr_pct": 63.27,
+          "ret_pct": 469.19,
+          "pnl_usd": 5864.85,
+          "cagr_pct": 33.67,
+          "max_dd_pct": -29.17,
+          "calmar": 1.15,
+          "sharpe": 1.16,
+          "pf": 2.23,
+          "start_eq": 1250.0,
+          "end_eq": 7114.85,
+          "ulcer": 13.63,
+          "sortino": 1.12
+        },
+        "crypto": {
+          "trades": 286,
+          "short_trades": 70,
+          "wr_pct": 62.59,
+          "ret_pct": 19992.55,
+          "pnl_usd": 303964.7,
+          "cagr_pct": 142.26,
+          "max_dd_pct": -43.67,
+          "calmar": 3.26,
+          "sharpe": 1.96,
+          "pf": 4.53,
+          "start_eq": 1520.39,
+          "end_eq": 305485.09,
+          "ulcer": 14.16,
+          "sortino": 2.95
+        },
+        "us": {
+          "trades": 529,
+          "short_trades": 0,
+          "wr_pct": 68.81,
+          "ret_pct": 844.11,
+          "pnl_usd": 6507.92,
+          "cagr_pct": 45.57,
+          "max_dd_pct": -20.09,
+          "calmar": 2.27,
+          "sharpe": 1.76,
+          "pf": 2.41,
+          "start_eq": 770.98,
+          "end_eq": 7278.9,
+          "ulcer": 6.93,
+          "sortino": 2.08
+        }
+      }
+    },
+    {
+      "name": "05_V35_DREAM_X3_GROWTH",
+      "desc": "C:S3+Beta60+YZFloor+House10 | G:R3 x10 H0.4 | U:R3.5 x3+Slot2.0+Prado20+Breadth+YZCal",
+      "liqs": 0,
+      "worst_1tr_pct": -7.89,
+      "live": {
+        "R30": {
+          "trades": 1155,
+          "short_trades": 271,
+          "wr_pct": 65.8,
+          "ret_pct": 5639.13,
+          "pnl_usd": 199702.53,
+          "cagr_pct": 96.55,
+          "max_dd_pct": -15.22,
+          "calmar": 6.34,
+          "sharpe": 2.53,
+          "pf": 4.22,
+          "start_eq": 3541.37,
+          "end_eq": 203243.9,
+          "ulcer": 4.41,
+          "sortino": 4.01
+        },
+        "R25_35_40": {
+          "trades": 1155,
+          "short_trades": 271,
+          "wr_pct": 65.8,
+          "ret_pct": 5054.74,
+          "pnl_usd": 179007.07,
+          "cagr_pct": 93.06,
+          "max_dd_pct": -13.88,
+          "calmar": 6.71,
+          "sharpe": 2.6,
+          "pf": 4.22,
+          "start_eq": 3541.37,
+          "end_eq": 182548.44,
+          "ulcer": 4.1,
+          "sortino": 4.04
+        },
+        "SORTINO_60D": {
+          "trades": 1155,
+          "short_trades": 271,
+          "wr_pct": 65.8,
+          "ret_pct": 5408.36,
+          "pnl_usd": 191530.04,
+          "cagr_pct": 95.21,
+          "max_dd_pct": -11.92,
+          "calmar": 7.99,
+          "sharpe": 2.76,
+          "pf": 4.22,
+          "start_eq": 3541.37,
+          "end_eq": 195071.41,
+          "ulcer": 3.98,
+          "sortino": 4.54
+        },
+        "HYBRID": {
+          "trades": 1155,
+          "short_trades": 271,
+          "wr_pct": 65.8,
+          "ret_pct": 5598.49,
+          "pnl_usd": 198263.38,
+          "cagr_pct": 96.32,
+          "max_dd_pct": -11.85,
+          "calmar": 8.12,
+          "sharpe": 2.69,
+          "pf": 4.22,
+          "start_eq": 3541.37,
+          "end_eq": 201804.75,
+          "ulcer": 3.89,
+          "sortino": 4.39
+        },
+        "NO_REBAL": {
+          "trades": 1155,
+          "short_trades": 271,
+          "wr_pct": 65.8,
+          "ret_pct": 9040.32,
+          "pnl_usd": 320151.13,
+          "cagr_pct": 112.42,
+          "max_dd_pct": -34.58,
+          "calmar": 3.25,
+          "sharpe": 1.96,
+          "pf": 4.22,
+          "start_eq": 3541.37,
+          "end_eq": 323692.5,
+          "ulcer": 11.15,
+          "sortino": 2.95
+        },
+        "DAILY_R30_LEGACY": {
+          "trades": 1155,
+          "short_trades": 271,
+          "wr_pct": 65.8,
+          "ret_pct": 4019.8,
+          "pnl_usd": 142355.86,
+          "cagr_pct": 85.97,
+          "max_dd_pct": -14.09,
+          "calmar": 6.1,
+          "sharpe": 2.66,
+          "pf": 4.22,
+          "start_eq": 3541.37,
+          "end_eq": 145897.23,
+          "ulcer": 4.14,
+          "sortino": 4.02
+        }
+      },
+      "s30k": {
+        "R30": {
+          "trades": 1164,
+          "short_trades": 276,
+          "wr_pct": 65.81,
+          "ret_pct": 7514.72,
+          "pnl_usd": 2254414.7,
+          "cagr_pct": 106.05,
+          "max_dd_pct": -16.6,
+          "calmar": 6.39,
+          "sharpe": 2.62,
+          "pf": 3.94,
+          "start_eq": 30000.0,
+          "end_eq": 2284414.7,
+          "ulcer": 4.49,
+          "sortino": 4.15
+        },
+        "SORTINO_60D": {
+          "trades": 1164,
+          "short_trades": 276,
+          "wr_pct": 65.81,
+          "ret_pct": 8462.31,
+          "pnl_usd": 2538693.24,
+          "cagr_pct": 110.12,
+          "max_dd_pct": -13.17,
+          "calmar": 8.36,
+          "sharpe": 2.81,
+          "pf": 3.94,
+          "start_eq": 30000.0,
+          "end_eq": 2568693.24,
+          "ulcer": 4.21,
+          "sortino": 4.67
+        },
+        "HYBRID": {
+          "trades": 1164,
+          "short_trades": 276,
+          "wr_pct": 65.81,
+          "ret_pct": 8070.19,
+          "pnl_usd": 2421056.99,
+          "cagr_pct": 108.48,
+          "max_dd_pct": -13.74,
+          "calmar": 7.89,
+          "sharpe": 2.76,
+          "pf": 3.94,
+          "start_eq": 30000.0,
+          "end_eq": 2451056.99,
+          "ulcer": 4.11,
+          "sortino": 4.52
+        },
+        "NO_REBAL": {
+          "trades": 1164,
+          "short_trades": 276,
+          "wr_pct": 65.81,
+          "ret_pct": 7549.76,
+          "pnl_usd": 2264926.65,
+          "cagr_pct": 106.21,
+          "max_dd_pct": -26.37,
+          "calmar": 4.03,
+          "sharpe": 2.06,
+          "pf": 3.94,
+          "start_eq": 30000.0,
+          "end_eq": 2294926.65,
+          "ulcer": 9.07,
+          "sortino": 3.05
+        }
+      },
+      "mc_live": {
+        "R30": {
+          "p5_cagr": 57.7,
+          "p50_cagr": 94.7,
+          "p95_cagr": 153.2,
+          "p50_dd": -16.7,
+          "p95_dd": -24.9,
+          "p99_dd": -28.5,
+          "prob_dd20": 22.6,
+          "prob_dd30": 0.4
+        },
+        "SORTINO_60D": {
+          "p5_cagr": 60.4,
+          "p50_cagr": 93.4,
+          "p95_cagr": 144.6,
+          "p50_dd": -13.7,
+          "p95_dd": -19.3,
+          "p99_dd": -23.5,
+          "prob_dd20": 4.3,
+          "prob_dd30": 0.1
+        }
+      },
+      "is30": {
+        "R30": {
+          "trades": 520,
+          "short_trades": 179,
+          "wr_pct": 62.88,
+          "ret_pct": 389.57,
+          "pnl_usd": 116870.14,
+          "cagr_pct": 69.94,
+          "max_dd_pct": -11.93,
+          "calmar": 5.86,
+          "sharpe": 2.29,
+          "pf": 1.8,
+          "start_eq": 30000.0,
+          "end_eq": 146870.14,
+          "ulcer": 4.56,
+          "sortino": 3.35
+        },
+        "SORTINO_60D": {
+          "trades": 520,
+          "short_trades": 179,
+          "wr_pct": 62.88,
+          "ret_pct": 361.02,
+          "pnl_usd": 108305.05,
+          "cagr_pct": 66.57,
+          "max_dd_pct": -10.85,
+          "calmar": 6.14,
+          "sharpe": 2.43,
+          "pf": 1.8,
+          "start_eq": 30000.0,
+          "end_eq": 138305.05,
+          "ulcer": 4.14,
+          "sortino": 3.55
+        }
+      },
+      "oos30": {
+        "R30": {
+          "trades": 641,
+          "short_trades": 97,
+          "wr_pct": 68.02,
+          "ret_pct": 1531.31,
+          "pnl_usd": 459392.44,
+          "cagr_pct": 154.0,
+          "max_dd_pct": -12.17,
+          "calmar": 12.65,
+          "sharpe": 3.02,
+          "pf": 3.12,
+          "start_eq": 30000.0,
+          "end_eq": 489392.44,
+          "ulcer": 3.69,
+          "sortino": 5.29
+        },
+        "SORTINO_60D": {
+          "trades": 641,
+          "short_trades": 97,
+          "wr_pct": 68.02,
+          "ret_pct": 1654.93,
+          "pnl_usd": 496478.76,
+          "cagr_pct": 160.27,
+          "max_dd_pct": -13.17,
+          "calmar": 12.16,
+          "sharpe": 3.15,
+          "pf": 3.12,
+          "start_eq": 30000.0,
+          "end_eq": 526478.76,
+          "ulcer": 4.2,
+          "sortino": 5.58
+        }
+      },
+      "s2x": {
+        "R30": {
+          "trades": 1152,
+          "short_trades": 270,
+          "wr_pct": 64.84,
+          "ret_pct": 4952.51,
+          "pnl_usd": 175386.62,
+          "cagr_pct": 92.42,
+          "max_dd_pct": -15.81,
+          "calmar": 5.85,
+          "sharpe": 2.45,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 178927.99,
+          "ulcer": 4.68,
+          "sortino": 3.86
+        },
+        "SORTINO_60D": {
+          "trades": 1152,
+          "short_trades": 270,
+          "wr_pct": 64.84,
+          "ret_pct": 5324.34,
+          "pnl_usd": 188554.75,
+          "cagr_pct": 94.71,
+          "max_dd_pct": -12.17,
+          "calmar": 7.79,
+          "sharpe": 2.7,
+          "pf": 3.95,
+          "start_eq": 3541.37,
+          "end_eq": 192096.12,
+          "ulcer": 4.12,
+          "sortino": 4.46
+        }
+      },
+      "gcsi": {
+        "R30": {
+          "trades": 423,
+          "short_trades": 105,
+          "wr_pct": 69.74,
+          "ret_pct": 377.48,
+          "pnl_usd": 13367.87,
+          "cagr_pct": 119.1,
+          "max_dd_pct": -14.97,
+          "calmar": 7.96,
+          "sharpe": 3.13,
+          "pf": 3.03,
+          "start_eq": 3541.37,
+          "end_eq": 16909.24,
+          "ulcer": 3.74,
+          "sortino": 4.25
+        },
+        "SORTINO_60D": {
+          "trades": 423,
+          "short_trades": 105,
+          "wr_pct": 69.74,
+          "ret_pct": 289.23,
+          "pnl_usd": 10242.75,
+          "cagr_pct": 97.75,
+          "max_dd_pct": -11.2,
+          "calmar": 8.73,
+          "sharpe": 3.22,
+          "pf": 3.03,
+          "start_eq": 3541.37,
+          "end_eq": 13784.12,
+          "ulcer": 2.57,
+          "sortino": 4.39
+        }
+      },
+      "yearly_r30": {
+        "2021": {
+          "ret": 47.4,
+          "dd": -10.1
+        },
+        "2022": {
+          "ret": 15.1,
+          "dd": -9.1
+        },
+        "2023": {
+          "ret": 158.1,
+          "dd": -11.4
+        },
+        "2024": {
+          "ret": 242.4,
+          "dd": -12.3
+        },
+        "2025": {
+          "ret": 100.9,
+          "dd": -10.6
+        },
+        "2026": {
+          "ret": 90.5,
+          "dd": -7.1
+        }
+      },
+      "yearly_sp": {
+        "2021": {
+          "ret": 52.5,
+          "dd": -10.8
+        },
+        "2022": {
+          "ret": 6.6,
+          "dd": -8.6
+        },
+        "2023": {
+          "ret": 142.3,
+          "dd": -9.3
+        },
+        "2024": {
+          "ret": 206.7,
+          "dd": -11.9
+        },
+        "2025": {
+          "ret": 150.9,
+          "dd": -7.3
+        },
+        "2026": {
+          "ret": 81.9,
+          "dd": -4.7
+        }
+      },
+      "pillars_10k": {
+        "gold": {
+          "trades": 336,
+          "short_trades": 206,
+          "wr_pct": 63.99,
+          "ret_pct": 971.33,
+          "pnl_usd": 97132.81,
+          "cagr_pct": 48.54,
+          "max_dd_pct": -26.42,
+          "calmar": 1.84,
+          "sharpe": 1.33,
+          "pf": 2.34,
+          "start_eq": 10000.0,
+          "end_eq": 107132.81,
+          "ulcer": 12.27,
+          "sortino": 1.36
+        },
+        "crypto": {
+          "trades": 286,
+          "short_trades": 70,
+          "wr_pct": 62.59,
+          "ret_pct": 19992.55,
+          "pnl_usd": 1999254.82,
+          "cagr_pct": 142.26,
+          "max_dd_pct": -43.67,
+          "calmar": 3.26,
+          "sharpe": 1.96,
+          "pf": 4.53,
+          "start_eq": 10000.0,
+          "end_eq": 2009254.82,
+          "ulcer": 14.16,
+          "sortino": 2.95
+        },
+        "us": {
+          "trades": 542,
+          "short_trades": 0,
+          "wr_pct": 68.63,
+          "ret_pct": 1685.39,
+          "pnl_usd": 168539.02,
+          "cagr_pct": 61.93,
+          "max_dd_pct": -27.83,
+          "calmar": 2.23,
+          "sharpe": 1.7,
+          "pf": 2.38,
+          "start_eq": 10000.0,
+          "end_eq": 178539.02,
+          "ulcer": 11.07,
+          "sortino": 1.92
+        }
+      },
+      "pillars_live": {
+        "gold": {
+          "trades": 324,
+          "short_trades": 201,
+          "wr_pct": 63.27,
+          "ret_pct": 469.19,
+          "pnl_usd": 5864.85,
+          "cagr_pct": 33.67,
+          "max_dd_pct": -29.17,
+          "calmar": 1.15,
+          "sharpe": 1.16,
+          "pf": 2.23,
+          "start_eq": 1250.0,
+          "end_eq": 7114.85,
+          "ulcer": 13.63,
+          "sortino": 1.12
+        },
+        "crypto": {
+          "trades": 286,
+          "short_trades": 70,
+          "wr_pct": 62.59,
+          "ret_pct": 19992.55,
+          "pnl_usd": 303964.7,
+          "cagr_pct": 142.26,
+          "max_dd_pct": -43.67,
+          "calmar": 3.26,
+          "sharpe": 1.96,
+          "pf": 4.53,
+          "start_eq": 1520.39,
+          "end_eq": 305485.09,
+          "ulcer": 14.16,
+          "sortino": 2.95
+        },
+        "us": {
+          "trades": 545,
+          "short_trades": 0,
+          "wr_pct": 68.99,
+          "ret_pct": 1338.76,
+          "pnl_usd": 10321.58,
+          "cagr_pct": 56.19,
+          "max_dd_pct": -28.03,
+          "calmar": 2.0,
+          "sharpe": 1.67,
+          "pf": 2.34,
+          "start_eq": 770.98,
+          "end_eq": 11092.56,
+          "ulcer": 10.68,
+          "sortino": 1.84
+        }
+      }
+    }
+  ]
+}

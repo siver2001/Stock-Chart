@@ -913,7 +913,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
     today = _today_utc()
     defaults = [
         {
-            "name": "🏆 TOP 1 · Vàng & Bạc V3.1 (x8 · R2.5%)",
+            "name": "🏆 TOP 1 · Vàng & Bạc V3.5 (x8 · R3%)",
             "exchange": "EXNESS_CFD",
             "mode": "PAPER",
             "strategy": "bot_gold_4h1d_keltner",
@@ -923,7 +923,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "direction": "BOTH",
             "capital_usd": 7500.0,
             "leverage": 8.0,
-            "risk_per_trade_pct": 2.5,
+            "risk_per_trade_pct": 3.0,
             "max_slots": 2,
             "max_same_dir_slots": 2,
             "cooldown_bars": 2,
@@ -936,7 +936,7 @@ def seed_default_accounts_for_user(user_id: str) -> None:
             "max_dd_pct": 26.0,
         },
         {
-            "name": "🥈 TOP 2 · Crypto Top-50 V3.1 (x2/x1.5 · R3%)",
+            "name": "🥈 TOP 2 · Crypto Top-50 V3.5 (x2/x1.5 · R3%)",
             "exchange": "BINANCE_FUTURES",
             "mode": "PAPER",
             "strategy": "bot_crypto_1d_supertrend",
