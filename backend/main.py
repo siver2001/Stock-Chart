@@ -3,9 +3,12 @@ FastAPI Backend for VN Stock KLineChart Pro + Backtest Engine
 Run: uvicorn main:app --reload --port 8000
 """
 
+from contextlib import asynccontextmanager
+import logging
 import os
 import re
 from typing import Optional, List
+logger = logging.getLogger(__name__)
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -53,13 +56,20 @@ def _build_allowed_origins() -> List[str]:
     return sorted(origins)
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    start_bot_scheduler()
+    yield
+
+
 app = FastAPI(
     title="VN Stock KLineChart Pro API",
-    version="2.0.0",
-    description="Vietnam & Global OHLCV Datafeed + 66 TradingView Indicators + Pro Screener + Accurate Backtest Engine",
+    version="2.1.0",
+    description="Vietnam & Global OHLCV Datafeed + 70 TradingView Indicators + Pro Screener + Accurate Backtest Engine",
     docs_url="/docs" if _ENABLE_DOCS else None,
     redoc_url="/redoc" if _ENABLE_DOCS else None,
     openapi_url="/openapi.json" if _ENABLE_DOCS else None,
+    lifespan=_lifespan,
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -164,7 +174,7 @@ class BacktestRequest(BaseModel):
     use_supertrend: bool = Field(default=False)
     use_squeeze: bool = Field(default=False)
     use_wavetrend: bool = Field(default=False)
-    extra_indicators: List[str] = Field(default_factory=list)
+    extra_indicators: List[str] = Field(default_factory=list, max_length=30)
     combine_mode: str = Field(default="AND")
     exit_mode: str = Field(default="macd_or_di")
 
@@ -239,11 +249,11 @@ def get_history(
         end_date = None
         f_ms = None
         t_ms = None
-        if f_val:
+        if f_val is not None:
             sec = f_val / 1000.0 if f_val > 10_000_000_000 else float(f_val)
             f_ms = int(round(sec * 1000.0))
             start_date = datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%d")
-        if t_val:
+        if t_val is not None:
             sec = t_val / 1000.0 if t_val > 10_000_000_000 else float(t_val)
             t_ms = int(round(sec * 1000.0))
             end_date = datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%d")
@@ -257,7 +267,8 @@ def get_history(
         return df.to_dict(orient="records")
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
+        logger.exception("Unhandled error in /history: %s", exc)
         raise HTTPException(status_code=500, detail="Không thể tải dữ liệu lịch sử lúc này.")
 
 
@@ -497,7 +508,7 @@ def post_backtest(req: BacktestRequest):
 
 class ScreenerRequest(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
-    symbols: List[str] = Field(default_factory=list)
+    symbols: List[str] = Field(default_factory=list, max_length=500)
     universe: str = Field(default="VN_ALL")
     indicators: List[str] = Field(default_factory=lambda: ["OBV", "WR"])
     interval: str = Field(default="1D")
@@ -530,7 +541,7 @@ class RankStrategiesRequest(BaseModel):
     start_date: str = Field(default="2024-01-01")
     end_date: str = Field(default="2026-12-01")
     interval: str = Field(default="1D")
-    initial_capital: Optional[float] = Field(default=None)
+    initial_capital: Optional[float] = Field(default=None, gt=0.0)
 
 
 @router.post("/screener")
@@ -582,7 +593,8 @@ def post_backtest_rank(req: RankStrategiesRequest):
         )
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
+        logger.exception("Unhandled error in /backtest/rank: %s", exc)
         raise HTTPException(status_code=500, detail="Không thể xếp hạng chiến lược lúc này.")
 
 
@@ -591,11 +603,6 @@ app.include_router(router, prefix="/api")
 app.include_router(router)
 app.include_router(bot_router, prefix="/api")
 app.include_router(bot_router)
-
-
-@app.on_event("startup")
-def _start_background_bot_scheduler():
-    start_bot_scheduler()
 
 
 @app.get("/")

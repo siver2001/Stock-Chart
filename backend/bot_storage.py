@@ -99,7 +99,15 @@ def db_conn():
             if _TLS.depth == 0 and getattr(_TLS, "dirty", False):
                 _TLS.dirty = False
                 if _CUSTOM_DB_PATH is None:
-                    push_vault_snapshot(db_path)
+                    pushed_ok = push_vault_snapshot(db_path)
+                    if not pushed_ok:
+                        p_st = get_last_push_status()
+                        if p_st not in ("skipped", "disabled", "ok"):
+                            import logging
+                            logging.getLogger(__name__).warning(
+                                "Cloud Vault push did not complete (status=%s); wrap critical writes in run_vault_atomic().",
+                                p_st,
+                            )
 
 
 class VaultOccConflictError(RuntimeError):
@@ -486,6 +494,7 @@ def init_bot_db() -> None:
         for col_name, col_def in migrations_acct:
             if col_name not in acct_cols:
                 conn.execute(f"ALTER TABLE bot_accounts ADD COLUMN {col_name} {col_def}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_accounts_mt5_tok ON bot_accounts(mt5_token_hash)")
 
         pos_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bot_positions)").fetchall()}
         migrations_pos = [
@@ -1482,11 +1491,17 @@ def list_saved_keys(user_id: str) -> List[Dict[str, Any]]:
                 api_k = decrypt_secret(srd["api_key_enc"], aad=f"acct:{aid}:api_key").strip()
                 if not api_k:
                     continue
-                for env_cand in ("LIVE", "TESTNET"):
-                    fp_cand = _saved_key_fingerprint(user_id, env_cand, api_k)
-                    used_map.setdefault(fp_cand, []).append(
-                        {"id": aid, "name": srd["name"], "mode": srd["mode"]}
-                    )
+                acct_mode_u = str(srd.get("mode") or "").upper()
+                acct_live_hint = (
+                    acct_mode_u == "LIVE"
+                    or "LIVE" in str(srd.get("name") or "").upper()
+                    or "LIVE" in str(srd.get("permissions_note") or "").upper()
+                )
+                inferred_env = "LIVE" if acct_mode_u == "LIVE" else ("TESTNET" if acct_mode_u == "TESTNET" else ("LIVE" if acct_live_hint else "TESTNET"))
+                fp_cand = _saved_key_fingerprint(user_id, inferred_env, api_k)
+                used_map.setdefault(fp_cand, []).append(
+                    {"id": aid, "name": srd["name"], "mode": srd["mode"]}
+                )
             except Exception:
                 continue
         out = []
@@ -1818,31 +1833,32 @@ def set_auto_scan_enabled(enabled: bool) -> Dict[str, Any]:
 def record_auto_scan_run(reason: str, summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     init_bot_db()
     now = _utc_iso()
-    cfg = get_auto_scan_config()
-    next_count = int(cfg.get("runs_count", 0)) + 1
-    compact_sum = {
-        "scanned_symbols": int((summary or {}).get("scanned_symbols") or 0),
-        "target_symbols": int((summary or {}).get("target_symbols") or 0),
-        "signals_found": int((summary or {}).get("signals_found") or 0),
-        "opened": int((summary or {}).get("opened") or 0),
-        "closed": int((summary or {}).get("closed") or 0),
-        "accounts_processed": int((summary or {}).get("accounts_processed") or 0),
-    }
-    with db_conn() as conn:
-        for k, v in [
-            ("auto_scan_last_run_at", now),
-            ("auto_scan_last_run_reason", str(reason or "Auto Scan")),
-            ("auto_scan_runs_count", str(next_count)),
-            ("auto_scan_last_summary", json.dumps(compact_sum, ensure_ascii=False)),
-        ]:
-            conn.execute(
-                """
-                INSERT INTO bot_runtime_settings (key, value, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-                """,
-                (k, v, now),
-            )
+    with _DB_LOCK:
+        cfg = get_auto_scan_config()
+        next_count = int(cfg.get("runs_count", 0)) + 1
+        compact_sum = {
+            "scanned_symbols": int((summary or {}).get("scanned_symbols") or 0),
+            "target_symbols": int((summary or {}).get("target_symbols") or 0),
+            "signals_found": int((summary or {}).get("signals_found") or 0),
+            "opened": int((summary or {}).get("opened") or 0),
+            "closed": int((summary or {}).get("closed") or 0),
+            "accounts_processed": int((summary or {}).get("accounts_processed") or 0),
+        }
+        with db_conn() as conn:
+            for k, v in [
+                ("auto_scan_last_run_at", now),
+                ("auto_scan_last_run_reason", str(reason or "Auto Scan")),
+                ("auto_scan_runs_count", str(next_count)),
+                ("auto_scan_last_summary", json.dumps(compact_sum, ensure_ascii=False)),
+            ]:
+                conn.execute(
+                    """
+                    INSERT INTO bot_runtime_settings (key, value, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    (k, v, now),
+                )
     return get_auto_scan_config()
 
 
@@ -1880,39 +1896,43 @@ def adjust_account_balance(
     - SET_BALANCE (=$): aligns Bot equity to exact real Exness MT5 / Broker balance cleanly!
     """
     init_bot_db()
-    acct = get_account(account_id, user_id)
-    if not acct:
-        return None
-    act = str(action or "").upper().strip()
-    amt = float(amount_usd or 0.0)
-    cur_cap = float(acct.get("capital_usd") or 0.0)
-    cur_eq = float(acct.get("equity_usd") or cur_cap)
-    cur_peak = float(acct.get("peak_equity_usd") or cur_eq)
-    cur_day = float(acct.get("daily_start_equity_usd") or cur_eq)
+    with _DB_LOCK:
+        acct = get_account(account_id, user_id)
+        if not acct:
+            return None
+        act = str(action or "").upper().strip()
+        amt = float(amount_usd or 0.0)
+        import math
+        if not math.isfinite(amt) or amt < 0.0:
+            return None
+        cur_cap = float(acct.get("capital_usd") or 0.0)
+        cur_eq = float(acct.get("equity_usd") or cur_cap)
+        cur_peak = float(acct.get("peak_equity_usd") or cur_eq)
+        cur_day = float(acct.get("daily_start_equity_usd") or cur_eq)
 
-    if act == "DEPOSIT":
-        delta = max(0.0, amt)
-        new_eq = round(cur_eq + delta, 2)
-    elif act == "WITHDRAWAL":
-        delta = -min(max(0.0, amt), max(0.0, cur_eq - 10.0))
-        new_eq = round(max(10.0, cur_eq + delta), 2)
-    elif act == "SET_BALANCE":
-        new_eq = round(max(10.0, amt), 2)
-        delta = round(new_eq - cur_eq, 2)
-    else:
-        return None
+        if act == "DEPOSIT":
+            delta = max(0.0, amt)
+            new_eq = round(cur_eq + delta, 2)
+        elif act == "WITHDRAWAL":
+            delta = -min(max(0.0, amt), max(0.0, cur_eq - 10.0))
+            new_eq = round(max(10.0, cur_eq + delta), 2)
+        elif act == "SET_BALANCE":
+            new_eq = round(max(10.0, amt), 2)
+            delta = round(new_eq - cur_eq, 2)
+        else:
+            return None
 
-    new_cap = round(max(10.0, cur_cap + delta), 2)
-    new_peak = round(max(new_eq, cur_peak + delta), 2)
-    new_day = round(max(10.0, cur_day + delta), 2)
-    now = _utc_iso()
+        new_cap = round(max(10.0, cur_cap + delta), 2)
+        new_peak = round(max(new_eq, cur_peak + delta), 2)
+        new_day = round(max(10.0, cur_day + delta), 2)
+        now = _utc_iso()
 
-    with db_conn() as conn:
-        conn.execute(
-            """
-            UPDATE bot_accounts
-            SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?, updated_at = ?
-            WHERE id = ? AND user_id = ?
+        with db_conn() as conn:
+            conn.execute(
+                """
+                UPDATE bot_accounts
+                SET capital_usd = ?, equity_usd = ?, peak_equity_usd = ?, daily_start_equity_usd = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
             """,
             (new_cap, new_eq, new_peak, new_day, now, account_id, user_id),
         )
@@ -2063,14 +2083,17 @@ def fetch_pending_mt5_commands(
         exp_open_rows = conn.execute(
             """
             SELECT id, position_id, symbol FROM bot_mt5_commands
-            WHERE account_id = ? AND action = 'OPEN' AND status = 'PENDING' AND created_at < ?
+            WHERE account_id = ? AND action = 'OPEN' AND (
+                (status = 'PENDING' AND created_at < ?)
+                OR (status = 'DISPATCHED' AND dispatched_at != '' AND dispatched_at < ?)
+            )
             """,
-            (account_id, open_cutoff),
+            (account_id, open_cutoff, stale_partial_cutoff),
         ).fetchall()
         expired_open_syms: List[str] = []
         for er in exp_open_rows:
             conn.execute(
-                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL (MT5 offline > 15p)', updated_at = ? WHERE id = ?",
+                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL (MT5 offline/không phản hồi)', updated_at = ? WHERE id = ?",
                 (now_iso, er["id"]),
             )
             if er["position_id"]:
@@ -2083,9 +2106,12 @@ def fetch_pending_mt5_commands(
         exp_pyr_rows = conn.execute(
             """
             SELECT id, position_id FROM bot_mt5_commands
-            WHERE account_id = ? AND action = 'PYRAMID_ADD' AND status = 'PENDING' AND created_at < ?
+            WHERE account_id = ? AND action = 'PYRAMID_ADD' AND (
+                (status = 'PENDING' AND created_at < ?)
+                OR (status = 'DISPATCHED' AND dispatched_at != '' AND dispatched_at < ?)
+            )
             """,
-            (account_id, open_cutoff),
+            (account_id, open_cutoff, stale_partial_cutoff),
         ).fetchall()
         expired_pyr_pos_ids: List[str] = []
         for er in exp_pyr_rows:
@@ -2415,13 +2441,15 @@ def rollback_rejected_mt5_pyramid(account_id: str, position_id: str) -> bool:
         if sl_dist > 0 and str(pos["side"]).upper() == "LONG":
             pyr_sl_est = init_entry + 0.25 * sl_dist
             be_sl_est = round(init_entry + 0.15 * sl_dist, 5)
-            if cur_sl > be_sl_est and abs(cur_sl - pyr_sl_est) <= max(0.5, pyr_sl_est * 0.001):
+            tol = max(1e-5, abs(pyr_sl_est) * 0.002)
+            if cur_sl > be_sl_est and abs(cur_sl - pyr_sl_est) <= tol:
                 cur_sl = be_sl_est
                 cur_csl = be_sl_est
         elif sl_dist > 0 and str(pos["side"]).upper() == "SHORT":
             pyr_sl_est = init_entry - 0.25 * sl_dist
             be_sl_est = round(init_entry - 0.15 * sl_dist, 5)
-            if cur_sl > 0 and cur_sl < be_sl_est and abs(cur_sl - pyr_sl_est) <= max(0.5, pyr_sl_est * 0.001):
+            tol = max(1e-5, abs(pyr_sl_est) * 0.002)
+            if cur_sl > 0 and cur_sl < be_sl_est and abs(cur_sl - pyr_sl_est) <= tol:
                 cur_sl = be_sl_est
                 cur_csl = be_sl_est
         conn.execute(
@@ -2622,8 +2650,8 @@ def upsert_mt5_bars(
     """
     sym = str(symbol or "").upper().strip()
     tf = str(timeframe or "").strip()
-    if tf.upper() == "1D":
-        tf = "1D"
+    if tf.upper() in ("1D", "1W"):
+        tf = tf.upper()
     elif tf.lower() == "4h":
         tf = "4h"
     elif tf.lower() == "1h":
@@ -2685,7 +2713,14 @@ def upsert_mt5_bars(
         to_write = []
         for ts_ms, o, h, l, c, v in parsed:
             prev = existing_map.get(ts_ms)
-            if prev is None or abs(prev[3] - c) > 1e-6 or abs(prev[1] - h) > 1e-6 or abs(prev[2] - l) > 1e-6 or abs(prev[0] - o) > 1e-6:
+            if (
+                prev is None
+                or abs(prev[3] - c) > 1e-6
+                or abs(prev[1] - h) > 1e-6
+                or abs(prev[2] - l) > 1e-6
+                or abs(prev[0] - o) > 1e-6
+                or abs(prev[4] - v) > 1e-6
+            ):
                 to_write.append((sym, tf, ts_ms, o, h, l, c, v, broker_info[:80], now_iso))
         if to_write:
             conn.executemany(
@@ -2731,7 +2766,8 @@ def load_mt5_bars(
     """
     init_bot_db()
     sym = str(symbol or "").upper().strip()
-    tf = "1D" if str(timeframe or "").upper() == "1D" else str(timeframe or "").lower()
+    tf_raw = str(timeframe or "").strip()
+    tf = tf_raw.upper() if tf_raw.upper() in ("1D", "1W") else tf_raw.lower()
     if not sym or not tf:
         return [], 9e9, False
     with db_conn() as conn:
@@ -3098,30 +3134,40 @@ def update_vn_holding(
     fields: Dict[str, Any],
 ) -> Optional[Dict[str, Any]]:
     init_bot_db()
-    cur = get_vn_holding(holding_id, user_id)
-    if not cur:
-        return None
-    updates: Dict[str, Any] = {}
-    if "symbol" in fields and fields["symbol"]:
-        sym_u = str(fields["symbol"]).upper().strip()
-        if sym_u in _VN_INDEX_BLACKLIST:
-            raise ValueError(f"{sym_u} là chỉ số thị trường, không phải mã cổ phiếu giao dịch.")
-        updates["symbol"] = sym_u
-    if "entry_price" in fields and fields["entry_price"] is not None:
-        ep = _norm_vn_chart_price(float(fields["entry_price"]))
-        if ep > 0:
+    with _DB_LOCK:
+        cur = get_vn_holding(holding_id, user_id)
+        if not cur:
+            return None
+        updates: Dict[str, Any] = {}
+        if "symbol" in fields and fields["symbol"]:
+            sym_u = str(fields["symbol"]).upper().strip()
+            if sym_u in _VN_INDEX_BLACKLIST:
+                raise ValueError(f"{sym_u} là chỉ số thị trường, không phải mã cổ phiếu giao dịch.")
+            updates["symbol"] = sym_u
+        if "entry_price" in fields and fields["entry_price"] is not None:
+            ep = _norm_vn_chart_price(float(fields["entry_price"]))
+            if ep <= 0:
+                raise ValueError("Giá mua phải lớn hơn 0.")
             updates["entry_price"] = ep
-    if "qty" in fields and fields["qty"] is not None:
-        q = float(fields["qty"])
-        if q > 0:
+        if "qty" in fields and fields["qty"] is not None:
+            q = float(fields["qty"])
+            if q <= 0:
+                raise ValueError("Số lượng phải lớn hơn 0.")
             updates["qty"] = q
-    if "buy_date" in fields and fields["buy_date"]:
-        bd = str(fields["buy_date"]).strip()[:10]
-        try:
-            datetime.strptime(bd, "%Y-%m-%d")
-            updates["buy_date"] = bd
-        except Exception:
-            pass
+        if "buy_date" in fields and fields["buy_date"]:
+            bd = str(fields["buy_date"]).strip()[:10]
+            try:
+                datetime.strptime(bd, "%Y-%m-%d")
+                updates["buy_date"] = bd
+            except Exception:
+                raise ValueError("Ngày mua không hợp lệ (định dạng YYYY-MM-DD).")
+        if "exit_date" in fields and fields["exit_date"]:
+            ed = str(fields["exit_date"]).strip()[:10]
+            try:
+                datetime.strptime(ed, "%Y-%m-%d")
+                updates["exit_date"] = ed
+            except Exception:
+                raise ValueError("Ngày bán không hợp lệ (định dạng YYYY-MM-DD).")
     # Reset stale peak/BE/alert state if core position identity (symbol, entry_price, buy_date) was edited
     core_edited = (
         ("symbol" in updates and updates["symbol"] != cur.get("symbol"))

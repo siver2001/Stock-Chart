@@ -283,31 +283,31 @@ def _resolve_universe_symbols(
 RANK_STRATEGIES: List[Dict[str, Any]] = [
     {
         "id": "bot_gold_4h1d_keltner",
-        "name": "🏆 TOP 1 Bot V3.4 · Vàng & Bạc (5CB≥4/5 + CHOP<58 + Anti-Chase≤2.5ATR + BullMR/BearMR · x8)",
-        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI", "CHOP", "RSI2", "CONNORS_RSI"],
+        "name": "🏆 TOP 1 Bot · Vàng & Bạc (5CB + CHOP + BullMR/BearMR · Proxy ATR SL/TP 2:4 · x8)",
+        "indicators": ["BOLL", "SAR", "CM_MACD_MTF", "WEIS_WAVE", "TSI", "CHOP"],
         "use_ma100_filter": False,
         "trade_direction": "BOTH",
         "htf_trend_filter": "1D",
         "cfg": dict(
             use_macd=True, use_adx=False, use_weis_wave=True,
-            extra_indicators=["BOLL", "SAR", "TSI", "CHOP", "RSI2", "CONNORS_RSI"],
+            extra_indicators=["BOLL", "SAR", "TSI", "CHOP"],
             combine_mode="MAJORITY",
             use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1D",
             exit_mode="atr_only", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
-            atr_sl_mult=2.0, atr_tp_mult=0.0, leverage=8.0, sl_on_close=False,
+            atr_sl_mult=2.0, atr_tp_mult=4.0, leverage=8.0, sl_on_close=False,
         ),
     },
     {
         "id": "bot_crypto_1d_supertrend",
-        "name": "🥈 TOP 2 Bot V3.4 · Crypto Top-50 2 Chiều (ST+Vol≥1× + BearEMA20↓ + StepSL + Short TP4R · x2)",
-        "indicators": ["SUPERTREND", "RSI2"],
+        "name": "🥈 TOP 2 Bot · Crypto Top-50 2 Chiều (SuperTrend 1D · Proxy · x2)",
+        "indicators": ["SUPERTREND"],
         "use_ma100_filter": False,
         "trade_direction": "BOTH",
         "htf_trend_filter": "1W",
         "cfg": dict(
             use_macd=False, use_adx=False, use_weis_wave=False, use_supertrend=True,
-            extra_indicators=["RSI2"],
-            combine_mode="MAJORITY",
+            extra_indicators=[],
+            combine_mode="AND",
             use_ma100_filter=False, trade_direction="BOTH", htf_trend_filter="1W",
             exit_mode="supertrend", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
             atr_sl_mult=2.0, atr_tp_mult=0.0, leverage=2.0, funding_rate_8h=0.0001, sl_on_close=False,
@@ -315,7 +315,7 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
     },
     {
         "id": "us_mega15_1d_rsi2",
-        "name": "🥉 TOP 3 Bot V3.4 · Cổ phiếu Mỹ 104 Exness (ADX≥22 + ATR≤5% + RSI2<20 + CRSI<18 + CMF>0 · Thoát >High[-1])",
+        "name": "🥉 TOP 3 Bot · Cổ phiếu Mỹ (GoldenCross + ADX≥22 + RSI2<5 + CRSI≤30 + CMF>0 · SMA5 Proxy)",
         "indicators": ["CMF", "RSI2", "CONNORS_RSI", "ADX_DI"],
         "use_ma100_filter": False,
         "use_golden_cross": True,
@@ -326,6 +326,21 @@ RANK_STRATEGIES: List[Dict[str, Any]] = [
             use_golden_cross=True, trade_direction="LONG",
             exit_mode="sma5_rebound", stop_loss_pct=0.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
             atr_sl_mult=2.5, atr_tp_mult=0.0, leverage=2.0, sl_on_close=False,
+        ),
+    },
+    {
+        "id": "vn_sniper_1d",
+        "name": "🏅 TOP 4 Bot · VN Sniper 1D (VNI>MA50 + MA100 + 5CB(20p)≥3 + OBV + Z≤-1.5 · Chandelier 2×ATR)",
+        "indicators": ["OBV", "ZSCORE"],
+        "use_ma100_filter": True,
+        "trade_direction": "LONG",
+        "cfg": dict(
+            use_macd=False, use_adx=False, use_weis_wave=False,
+            extra_indicators=["OBV", "ZSCORE"],
+            use_ma100_filter=True, use_vni_regime=True, core5_gate_window=20,
+            trade_direction="LONG", exit_mode="chandelier_2atr",
+            stop_loss_pct=7.0, take_profit_pct=0.0, trailing_stop_pct=0.0,
+            sl_on_close=True,
         ),
     },
     {
@@ -1338,9 +1353,9 @@ def _run_bot_v34_screener(
     elif mkt == "GOLD":
         gm = bot_engine._get_gold_macro_regime_data()
         if gm.get("is_hawkish"):
-            bot_regime_parts.append("Vĩ mô 🛡 DXY↑ + TNX↑ (Hawkish — Bot tự hạ Risk LONG còn 0.60×)")
+            bot_regime_parts.append("Vĩ mô 🛡 DXY↑ + TNX↑ (Hawkish — Bot tự hạ Risk LONG còn 0.40×)")
         else:
-            bot_regime_parts.append("Vĩ mô 🟢 DXY/TNX ổn định — Risk chuẩn 2.5% · x8 · Anti-Chase ≤2.5 ATR")
+            bot_regime_parts.append("Vĩ mô 🟢 DXY/TNX ổn định — Risk chuẩn 3.0% · x8 · Anti-Chase ≤2.5 ATR")
 
     raw_syms, universe_total, pre_filtered_out, used_dyn_vn = _resolve_universe_symbols(
         u_key, symbols or [], quality_only if is_vn else False, min_price_vnd if is_vn else 0.0
@@ -1433,9 +1448,9 @@ def _run_bot_v34_screener(
                     else (["V3.4", "BlueChip MR", "RSI2<12", "SL2.0×"] if side == "LONG" else ["V3.4", "BearEMA20↓", "StepSL", "TP4R+MFE60%"])
                 )
             elif bot_strategy_id == "us_mega15_1d_rsi2":
-                tags = ["V3.4", "ADX≥22", "ATR≤5%", "RSI2<20", "CRSI<18", ">High[-1]"]
+                tags = ["BOT US", "ADX≥22", "ATR≤5%", "RSI2<20", "CRSI<18", ">High[-1]"]
             else:
-                tags = ["BOT VN", "5CB", "VNI>50", "OBV", "Z-Score"]
+                tags = ["BOT VN", "5CB≥3", "VNI>50", "OBV", "Z-Score"]
 
             htf_lbl = "UP" if sig.get("htf_bull") else ("DOWN" if sig.get("htf_bear") else None)
             ts = _build_bot_v34_trade_setup(sig, is_global)
@@ -1458,7 +1473,7 @@ def _run_bot_v34_screener(
                 "golden_cross": bot_strategy_id == "us_mega15_1d_rsi2" and side == "LONG",
                 "death_cross": False,
                 "core5_gate_window": 20 if bot_strategy_id == "vn_sniper_1d" else 0,
-                "core5_recent_max": 4 if bot_strategy_id in ("bot_gold_4h1d_keltner", "vn_sniper_1d") else None,
+                "core5_recent_max": (4 if bot_strategy_id == "bot_gold_4h1d_keltner" else (3 if bot_strategy_id == "vn_sniper_1d" else None)),
                 "matched_count": len(tags),
                 "total_indicators": len(tags),
                 "match_pct": 100.0,
@@ -1874,13 +1889,13 @@ def run_signal_screener(
                             elif is_short_mtf and float(cc.iloc[-1]) >= float(cma):
                                 c_ok = False
                         if use_golden_cross and c_ok:
-                            cma20 = cc.rolling(20, min_periods=20).mean().iloc[-1]
                             cma50 = cc.rolling(50, min_periods=35).mean().iloc[-1]
-                            if np.isnan(cma20) or np.isnan(cma50):
+                            cma200 = cc.rolling(200, min_periods=120).mean().iloc[-1]
+                            if np.isnan(cma50) or np.isnan(cma200):
                                 c_ok = False
-                            elif (not is_short_mtf) and float(cma20) <= float(cma50):
+                            elif (not is_short_mtf) and not (float(cc.iloc[-1]) > float(cma200) and float(cma50) > float(cma200)):
                                 c_ok = False
-                            elif is_short_mtf and float(cma20) >= float(cma50):
+                            elif is_short_mtf and not (float(cc.iloc[-1]) < float(cma200) and float(cma50) < float(cma200)):
                                 c_ok = False
                 except Exception:
                     pass

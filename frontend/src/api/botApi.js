@@ -72,10 +72,12 @@ export const botLogoutAll = async () => (await botHttp.post('/auth/logout-all'))
 export const botListAccounts = async () => (await botHttp.get('/accounts')).data
 export const botCreateAccount = async (payload) => (await botHttp.post('/accounts', payload)).data
 export const botUpdateAccount = async (id, payload) => (await botHttp.patch(`/accounts/${id}`, payload)).data
-export const botDeleteAccount = async (id) => (await botHttp.delete(`/accounts/${id}`)).data
+export const botDeleteAccount = async (id, confirm_code = '') =>
+  (await botHttp.delete(`/accounts/${id}`, { params: confirm_code ? { confirm_code } : {} })).data
 export const botSaveCredentials = async (id, payload) =>
   (await botHttp.post(`/accounts/${id}/credentials`, payload)).data
-export const botDeleteCredentials = async (id) => (await botHttp.delete(`/accounts/${id}/credentials`)).data
+export const botDeleteCredentials = async (id, confirm_code = '') =>
+  (await botHttp.delete(`/accounts/${id}/credentials`, { params: confirm_code ? { confirm_code } : {} })).data
 export const botListSavedKeys = async () => (await botHttp.get('/saved-keys')).data
 export const botReuseSavedKey = async (id, payload) =>
   (await botHttp.post(`/accounts/${id}/credentials/reuse`, payload)).data
@@ -90,7 +92,8 @@ export const botRunCycle = async (accountId = null) =>
   (await botHttp.post('/run-cycle', null, { params: accountId ? { account_id: accountId } : {} })).data
 export const botListPositions = async (status = 'OPEN', accountId = null) =>
   (await botHttp.get('/positions', { params: { status, ...(accountId ? { account_id: accountId } : {}) } })).data
-export const botClosePosition = async (positionId) => (await botHttp.post(`/positions/${positionId}/close`)).data
+export const botClosePosition = async (positionId, confirm_code = '') =>
+  (await botHttp.post(`/positions/${positionId}/close`, null, { params: confirm_code ? { confirm_code } : {} })).data
 export const botPanicClose = async (payload) => (await botHttp.post('/panic-close', payload)).data
 export const botListOrders = async (accountId = null, limit = 100) =>
   (await botHttp.get('/orders', { params: { limit, ...(accountId ? { account_id: accountId } : {}) } })).data
@@ -100,11 +103,12 @@ export const botListAuditLogs = async (limit = 80) => (await botHttp.get('/audit
 // Independent Telegram Channel
 export const botSaveTelegram = async (payload) => (await botHttp.post('/telegram/config', payload)).data
 export const botTestTelegram = async (payload = {}) => (await botHttp.post('/telegram/test', payload)).data
-export const botSetupTelegramWebhook = async (enable = true, base_url = null) =>
-  (await botHttp.post('/telegram/webhook-setup', { enable, ...(base_url ? { base_url } : {}) })).data
+export const botSetupTelegramWebhook = async (enable = true, base_url = null, confirm_code = '') =>
+  (await botHttp.post('/telegram/webhook-setup', { enable, ...(base_url ? { base_url } : {}), ...(confirm_code ? { confirm_code } : {}) })).data
 
 // Phase 3: Binance Testnet/Live Connection Test, Exchange Sync, Balance Adjust & Exness MT5 EA Bridge
-export const botTestExchange = async (accountId) => (await botHttp.post(`/accounts/${accountId}/test-exchange`)).data
+export const botTestExchange = async (accountId, env = null) =>
+  (await botHttp.post(`/accounts/${accountId}/test-exchange`, null, { params: env ? { env } : {} })).data
 export const botSyncExchange = async (accountId) => (await botHttp.post(`/accounts/${accountId}/sync-exchange`)).data
 export const botAdjustBalance = async (accountId, payload) =>
   (await botHttp.post(`/accounts/${accountId}/adjust-balance`, payload)).data
@@ -124,13 +128,13 @@ export const botGetHealth = async () =>
   (await botHttp.get('/health')).data
 export const botGenerateMt5Token = async (accountId, confirm_code = '') =>
   (await botHttp.post(`/accounts/${accountId}/mt5-token`, { confirm_code: confirm_code || null })).data
-export const botRevokeMt5Token = async (accountId) =>
-  (await botHttp.delete(`/accounts/${accountId}/mt5-token`)).data
+export const botRevokeMt5Token = async (accountId, confirm_code = '') =>
+  (await botHttp.delete(`/accounts/${accountId}/mt5-token`, { params: confirm_code ? { confirm_code } : {} })).data
 export const botDownloadMt5Ea = async (accountId) =>
   (await botHttp.get(`/accounts/${accountId}/mt5-ea`, { responseType: 'text' })).data
 export const botGetScheduler = async () => (await botHttp.get('/scheduler')).data
-export const botToggleScheduler = async (enabled) =>
-  (await botHttp.post('/scheduler/toggle', null, { params: { enabled } })).data
+export const botToggleScheduler = async (enabled, confirm_code = '') =>
+  (await botHttp.post('/scheduler/toggle', null, { params: { enabled, ...(confirm_code ? { confirm_code } : {}) } })).data
 export const botGenerateEd25519Keypair = async () =>
   (await botHttp.get('/crypto/ed25519-keypair')).data
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import {
   X,
   Radar,
@@ -1073,12 +1073,11 @@ export default function ScreenerModal({
     return { cls: 'origin-us', txt: 'US' }
   }
 
-  const WrapperTag = embeddedMobile ? 'div' : 'div'
   const outerClass = embeddedMobile ? 'tv-mob-embedded-page tv-scr-mobile-page' : 'tv-modal-backdrop'
   const innerClass = embeddedMobile ? 'tv-scr-mobile-inner' : 'tv-modal-box tv-screener-modal'
 
   return (
-    <WrapperTag className={outerClass} {...(embeddedMobile ? {} : makeBackdropCloseProps(onClose))}>
+    <div className={outerClass} {...(embeddedMobile ? {} : makeBackdropCloseProps(onClose))}>
       <div className={innerClass} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="tv-modal-header">
@@ -2071,7 +2070,7 @@ export default function ScreenerModal({
 
               {data.bot_strategy_id && (
                 <div className="tv-scr-bot-banner">
-                  <strong className="tv-scr-bot-banner-title">⚡ Đang quét 1:1 bằng Lõi Bot Trade V3.4 Full-Stack Pro</strong>
+                  <strong className="tv-scr-bot-banner-title">⚡ Đang quét 1:1 bằng Lõi Bot Trade Trực Tiếp</strong>
                   {data.bot_regime_summary && (
                     <span className="tv-scr-bot-banner-sub">· {data.bot_regime_summary}</span>
                   )}
@@ -2102,13 +2101,13 @@ export default function ScreenerModal({
                   ) : data.bot_strategy_id ? (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, maxWidth: 520 }}>
                       <div className="tv-scr-bot-banner-title" style={{ fontSize: 13.5, fontWeight: 700 }}>
-                        🛡️ Động cơ Bot V3.4 đã quét xong {data.scanned_count} mã — Hiện chưa có điểm vào chuẩn V3.4 trên nến đóng gần nhất
+                        🛡️ Động cơ Bot đã quét xong {data.scanned_count} mã — Hiện chưa có điểm vào đạt chuẩn trên nến đóng gần nhất
                       </div>
                       {data.bot_regime_summary && (
                         <div className="tv-scr-empty-title" style={{ fontWeight: 500 }}>{data.bot_regime_summary}</div>
                       )}
                       <div className="tv-scr-empty-sub" style={{ lineHeight: 1.5 }}>
-                        Bot V3.4 lọc cực kỳ khắt khe (Anti-Chase, Volume≥1×, ADX≥22, ATR≤5%, Khiên vĩ mô &amp; HTF) nên bình quân chỉ nổ ~1–3 tín hiệu/tuần để giữ Win Rate cao &amp; Drawdown thấp. Khi đứng ngoài tức là thị trường chưa đạt điểm vào chuẩn!
+                        Bộ lọc Bot rất khắt khe (Anti-Chase, Volume≥1×, ADX≥22, ATR≤5%, Khiên vĩ mô &amp; HTF) nên bình quân chỉ nổ ~1–3 tín hiệu/tuần để giữ Win Rate cao &amp; Drawdown thấp. Khi đứng ngoài tức là thị trường chưa đạt điểm vào chuẩn!
                       </div>
                     </div>
                   ) : (
@@ -2482,6 +2481,6 @@ export default function ScreenerModal({
           )}
         </div>
       </div>
-    </WrapperTag>
+    </div>
   )
 }

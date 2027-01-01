@@ -20,12 +20,7 @@ export default function MobileBottomNav({
     <nav className="tv-mob-bottom-nav" aria-label="Điều hướng ứng dụng">
       {TABS.map(({ id, label, Icon }) => {
         const active = activeTab === id
-        const badge =
-          id === 'more' && alertsCount > 0
-            ? alertsCount
-            : id === 'watchlist' && watchlistCount > 0
-            ? null
-            : null
+        const badge = id === 'more' && alertsCount > 0 ? alertsCount : null
         const showUpdateDot = id === 'more' && hasUpdate && badge == null
         return (
           <button

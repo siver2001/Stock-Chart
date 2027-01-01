@@ -488,7 +488,7 @@ def resolve_exchange_route(symbol: str, vn_known_tickers: Optional[set] = None) 
 
     if re.search(r"(\.P|-?PERP)$", raw):
         stripped = re.sub(r"(\.P|-?PERP)$", "", raw)
-        if len(stripped) >= 5 and stripped.endswith(("USDT", "USDC", "BUSD")) and stripped.isalnum():
+        if len(stripped) >= 5 and stripped.endswith(("USDT", "USDC", "BUSD", "USD")) and stripped.isalnum():
             return "crypto", "BINANCEF", stripped
 
     if len(raw) >= 5 and raw.endswith(("USDT", "USDC", "BUSD")) and raw.isalnum():
@@ -512,6 +512,9 @@ def exness_to_yahoo_symbol(canonical_sym: str) -> str:
         return "GC=F"
     if s == "XAGUSD":
         return "SI=F"
+    _crypto_usd_bases = {"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "LTC", "AVAX", "LINK", "DOT", "MATIC", "BCH", "UNI"}
+    if s.endswith("USD") and s[:-3] in _crypto_usd_bases:
+        return f"{s[:-3]}-USD"
     if len(s) == 6 and s.isalpha() and s[:3] in _FX_CCY_CODES and s[3:] in _FX_CCY_CODES:
         return f"{s}=X"
     return s
@@ -626,16 +629,25 @@ def fetch_binance_ohlcv_with_origin(
     if not raw_rows:
         return None, "binance:empty"
 
+    import math
     records = []
     for row in raw_rows:
         try:
+            o_v, h_v, l_v, c_v, vol_v = float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])
+            if not (
+                math.isfinite(o_v) and math.isfinite(h_v) and math.isfinite(l_v) and math.isfinite(c_v)
+                and o_v > 0 and h_v > 0 and l_v > 0 and c_v > 0 and h_v >= l_v
+            ):
+                continue
+            if not math.isfinite(vol_v) or vol_v < 0:
+                vol_v = 0.0
             records.append({
                 "timestamp": int(row[0]),
-                "open": float(row[1]),
-                "high": float(row[2]),
-                "low": float(row[3]),
-                "close": float(row[4]),
-                "volume": float(row[5]),
+                "open": o_v,
+                "high": h_v,
+                "low": l_v,
+                "close": c_v,
+                "volume": vol_v,
             })
         except Exception:
             continue
@@ -1246,6 +1258,7 @@ def fetch_yahoo_ohlcv(
     closes = q.get("close") or []
     vols = q.get("volume") or []
 
+    import math
     rows = []
     for i, ts in enumerate(timestamps):
         if i >= len(closes):
@@ -1260,13 +1273,24 @@ def fetch_yahoo_ohlcv(
         o = c if o is None else o
         h = max(o, c) if h is None else h
         l = min(o, c) if l is None else l
+        try:
+            o_f, h_f, l_f, c_f, v_f = float(o), float(h), float(l), float(c), float(v or 0)
+        except Exception:
+            continue
+        if not (
+            math.isfinite(o_f) and math.isfinite(h_f) and math.isfinite(l_f) and math.isfinite(c_f)
+            and o_f > 0 and h_f > 0 and l_f > 0 and c_f > 0 and h_f >= l_f
+        ):
+            continue
+        if not math.isfinite(v_f) or v_f < 0:
+            v_f = 0.0
         rows.append({
             "timestamp": int(ts) * 1000,
-            "open": float(o),
-            "high": float(h),
-            "low": float(l),
-            "close": float(c),
-            "volume": float(v or 0),
+            "open": o_f,
+            "high": h_f,
+            "low": l_f,
+            "close": c_f,
+            "volume": v_f,
         })
 
     if not rows:
@@ -1300,29 +1324,45 @@ def fetch_yahoo_quote(symbol: str, yahoo_sym: str) -> Optional[dict]:
             price = meta.get("regularMarketPrice")
             if price is None:
                 continue
+            import math
             price = float(price)
+            if not math.isfinite(price) or price <= 0:
+                continue
             prev_close = meta.get("chartPreviousClose") or meta.get("previousClose") or price
             # Prefer penultimate daily bar close if available for true 1-day change
-            # Guard FX/Futures rollover where last forming bar has close=None (so closes[-1] IS yesterday's close!)
+            # Guard FX/Futures rollover where last forming bar has close=None
             quotes = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
+            q_ts = r0.get("timestamp") or []
             raw_closes = quotes.get("close") or []
-            closes = [float(x) for x in raw_closes if x is not None]
-            opens = [float(x) for x in (quotes.get("open") or []) if x is not None]
-            highs = [float(x) for x in (quotes.get("high") or []) if x is not None]
-            lows = [float(x) for x in (quotes.get("low") or []) if x is not None]
-            vols = [float(x) for x in (quotes.get("volume") or []) if x is not None]
-            if raw_closes and raw_closes[-1] is None and closes:
-                prev_close = closes[-1]
+            valid_pairs = [(int(q_ts[idx]) if idx < len(q_ts) else 0, float(x)) for idx, x in enumerate(raw_closes) if x is not None and math.isfinite(float(x)) and float(x) > 0]
+            closes = [p[1] for p in valid_pairs]
+            opens = [float(x) for x in (quotes.get("open") or []) if x is not None and math.isfinite(float(x))]
+            highs = [float(x) for x in (quotes.get("high") or []) if x is not None and math.isfinite(float(x))]
+            lows = [float(x) for x in (quotes.get("low") or []) if x is not None and math.isfinite(float(x))]
+            vols = [float(x) for x in (quotes.get("volume") or []) if x is not None and math.isfinite(float(x)) and float(x) >= 0]
+            ts_sec = int(meta.get("regularMarketTime") or time.time())
+            if raw_closes and raw_closes[-1] is None and valid_pairs:
+                last_valid_day = valid_pairs[-1][0] // 86400
+                cur_mkt_day = ts_sec // 86400
+                if len(closes) >= 2 and last_valid_day >= cur_mkt_day:
+                    prev_close = closes[-2]
+                else:
+                    prev_close = closes[-1]
             elif len(closes) >= 2:
                 prev_close = closes[-2]
             else:
                 prev_close = float(prev_close)
+            if not math.isfinite(prev_close) or prev_close <= 0:
+                prev_close = price
 
             open_p = float(opens[-1]) if opens else price
             high_p = float(meta.get("regularMarketDayHigh") or (highs[-1] if highs else price))
             low_p = float(meta.get("regularMarketDayLow") or (lows[-1] if lows else price))
             vol = float(meta.get("regularMarketVolume") or (vols[-1] if vols else 0))
-            ts_sec = int(meta.get("regularMarketTime") or time.time())
+            if not math.isfinite(high_p) or high_p <= 0:
+                high_p = price
+            if not math.isfinite(low_p) or low_p <= 0:
+                low_p = price
 
             diff = price - prev_close
             pct = (diff / prev_close * 100.0) if prev_close != 0 else 0.0

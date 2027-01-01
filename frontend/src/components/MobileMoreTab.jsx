@@ -164,7 +164,7 @@ export default function MobileMoreTab({
           <button type="button" className="tv-mob-more-row" onClick={onOpenIndicators}>
             <span className="tv-mob-more-ico blue"><Sparkles size={17} /></span>
             <div className="tv-mob-more-text">
-              <span className="tv-mob-more-name">Kho 69 Chỉ báo kỹ thuật</span>
+              <span className="tv-mob-more-name">Kho 70 Chỉ báo kỹ thuật</span>
               <span className="tv-mob-more-desc">Đang bật {activeIndicatorsCount} chỉ báo trên biểu đồ</span>
             </div>
             <ChevronRight size={16} className="tv-mob-more-chev" />

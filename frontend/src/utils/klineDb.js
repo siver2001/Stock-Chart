@@ -36,8 +36,9 @@ export async function readIdbKlineCache(key, maxAgeMs) {
     const db = await openDb()
     if (!db) return null
     return await new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readonly')
-      const req = tx.objectStore(STORE_NAME).get(key)
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      const store = tx.objectStore(STORE_NAME)
+      const req = store.get(key)
       req.onsuccess = () => {
         const row = req.result
         if (!row || !Array.isArray(row.bars) || row.bars.length === 0) {
@@ -48,6 +49,10 @@ export async function readIdbKlineCache(key, maxAgeMs) {
           resolve(null)
           return
         }
+        try {
+          row.accessedAt = Date.now()
+          store.put(row)
+        } catch {}
         resolve(row)
       }
       req.onerror = () => resolve(null)

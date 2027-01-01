@@ -60,6 +60,19 @@ def get_mt5_contract_spec(symbol: str, market: str = "") -> Dict[str, Any]:
             "min_lot": 0.01,
             "max_lot": 50.0,
         }
+    _fx_ccys = {"EUR", "GBP", "USD", "JPY", "CHF", "AUD", "NZD", "CAD", "SGD", "HKD", "NOK", "SEK", "CNH"}
+    if (
+        m in ("FOREX", "FOREX_CFD")
+        or (len(s) == 6 and s.isalpha() and s[:3] in _fx_ccys and s[3:] in _fx_ccys and s[:3] != s[3:])
+    ):
+        return {
+            "mt5_base": s,
+            "contract_size": 100000.0,  # Standard Forex Lot = 100,000 base units
+            "unit_label": s[:3] if len(s) == 6 else "unit",
+            "lot_step": 0.01,
+            "min_lot": 0.01,
+            "max_lot": 50.0,
+        }
     if m in ("US_STOCK", "US_STOCKS") or (
         not s.endswith("USDT")
         and len(s) <= 6
@@ -130,15 +143,15 @@ def compute_mt5_lots(symbol: str, qty: float, market: str = "") -> Dict[str, Any
 def normalize_mt5_symbol(broker_symbol: str) -> str:
     """Normalizes broker-suffixed MT5 symbols (e.g. XAUUSDm, XAUUSDc, XAUUSD.raw, AAPLm, Vm, BRK.Bm, BAC) -> canonical symbol."""
     raw = str(broker_symbol or "").strip()
-    # Preserve US share-class tickers (BRK-B, BRK-A, BF-B) BEFORE splitting on '.' or '-'!
-    m_sc = re.match(r"^(BRK|BF)[.\-]?(B|A)(?:[mcz]|[._][A-Za-z0-9]+)?$", raw)
-    if m_sc and not (m_sc.group(1) == "BF" and m_sc.group(2) == "A"):
-        return f"{m_sc.group(1)}-{m_sc.group(2)}"
+    # Preserve US share-class tickers (BRK-B, BRK-A, BF-B, incl. BRKB/BRKA/BFB) BEFORE splitting on '.' or '-'!
+    m_sc = re.match(r"^(BRK|BF)[.\-]?(B|A)(?:[mcz]|[._][A-Za-z0-9]+)?$", raw, flags=re.IGNORECASE)
+    if m_sc and not (m_sc.group(1).upper() == "BF" and m_sc.group(2).upper() == "A"):
+        return f"{m_sc.group(1).upper()}-{m_sc.group(2).upper()}"
     for sep in (".", "_", "-"):
         if sep in raw:
             raw = raw.split(sep, 1)[0]
     # Strip lowercase Exness mini/cent/zero suffix BEFORE uppercasing so 'BAC' stays 'BAC' while 'Vm' -> 'V'!
-    if len(raw) >= 2 and raw[-1] in ("m", "c", "z") and raw[:-1].isupper():
+    if len(raw) >= 2 and raw[-1] in ("m", "c", "z") and (raw[:-1].isupper() or raw[-2].isdigit()):
         raw = raw[:-1]
     s = raw.upper()
     if s.startswith("XAUUSD"):
@@ -146,7 +159,7 @@ def normalize_mt5_symbol(broker_symbol: str) -> str:
     if s.startswith("XAGUSD"):
         return "XAGUSD"
     # Fallback for uppercase suffixes ONLY when `s` itself is NOT already a valid known US stock ticker (e.g., BAC, IBM, MMM)!
-    if len(s) >= 2 and s.endswith(("M", "C")) and s[:-1].isalpha():
+    if len(s) >= 2 and s.endswith(("M", "C", "Z")) and s[:-1].isalpha():
         try:
             from screener import SCREENER_PRESET_UNIVERSES
             known_stocks = set(SCREENER_PRESET_UNIVERSES.get("US_ALL", ()))
@@ -252,7 +265,9 @@ def check_market_session_open(market: str, now_utc: datetime | None = None) -> T
 # Ready-to-Compile MetaTrader 5 Expert Advisor (.mq5) Generator
 # ---------------------------------------------------------------------------
 
-_SAFE_BRIDGE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._:-]{1,120}(/[A-Za-z0-9._/-]{1,80})?$")
+_SAFE_BRIDGE_URL_RE = re.compile(
+    r"^(?:https://[A-Za-z0-9._:-]{1,120}|http://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?)(/[A-Za-z0-9._/-]{1,80})?$"
+)
 
 
 def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gold & US Stocks") -> str:
@@ -298,11 +313,28 @@ datetime g_lastHistPush    = 0;
 string   g_lastHistKey     = "";
 datetime g_lastH4Bar[12];
 datetime g_lastD1Bar[12];
+string   g_barSlotSyms[12];
+int      g_barSlotCount    = 0;
 string   g_needHistKey     = "";
 string   g_feedSyms[12];
 int      g_feedSymCount    = 0;
 string   g_seenCmdIds[32];
 int      g_seenCmdCursor   = 0;
+
+int FindOrAddBarSlot(string canon) {{
+   for(int i = 0; i < g_barSlotCount; i++) {{
+      if(g_barSlotSyms[i] == canon) return i;
+   }}
+   if(g_barSlotCount < 12) {{
+      int idx = g_barSlotCount;
+      g_barSlotSyms[idx] = canon;
+      g_lastH4Bar[idx] = 0;
+      g_lastD1Bar[idx] = 0;
+      g_barSlotCount++;
+      return idx;
+   }}
+   return -1;
+}}
 
 bool HasExecutedCmd(string cmdId) {{
    for(int i = 0; i < 32; i++) {{
@@ -325,8 +357,9 @@ int OnInit() {{
    g_trade.SetDeviationInPoints(InpSlippagePts);
    ArrayInitialize(g_lastH4Bar, 0);
    ArrayInitialize(g_lastD1Bar, 0);
+   g_barSlotCount = 0;
    EventSetTimer(MathMax(5, InpPollSeconds));
-   Print("VNStockPro Exness MT5 Bridge v2.00 STARTED (Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
+   Print("VNStockPro Exness MT5 Bridge v2.08 STARTED (Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
    SyncWithBotServer();
    return(INIT_SUCCEEDED);
 }}
@@ -449,7 +482,10 @@ int PostJsonUtf8(string url, string headers, string body, int timeoutMs, string 
    string resHeaders;
    int code = WebRequest("POST", url, headers, timeoutMs, data, result, resHeaders);
    if(code == 200) respOut = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
-   else respOut = "";
+   else {{
+      respOut = "";
+      Print("VNStockPro Bridge HTTP error code=", code, " url=", url, " lastErr=", GetLastError());
+   }}
    return code;
 }}
 
@@ -565,20 +601,22 @@ string BuildBarsJson() {{
       string canon = g_feedSyms[i];
       if(canon != "XAUUSD" && canon != "XAGUSD") continue; // Auto-stream Metals natively
       string bsym = ResolveBrokerSymbol(canon);
+      int bSlot = FindOrAddBarSlot(canon);
+      if(bSlot < 0) continue;
       datetime h4t = iTime(bsym, PERIOD_H4, 0);
       datetime d1t = iTime(bsym, PERIOD_D1, 0);
-      if(h4t > 0 && (h4t != g_lastH4Bar[i] || timeDue)) {{
+      if(h4t > 0 && (h4t != g_lastH4Bar[bSlot] || timeDue)) {{
          string p4 = PackRatesJson(canon, "4h", PERIOD_H4, 4);
          if(StringLen(p4) > 0) {{
             if(!first) out += ",";
-            out += p4; first = false; g_lastH4Bar[i] = h4t;
+            out += p4; first = false; g_lastH4Bar[bSlot] = h4t;
          }}
       }}
-      if(d1t > 0 && (d1t != g_lastD1Bar[i] || timeDue)) {{
+      if(d1t > 0 && (d1t != g_lastD1Bar[bSlot] || timeDue)) {{
          string pd = PackRatesJson(canon, "1D", PERIOD_D1, 4);
          if(StringLen(pd) > 0) {{
             if(!first) out += ",";
-            out += pd; first = false; g_lastD1Bar[i] = d1t;
+            out += pd; first = false; g_lastD1Bar[bSlot] = d1t;
          }}
       }}
    }}
@@ -591,10 +629,26 @@ string ExtractJsonString(string obj, string key) {{
    string pat = "\\"" + key + "\\":\\"";
    int pos = StringFind(obj, pat);
    if(pos < 0) return "";
-   int start = pos + StringLen(pat);
-   int end = StringFind(obj, "\\"", start);
-   if(end < 0) return "";
-   return StringSubstr(obj, start, end - start);
+   int i = pos + StringLen(pat);
+   int n = StringLen(obj);
+   string out = "";
+   while(i < n) {{
+      ushort ch = StringGetCharacter(obj, i);
+      if(ch == '\\\\' && i + 1 < n) {{
+         ushort nxt = StringGetCharacter(obj, i + 1);
+         if(nxt == '"' || nxt == '\\\\' || nxt == '/') out += ShortToString(nxt);
+         else if(nxt == 'n') out += "\\n";
+         else if(nxt == 'r') out += "\\r";
+         else if(nxt == 't') out += "\\t";
+         else out += ShortToString(nxt);
+         i += 2;
+         continue;
+      }}
+      if(ch == '"') break;
+      out += ShortToString(ch);
+      i++;
+   }}
+   return out;
 }}
 
 double ExtractJsonDouble(string obj, string key) {{
@@ -649,8 +703,8 @@ void ExecuteCommandObject(string cmdObj) {{
    double tpDist  = ExtractJsonDouble(cmdObj, "tp_dist");
    if(StringLen(cmdId) == 0 || StringLen(action) == 0) return;
    // Strict local dedup for OPEN, PYRAMID_ADD & PARTIAL_CLOSE so HTTP retries NEVER double-execute!
+   // NOTE: MarkCmdExecuted runs ONLY right before sending a live trade order (after quote & spread guards pass!)
    if((action == "OPEN" || action == "PYRAMID_ADD" || action == "PARTIAL_CLOSE") && HasExecutedCmd(cmdId)) return;
-   if(action == "OPEN" || action == "PYRAMID_ADD" || action == "PARTIAL_CLOSE") MarkCmdExecuted(cmdId);
 
    string sym = ResolveBrokerSymbol(canon);
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
@@ -726,10 +780,11 @@ void ExecuteCommandObject(string cmdObj) {{
       if(tpPrice > 0) tpPrice = NormalizeDouble(tpPrice, digits);
       // Never open a PYRAMID_ADD ticket with a looser SL than an already-protected base ticket (still clamped by minGap)!
       if(action == "PYRAMID_ADD" && slPrice > 0) {{
+         long wantPyrType = (side == "LONG") ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
          for(int p0 = PositionsTotal() - 1; p0 >= 0; p0--) {{
             ulong tk0 = PositionGetTicket(p0);
             if(tk0 == 0) continue;
-            if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+            if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber && PositionGetInteger(POSITION_TYPE) == wantPyrType) {{
                double curSl0 = PositionGetDouble(POSITION_SL);
                if(curSl0 > 0.0 && ((side == "LONG" && curSl0 > slPrice) || (side == "SHORT" && curSl0 < slPrice))) slPrice = curSl0;
             }}
@@ -741,6 +796,7 @@ void ExecuteCommandObject(string cmdObj) {{
       double vol = NormalizeLot(sym, lots);
       double pyrFloorSl = slPrice;
       string cmt = (action == "PYRAMID_ADD") ? "VNStockProBot_PYR" : "VNStockProBot";
+      MarkCmdExecuted(cmdId);
       for(int attempt = 0; attempt < 3; attempt++) {{
          if(attempt > 0) {{
             Sleep(350);
@@ -798,6 +854,12 @@ void ExecuteCommandObject(string cmdObj) {{
    }}
    else if(action == "PARTIAL_CLOSE") {{
       bool found = false;
+      double remainingClose = NormalizeLot(sym, lots);
+      double totalFillVol = 0.0;
+      double totalFillVal = 0.0;
+      double lastOutSl = 0.0;
+      bool anyOk = false;
+      MarkCmdExecuted(cmdId);
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
@@ -807,51 +869,69 @@ void ExecuteCommandObject(string cmdObj) {{
             double curSl = PositionGetDouble(POSITION_SL);
             double curTp = PositionGetDouble(POSITION_TP);
             double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
-            double closeVol = NormalizeLot(sym, lots);
+            double closeVol = (remainingClose > 0.0) ? MathMin(remainingClose, curVol) : 0.0;
             long ptype = PositionGetInteger(POSITION_TYPE);
-            if(slPrice > 0 && bid > 0 && ask > 0) {{
-               if(ptype == POSITION_TYPE_BUY && slPrice >= bid - minGap) slPrice = NormalizeDouble(bid - minGap, digits);
-               if(ptype == POSITION_TYPE_SELL && slPrice <= ask + minGap) slPrice = NormalizeDouble(ask + minGap, digits);
+            double tkSl = slPrice;
+            if(tkSl > 0 && bid > 0 && ask > 0) {{
+               if(ptype == POSITION_TYPE_BUY && tkSl >= bid - minGap) tkSl = NormalizeDouble(bid - minGap, digits);
+               if(ptype == POSITION_TYPE_SELL && tkSl <= ask + minGap) tkSl = NormalizeDouble(ask + minGap, digits);
             }}
-            bool slImproves = (slPrice > 0.0) && ((curSl <= 0.0) || (ptype == POSITION_TYPE_BUY && slPrice > curSl) || (ptype == POSITION_TYPE_SELL && slPrice < curSl));
-            if(closeVol >= curVol - 0.0001 || (curVol - closeVol) < minLot - 0.0001) {{
+            bool slImproves = (tkSl > 0.0) && ((curSl <= 0.0) || (ptype == POSITION_TYPE_BUY && tkSl > curSl) || (ptype == POSITION_TYPE_SELL && tkSl < curSl));
+            if(closeVol <= 0.0 || closeVol >= curVol - 0.0001 || (curVol - closeVol) < minLot - 0.0001) {{
+               bool modOnlyOk = true;
                if(slImproves) {{
                   for(int ptTry = 0; ptTry < 3; ptTry++) {{
-                     ok = g_trade.PositionModify(tk, slPrice, curTp);
-                     if(ok || g_trade.ResultRetcode() == 10025) {{ ok = true; break; }}
+                     modOnlyOk = g_trade.PositionModify(tk, tkSl, curTp);
+                     if(modOnlyOk || g_trade.ResultRetcode() == 10025) {{ modOnlyOk = true; break; }}
                      if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                      Sleep(300);
                   }}
-                  outSl = ok ? slPrice : curSl;
-               }} else {{ ok = true; outSl = curSl; }}
-               if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
+                  lastOutSl = modOnlyOk ? tkSl : curSl;
+               }} else {{ lastOutSl = curSl; }}
+               if(modOnlyOk) anyOk = true;
+               else if(StringLen(err) == 0) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
+               if(remainingClose <= 0.0) continue;
             }} else {{
+               bool pcOk = false;
                for(int pcTry = 0; pcTry < 3; pcTry++) {{
-                  ok = g_trade.PositionClosePartial(tk, closeVol);
-                  if(ok || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                  pcOk = g_trade.PositionClosePartial(tk, closeVol);
+                  if(pcOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
                   Sleep(350);
                }}
-               fillPx = g_trade.ResultPrice();
+               double rPx = g_trade.ResultPrice();
                double rVol = g_trade.ResultVolume();
-               fillLots = (ok && rVol > 0.0) ? rVol : (ok ? closeVol : 0.0);
-               if(ok && slImproves) {{
-                  bool modOk = false;
-                  for(int pmTry = 0; pmTry < 3; pmTry++) {{
-                     modOk = g_trade.PositionModify(tk, slPrice, curTp);
-                     if(modOk || g_trade.ResultRetcode() == 10025) {{ modOk = true; break; }}
-                     if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
-                     Sleep(300);
+               double filledNow = (pcOk && rVol > 0.0) ? rVol : (pcOk ? closeVol : 0.0);
+               if(pcOk) {{
+                  anyOk = true;
+                  totalFillVol += filledNow;
+                  if(rPx > 0.0 && filledNow > 0.0) totalFillVal += rPx * filledNow;
+                  remainingClose = MathMax(0.0, remainingClose - filledNow);
+                  if(slImproves) {{
+                     bool modOk = false;
+                     for(int pmTry = 0; pmTry < 3; pmTry++) {{
+                        modOk = g_trade.PositionModify(tk, tkSl, curTp);
+                        if(modOk || g_trade.ResultRetcode() == 10025) {{ modOk = true; break; }}
+                        if(!IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
+                        Sleep(300);
+                     }}
+                     lastOutSl = modOk ? tkSl : curSl;
+                  }} else {{
+                     lastOutSl = curSl;
                   }}
-                  outSl = modOk ? slPrice : curSl;
                }} else {{
-                  outSl = curSl;
+                  lastOutSl = curSl;
+                  if(StringLen(err) == 0) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
                }}
-               if(!ok) err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode());
             }}
-            break;
          }}
       }}
       if(!found) {{ ok = false; err = "Position not found for PARTIAL_CLOSE"; }}
+      else {{
+         ok = anyOk;
+         fillLots = totalFillVol;
+         fillPx = (totalFillVol > 0.0 && totalFillVal > 0.0) ? (totalFillVal / totalFillVol) : 0.0;
+         outSl = lastOutSl;
+      }}
    }}
    else if(action == "UPDATE_SL") {{
       // Never accept zero/negative SL (on SHORT positions, worse=false would strip existing SL!)
@@ -902,14 +982,17 @@ void ExecuteCommandObject(string cmdObj) {{
       else ok = allOk;
    }}
    else if(action == "CLOSE") {{
-      // Close ALL bot tickets on this symbol (base + pyramid tickets!) with transient requote retry!
+      // Close ALL bot tickets on this symbol (base + pyramid tickets!) with transient requote retry & VWAP fill price!
       bool anyFound = false;
       bool allOk = true;
+      double clsVolSum = 0.0;
+      double clsValSum = 0.0;
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
             anyFound = true;
+            double tkVol = PositionGetDouble(POSITION_VOLUME);
             bool clsOk = false;
             for(int clTry = 0; clTry < 3; clTry++) {{
                clsOk = g_trade.PositionClose(tk);
@@ -917,11 +1000,23 @@ void ExecuteCommandObject(string cmdObj) {{
                Sleep(350);
             }}
             if(!clsOk) {{ allOk = false; err = StringFormat("%s [retcode=%u]", g_trade.ResultRetcodeDescription(), g_trade.ResultRetcode()); }}
-            else fillPx = g_trade.ResultPrice();
+            else {{
+               double cPx = g_trade.ResultPrice();
+               double cVol = g_trade.ResultVolume();
+               if(cVol <= 0.0) cVol = tkVol;
+               if(cPx > 0.0 && cVol > 0.0) {{
+                  clsVolSum += cVol;
+                  clsValSum += cPx * cVol;
+               }}
+            }}
          }}
       }}
       if(!anyFound) {{ ok = true; err = "Already closed on MT5"; }}
-      else ok = allOk;
+      else {{
+         ok = allOk;
+         fillLots = clsVolSum;
+         fillPx = (clsVolSum > 0.0 && clsValSum > 0.0) ? (clsValSum / clsVolSum) : 0.0;
+      }}
    }}
    else if(action == "PANIC_CLOSE_ALL") {{
       ok = true;
@@ -946,17 +1041,35 @@ void ExecuteCommandObject(string cmdObj) {{
 void ProcessCommands(string resp) {{
    int startArr = StringFind(resp, "\\"commands\\":[");
    if(startArr < 0) return;
-   int arrEnd = StringFind(resp, "]", startArr + 12);
-   if(arrEnd < 0) arrEnd = StringLen(resp);
+   int n = StringLen(resp);
    int cursor = startArr + 12;
-   while(cursor < arrEnd) {{
-      int objStart = StringFind(resp, "{{", cursor);
-      if(objStart < 0 || objStart >= arrEnd) break;
-      int objEnd = StringFind(resp, "}}", objStart);
-      if(objEnd < 0 || objEnd > arrEnd) break;
-      string cmdObj = StringSubstr(resp, objStart, objEnd - objStart + 1);
-      ExecuteCommandObject(cmdObj);
-      cursor = objEnd + 1;
+   bool inStr = false;
+   bool esc = false;
+   int depth = 0;
+   int objStart = -1;
+   while(cursor < n) {{
+      ushort ch = StringGetCharacter(resp, cursor);
+      if(inStr) {{
+         if(esc) esc = false;
+         else if(ch == '\\\\') esc = true;
+         else if(ch == '"') inStr = false;
+      }} else {{
+         if(ch == '"') inStr = true;
+         else if(ch == '{{') {{
+            if(depth == 0) objStart = cursor;
+            depth++;
+         }} else if(ch == '}}') {{
+            if(depth > 0) depth--;
+            if(depth == 0 && objStart >= 0) {{
+               string cmdObj = StringSubstr(resp, objStart, cursor - objStart + 1);
+               ExecuteCommandObject(cmdObj);
+               objStart = -1;
+            }}
+         }} else if(ch == ']' && depth == 0) {{
+            break;
+         }}
+      }}
+      cursor++;
    }}
 }}
 

@@ -105,9 +105,6 @@ export const ichimokuCloudIndicator = {
     for (let i = 0; i < n; i++) {
       let tenkan = null
       let kijun = null
-      let spanA = null
-      let spanB = null
-      let chikou = null
 
       // Tenkan-sen
       if (i >= tenkanLen - 1) {
@@ -121,27 +118,29 @@ export const ichimokuCloudIndicator = {
         kijun = (highest + lowest) / 2
       }
 
-      // Senkou Span A (tính từ Tenkan + Kijun)
-      if (tenkan != null && kijun != null) {
-        spanA = (tenkan + kijun) / 2
+      // Senkou Span A (shifted forward +displacement)
+      const shiftFwd = kijunLen
+      if (tenkan != null && kijun != null && i + shiftFwd < n) {
+        if (!result[i + shiftFwd]) result[i + shiftFwd] = {}
+        result[i + shiftFwd].spanA = (tenkan + kijun) / 2
       }
 
-      // Senkou Span B
-      if (i >= senkouBLen - 1) {
+      // Senkou Span B (shifted forward +displacement)
+      if (i >= senkouBLen - 1 && i + shiftFwd < n) {
         const { highest, lowest } = getHighestLowest(dataList, i - senkouBLen + 1, i)
-        spanB = (highest + lowest) / 2
+        if (!result[i + shiftFwd]) result[i + shiftFwd] = {}
+        result[i + shiftFwd].spanB = (highest + lowest) / 2
       }
 
-      // Chikou Span
-      chikou = dataList[i].close
-
-      result[i] = {
-        tenkan,
-        kijun,
-        spanA,
-        spanB,
-        chikou,
+      // Chikou Span (shifted backward -displacement)
+      if (i - shiftFwd >= 0) {
+        if (!result[i - shiftFwd]) result[i - shiftFwd] = {}
+        result[i - shiftFwd].chikou = dataList[i].close
       }
+
+      if (!result[i]) result[i] = {}
+      result[i].tenkan = tenkan
+      result[i].kijun = kijun
     }
 
     return result

@@ -45,7 +45,6 @@ const FLOW_SET = new Set(['OBV', 'CMF', 'AD_LINE', 'MFI', 'CHAIKIN_OSC', 'KVO', 
 const TREND_SET = new Set(['SUPERTREND', 'ALPHA_TREND', 'HULL_SUITE', 'UT_BOT', 'HALF_TREND', 'ICHIMOKU', 'SSL_CHANNEL', 'ALLIGATOR', 'DONCHIAN', 'KELTNER'])
 
 const UNIVERSE_SHORT = {
-  VN_MARKET: 'Toàn VN',
   WATCHLIST: 'Watchlist',
   VN_ALL: 'Toàn sàn VN',
   HOSE: 'Toàn sàn HOSE',

@@ -188,8 +188,8 @@ function IndicatorLegendRow({
         const val = row[fig.key]
         if (val != null && !isNaN(val)) {
           let color = lineColors[fIdx % lineColors.length]
-          // Special case for MACD histogram
-          if (fig.key === 'macd') {
+          // Special case for MACD histogram (CM_MACD_MTF uses 'hist'; classic MACD uses 'macd')
+          if (fig.key === 'hist' || (indicator.name === 'MACD' && fig.key === 'macd')) {
             color = val >= 0 ? '#089981' : '#f23645'
           }
           const cleanTitle = (fig.title || '').replace(/:\s*$/, '')

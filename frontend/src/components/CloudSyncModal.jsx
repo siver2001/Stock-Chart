@@ -183,7 +183,7 @@ export default function CloudSyncModal({
         localChartType = localStorage.getItem('vn_chart_type')
       } catch {}
 
-      if (localInds.length > 0 || Array.isArray(localFavTools)) {
+      if (Array.isArray(localInds) || Array.isArray(localFavTools)) {
         await syncChartSettingsCloud({
           activeIndicators: localInds,
           hiddenIndicators: localHidden,

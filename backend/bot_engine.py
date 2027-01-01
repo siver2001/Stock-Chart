@@ -1,29 +1,17 @@
 """
-2-Way Auto-Trading Signal Scanner & Risk-Sized Paper-Trading Execution Engine (v2 — Audited).
+2-Way Auto-Trading Signal Scanner & Risk-Sized Execution Engine (V3.5/V3.6 Audited).
 
-Critical Bugs Fixed from Stress-Test Audit:
-1. FIXED HTF 1D Alignment: Fetches real warmed-up 1D htf_df and passes (df, ltf_ts, htf, htf_df)
-   to _build_htf_trend_masks(). Zero silent fallback to True — fails closed if HTF data missing!
-2. FIXED Re-entry Loop & Duplicate Signal Spam: Enforces per-(account_id, symbol) bar_timestamp
-   idempotency in SQLite (bot_bar_locks) + configurable SL Cooldown (cooldown_bars) after any SL hit!
-3. FIXED Fixed-Margin Blowup -> Volatility-Adjusted Risk Sizing:
-   risk_usd = equity * (risk_per_trade_pct / 100), qty = risk_usd / |entry - sl|,
-   capped strictly by per-slot leverage AND total portfolio leverage!
-4. ADDED Correlation Cap (max_same_dir_slots), Volatility Spike Guard (Range > spike_guard_atr * ATR),
-   Chandelier Trailing Stop ATR (for Crypto 1D SuperTrend), and Limit-Retest-Close maker execution.
-
-Audited Champion Strategies:
-1. bot_gold_4h1d_keltner (PRIMARY 2-WAY CHAMPION):
-   - XAUUSD, XAGUSD | 4h + Closed 1D HTF | Keltner BO + ADX > 22
-   - Hard SL 1.5*ATR / Hard TP 3.0*ATR (R:R 1:2) | Risk 2.5%/trade | Leverage cap x5
-   - 2-Year Stress-Tested: +46.6% to +70.9%, MaxDD -12.4% to -18.1%, 100% rolling 12M profitable, 0 Liq!
-2. bot_crypto_1d_supertrend (CRYPTO SAFE CHAMPION):
-   - CRYPTO_TOP15 | 1D SuperTrend(10,3) Flip + EMA50 | SL 2.5*ATR + Trail 3.0*ATR | Risk 2.0% | Cap x2
-   - Default LONG (highest PF, avoids altcoin short squeezes) or BOTH (optional).
-3. bot_crypto_4h1d_2way (EXPERIMENTAL / HIGH-FRICTION 4H):
-   - Kept selectable for comparison with clear warning on 4h slippage/whipsaw drag.
-4. vn_sniper_1d (VN STOCK ALERT-ONLY):
-   - VN30 | 1D Long-Only Golden Cross + VNINDEX > MA50 + OBV + Z-Score.
+Active Core Strategies (see STRATEGY_CATALOG for authoritative params):
+1. bot_gold_4h1d_keltner (TOP 1): XAUUSD, XAGUSD | 4h + 1D + 1W | 5CB>=4 + CHOP<58 + BullMR/BearMR
+   | Hawkish DXY+TNX 0.40x + Carver ATR50x0.85 | Risk 3.0% | Lev x8 | PYR +1.0x@2R | Trail 5xATR@+4R.
+2. bot_crypto_1d_supertrend (TOP 2): Dynamic Top-50 | 1D + 1W(EMA140) | ST_RAW + Vol>=1x + KER>=0.25
+   | Bear ST/EMA20-Reject SHORT (SL 2.0x, TP 4.0R, MFE 60%@2.5R, Trail 3.5x)
+   | BTC VolTarget 0.55 + Beta60 + YZ20(1.25) + HouseMoney + 3D Funding +/-0.03% | Risk 3.0% | Lev x2 (Alt x1.5).
+3. us_mega15_1d_rsi2 (TOP 3): US_ALL + Movers (Exness drops 15 ETFs) | 1D | RSI2<20 & CRSI<18 & CMF>0
+   | Wilder ADX>=22 & ATR<=5% | Exit PREV_HIGH / 16d | SPY VolT 0.16 + YZ20(1.40) Blend + Prado +/-30% + Breadth.
+4. vn_sniper_1d (TOP 4, V3.6): VN100/VN30 | 1D Long-Only | VNI>MA50 + 5CB(20p)>=3 + OBV + Z<=-1.5
+   | Close SL -7%, BE +5%->+0.5%, Chandelier 2.0xATR uncapped + vn_holdings Exit Assistant.
+5. bot_crypto_4h1d_2way (Experimental) & bot_gold_1h_supertrend_tsi (Deprecated).
 """
 
 from __future__ import annotations
@@ -680,9 +668,9 @@ def _get_vn_dynamic_universe() -> List[str]:
 
 
 def _get_btc_regime_data() -> Dict[str, Any]:
-    """Cached 5-minute BTCUSDT 1D regime (BTC > EMA50, SuperTrend, 20D return, blended 10D/20D vol & 90D daily log-returns for causal 60D Beta)."""
+    """Cached 5-minute BTCUSDT 1D regime (network I/O runs OUTSIDE _REGIME_LOCK to avoid stalling scan workers)."""
+    now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
-        now_ts = _utc_now().timestamp()
         if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
             return {
                 "is_bull": bool(_BTC_REGIME_CACHE["is_bull"]),
@@ -692,54 +680,53 @@ def _get_btc_regime_data() -> Dict[str, Any]:
                 "ann_vol_10": float(_BTC_REGIME_CACHE.get("ann_vol_10", 0.50)),
                 "daily_log_rets": dict(_BTC_REGIME_CACHE.get("daily_log_rets") or {}),
             }
-        try:
-            end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
-            start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
-            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
-            if bdf is not None and len(bdf) >= 55:
-                bc = bdf["close"].astype(float)
-                e50 = bc.ewm(span=50, adjust=False).mean()
-                now_ms = int(_utc_now().timestamp() * 1000)
-                if "timestamp" in bdf.columns and (int(bdf["timestamp"].iloc[-1]) + 86_400_000) <= now_ms:
-                    idx = len(bc) - 1
-                else:
-                    idx = len(bc) - 2
-                is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
-                r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
-                # Rob Carver (pysystemtrade) blended fast (10D) + slow (20D) BTC realized annualized volatility
-                ann_vol_20 = 0.50
-                if idx >= 20:
-                    bc_win = bc.iloc[idx - 20: idx + 1].to_numpy(dtype=float)
-                    if np.all(bc_win > 0):
-                        log_rets = np.diff(np.log(bc_win))
-                        if len(log_rets) >= 10:
-                            vol_val = float(np.std(log_rets) * np.sqrt(365.0))
-                            if np.isfinite(vol_val) and vol_val > 0.0:
-                                ann_vol_20 = vol_val
-                ann_vol_10 = ann_vol_20
-                if idx >= 10:
-                    bc_win10 = bc.iloc[idx - 10: idx + 1].to_numpy(dtype=float)
-                    if np.all(bc_win10 > 0):
-                        log_rets10 = np.diff(np.log(bc_win10))
-                        if len(log_rets10) >= 6:
-                            vol_val10 = float(np.std(log_rets10) * np.sqrt(365.0))
-                            if np.isfinite(vol_val10) and vol_val10 > 0.0:
-                                ann_vol_10 = vol_val10
-                # Causal daily log-return map (UTC YYYY-MM-DD -> log_ret) for V3.5 60D Beta-Normalization
-                daily_log_rets: Dict[str, float] = {}
-                if "timestamp" in bdf.columns and idx >= 1:
-                    ts_b = bdf["timestamp"].to_numpy(dtype=np.int64)
-                    c_b = bc.to_numpy(dtype=float)
-                    s_k = max(1, idx - 90)
-                    for k in range(s_k, idx + 1):
-                        if c_b[k] > 0 and c_b[k - 1] > 0:
-                            dstr_k = datetime.fromtimestamp(int(ts_b[k]) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
-                            lr_k = float(math.log(c_b[k] / c_b[k - 1]))
-                            if math.isfinite(lr_k):
-                                daily_log_rets[dstr_k] = lr_k
-                bdf_ind = attach_all_indicators(bdf.reset_index(drop=True))
-                raw_st = bdf_ind["st_trend"].iloc[idx] if "st_trend" in bdf_ind.columns else np.nan
-                st_dir = int(raw_st) if np.isfinite(float(raw_st)) else 0
+    try:
+        end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
+        bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+        if bdf is not None and len(bdf) >= 55:
+            bc = bdf["close"].astype(float)
+            e50 = bc.ewm(span=50, adjust=False).mean()
+            now_ms = int(_utc_now().timestamp() * 1000)
+            if "timestamp" in bdf.columns and (int(bdf["timestamp"].iloc[-1]) + 86_400_000) <= now_ms:
+                idx = len(bc) - 1
+            else:
+                idx = len(bc) - 2
+            is_bull = bool(float(bc.iloc[idx]) > float(e50.iloc[idx]))
+            r20 = float((bc.iloc[idx] / bc.iloc[max(0, idx - 20)]) - 1.0) if idx >= 20 else 0.0
+            ann_vol_20 = 0.50
+            if idx >= 20:
+                bc_win = bc.iloc[idx - 20: idx + 1].to_numpy(dtype=float)
+                if np.all(bc_win > 0):
+                    log_rets = np.diff(np.log(bc_win))
+                    if len(log_rets) >= 10:
+                        vol_val = float(np.std(log_rets) * np.sqrt(365.0))
+                        if np.isfinite(vol_val) and vol_val > 0.0:
+                            ann_vol_20 = vol_val
+            ann_vol_10 = ann_vol_20
+            if idx >= 10:
+                bc_win10 = bc.iloc[idx - 10: idx + 1].to_numpy(dtype=float)
+                if np.all(bc_win10 > 0):
+                    log_rets10 = np.diff(np.log(bc_win10))
+                    if len(log_rets10) >= 6:
+                        vol_val10 = float(np.std(log_rets10) * np.sqrt(365.0))
+                        if np.isfinite(vol_val10) and vol_val10 > 0.0:
+                            ann_vol_10 = vol_val10
+            daily_log_rets: Dict[str, float] = {}
+            if "timestamp" in bdf.columns and idx >= 1:
+                ts_b = bdf["timestamp"].to_numpy(dtype=np.int64)
+                c_b = bc.to_numpy(dtype=float)
+                s_k = max(1, idx - 90)
+                for k in range(s_k, idx + 1):
+                    if c_b[k] > 0 and c_b[k - 1] > 0:
+                        dstr_k = datetime.fromtimestamp(int(ts_b[k]) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
+                        lr_k = float(math.log(c_b[k] / c_b[k - 1]))
+                        if math.isfinite(lr_k):
+                            daily_log_rets[dstr_k] = lr_k
+            bdf_ind = attach_all_indicators(bdf.reset_index(drop=True))
+            raw_st = bdf_ind["st_trend"].iloc[idx] if "st_trend" in bdf_ind.columns else np.nan
+            st_dir = int(raw_st) if np.isfinite(float(raw_st)) else 0
+            with _REGIME_LOCK:
                 _BTC_REGIME_CACHE["ts"] = now_ts
                 _BTC_REGIME_CACHE["is_bull"] = is_bull
                 _BTC_REGIME_CACHE["ret20"] = r20
@@ -747,16 +734,17 @@ def _get_btc_regime_data() -> Dict[str, Any]:
                 _BTC_REGIME_CACHE["ann_vol_20"] = ann_vol_20
                 _BTC_REGIME_CACHE["ann_vol_10"] = ann_vol_10
                 _BTC_REGIME_CACHE["daily_log_rets"] = daily_log_rets
-                return {
-                    "is_bull": is_bull,
-                    "ret20": r20,
-                    "st_dir": st_dir,
-                    "ann_vol_20": ann_vol_20,
-                    "ann_vol_10": ann_vol_10,
-                    "daily_log_rets": dict(daily_log_rets),
-                }
-        except Exception:
-            pass
+            return {
+                "is_bull": is_bull,
+                "ret20": r20,
+                "st_dir": st_dir,
+                "ann_vol_20": ann_vol_20,
+                "ann_vol_10": ann_vol_10,
+                "daily_log_rets": dict(daily_log_rets),
+            }
+    except Exception:
+        pass
+    with _REGIME_LOCK:
         return {
             "is_bull": bool(_BTC_REGIME_CACHE["is_bull"]),
             "ret20": float(_BTC_REGIME_CACHE["ret20"]),
@@ -768,15 +756,9 @@ def _get_btc_regime_data() -> Dict[str, Any]:
 
 
 def _get_spy_regime_data() -> Dict[str, Any]:
-    """
-    Cached 10-minute SPY 1D macro regime with causal closed-bar timestamp parity (no T-2 lag!):
-    - is_bull: Close > EMA50
-    - ema50_up: EMA50[t] > EMA50[t-5] (5-day rising slope)
-    - ann_vol_20: 20-day realized annualized volatility (Moreira-Muir Vol-Targeting)
-    - is_death_cross: Close < MA200 AND EMA50 < MA200 (structural bear market gate for Index SHORT)
-    """
+    """Cached 10-minute SPY 1D macro regime (network I/O runs OUTSIDE _REGIME_LOCK)."""
+    now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
-        now_ts = _utc_now().timestamp()
         if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
             return {
                 "is_bull": bool(_SPY_REGIME_CACHE.get("is_bull", True)),
@@ -784,47 +766,49 @@ def _get_spy_regime_data() -> Dict[str, Any]:
                 "ann_vol_20": float(_SPY_REGIME_CACHE.get("ann_vol_20", 0.14)),
                 "is_death_cross": bool(_SPY_REGIME_CACHE.get("is_death_cross", False)),
             }
-        try:
-            end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
-            start_dt = (_utc_now() - timedelta(days=365)).strftime("%Y-%m-%d")
-            sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D", bypass_cache=True)
-            if sdf is not None and len(sdf) >= 55:
-                sc = sdf["close"].astype(float)
-                e50 = sc.ewm(span=50, adjust=False).mean()
-                ma200 = sc.rolling(200, min_periods=120).mean()
-                now_ms = int(_utc_now().timestamp() * 1000)
-                if "timestamp" in sdf.columns and (int(sdf["timestamp"].iloc[-1]) + 7 * 3600 * 1000) <= now_ms:
-                    idx = len(sc) - 1
-                else:
-                    idx = max(0, len(sc) - 2)
-                c_v = float(sc.iloc[idx])
-                e50_v = float(e50.iloc[idx])
-                is_bull = bool(c_v > e50_v)
-                ema50_up = bool(idx >= 5 and e50_v > float(e50.iloc[idx - 5]))
-                ma200_v = float(ma200.iloc[idx]) if not np.isnan(ma200.iloc[idx]) else float("nan")
-                is_death_cross = bool(np.isfinite(ma200_v) and c_v < ma200_v and e50_v < ma200_v)
-                ann_vol_20 = 0.14
-                if idx >= 20:
-                    w = sc.iloc[idx - 20: idx + 1].to_numpy(dtype=float)
-                    if np.all(w > 0):
-                        lr = np.diff(np.log(w))
-                        if len(lr) >= 10:
-                            vv = float(np.std(lr) * np.sqrt(252.0))
-                            if np.isfinite(vv) and vv > 0.0:
-                                ann_vol_20 = vv
+    try:
+        end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        start_dt = (_utc_now() - timedelta(days=365)).strftime("%Y-%m-%d")
+        sdf, _ = fetch_ohlcv("SPY", start_date=start_dt, end_date=end_dt, interval="1D", bypass_cache=True)
+        if sdf is not None and len(sdf) >= 55:
+            sc = sdf["close"].astype(float)
+            e50 = sc.ewm(span=50, adjust=False).mean()
+            ma200 = sc.rolling(200, min_periods=120).mean()
+            now_ms = int(_utc_now().timestamp() * 1000)
+            if "timestamp" in sdf.columns and (int(sdf["timestamp"].iloc[-1]) + 7 * 3600 * 1000) <= now_ms:
+                idx = len(sc) - 1
+            else:
+                idx = max(0, len(sc) - 2)
+            c_v = float(sc.iloc[idx])
+            e50_v = float(e50.iloc[idx])
+            is_bull = bool(c_v > e50_v)
+            ema50_up = bool(idx >= 5 and e50_v > float(e50.iloc[idx - 5]))
+            ma200_v = float(ma200.iloc[idx]) if not np.isnan(ma200.iloc[idx]) else float("nan")
+            is_death_cross = bool(np.isfinite(ma200_v) and c_v < ma200_v and e50_v < ma200_v)
+            ann_vol_20 = 0.14
+            if idx >= 20:
+                w = sc.iloc[idx - 20: idx + 1].to_numpy(dtype=float)
+                if np.all(w > 0):
+                    lr = np.diff(np.log(w))
+                    if len(lr) >= 10:
+                        vv = float(np.std(lr) * np.sqrt(252.0))
+                        if np.isfinite(vv) and vv > 0.0:
+                            ann_vol_20 = vv
+            with _REGIME_LOCK:
                 _SPY_REGIME_CACHE["ts"] = now_ts
                 _SPY_REGIME_CACHE["is_bull"] = is_bull
                 _SPY_REGIME_CACHE["ema50_up"] = ema50_up
                 _SPY_REGIME_CACHE["ann_vol_20"] = ann_vol_20
                 _SPY_REGIME_CACHE["is_death_cross"] = is_death_cross
-                return {
-                    "is_bull": is_bull,
-                    "ema50_up": ema50_up,
-                    "ann_vol_20": ann_vol_20,
-                    "is_death_cross": is_death_cross,
-                }
-        except Exception:
-            pass
+            return {
+                "is_bull": is_bull,
+                "ema50_up": ema50_up,
+                "ann_vol_20": ann_vol_20,
+                "is_death_cross": is_death_cross,
+            }
+    except Exception:
+        pass
+    with _REGIME_LOCK:
         return {
             "is_bull": bool(_SPY_REGIME_CACHE.get("is_bull", True)),
             "ema50_up": bool(_SPY_REGIME_CACHE.get("ema50_up", True)),
@@ -839,14 +823,9 @@ def _is_spy_bullish() -> bool:
 
 
 def _get_gold_macro_regime_data() -> Dict[str, Any]:
-    """
-    V3 Gold Hawkish Macro Headwind Shield (cached 15 min, strictly causal prior closed 1D bar):
-    Checks whether BOTH US Dollar Index (DX-Y.NYB > EMA50 & EMA50 rising 5D)
-    AND US 10Y Treasury Yield (^TNX > EMA50) are simultaneously bullish (Fed hawkish regime).
-    Fail-open: returns is_hawkish=False on transient Yahoo errors so Gold trading never halts!
-    """
+    """V3 Gold Hawkish Macro Headwind Shield (cached 15 min, network I/O runs OUTSIDE _REGIME_LOCK)."""
+    now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
-        now_ts = _utc_now().timestamp()
         ttl = 900.0 if _GOLD_MACRO_CACHE.get("ok") else 300.0
         if float(_GOLD_MACRO_CACHE.get("ts", 0.0)) > 0.0 and (now_ts - float(_GOLD_MACRO_CACHE["ts"])) < ttl:
             return {
@@ -855,34 +834,35 @@ def _get_gold_macro_regime_data() -> Dict[str, Any]:
                 "tnx_bull": bool(_GOLD_MACRO_CACHE["tnx_bull"]),
                 "ok": bool(_GOLD_MACRO_CACHE["ok"]),
             }
-        try:
-            to_ts = int(now_ts)
-            from_ts = to_ts - 220 * 86400
-            dxy_df = fetch_yahoo_ohlcv("DXY", "DX-Y.NYB", "1D", from_ts, to_ts, lambda df, _: df)
-            tnx_df = fetch_yahoo_ohlcv("TNX", "^TNX", "1D", from_ts, to_ts, lambda df, _: df)
-            if dxy_df is not None and len(dxy_df) >= 60 and tnx_df is not None and len(tnx_df) >= 60:
-                now_ms = int(now_ts * 1000)
+    try:
+        to_ts = int(now_ts)
+        from_ts = to_ts - 220 * 86400
+        dxy_df = fetch_yahoo_ohlcv("DXY", "DX-Y.NYB", "1D", from_ts, to_ts, lambda df, _: df)
+        tnx_df = fetch_yahoo_ohlcv("TNX", "^TNX", "1D", from_ts, to_ts, lambda df, _: df)
+        if dxy_df is not None and len(dxy_df) >= 60 and tnx_df is not None and len(tnx_df) >= 60:
+            now_ms = int(now_ts * 1000)
 
-                def _closed_idx(frame: pd.DataFrame) -> int:
-                    if "timestamp" in frame.columns and (int(frame["timestamp"].iloc[-1]) + 86_400_000) <= now_ms:
-                        return len(frame) - 1
-                    return max(0, len(frame) - 2)
+            def _closed_idx(frame: pd.DataFrame) -> int:
+                if "timestamp" in frame.columns and (int(frame["timestamp"].iloc[-1]) + 86_400_000) <= now_ms:
+                    return len(frame) - 1
+                return max(0, len(frame) - 2)
 
-                dc = dxy_df["close"].astype(float)
-                de50 = dc.ewm(span=50, adjust=False).mean()
-                di = _closed_idx(dxy_df)
-                dxy_bull = bool(
-                    di >= 5
-                    and float(dc.iloc[di]) > float(de50.iloc[di])
-                    and float(de50.iloc[di]) > float(de50.iloc[di - 5])
-                )
+            dc = dxy_df["close"].astype(float)
+            de50 = dc.ewm(span=50, adjust=False).mean()
+            di = _closed_idx(dxy_df)
+            dxy_bull = bool(
+                di >= 5
+                and float(dc.iloc[di]) > float(de50.iloc[di])
+                and float(de50.iloc[di]) > float(de50.iloc[di - 5])
+            )
 
-                tc = tnx_df["close"].astype(float)
-                te50 = tc.ewm(span=50, adjust=False).mean()
-                ti = _closed_idx(tnx_df)
-                tnx_bull = bool(float(tc.iloc[ti]) > float(te50.iloc[ti]))
+            tc = tnx_df["close"].astype(float)
+            te50 = tc.ewm(span=50, adjust=False).mean()
+            ti = _closed_idx(tnx_df)
+            tnx_bull = bool(float(tc.iloc[ti]) > float(te50.iloc[ti]))
 
-                is_hawk = bool(dxy_bull and tnx_bull)
+            is_hawk = bool(dxy_bull and tnx_bull)
+            with _REGIME_LOCK:
                 _GOLD_MACRO_CACHE.update({
                     "ts": now_ts,
                     "is_hawkish": is_hawk,
@@ -890,10 +870,11 @@ def _get_gold_macro_regime_data() -> Dict[str, Any]:
                     "tnx_bull": tnx_bull,
                     "ok": True,
                 })
-                return {"is_hawkish": is_hawk, "dxy_bull": dxy_bull, "tnx_bull": tnx_bull, "ok": True}
-        except Exception:
-            pass
+            return {"is_hawkish": is_hawk, "dxy_bull": dxy_bull, "tnx_bull": tnx_bull, "ok": True}
+    except Exception:
+        pass
 
+    with _REGIME_LOCK:
         _GOLD_MACRO_CACHE["ts"] = now_ts
         _GOLD_MACRO_CACHE["ok"] = False
         return {
@@ -905,13 +886,9 @@ def _get_gold_macro_regime_data() -> Dict[str, Any]:
 
 
 def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
-    """
-    Computes live 60-day realized annualized volatility AND downside semi-deviation (Sortino Parity)
-    for each of the 3 core pillars (Gold GC=F / Crypto BTCUSDT / US SPY).
-    Cached 1 hour on success (5 min retry on failure), fail-safe defaults (18% / 55% / 16%).
-    """
+    """Computes live 60-day realized annualized volatility & downside semi-dev (network I/O runs OUTSIDE _REGIME_LOCK)."""
+    now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
-        now_ts = _utc_now().timestamp()
         ttl = 3600.0 if _PILLAR_VOL_CACHE.get("live") else 300.0
         if float(_PILLAR_VOL_CACHE.get("ts", 0.0)) > 0.0 and (now_ts - float(_PILLAR_VOL_CACHE["ts"])) < ttl:
             return {
@@ -919,69 +896,70 @@ def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
                 "downside_vols": dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11}),
                 "live": bool(_PILLAR_VOL_CACHE["live"]),
             }
-
         vols = dict(_PILLAR_VOL_CACHE["vols"])
         d_vols = dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11})
-        ok_cnt = 0
-        to_ts = int(now_ts)
-        from_ts = to_ts - 140 * 86400
-        end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
-        start_dt = (_utc_now() - timedelta(days=140)).strftime("%Y-%m-%d")
 
-        def _vols_from_df(frame: Optional[pd.DataFrame], ann_days: float) -> Tuple[Optional[float], Optional[float]]:
-            if frame is None or len(frame) < 25:
-                return None, None
-            c = frame["close"].astype(float).to_numpy(dtype=float)
-            win = c[-61:] if len(c) >= 61 else c
-            if np.any(win <= 0):
-                return None, None
-            lr = np.diff(np.log(win))
-            if len(lr) < 15:
-                return None, None
-            vv = float(np.std(lr) * np.sqrt(ann_days))
-            neg = np.minimum(lr, 0.0)
-            dv = float(np.sqrt(np.mean(neg * neg)) * np.sqrt(ann_days))
-            v_ok = round(vv, 4) if (np.isfinite(vv) and 0.04 <= vv <= 3.0) else None
-            d_ok = round(dv, 4) if (np.isfinite(dv) and 0.02 <= dv <= 2.5) else None
-            return v_ok, d_ok
+    ok_cnt = 0
+    to_ts = int(now_ts)
+    from_ts = to_ts - 140 * 86400
+    end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+    start_dt = (_utc_now() - timedelta(days=140)).strftime("%Y-%m-%d")
 
-        try:
-            gdf = fetch_yahoo_ohlcv("XAUUSD", "GC=F", "1D", from_ts, to_ts, lambda df, _: df)
-            vg, dg = _vols_from_df(gdf, 252.0)
-            if vg is not None:
-                vols["gold"] = vg
-                if dg is not None:
-                    d_vols["gold"] = dg
-                ok_cnt += 1
-        except Exception:
-            pass
-        try:
-            bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
-            vc, dc = _vols_from_df(bdf, 365.0)
-            if vc is not None:
-                vols["crypto"] = vc
-                if dc is not None:
-                    d_vols["crypto"] = dc
-                ok_cnt += 1
-        except Exception:
-            pass
-        try:
-            sdf = fetch_yahoo_ohlcv("SPY", "SPY", "1D", from_ts, to_ts, lambda df, _: df)
-            vu, du = _vols_from_df(sdf, 252.0)
-            if vu is not None:
-                vols["us"] = vu
-                if du is not None:
-                    d_vols["us"] = du
-                ok_cnt += 1
-        except Exception:
-            pass
+    def _vols_from_df(frame: Optional[pd.DataFrame], ann_days: float) -> Tuple[Optional[float], Optional[float]]:
+        if frame is None or len(frame) < 25:
+            return None, None
+        c = frame["close"].astype(float).to_numpy(dtype=float)
+        win = c[-61:] if len(c) >= 61 else c
+        if np.any(win <= 0):
+            return None, None
+        lr = np.diff(np.log(win))
+        if len(lr) < 15:
+            return None, None
+        vv = float(np.std(lr) * np.sqrt(ann_days))
+        neg = np.minimum(lr, 0.0)
+        dv = float(np.sqrt(np.mean(neg * neg)) * np.sqrt(ann_days))
+        v_ok = round(vv, 4) if (np.isfinite(vv) and 0.04 <= vv <= 3.0) else None
+        d_ok = round(dv, 4) if (np.isfinite(dv) and 0.02 <= dv <= 2.5) else None
+        return v_ok, d_ok
 
-        is_live = ok_cnt >= 2
+    try:
+        gdf = fetch_yahoo_ohlcv("XAUUSD", "GC=F", "1D", from_ts, to_ts, lambda df, _: df)
+        vg, dg = _vols_from_df(gdf, 252.0)
+        if vg is not None:
+            vols["gold"] = vg
+            if dg is not None:
+                d_vols["gold"] = dg
+            ok_cnt += 1
+    except Exception:
+        pass
+    try:
+        bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+        vc, dc = _vols_from_df(bdf, 365.0)
+        if vc is not None:
+            vols["crypto"] = vc
+            if dc is not None:
+                d_vols["crypto"] = dc
+            ok_cnt += 1
+    except Exception:
+        pass
+    try:
+        sdf = fetch_yahoo_ohlcv("SPY", "SPY", "1D", from_ts, to_ts, lambda df, _: df)
+        vu, du = _vols_from_df(sdf, 252.0)
+        if vu is not None:
+            vols["us"] = vu
+            if du is not None:
+                d_vols["us"] = du
+            ok_cnt += 1
+    except Exception:
+        pass
+
+    is_live = ok_cnt >= 2
+    with _REGIME_LOCK:
         _PILLAR_VOL_CACHE["ts"] = now_ts
         _PILLAR_VOL_CACHE["vols"] = dict(vols)
         _PILLAR_VOL_CACHE["downside_vols"] = dict(d_vols)
         _PILLAR_VOL_CACHE["live"] = is_live
-        return {"vols": dict(vols), "downside_vols": dict(d_vols), "live": is_live}
+    return {"vols": dict(vols), "downside_vols": dict(d_vols), "live": is_live}
 
 
 _CRYPTO_MR_BLUECHIP_15 = frozenset(SCREENER_PRESET_UNIVERSES["CRYPTO_TOP15"]) | {"BCHUSDT", "XLMUSDT"}
@@ -1341,8 +1319,8 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     now_ms = int(_utc_now().timestamp() * 1000)
     bar_ms = int(strat.get("bar_ms") or 24 * 3600 * 1000)
     if mkt in ("US_STOCK", "US_STOCKS") and tf.upper() == "1D":
-        # Yahoo 1D stamps session open (13:30 UTC EDT / 14:30 UTC EST); +7h is always 30m post-close (DST-invariant!)
-        close_offset_ms = 7 * 3600 * 1000
+        # MT5 1D bars stamp broker midnight (00:00 -> full 24h bar); Yahoo 1D stamps session open (+7h is 30m post-close).
+        close_offset_ms = bar_ms if origin == "mt5:exness_live" else (7 * 3600 * 1000)
     elif mkt == "VN_STOCK" and tf.upper() == "1D":
         # VNDIRECT 1D stamps 00:00 UTC; HOSE/HNX closes 15:00 VN = 08:00 UTC (+8h15m safety margin)
         close_offset_ms = 8 * 3600 * 1000 + 15 * 60 * 1000
@@ -2181,126 +2159,135 @@ def _close_position_internal(
 
 def close_position_manual(user_id: str, position_id: str, reason: str = "Đóng lệnh thủ công") -> Optional[Dict[str, Any]]:
     init_bot_db()
-    with db_conn() as conn:
-        row = conn.execute(
-            """
-            SELECT p.*, a.user_id AS owner_id
-            FROM bot_positions p
-            JOIN bot_accounts a ON a.id = p.account_id
-            WHERE p.id = ? AND a.user_id = ? AND p.status = 'OPEN'
-            """,
-            (position_id, user_id),
-        ).fetchone()
-    if not row:
-        return None
-    pos = dict(row)
-    account = get_account(pos["account_id"], user_id)
-    if not account:
-        return None
-    live_price = float(pos["current_price"] or pos["entry_price"])
+    acquired = _CYCLE_RUN_LOCK.acquire(timeout=5.0)
     try:
-        eval_res = _evaluate_symbol_live(pos["symbol"], account["strategy"], account["direction"])
-        if eval_res and eval_res.get("live_price", 0) > 0:
-            live_price = float(eval_res["live_price"])
-    except Exception:
-        pass
-    closed = _close_position_internal(account, pos, live_price, reason)
-    if closed.get("exchange_close_failed"):
-        append_audit_log(
-            user_id=user_id,
-            account_id=account["id"],
-            event_type="MANUAL_CLOSE_FAILED",
-            severity="CRITICAL",
-            summary=f"Đóng lệnh tay THẤT BẠI trên sàn {pos['side']} {pos['symbol']}: {closed.get('error', 'unknown')}",
-            detail=closed,
-        )
-    else:
-        append_audit_log(
-            user_id=user_id,
-            account_id=account["id"],
-            event_type="MANUAL_CLOSE_POSITION",
-            severity="WARN",
-            summary=f"Đóng lệnh tay {pos['side']} {pos['symbol']} @ {live_price:,.4f} ({closed['realized_pnl_usd']:+.2f}$)",
-            detail=closed,
-        )
-    return closed
+        with db_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, a.user_id AS owner_id
+                FROM bot_positions p
+                JOIN bot_accounts a ON a.id = p.account_id
+                WHERE p.id = ? AND a.user_id = ? AND p.status = 'OPEN'
+                """,
+                (position_id, user_id),
+            ).fetchone()
+        if not row:
+            return None
+        pos = dict(row)
+        account = get_account(pos["account_id"], user_id)
+        if not account:
+            return None
+        live_price = float(pos["current_price"] or pos["entry_price"])
+        try:
+            eval_res = _evaluate_symbol_live(pos["symbol"], account["strategy"], account["direction"])
+            if eval_res and eval_res.get("live_price", 0) > 0:
+                live_price = float(eval_res["live_price"])
+        except Exception:
+            pass
+        closed = _close_position_internal(account, pos, live_price, reason)
+        if closed.get("exchange_close_failed"):
+            append_audit_log(
+                user_id=user_id,
+                account_id=account["id"],
+                event_type="MANUAL_CLOSE_FAILED",
+                severity="CRITICAL",
+                summary=f"Đóng lệnh tay THẤT BẠI trên sàn {pos['side']} {pos['symbol']}: {closed.get('error', 'unknown')}",
+                detail=closed,
+            )
+        else:
+            append_audit_log(
+                user_id=user_id,
+                account_id=account["id"],
+                event_type="MANUAL_CLOSE_POSITION",
+                severity="WARN",
+                summary=f"Đóng lệnh tay {pos['side']} {pos['symbol']} @ {live_price:,.4f} ({closed['realized_pnl_usd']:+.2f}$)",
+                detail=closed,
+            )
+        return closed
+    finally:
+        if acquired:
+            _CYCLE_RUN_LOCK.release()
 
 
 def panic_close_accounts(user_id: str, account_id: Optional[str] = None, ip_address: str = "") -> Dict[str, Any]:
     init_bot_db()
-    accounts = [get_account(account_id, user_id)] if account_id else list_accounts(user_id)
-    accounts = [a for a in accounts if a is not None]
-    closed_list = []
-    panic_errors: List[str] = []
+    acquired = _CYCLE_RUN_LOCK.acquire(timeout=3.0)
+    try:
+        accounts = [get_account(account_id, user_id)] if account_id else list_accounts(user_id)
+        accounts = [a for a in accounts if a is not None]
+        closed_list = []
+        panic_errors: List[str] = []
 
-    for acct in accounts:
-        with db_conn() as conn:
-            open_rows = conn.execute(
-                "SELECT * FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
-                (acct["id"],),
-            ).fetchall()
-        for r in open_rows:
-            pos = dict(r)
-            exit_p = float(pos["current_price"] or pos["entry_price"])
-            closed_list.append(_close_position_internal(acct, pos, exit_p, "PANIC_CLOSE_ALL"))
+        for acct in accounts:
+            with db_conn() as conn:
+                open_rows = conn.execute(
+                    "SELECT * FROM bot_positions WHERE account_id = ? AND status = 'OPEN'",
+                    (acct["id"],),
+                ).fetchall()
+            for r in open_rows:
+                pos = dict(r)
+                exit_p = float(pos["current_price"] or pos["entry_price"])
+                closed_list.append(_close_position_internal(acct, pos, exit_p, "PANIC_CLOSE_ALL"))
 
-        # Also sweep ANY residual open positions directly on Binance exchange or Exness MT5 Bridge!
-        exchange_panic_err = ""
-        if _is_live_binance_account(acct):
-            pan_res = bot_binance.panic_close_all_on_exchange(acct["id"], acct["mode"])
-            if not pan_res.get("ok"):
-                exchange_panic_err = str(pan_res.get("error") or "Không đóng hết được trên Binance!")
-        elif _is_mt5_bridge_account(acct):
-            enqueue_mt5_command(account_id=acct["id"], action="PANIC_CLOSE_ALL", symbol="ALL")
+            exchange_panic_err = ""
+            if _is_live_binance_account(acct):
+                pan_res = bot_binance.panic_close_all_on_exchange(acct["id"], acct["mode"])
+                if not pan_res.get("ok"):
+                    exchange_panic_err = str(pan_res.get("error") or "Không đóng hết được trên Binance!")
+            elif _is_mt5_bridge_account(acct):
+                enqueue_mt5_command(account_id=acct["id"], action="PANIC_CLOSE_ALL", symbol="ALL")
 
-        with db_conn() as conn:
-            conn.execute(
-                """
-                UPDATE bot_accounts
-                SET mode = 'ALERT_ONLY', is_locked = 1, is_paused = 1,
-                    circuit_breaker_reason = 'PANIC CLOSE ALL kích hoạt bởi chủ tài khoản',
-                    updated_at = ?
-                WHERE id = ? AND user_id = ?
-                """,
-                (_utc_iso(), acct["id"], user_id),
-            )
-        if exchange_panic_err:
-            panic_errors.append(f"{acct['name']}: {exchange_panic_err}")
-            append_audit_log(
-                user_id=user_id,
-                account_id=acct["id"],
-                event_type="PANIC_CLOSE_EXCHANGE_ERROR",
-                severity="CRITICAL",
-                ip_address=ip_address,
-                summary=f"PANIC CLOSE LỖI TRÊN SÀN BINANCE ({acct['name']}): {exchange_panic_err} — hãy mở app Binance đóng tay NGAY!",
-            )
-            notify_security_event(
-                user_id,
-                f"🚨 PANIC CLOSE CHƯA ĐÓNG HẾT TRÊN BINANCE · {acct['name']}",
-                f"Lỗi: {exchange_panic_err}\nHãy mở app Binance Futures kiểm tra & đóng thủ công NGAY!",
-                ip_address=ip_address,
-            )
+            with db_conn() as conn:
+                conn.execute(
+                    """
+                    UPDATE bot_accounts
+                    SET mode = 'ALERT_ONLY', is_locked = 1, is_paused = 1,
+                        circuit_breaker_reason = 'PANIC CLOSE ALL kích hoạt bởi chủ tài khoản',
+                        updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (_utc_iso(), acct["id"], user_id),
+                )
+            if exchange_panic_err:
+                panic_errors.append(f"{acct['name']}: {exchange_panic_err}")
+                append_audit_log(
+                    user_id=user_id,
+                    account_id=acct["id"],
+                    event_type="PANIC_CLOSE_EXCHANGE_ERROR",
+                    severity="CRITICAL",
+                    ip_address=ip_address,
+                    summary=f"PANIC CLOSE LỖI TRÊN SÀN BINANCE ({acct['name']}): {exchange_panic_err} — hãy mở app Binance đóng tay NGAY!",
+                )
+                notify_security_event(
+                    user_id,
+                    f"🚨 PANIC CLOSE CHƯA ĐÓNG HẾT TRÊN BINANCE · {acct['name']}",
+                    f"Lỗi: {exchange_panic_err}\nHãy mở app Binance Futures kiểm tra & đóng thủ công NGAY!",
+                    ip_address=ip_address,
+                )
 
-    summary = f"🚨 PANIC CLOSE ALL: Đã đóng {len(closed_list)} vị thế và khóa {len(accounts)} tài khoản về ALERT_ONLY."
-    if panic_errors:
-        summary += f" ⚠️ CẢNH BÁO LỖI SÀN: {'; '.join(panic_errors)} — mở app Binance đóng tay NGAY!"
-    append_audit_log(
-        user_id=user_id,
-        account_id=account_id or "",
-        event_type="PANIC_CLOSE_ALL",
-        severity="CRITICAL",
-        ip_address=ip_address,
-        summary=summary,
-        detail={"closed_count": len(closed_list), "locked_accounts": [a["id"] for a in accounts], "exchange_errors": panic_errors},
-    )
-    notify_security_event(user_id, "🚨 PANIC CLOSE ALL ĐÃ KÍCH HOẠT", summary, ip_address=ip_address)
-    return {
-        "closed_positions": closed_list,
-        "closed_count": len(closed_list),
-        "locked_accounts_count": len(accounts),
-        "exchange_errors": panic_errors,
-        "message": summary,
-    }
+        summary = f"🚨 PANIC CLOSE ALL: Đã đóng {len(closed_list)} vị thế và khóa {len(accounts)} tài khoản về ALERT_ONLY."
+        if panic_errors:
+            summary += f" ⚠️ CẢNH BÁO LỖI SÀN: {'; '.join(panic_errors)} — mở app Binance đóng tay NGAY!"
+        append_audit_log(
+            user_id=user_id,
+            account_id=account_id or "",
+            event_type="PANIC_CLOSE_ALL",
+            severity="CRITICAL",
+            ip_address=ip_address,
+            summary=summary,
+            detail={"closed_count": len(closed_list), "locked_accounts": [a["id"] for a in accounts], "exchange_errors": panic_errors},
+        )
+        notify_security_event(user_id, "🚨 PANIC CLOSE ALL ĐÃ KÍCH HOẠT", summary, ip_address=ip_address)
+        return {
+            "closed_positions": closed_list,
+            "closed_count": len(closed_list),
+            "locked_accounts_count": len(accounts),
+            "exchange_errors": panic_errors,
+            "message": summary,
+        }
+    finally:
+        if acquired:
+            _CYCLE_RUN_LOCK.release()
 
 
 def _check_and_apply_circuit_breakers(account: Dict[str, Any], live_equity: float) -> Optional[str]:
@@ -2842,11 +2829,10 @@ def reconcile_binance_account(
                 ratio = ex_qty / db_qty
                 new_margin = round(float(pos["margin_usd"]) * ratio, 2)
                 new_notional = round(ex_qty * float(pos.get("current_price") or entry_pr), 2)
-                be_sl = round(
+                be_sl = _round_px(
                     entry_pr * (1.0 + float(strat_r["fee_maker"]) * 2.5)
                     if side_r == "LONG"
-                    else entry_pr * (1.0 - float(strat_r["fee_maker"]) * 2.5),
-                    6,
+                    else entry_pr * (1.0 - float(strat_r["fee_maker"]) * 2.5)
                 )
                 be_ok = bot_binance.update_server_stop_loss(aid, mode, sym, side_r, be_sl)
                 new_sl_db = be_sl if be_ok else float(pos.get("hard_stop_price") or 0.0)
@@ -2971,9 +2957,9 @@ def reconcile_binance_account(
                         continue
                 if mk_px > 0:
                     if side_u == "LONG" and restore_sl >= mk_px * 0.998:
-                        restore_sl = round(mk_px * 0.998, 6)
+                        restore_sl = _round_px(mk_px * 0.998)
                     elif side_u == "SHORT" and restore_sl <= mk_px * 1.002:
-                        restore_sl = round(mk_px * 1.002, 6)
+                        restore_sl = _round_px(mk_px * 1.002)
                 re_ok, _ = bot_binance._place_server_stop_loss(aid, mode, sym, pos["side"], restore_sl)
                 if re_ok:
                     sl_restored += 1
@@ -3203,8 +3189,11 @@ def reconcile_mt5_heartbeat(
             continue
         prev = pos_by_sym.get(canon)
         is_bot = bool(p.get("is_bot", True))
+        if not is_bot:
+            # Never collide with or modify the user's manual MT5 trades during Bot reconciliation!
+            continue
         tkt_sl = float(p.get("sl") or 0.0)
-        if not prev or (is_bot and not prev["is_bot"]):
+        if not prev:
             pos_by_sym[canon] = {
                 "symbol": canon,
                 "side": str(p.get("side") or "LONG").upper(),
@@ -3940,7 +3929,7 @@ def _run_bot_cycle_impl(
             s_htp_cfg = float(strat.get("short_hard_tp_r") or 0.0)
             sl_d_bf = float(pos.get("init_sl_dist") or 0.0) or abs(init_entry_p - hard_sl)
             if side == "SHORT" and pos_kind == "TR" and s_htp_cfg > 0.0 and tp <= 0.0 and init_entry_p > 0.0 and sl_d_bf > 0.0:
-                bf_tp = round(init_entry_p - s_htp_cfg * sl_d_bf, 6)
+                bf_tp = _round_px(init_entry_p - s_htp_cfg * sl_d_bf)
                 if bf_tp > 0.0:
                     tp = bf_tp
                     with db_conn() as conn:
@@ -4305,9 +4294,8 @@ def _run_bot_cycle_impl(
                             if side == "LONG"
                             else entry_p * (1.0 - strat["fee_maker"] * 2.5)
                         )
-                        be_sl = round(
-                            min(raw_be_sl, live_p * 0.998) if side == "LONG" else max(raw_be_sl, live_p * 1.002),
-                            6,
+                        be_sl = _round_px(
+                            min(raw_be_sl, live_p * 0.998) if side == "LONG" else max(raw_be_sl, live_p * 1.002)
                         )
                         p1_pct = int(round(partial_frac * 100))
                         rem1_pct = 100 - p1_pct
@@ -4327,9 +4315,8 @@ def _run_bot_cycle_impl(
                     if hit_tp2:
                         slice_2_of_cur = min(0.95, partial2_frac / max(1.0 - partial_frac, 1e-6))
                         raw_lock_1r = (entry_p + sl_dist_pos) if side == "LONG" else (entry_p - sl_dist_pos)
-                        lock_1r_sl = round(
-                            min(raw_lock_1r, live_p * 0.998) if side == "LONG" else max(raw_lock_1r, live_p * 1.002),
-                            6,
+                        lock_1r_sl = _round_px(
+                            min(raw_lock_1r, live_p * 0.998) if side == "LONG" else max(raw_lock_1r, live_p * 1.002)
                         )
                         p2_pct = int(round(partial2_frac * 100))
                         rem2_pct = max(0, 100 - int(round(partial_frac * 100)) - p2_pct)
@@ -4351,7 +4338,7 @@ def _run_bot_cycle_impl(
                 if be_lock_r_cfg > 0 and sl_dist_pos > 0 and not partial_done:
                     if side == "LONG":
                         be_trigger_p = init_entry_p + be_lock_r_cfg * sl_dist_pos
-                        be_lock_sl = round(min(init_entry_p + be_plus_r_cfg * sl_dist_pos, live_p * 0.998), 6)
+                        be_lock_sl = _round_px(min(init_entry_p + be_plus_r_cfg * sl_dist_pos, live_p * 0.998))
                         be_hit = live_p >= be_trigger_p or (
                             bar_after_open
                             and eval_h >= be_trigger_p
@@ -4360,7 +4347,7 @@ def _run_bot_cycle_impl(
                         be_better = be_lock_sl > new_hard_sl
                     else:
                         be_trigger_p = init_entry_p - be_lock_r_cfg * sl_dist_pos
-                        be_lock_sl = round(max(init_entry_p - be_plus_r_cfg * sl_dist_pos, live_p * 1.002), 6)
+                        be_lock_sl = _round_px(max(init_entry_p - be_plus_r_cfg * sl_dist_pos, live_p * 1.002))
                         be_hit = live_p <= be_trigger_p or (
                             bar_after_open
                             and eval_l <= be_trigger_p
@@ -4427,7 +4414,7 @@ def _run_bot_cycle_impl(
                 if step_trig_cfg > 0 and sl_dist_pos > 0 and not partial_done:
                     if side == "LONG":
                         step_trigger_p = init_entry_p + step_trig_cfg * sl_dist_pos
-                        step_sl = round(min(init_entry_p - step_loss_cfg * sl_dist_pos, live_p * 0.998), 6)
+                        step_sl = _round_px(min(init_entry_p - step_loss_cfg * sl_dist_pos, live_p * 0.998))
                         step_hit = live_p >= step_trigger_p or (
                             bar_after_open
                             and eval_h >= step_trigger_p
@@ -4436,7 +4423,7 @@ def _run_bot_cycle_impl(
                         step_better = step_sl > new_hard_sl
                     else:
                         step_trigger_p = init_entry_p - step_trig_cfg * sl_dist_pos
-                        step_sl = round(max(init_entry_p + step_loss_cfg * sl_dist_pos, live_p * 1.002), 6)
+                        step_sl = _round_px(max(init_entry_p + step_loss_cfg * sl_dist_pos, live_p * 1.002))
                         step_hit = live_p <= step_trigger_p or (
                             bar_after_open
                             and eval_l <= step_trigger_p
@@ -4505,14 +4492,16 @@ def _run_bot_cycle_impl(
                     else (new_hard_sl > 0 and new_hard_sl <= (init_entry_p - max(0.0, be_plus_r_cfg - 0.01) * sl_dist_pos))
                 )
                 if pyr_frac_cfg > 0 and pyr_r_cfg > 0 and not pyr_done and be_already_locked and sl_dist_pos > 0 and live_p > 0 and ((not _is_mt5_bridge_account(acct)) or mt5_sess_open_for_acct):
+                    # NOTE: pyr_sl_lock_r (+0.25R) is intentionally anchored to init_entry_p (matches backtest/test parity).
+                    # Blended avg-entry stop after filling pyramid leg is ~-1.50R (Gold +1.0x@+2R) / -0.525R (Crypto +0.5x@+1.8R).
                     if side == "LONG":
                         pyr_trigger_p = init_entry_p + pyr_r_cfg * sl_dist_pos
                         pyr_hit = live_p >= pyr_trigger_p or ((not is_live_managed) and bar_after_open and eval_h >= pyr_trigger_p)
-                        pyr_sl_target = round(min(init_entry_p + pyr_sl_lock_r * sl_dist_pos, live_p * 0.998), 6)
+                        pyr_sl_target = _round_px(min(init_entry_p + pyr_sl_lock_r * sl_dist_pos, live_p * 0.998))
                     else:
                         pyr_trigger_p = init_entry_p - pyr_r_cfg * sl_dist_pos
                         pyr_hit = live_p <= pyr_trigger_p or ((not is_live_managed) and bar_after_open and eval_l <= pyr_trigger_p)
-                        pyr_sl_target = round(max(init_entry_p - pyr_sl_lock_r * sl_dist_pos, live_p * 1.002), 6)
+                        pyr_sl_target = _round_px(max(init_entry_p - pyr_sl_lock_r * sl_dist_pos, live_p * 1.002))
                     if pyr_hit:
                         eq_pyr = _resolve_effective_trading_equity(acct, sym)
                         slots_pyr = max(1, int(acct.get("max_slots") or strat.get("default_slots") or 2))
@@ -4674,7 +4663,7 @@ def _run_bot_cycle_impl(
                     new_hard_sl = max(new_close_sl, vn_chand_u)
                 elif side == "LONG":
                     if trail_allowed:
-                        cand_sl = round(min(best_p - side_trail_mult * cur_atr, live_p * 0.998), 6)
+                        cand_sl = _round_px(min(best_p - side_trail_mult * cur_atr, live_p * 0.998))
                         if cand_sl > new_hard_sl:
                             prev_sl = new_hard_sl
                             step_ok = prev_sl <= 0 or (cand_sl - prev_sl) / prev_sl >= 0.0025
@@ -4707,13 +4696,13 @@ def _run_bot_cycle_impl(
                     mfe_s_keep = float(strat.get("short_mfe_lock_keep") or 0.60)
                     mfe_s_r = ((init_entry_p - best_p) / sl_dist_pos) if (sl_dist_pos > 0 and init_entry_p > 0) else 0.0
                     mfe_sl_s = (
-                        round(max(init_entry_p - (init_entry_p - best_p) * mfe_s_keep, live_p * 1.002), 6)
+                        _round_px(max(init_entry_p - (init_entry_p - best_p) * mfe_s_keep, live_p * 1.002))
                         if (pos_kind != "MR" and mfe_s_minr > 0.0 and mfe_s_r >= mfe_s_minr and best_p < init_entry_p)
                         else 0.0
                     )
                     cand_sl = 0.0
                     if trail_allowed:
-                        cand_sl = round(max(best_p + side_trail_mult * cur_atr, live_p * 1.002), 6)
+                        cand_sl = _round_px(max(best_p + side_trail_mult * cur_atr, live_p * 1.002))
                     if mfe_sl_s > 0.0:
                         cand_sl = min(cand_sl, mfe_sl_s) if cand_sl > 0.0 else mfe_sl_s
                     if cand_sl > 0.0:
@@ -5244,7 +5233,7 @@ def _run_bot_cycle_impl(
                         sl_dist_open = abs(live_p - sl_ref)
                         if (sig_side == "LONG" and sl_ref >= live_p) or (sig_side == "SHORT" and sl_ref <= live_p) or sl_dist_open <= 0:
                             atr_fb = max(float(ev.get("atr") or 0.0), live_p * 0.01)
-                            sl_ref = round(live_p - 2.0 * atr_fb, 6) if sig_side == "LONG" else round(live_p + 2.0 * atr_fb, 6)
+                            sl_ref = _round_px(live_p - 2.0 * atr_fb) if sig_side == "LONG" else _round_px(live_p + 2.0 * atr_fb)
                             db_close_sl = sl_ref
                             db_hard_sl = sl_ref
                             sl_dist_open = abs(live_p - sl_ref)
@@ -5252,24 +5241,24 @@ def _run_bot_cycle_impl(
                             tp1_placed_p
                             if tp1_placed_p > 0
                             else (
-                                round(live_p + partial_r * sl_dist_open, 6)
+                                _round_px(live_p + partial_r * sl_dist_open)
                                 if sig_side == "LONG"
-                                else round(live_p - partial_r * sl_dist_open, 6)
+                                else _round_px(live_p - partial_r * sl_dist_open)
                             )
                         ) if use_partial_open else 0.0
                         partial2_tp_p = (
-                            round(live_p + partial2_r * sl_dist_open, 6)
+                            _round_px(live_p + partial2_r * sl_dist_open)
                             if sig_side == "LONG"
-                            else round(live_p - partial2_r * sl_dist_open, 6)
+                            else _round_px(live_p - partial2_r * sl_dist_open)
                         ) if (use_partial_open and partial2_r > 0) else 0.0
                         if hard_tp_r_open > 0.0 and not use_partial_open:
                             raw_final_htp = (
                                 hard_tp_placed_p
                                 if hard_tp_placed_p > 0.0
                                 else (
-                                    round(live_p + hard_tp_r_open * sl_dist_open, 6)
+                                    _round_px(live_p + hard_tp_r_open * sl_dist_open)
                                     if sig_side == "LONG"
-                                    else round(live_p - hard_tp_r_open * sl_dist_open, 6)
+                                    else _round_px(live_p - hard_tp_r_open * sl_dist_open)
                                 )
                             )
                             final_tp_p = raw_final_htp if raw_final_htp > 0.0 else 0.0
@@ -5328,7 +5317,7 @@ def _run_bot_cycle_impl(
                                 """,
                                 (
                                     str(uuid.uuid4()), aid, pos_id, sym, sig_side, exec_order_type, exec_mode,
-                                    live_p, round(expected_open_price, 6), open_slip_bps, qty, round(notional_usd, 2), round(open_fee, 4),
+                                    live_p, _round_px(expected_open_price), open_slip_bps, qty, round(notional_usd, 2), round(open_fee, 4),
                                     f"Risk {eff_risk_pct:g}% | {ev.get('score_text', '')}", now_iso,
                                 ),
                             )
@@ -5508,13 +5497,16 @@ def _run_bot_cycle_impl(
 
     if inject_evaluations is None:
         seen_uids = {str(a.get("user_id") or "") for a in accounts if a.get("user_id")}
-        try:
-            with db_conn() as conn:
-                for r_vn_u in conn.execute("SELECT DISTINCT user_id FROM vn_holdings WHERE status = 'OPEN'").fetchall():
-                    if r_vn_u["user_id"]:
-                        seen_uids.add(str(r_vn_u["user_id"]))
-        except Exception:
-            pass
+        if user_id is None and account_id is None:
+            try:
+                with db_conn() as conn:
+                    for r_vn_u in conn.execute("SELECT DISTINCT user_id FROM vn_holdings WHERE status = 'OPEN'").fetchall():
+                        if r_vn_u["user_id"]:
+                            seen_uids.add(str(r_vn_u["user_id"]))
+            except Exception:
+                pass
+        elif user_id:
+            seen_uids.add(str(user_id))
 
         def _post_cycle_snapshots_and_digests() -> None:
             for uid_rem in seen_uids:
@@ -5568,11 +5560,11 @@ def _run_bot_cycle_impl(
 
 
 # ---------------------------------------------------------------------------
-# V3.1 Standard Zero-Liquidation Sizing & Leverage Default (6Y 2021-2026 Verified)
+# V3.5 Standard Zero-Liquidation Sizing & Leverage Default (6Y 2021-2026 Verified)
 # Single unified production standard:
-#   - Gold & Silver: Risk 2.5% · Leverage x8 (0 Liq · 2-Slot GC+SI Calmar 7.50)
-#   - Crypto Top-50: Risk 3.0% LONG / 2.5% SHORT · x2 BTC/ETH · x1.5 Altcoin (0 Liq) · SL Short 2.0x · Cap 10%
-#   - US Stocks 120: Risk 3.0% · Leverage x2 (0 Liq · Exness ETF Auto-Filter)
+#   - Gold & Silver: Risk 3.0% · Leverage x8 · Hawkish 0.40x · Carver ATR50x0.85
+#   - Crypto Top-50: Risk 3.0% LONG / 3.0% SHORT · x2 BTC/ETH · x1.5 Altcoin (0 Liq) · SL Short 2.0x · Cap 10%
+#   - US Stocks 120: Risk 3.0% · Leverage x2 · SlotCap 2.0x · Exness ETF Auto-Filter
 # ---------------------------------------------------------------------------
 
 DEFAULT_SIZING_PROFILE = "V31_STANDARD"
@@ -7044,7 +7036,7 @@ def handle_telegram_command(
     """
     Zero-Trust 2-Way Telegram Bot Command Handler.
     Strictly enforces `str(chat_id) == saved_chat_id`; rejects all other senders silently.
-    Supported commands: /help, /start, /status, /pos, /pnl, /rebal, /pause, /resume
+    Supported commands: /help, /start, /status, /pos, /pnl, /vn, /rebal, /pause, /resume
     """
     from bot_scheduler import get_scheduler_status, set_scheduler_enabled
     from bot_storage import get_user_telegram_credentials
@@ -7090,7 +7082,7 @@ def handle_telegram_command(
         an = build_live_analytics(user_id, days=30, zone="LIVE" if live_a else "ALL", now_dt=dt)
         vps = an["vps_health"]
         lines = [
-            f"<b>📡 TRẠNG THÁI HỆ THỐNG BOT V3.5</b>",
+            f"<b>📡 TRẠNG THÁI HỆ THỐNG BOT V3.6</b>",
             f"⏱ Giờ VN: <code>{_fmt_vn_time(dt)}</code>",
             f"⚙️ Auto 24/7: <b>{'🟢 ĐANG BẬT' if sched.get('enabled') else '⏸ ĐANG TẠM DỪNG'}</b>",
         ]
@@ -7377,12 +7369,12 @@ def evaluate_vn_holdings(
             is_today_eod_closed = (vn_now.hour * 60 + vn_now.minute) >= (14 * 60 + 45)
             d_closed = d if is_today_eod_closed else d[d["dstr"] < vn_today]
 
-            since_df = d[d["dstr"] >= buy_date]
+            since_df = d_closed[d_closed["dstr"] >= buy_date] if (inject_ohlcv is None and len(d_closed) > 0) else d[d["dstr"] >= buy_date]
             after_df = d[d["dstr"] > buy_date]
             sessions_after_buy = int(len(after_df))
             if len(since_df) > 0:
                 hist_peak = float(since_df["high"].max())
-                peak_price = round(max(peak_price, hist_peak, cur_price), 3)
+                peak_price = round(max(peak_price, hist_peak, cur_price if (inject_ohlcv is not None or is_today_eod_closed) else peak_price), 3)
             else:
                 peak_price = round(max(peak_price, cur_price), 3)
 
@@ -7619,7 +7611,7 @@ def evaluate_vn_holdings(
 
 def format_vn_holdings_telegram_html(eval_res: Dict[str, Any], only_actionable: bool = False) -> str:
     """Formats the VN Stock Exit Assistant report cleanly for Telegram HTML (strictly HTML-escaped!)."""
-    import html as _html
+    _html = html
     vni = eval_res.get("vni_regime") or {}
     sm = eval_res.get("summary") or {}
     holdings = eval_res.get("open_holdings") or []

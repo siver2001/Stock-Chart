@@ -551,8 +551,13 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
         if "STOCH_RSI" in names:
             lo = rsi14.rolling(14, min_periods=14).min()
             hi = rsi14.rolling(14, min_periods=14).max()
-            stoch = np.where((hi - lo) > 0, (rsi14 - lo) / (hi - lo) * 100.0, 50.0)
-            k = pd.Series(stoch, index=df.index).rolling(3, min_periods=3).mean()
+            valid_sr = lo.notna() & hi.notna()
+            stoch_arr = np.full(n, np.nan, dtype=float)
+            diff_sr = (hi - lo).to_numpy(dtype=float)
+            num_sr = (rsi14 - lo).to_numpy(dtype=float)
+            vm_sr = valid_sr.to_numpy(dtype=bool)
+            stoch_arr[vm_sr] = np.where(diff_sr[vm_sr] > 0, num_sr[vm_sr] / np.where(diff_sr[vm_sr] > 0, diff_sr[vm_sr], 1.0) * 100.0, 50.0)
+            k = pd.Series(stoch_arr, index=df.index).rolling(3, min_periods=3).mean()
             d = k.rolling(3, min_periods=3).mean()
             signals["STOCH_RSI"] = _pack(
                 (k > d) & (k < 80.0),
@@ -578,9 +583,9 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
     if "STC" in names:
         macd = calc_ema(close_s, 23) - calc_ema(close_s, 50)
         m_arr = macd.to_numpy(dtype=float)
-        f1 = np.zeros(n)
-        pf = np.zeros(n)
-        f2 = np.zeros(n)
+        f1 = np.full(n, np.nan)
+        pf = np.full(n, np.nan)
+        f2 = np.full(n, np.nan)
         pff = np.full(n, np.nan)
         length = 10
         factor = 0.5
@@ -592,12 +597,17 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
             if len(win_valid) == 0:
                 continue
             lo, hi = np.min(win_valid), np.max(win_valid)
-            f1[i] = ((m_arr[i] - lo) / (hi - lo) * 100.0) if hi > lo else f1[i - 1]
-            pf[i] = pf[i - 1] + factor * (f1[i] - pf[i - 1]) if i > 0 else f1[i]
+            prev_f1 = f1[i - 1] if (i > 0 and not np.isnan(f1[i - 1])) else 0.0
+            f1[i] = ((m_arr[i] - lo) / (hi - lo) * 100.0) if hi > lo else prev_f1
+            pf[i] = (pf[i - 1] + factor * (f1[i] - pf[i - 1])) if (i > 0 and not np.isnan(pf[i - 1])) else f1[i]
             pf_win = pf[i - length + 1 : i + 1]
-            lo2, hi2 = np.min(pf_win), np.max(pf_win)
-            f2[i] = ((pf[i] - lo2) / (hi2 - lo2) * 100.0) if hi2 > lo2 else f2[i - 1]
-            prev = f2[i] if np.isnan(pff[i - 1]) else pff[i - 1]
+            pf_valid = pf_win[~np.isnan(pf_win)]
+            if len(pf_valid) == 0:
+                continue
+            lo2, hi2 = np.min(pf_valid), np.max(pf_valid)
+            prev_f2 = f2[i - 1] if (i > 0 and not np.isnan(f2[i - 1])) else 0.0
+            f2[i] = ((pf[i] - lo2) / (hi2 - lo2) * 100.0) if hi2 > lo2 else prev_f2
+            prev = f2[i] if (i == 0 or np.isnan(pff[i - 1])) else pff[i - 1]
             pff[i] = prev + factor * (f2[i] - prev)
         stc_s = pd.Series(pff, index=df.index)
         signals["STC"] = _pack(
@@ -741,8 +751,13 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
     if "KDJ" in names:
         ll9 = low_s.rolling(9, min_periods=9).min()
         hh9 = high_s.rolling(9, min_periods=9).max()
-        rsv = np.where((hh9 - ll9) > 0, (close_s - ll9) / (hh9 - ll9) * 100.0, 50.0)
-        k = pd.Series(rsv, index=df.index).ewm(alpha=1.0 / 3.0, adjust=False).mean()
+        valid_kdj = ll9.notna() & hh9.notna()
+        rsv_arr = np.full(n, np.nan, dtype=float)
+        diff_kdj = (hh9 - ll9).to_numpy(dtype=float)
+        num_kdj = (close_s - ll9).to_numpy(dtype=float)
+        vm_kdj = valid_kdj.to_numpy(dtype=bool)
+        rsv_arr[vm_kdj] = np.where(diff_kdj[vm_kdj] > 0, num_kdj[vm_kdj] / np.where(diff_kdj[vm_kdj] > 0, diff_kdj[vm_kdj], 1.0) * 100.0, 50.0)
+        k = pd.Series(rsv_arr, index=df.index).ewm(alpha=1.0 / 3.0, adjust=False).mean()
         d = k.ewm(alpha=1.0 / 3.0, adjust=False).mean()
         signals["KDJ"] = _pack((k > d) & (k < 80.0), (k < d) & (k > 30.0))
 
@@ -1033,9 +1048,10 @@ def compute_extra_indicator_signals(df: pd.DataFrame, indicator_names: list) -> 
 
     if "ALLIGATOR" in names:
         hl2 = (high_s + low_s) / 2.0
-        jaw = _rma(hl2, 13)
-        teeth = _rma(hl2, 8)
-        lips = _rma(hl2, 5)
+        # Standard Bill Williams causal forward offsets (+8/+5/+3) using shift
+        jaw = _rma(hl2, 13).shift(8)
+        teeth = _rma(hl2, 8).shift(5)
+        lips = _rma(hl2, 5).shift(3)
         signals["ALLIGATOR"] = _pack((lips > teeth) & (teeth > jaw) & (close_s > lips), (lips < teeth) | (close_s < teeth))
 
     # --- 20 Community Sub-Pane Indicators ---

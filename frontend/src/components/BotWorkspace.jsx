@@ -315,6 +315,9 @@ function getMinCapitalGuidance(strategy, exchange) {
   if (s.includes('us_') || s.includes('stock')) {
     return 'Chuẩn tối ưu Cổ phiếu Mỹ (Exness MT5 · giữ nguyên x2 an toàn!): mở trần Blue-chip SlotCap 2.0× + López de Prado Meta-Bet-Sizing (±30%) + Market Breadth (>65% >EMA50) + Yang-Zhang 50/50 Blend + Thoát >High[-1] ($10k +49.5%/năm, DD -19.5%, Calmar 2.54, Sharpe 1.81 · LIVE $771 +47.1%/năm). 0.01 Lot = 1 CP; vốn ~$750+ vào mượt rổ 104+ mã thật.'
   }
+  if (s.includes('vn_') || ex.includes('PAPER')) {
+    return 'Chuẩn Cổ phiếu VN (0% Margin · T+2.5): VNI>MA50 + MA100 + 5CB(20p)≥3 + OBV + Z≤-1.5 · SL đóng cửa -7%, Khóa Hòa vốn +5%→+0.5%, Chandelier 2.0×ATR không trần TP (+13.1%/năm, PF 3.68, MaxDD -11.0%).'
+  }
   return 'Chuẩn tối ưu Vàng & Bạc (Exness MT5 · 0.01 Lot = 1 oz Vàng / 50 oz Bạc): x8 + Risk 3.0% + Khiên DXY/TNX 0.40× + Rob Carver ATR50 Floor + Anti-Chase ≤2.5ATR, giữ thả trôi sóng lớn (0 thanh lý, LIVE $1,250 +33.2%/năm, GC+SI +178%/năm)!'
 }
 
@@ -495,15 +498,17 @@ export default function BotWorkspace({
   const [eqZone, setEqZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST' | 'ALL'
   const [eqHoverIdx, setEqHoverIdx] = useState(null)
   const eqParamsRef = useRef({ days: 90, zone: 'AUTO' })
+  const loadSeqRef = useRef(0)
   eqParamsRef.current = { days: eqDays, zone: eqZone }
   const [accountsZone, setAccountsZone] = useState('TEST') // 'TEST' | 'LIVE' | 'ALL'
   const [creatingForLive, setCreatingForLive] = useState(false)
-  const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, onConfirm }
+  const [confirmDialog, setConfirmDialog] = useState(null) // { title, message, confirmLabel, danger, requirePin, onConfirm }
+  const [confirmCode, setConfirmCode] = useState('')
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [testResultModal, setTestResultModal] = useState(null) // { ok, accountName, environment, balance, available, openCount, withdrawWarning, message, tips }
   const [exnessGuideAcct, setExnessGuideAcct] = useState(null)
   const [balanceModalAcct, setBalanceModalAcct] = useState(null)
-  const [balanceForm, setBalanceForm] = useState({ action: 'DEPOSIT', amount_usd: '', note: '' })
+  const [balanceForm, setBalanceForm] = useState({ action: 'DEPOSIT', amount_usd: '', note: '', confirm_code: '' })
   const [balanceBusy, setBalanceBusy] = useState(false)
   const [mt5ModalAcct, setMt5ModalAcct] = useState(null)
   const [mt5ConfirmCode, setMt5ConfirmCode] = useState('')
@@ -515,6 +520,7 @@ export default function BotWorkspace({
   const [allocTotalUsd, setAllocTotalUsd] = useState('')
   const [allocExnessUsd, setAllocExnessUsd] = useState('')
   const [allocBinanceUsd, setAllocBinanceUsd] = useState('')
+  const [allocConfirmCode, setAllocConfirmCode] = useState('')
   const [allocPreview, setAllocPreview] = useState(null)
   const [allocBusy, setAllocBusy] = useState(false)
   const [ed25519PubKey, setEd25519PubKey] = useState('')
@@ -571,6 +577,7 @@ export default function BotWorkspace({
   }, [])
 
   const loadAllData = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     try {
       const [ov, sigRes, posRes, schRes, rbLive, rbTest, skRes] = await Promise.all([
         botGetOverview(),
@@ -581,6 +588,7 @@ export default function BotWorkspace({
         botGetRebalancePlan('TEST', 'GROWTH_30_40_30').catch(() => null),
         botListSavedKeys().catch(() => ({ saved_keys: [] })),
       ])
+      if (seq !== loadSeqRef.current) return
       setOverview(ov)
       if (ov?.storage) setStorageStatus(ov.storage)
       setSignals(sigRes.signals || [])
@@ -605,6 +613,7 @@ export default function BotWorkspace({
         botGetAnalytics(curEqDays, resolvedZ).catch(() => null),
         botListVnHoldings().catch(() => null),
       ])
+      if (seq !== loadSeqRef.current) return
       if (eqRes) setEquityCurve(eqRes)
       if (anRes) setLiveAnalytics(anRes)
       if (vnRes) setVnHoldingsData(vnRes)
@@ -612,6 +621,7 @@ export default function BotWorkspace({
         setPositions(posRes.positions || [])
       }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return
       if (err?.response?.status === 401) {
         setBotToken('')
         setUser(null)
@@ -1044,7 +1054,7 @@ export default function BotWorkspace({
         max_funding_rate_8h: Number(editingAcct.max_funding_rate_8h),
         daily_max_loss_pct: Number(editingAcct.daily_max_loss_pct),
         max_dd_pct: Number(editingAcct.max_dd_pct),
-        circuit_breaker_reason: '',
+        ...(editingAcct.clear_circuit_breaker ? { circuit_breaker_reason: '' } : {}),
         confirm_code: editingAcct.confirm_code || undefined,
       })
       const saved = res?.account
@@ -1086,13 +1096,16 @@ export default function BotWorkspace({
   }
 
   const handleDeleteAcct = (acct) => {
+    const needPin = isLiveWallet(acct) && Boolean(user?.totp_enabled || user?.pin_configured)
+    setConfirmCode('')
     setConfirmDialog({
       title: 'Xóa tài khoản Bot?',
       message: `Bạn có chắc muốn xóa tài khoản "${acct.name}" khỏi danh sách? Cấu hình ví sẽ bị xóa, nhưng API Key Binance đã lưu trong Kho Key tái sử dụng vẫn được giữ an toàn (AES-256-GCM) để bạn dùng lại cho ví mới.`,
       confirmLabel: 'Xóa tài khoản',
       danger: true,
-      onConfirm: async () => {
-        await botDeleteAccount(acct.id)
+      requirePin: needPin,
+      onConfirm: async (pin) => {
+        await botDeleteAccount(acct.id, pin)
         await loadAllData()
         notifyToast('info', `Đã xóa tài khoản ${acct.name} (API Key trong Kho Key vẫn được giữ lại để dùng sau).`)
       },
@@ -1191,13 +1204,16 @@ export default function BotWorkspace({
   }
 
   const handleDeleteVault = (acct) => {
+    const needPin = isLiveWallet(acct) && Boolean(user?.totp_enabled || user?.pin_configured)
+    setConfirmCode('')
     setConfirmDialog({
       title: 'Gỡ API Key khỏi ví này?',
       message: `Gỡ API Key đang gắn trên ví "${acct.name}"? Ví sẽ không đặt lệnh sàn nữa, nhưng bản sao mã hóa trong Kho Key tái sử dụng vẫn được giữ an toàn để bạn gắn lại 1 chạm bất cứ lúc nào.`,
       confirmLabel: 'Gỡ khỏi ví',
       danger: true,
-      onConfirm: async () => {
-        await botDeleteCredentials(acct.id)
+      requirePin: needPin,
+      onConfirm: async (pin) => {
+        await botDeleteCredentials(acct.id, pin)
         await loadAllData()
         notifyToast('info', 'Đã gỡ API Key khỏi ví (bản sao trong Kho Key vẫn được giữ lại).')
       },
@@ -1298,6 +1314,7 @@ export default function BotWorkspace({
         action: balanceForm.action,
         amount_usd: amt,
         note: balanceForm.note.trim(),
+        confirm_code: balanceForm.confirm_code?.trim() || undefined,
       })
       if (res.account) {
         setOverview((prev) =>
@@ -1307,7 +1324,7 @@ export default function BotWorkspace({
         )
       }
       setBalanceModalAcct(null)
-      setBalanceForm({ action: 'DEPOSIT', amount_usd: '', note: '' })
+      setBalanceForm({ action: 'DEPOSIT', amount_usd: '', note: '', confirm_code: '' })
       await loadAllData()
       notifyToast('success', res.message || 'Đã cập nhật số dư vốn thành công!')
     } catch (err) {
@@ -1333,6 +1350,7 @@ export default function BotWorkspace({
         allocation_mode: mode,
         sync_first: syncFirst,
         apply_changes: apply,
+        ...(apply && zone === 'LIVE' && allocConfirmCode.trim() ? { confirm_code: allocConfirmCode.trim() } : {}),
       }
       if (mode === 'CUSTOM_TOTAL' && Number(total) > 0) {
         payload.total_capital_usd = Number(total)
@@ -1350,6 +1368,7 @@ export default function BotWorkspace({
       }
       if (apply) {
         setAllocModalOpen(false)
+        setAllocConfirmCode('')
         await loadAllData()
         notifyToast('success', res.message || 'Đã tự động chia vốn tối ưu vào các ví!')
       }
@@ -1367,6 +1386,7 @@ export default function BotWorkspace({
     setAllocExnessUsd('')
     setAllocBinanceUsd('')
     setAllocTotalUsd('')
+    setAllocConfirmCode('')
     setAllocModalOpen(true)
     runAutoAllocate({ zone: z, mode: 'SYNCED_PER_EXCHANGE', exness: '', binance: '', total: '', syncFirst: true, apply: false })
   }
@@ -1397,13 +1417,16 @@ export default function BotWorkspace({
   }
 
   const handleRevokeMt5Token = (acct) => {
+    const needPin = isLiveWallet(acct) && Boolean(user?.totp_enabled || user?.pin_configured)
+    setConfirmCode('')
     setConfirmDialog({
       title: 'Thu hồi Token Cầu nối Exness MT5?',
       message: `EA MT5 đang chạy trên ví "${acct.name}" sẽ mất kết nối ngay lập tức và toàn bộ lệnh đang chờ sẽ bị hủy.`,
       confirmLabel: 'Thu hồi Token',
       danger: true,
-      onConfirm: async () => {
-        const res = await botRevokeMt5Token(acct.id)
+      requirePin: needPin,
+      onConfirm: async (pin) => {
+        const res = await botRevokeMt5Token(acct.id, pin)
         setMt5GeneratedToken('')
         if (res.account) setMt5ModalAcct(res.account)
         await loadAllData()
@@ -1432,6 +1455,23 @@ export default function BotWorkspace({
 
   const handleToggleScheduler = async () => {
     const next = !(scheduler?.enabled ?? true)
+    const needPin = Boolean(user?.totp_enabled || user?.pin_configured)
+    if (needPin) {
+      setConfirmCode('')
+      setConfirmDialog({
+        title: next ? 'Bật quét tự động 24/7?' : 'Tạm tắt quét tự động 24/7?',
+        message: next ? 'Bot sẽ tiếp tục quét nến và khớp lệnh tự động.' : 'Bot sẽ dừng mở lệnh mới (các SL/TP đã đặt trên sàn vẫn giữ nguyên).',
+        confirmLabel: next ? 'Bật Auto 24/7' : 'Tắt Auto 24/7',
+        danger: !next,
+        requirePin: true,
+        onConfirm: async (pin) => {
+          const res = await botToggleScheduler(next, pin)
+          setScheduler(res.scheduler)
+          notifyToast('info', next ? 'Đã BẬT quét tự động 24/7 theo giờ đóng nến!' : 'Đã TẠM TẮT quét tự động 24/7.')
+        },
+      })
+      return
+    }
     try {
       const res = await botToggleScheduler(next)
       setScheduler(res.scheduler)
@@ -1441,15 +1481,23 @@ export default function BotWorkspace({
     }
   }
 
-  const handleClosePosition = async (pos) => {
-    try {
-      const res = await botClosePosition(pos.id)
-      await loadAllData()
-      await loadSecondaryTab('positions')
-      notifyToast('success', `Đã đóng lệnh ${pos.side} ${pos.symbol} (${fmtUsd(res.closed?.realized_pnl_usd, true)}).`)
-    } catch (err) {
-      notifyToast('error', extractApiError(err))
-    }
+  const handleClosePosition = (pos) => {
+    const acctMatch = (overview?.accounts || []).find((a) => a.id === pos.account_id)
+    const needPin = Boolean(acctMatch && isLiveWallet(acctMatch) && (user?.totp_enabled || user?.pin_configured))
+    setConfirmCode('')
+    setConfirmDialog({
+      title: `Đóng tay lệnh ${pos.side} ${pos.symbol}?`,
+      message: `Xác nhận đóng ngay vị thế ${pos.side} ${pos.symbol} (${pos.account_name || ''}) ở giá thị trường hiện tại?`,
+      confirmLabel: 'Đóng vị thế',
+      danger: true,
+      requirePin: needPin,
+      onConfirm: async (pin) => {
+        const res = await botClosePosition(pos.id, pin)
+        await loadAllData()
+        await loadSecondaryTab('positions')
+        notifyToast('success', `Đã đóng lệnh ${pos.side} ${pos.symbol} (${fmtUsd(res.closed?.realized_pnl_usd, true)}).`)
+      },
+    })
   }
 
   const handleConfirmPanic = async (e) => {
@@ -1713,8 +1761,12 @@ export default function BotWorkspace({
       'PnL_USD', 'PnL_Pct', 'Phi_USD', 'Funding_USD', 'MoLuc', 'DongLuc', 'LyDoDong',
     ]
     const esc = (v) => {
-      const s = String(v ?? '').replace(/"/g, '""')
-      return /[",\n]/.test(s) ? `"${s}"` : s
+      let s = String(v ?? '')
+      if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) {
+        s = "'" + s
+      }
+      s = s.replace(/"/g, '""')
+      return /[",\n\r]/.test(s) ? `"${s}"` : s
     }
     const csvLines = [
       headers.join(','),
@@ -1745,7 +1797,7 @@ export default function BotWorkspace({
     setTgWebhookBusy(true)
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : ''
-      const res = await botSetupTelegramWebhook(enable, origin)
+      const res = await botSetupTelegramWebhook(enable, origin, tgForm?.confirm_code?.trim() || '')
       notifyToast('success', res.message || (enable ? 'Đã bật Webhook 2 chiều!' : 'Đã tắt Webhook.'))
     } catch (err) {
       notifyToast('error', extractApiError(err, 'Không thể cập nhật Webhook Telegram.'))
@@ -1823,14 +1875,19 @@ export default function BotWorkspace({
     }
   }
 
-  const handleDeleteVnHolding = async (item) => {
-    try {
-      const res = await botDeleteVnHolding(item.id)
-      if (res?.data) setVnHoldingsData(res.data)
-      notifyToast('info', `Đã xóa ${item.symbol} khỏi danh sách theo dõi VN.`)
-    } catch (err) {
-      notifyToast('error', extractApiError(err, 'Không thể xóa mã VN.'))
-    }
+  const handleDeleteVnHolding = (item) => {
+    setConfirmCode('')
+    setConfirmDialog({
+      title: `Xóa mã VN ${item.symbol}?`,
+      message: `Xóa ${item.symbol} khỏi danh sách theo dõi Trợ lý Cổ phiếu VN?`,
+      confirmLabel: 'Xóa mã',
+      danger: true,
+      onConfirm: async () => {
+        const res = await botDeleteVnHolding(item.id)
+        if (res?.data) setVnHoldingsData(res.data)
+        notifyToast('info', `Đã xóa ${item.symbol} khỏi danh sách theo dõi VN.`)
+      },
+    })
   }
 
   const handleSendVnTelegram = async () => {
@@ -4346,7 +4403,7 @@ export default function BotWorkspace({
                     </label>
                     <label className="tv-bot-field">
                       <span>Khối lượng (cổ phiếu)</span>
-                      <input required type="number" step="100" min="1" placeholder="1000" value={vnForm.qty} onChange={(e) => setVnForm((p) => ({ ...p, qty: e.target.value }))} />
+                      <input required type="number" step="100" min="100" placeholder="1000" value={vnForm.qty} onChange={(e) => setVnForm((p) => ({ ...p, qty: e.target.value }))} />
                     </label>
                     <label className="tv-bot-field">
                       <span>Ngày mua (đếm T+2.5 &amp; Đỉnh)</span>
@@ -5841,7 +5898,7 @@ export default function BotWorkspace({
                 <span>Mã PIN hoặc 2FA xác nhận lưu Key</span>
                 <input
                   type="password"
-                  required
+                  required={Boolean(vaultForm.api_key || vaultForm.api_secret)}
                   placeholder="Nhập PIN hoặc mã 6 số 2FA"
                   value={vaultForm.confirm_code}
                   onChange={(e) => setVaultForm((p) => ({ ...p, confirm_code: e.target.value }))}
@@ -5946,24 +6003,36 @@ export default function BotWorkspace({
             <p className="tv-bot-muted" style={{ fontSize: 13.5, lineHeight: 1.55, margin: '4px 0 14px 0' }}>
               {confirmDialog.message}
             </p>
+            {confirmDialog.requirePin && (
+              <label className="tv-bot-field" style={{ marginBottom: 12 }}>
+                <span>Mã PIN hoặc 6 số 2FA xác nhận</span>
+                <input
+                  type="password"
+                  placeholder="Nhập PIN hoặc mã 2FA"
+                  value={confirmCode}
+                  onChange={(e) => setConfirmCode(e.target.value)}
+                />
+              </label>
+            )}
             <div className="tv-bot-modal-foot">
               <button
                 type="button"
                 className="tv-bot-ghost-btn"
                 disabled={confirmBusy}
-                onClick={() => setConfirmDialog(null)}
+                onClick={() => { setConfirmDialog(null); setConfirmCode('') }}
               >
                 Hủy bỏ
               </button>
               <button
                 type="button"
                 className={confirmDialog.danger ? 'tv-bot-panic-btn' : 'tv-bot-primary-btn compact'}
-                disabled={confirmBusy}
+                disabled={confirmBusy || (confirmDialog.requirePin && !confirmCode.trim())}
                 onClick={async () => {
                   setConfirmBusy(true)
                   try {
-                    await confirmDialog.onConfirm?.()
+                    await confirmDialog.onConfirm?.(confirmCode.trim())
                     setConfirmDialog(null)
+                    setConfirmCode('')
                   } catch (err) {
                     notifyToast('error', extractApiError(err))
                   } finally {
@@ -6186,6 +6255,18 @@ export default function BotWorkspace({
                 onChange={(e) => setBalanceForm((p) => ({ ...p, note: e.target.value }))}
               />
             </label>
+            {isLiveWallet(balanceModalAcct) && (user?.totp_enabled || user?.pin_configured) && (
+              <label className="tv-bot-field">
+                <span>Mã PIN hoặc 6 số 2FA xác nhận (ví LIVE)</span>
+                <input
+                  type="password"
+                  required
+                  placeholder="Nhập PIN hoặc mã 2FA"
+                  value={balanceForm.confirm_code || ''}
+                  onChange={(e) => setBalanceForm((p) => ({ ...p, confirm_code: e.target.value }))}
+                />
+              </label>
+            )}
             <div className="tv-bot-modal-foot">
               <button type="button" className="tv-bot-ghost-btn" disabled={balanceBusy} onClick={() => setBalanceModalAcct(null)}>
                 Hủy
@@ -6466,6 +6547,17 @@ export default function BotWorkspace({
               </div>
             )}
 
+            {allocZone === 'LIVE' && (user?.totp_enabled || user?.pin_configured) && (
+              <label className="tv-bot-field" style={{ marginBottom: 10 }}>
+                <span>Mã PIN hoặc 6 số 2FA xác nhận áp dụng khu vực LIVE</span>
+                <input
+                  type="password"
+                  placeholder="Nhập PIN hoặc mã 2FA trước khi bấm Áp dụng"
+                  value={allocConfirmCode}
+                  onChange={(e) => setAllocConfirmCode(e.target.value)}
+                />
+              </label>
+            )}
             <div className="tv-bot-modal-foot">
               <button type="button" className="tv-bot-ghost-btn" disabled={allocBusy} onClick={() => setAllocModalOpen(false)}>
                 Đóng
@@ -6473,7 +6565,7 @@ export default function BotWorkspace({
               <button
                 type="button"
                 className="tv-bot-primary-btn compact"
-                disabled={allocBusy || !allocPreview || Number(allocPreview?.effective?.total_usd || 0) <= 0}
+                disabled={allocBusy || !allocPreview || Number(allocPreview?.effective?.total_usd || 0) <= 0 || (allocZone === 'LIVE' && (user?.totp_enabled || user?.pin_configured) && !allocConfirmCode.trim())}
                 onClick={() => runAutoAllocate({ syncFirst: false, apply: true })}
               >
                 <span>{allocBusy ? 'Đang áp dụng...' : '✅ Áp dụng chia vốn vào ví ngay'}</span>

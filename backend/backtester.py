@@ -249,7 +249,7 @@ def run_backtest(
         g_ww = (ww_wave == 1)
         core5_cnt = g_macd.astype(int) + g_ww.astype(int) + g_boll.astype(int) + g_sar.astype(int) + g_tsi.astype(int)
         core5_gate_mask = (
-            pd.Series(core5_cnt >= 4)
+            pd.Series(core5_cnt >= 3)
             .rolling(core5_win, min_periods=1)
             .max()
             .fillna(0)
@@ -461,7 +461,7 @@ def run_backtest(
                 # V3.6 VN Sniper Exit: Peak High + BE@+5% (+0.5%) + Chandelier 2.0xATR + Close SL -7% (No TP cap)
                 if highs[i] > peak_price:
                     peak_price = highs[i]
-                if (i - entry_bar) >= min_hold_bars:
+                if (i - entry_bar + 1) >= min_hold_bars:
                     if closes[i] >= entry_price * 1.05:
                         vn_be_locked = True
                     base_sl = entry_price * (1.0 - (config.stop_loss_pct if config.stop_loss_pct > 0 else 0.07))
@@ -488,7 +488,7 @@ def run_backtest(
                 if cur_peak_ref > peak_price:
                     peak_price = cur_peak_ref
 
-                if (i - entry_bar) >= min_hold_bars:
+                if (i - entry_bar + 1) >= min_hold_bars:
                     if atr_sl_mult > 0 and entry_atr > 0:
                         sl_price = max(0.0, entry_price - atr_sl_mult * entry_atr)
                     else:
@@ -533,7 +533,7 @@ def run_backtest(
             if config.exit_mode == "chandelier_2atr":
                 if lows[i] < trough_price:
                     trough_price = lows[i]
-                if (i - entry_bar) >= min_hold_bars:
+                if (i - entry_bar + 1) >= min_hold_bars:
                     if closes[i] <= entry_price * 0.95:
                         vn_be_locked = True
                     base_sl = entry_price * (1.0 + (config.stop_loss_pct if config.stop_loss_pct > 0 else 0.07))
@@ -560,7 +560,7 @@ def run_backtest(
                 if cur_trough_ref < trough_price:
                     trough_price = cur_trough_ref
 
-                if (i - entry_bar) >= min_hold_bars:
+                if (i - entry_bar + 1) >= min_hold_bars:
                     if atr_sl_mult > 0 and entry_atr > 0:
                         sl_price = entry_price + atr_sl_mult * entry_atr
                     else:
@@ -868,7 +868,7 @@ def run_backtest(
                     pending_close = False
         elif pos_side == 1 and sell_signal:
             if config.execution_mode == "same_close":
-                if (i - entry_bar) >= min_hold_bars:
+                if (i - entry_bar + 1) >= min_hold_bars:
                     _execute_close(i, closes[i], sell_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
             elif (not pending_close) and (i - entry_bar + 1) >= min_hold_bars:
@@ -877,7 +877,7 @@ def run_backtest(
                 pending_open_side = 0
         elif pos_side == -1 and short_exit_signal:
             if config.execution_mode == "same_close":
-                if (i - entry_bar) >= min_hold_bars:
+                if (i - entry_bar + 1) >= min_hold_bars:
                     _execute_close(i, closes[i], short_exit_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
             elif (not pending_close) and (i - entry_bar + 1) >= min_hold_bars:
@@ -935,13 +935,27 @@ def run_backtest(
     except (OverflowError, ValueError):
         cagr_pct = total_return_pct
 
-    # Daily Returns & Sharpe Ratio (annualized, Rf = 0; strip +/-inf from zero-equity transitions)
+    # Annualized Sharpe Ratio (Rf = 0; dynamically scaled by actual bar cadence & market calendar!)
     daily_ret = eq_series.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
     sharpe = 0.0
     if len(daily_ret) > 1:
         ret_std = float(daily_ret.std())
         if math.isfinite(ret_std) and ret_std > 0:
-            sharpe_raw = float((daily_ret.mean() / ret_std) * math.sqrt(252))
+            ann_bars = 365.0 if is_global else 252.0
+            if len(ts_arr) >= 3:
+                diffs_ms = np.diff(ts_arr[warmup:])
+                pos_diffs = diffs_ms[diffs_ms > 0]
+                if len(pos_diffs) > 0:
+                    med_days = float(np.median(pos_diffs)) / 86_400_000.0
+                    if med_days > 0:
+                        if med_days < 0.8:
+                            bars_per_day = min(1440.0, 1.0 / med_days)
+                            ann_bars = (365.0 if is_global else 252.0) * bars_per_day
+                        elif med_days >= 5.0:
+                            ann_bars = max(12.0, 365.25 / med_days)
+                        else:
+                            ann_bars = 365.0 if is_global else 252.0
+            sharpe_raw = float((daily_ret.mean() / ret_std) * math.sqrt(ann_bars))
             if math.isfinite(sharpe_raw):
                 sharpe = sharpe_raw
 

@@ -620,7 +620,7 @@ export function getPricePrecision(symbol = '', samplePrice = null) {
     if (s.includes('XAU') || s.includes('XAG')) return 2
     if (s.includes('JPY') || s.includes('KRW')) return 3
     if (s.includes('VND')) return 0
-    return hasPrice && p < 20 ? 4 : 4
+    return 4
   }
   if (hasPrice && p < 1) return 4
   return 2

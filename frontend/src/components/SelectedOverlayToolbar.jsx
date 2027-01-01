@@ -12,6 +12,7 @@ const FALLBACK_OVERLAY_LABELS = {
   fibonacciLine: 'Fibonacci thoái lui',
   fibExtension: 'Fibonacci mở rộng',
   priceChannelLine: 'Kênh giá song song',
+  rect: 'Hình chữ nhật',
   rectangle: 'Hình chữ nhật',
   circle: 'Hình tròn',
   triangle: 'Hình tam giác',

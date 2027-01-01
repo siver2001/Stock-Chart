@@ -920,6 +920,9 @@ export default function App() {
       if (prevJson === nextJson && prevJson !== null) {
         return
       }
+      try {
+        localStorage.setItem(`${storageKey}_updated_at`, String(Date.now()))
+      } catch {}
 
       if (isCloudEnabled()) {
         // 1. Instant Realtime Broadcast to other open devices (~120ms debounce)
@@ -1056,9 +1059,17 @@ export default function App() {
               if (cloudData && Array.isArray(cloudData.overlays)) {
                 const cloudJson = JSON.stringify(cloudData.overlays)
                 const localJson = JSON.stringify(list || [])
-                // Nếu Cloud có nét vẽ và khác với bản lưu local hiện tại
-                if (cloudData.overlays.length > 0 && cloudJson !== localJson) {
+                let localUpdatedAt = 0
+                try {
+                  localUpdatedAt = Number(localStorage.getItem(`${storageKey}_updated_at`) || 0)
+                } catch {}
+                const cloudUpdatedAt = cloudData.updatedAt ? Date.parse(cloudData.updatedAt) : 0
+                const cloudIsNewer = !localUpdatedAt || (Number.isFinite(cloudUpdatedAt) && cloudUpdatedAt > localUpdatedAt)
+                if (cloudJson !== localJson && cloudIsNewer && (cloudData.overlays.length > 0 || (localUpdatedAt > 0 && cloudUpdatedAt > localUpdatedAt))) {
                   localStorage.setItem(storageKey, cloudJson)
+                  if (Number.isFinite(cloudUpdatedAt) && cloudUpdatedAt > 0) {
+                    localStorage.setItem(`${storageKey}_updated_at`, String(cloudUpdatedAt))
+                  }
                   if (activeSymbolRef.current.toUpperCase() === sym.toUpperCase()) {
                     renderOverlaysOnChart(cloudData.overlays, sym)
                   }
@@ -1618,7 +1629,7 @@ export default function App() {
       if (isCloudEnabled()) {
         fetchChartSettingsCloud()
           .then((cloudSettings) => {
-            if (!cloudSettings) return
+            if (!cloudSettings || !chartRef.current || initReqId !== switchRequestIdRef.current) return
             applyCloudFavoriteDrawingTools(cloudSettings, true)
             const rawLocal = localStorage.getItem(STORAGE_KEYS.ACTIVE_INDICATORS)
             let hasValidLocal = false

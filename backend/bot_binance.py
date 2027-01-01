@@ -39,13 +39,17 @@ _EXCHANGE_INFO_CACHE: Dict[str, Dict[str, Any]] = {}
 _EXCHANGE_INFO_TTL_SEC = 3600.0
 _PREFERRED_TESTNET_BASE: Dict[str, str] = {}
 _TIME_OFFSET_MS: Dict[str, int] = {}
+_STATE_LOCK = threading.Lock()
 
 
 def _base_url_for_mode(mode: str, account_id: str = "") -> str:
     if str(mode or "").upper() == "LIVE":
         return LIVE_FAPI_BASE
-    if account_id and account_id in _PREFERRED_TESTNET_BASE:
-        return _PREFERRED_TESTNET_BASE[account_id]
+    if account_id:
+        with _STATE_LOCK:
+            pref = _PREFERRED_TESTNET_BASE.get(account_id)
+        if pref:
+            return pref
     return DEMO_FAPI_BASE
 
 
@@ -128,21 +132,35 @@ def _extract_fill_price(res: Any, *fallbacks: Any) -> float:
     return _first_pos_float(*fallbacks)
 
 
+def _is_protective_stop_order(o: Dict[str, Any]) -> bool:
+    otype = str(o.get("orderType") or o.get("type") or "").upper()
+    if "STOP" not in otype:
+        return False
+    has_cp = "closePosition" in o
+    has_ro = "reduceOnly" in o
+    if has_cp or has_ro:
+        cp_true = str(o.get("closePosition", "")).lower() == "true"
+        ro_true = str(o.get("reduceOnly", "")).lower() == "true"
+        if not (cp_true or ro_true):
+            return False
+    return True
+
+
 def _get_active_stop_price(account_id: str, mode: str, symbol: str) -> float:
-    """Read-only lookup of current active STOP_MARKET price on Binance (Algo + classic) before cancelling."""
+    """Read-only lookup of current active protective STOP_MARKET price on Binance (Algo + classic) before cancelling."""
     sym = symbol.upper()
     a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
     if a_ok:
         a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
         for a in a_rows:
-            if "STOP" in str(a.get("orderType") or a.get("type") or "").upper():
+            if isinstance(a, dict) and _is_protective_stop_order(a):
                 sp = _first_pos_float(a.get("triggerPrice"), a.get("stopPrice"))
                 if sp > 0:
                     return sp
     o_ok, o_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
     if o_ok and isinstance(o_data, list):
         for o in o_data:
-            if "STOP" in str(o.get("type") or "").upper():
+            if isinstance(o, dict) and _is_protective_stop_order(o):
                 sp = _first_pos_float(o.get("stopPrice"))
                 if sp > 0:
                     return sp
@@ -205,8 +223,10 @@ def _signed_fapi(
         if force_time_sync:
             t_ok, t_data = _http_request(f"{base_url}/fapi/v1/time", method="GET", timeout=6)
             if t_ok and isinstance(t_data, dict) and t_data.get("serverTime"):
-                _TIME_OFFSET_MS[base_url] = int(t_data["serverTime"]) - int(time.time() * 1000)
-        offset = _TIME_OFFSET_MS.get(base_url, 0)
+                with _STATE_LOCK:
+                    _TIME_OFFSET_MS[base_url] = int(t_data["serverTime"]) - int(time.time() * 1000)
+        with _STATE_LOCK:
+            offset = _TIME_OFFSET_MS.get(base_url, 0)
         signed_qs = _sign_query(dict(params or {}), creds["api_secret"], time_offset_ms=offset)
         return _http_request(
             f"{base_url}{path}?{signed_qs}",
@@ -219,7 +239,8 @@ def _signed_fapi(
         ok, data = _call_once(primary_base, force_time_sync=True)
     if ok:
         if not is_live:
-            _PREFERRED_TESTNET_BASE[account_id] = primary_base
+            with _STATE_LOCK:
+                _PREFERRED_TESTNET_BASE[account_id] = primary_base
         return True, data
 
     # Auto-fallback between official Demo Trading (demo-fapi.binance.com) and legacy Testnet (testnet.binancefuture.com)
@@ -229,7 +250,8 @@ def _signed_fapi(
         if (not ok2) and isinstance(data2, dict) and data2.get("code") == -1021:
             ok2, data2 = _call_once(alt_base, force_time_sync=True)
         if ok2:
-            _PREFERRED_TESTNET_BASE[account_id] = alt_base
+            with _STATE_LOCK:
+                _PREFERRED_TESTNET_BASE[account_id] = alt_base
             return True, data2
     return False, data
 
@@ -238,8 +260,8 @@ def _signed_fapi(
 # Precision Rounding (LOT_SIZE & PRICE_FILTER)
 # ---------------------------------------------------------------------------
 
-def _get_symbol_filters(mode: str, symbol: str) -> Dict[str, Any]:
-    base = _base_url_for_mode(mode)
+def _get_symbol_filters(mode: str, symbol: str, account_id: str = "") -> Dict[str, Any]:
+    base = _base_url_for_mode(mode, account_id)
     sym_u = symbol.upper()
     now = time.time()
     fallback_flt: Dict[str, Any] = {
@@ -623,15 +645,25 @@ def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id
         _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/allOpenOrders", {"symbol": sym})
         return prev_stop_price
 
+    # CRITICAL: When keep_order_id == "__CANCEL_ALL_STOPS__" (SL trail / BE replacement),
+    # ONLY cancel protective STOP orders on BOTH Algo & classic books so resting TP orders stay alive!
+    stops_only = str(keep_order_id) == "__CANCEL_ALL_STOPS__"
     a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
     if a_ok:
         a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
         for a in a_rows:
+            if not isinstance(a, dict):
+                continue
             aid_str = str(a.get("algoId") or a.get("orderId") or "")
             a_type = str(a.get("orderType") or a.get("type") or "").upper()
+            is_stop = _is_protective_stop_order(a)
             sp = _first_pos_float(a.get("triggerPrice"), a.get("stopPrice"))
-            if "STOP" in a_type and sp > 0 and prev_stop_price <= 0:
+            if is_stop and sp > 0 and prev_stop_price <= 0:
                 prev_stop_price = sp
+            if stops_only and a_type not in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET"):
+                continue
+            if stops_only and not is_stop:
+                continue
             if aid_str and aid_str != str(keep_order_id):
                 d_ok, d_res = _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
                 if (not d_ok) and _is_transient_binance_error(d_res):
@@ -639,18 +671,20 @@ def _cancel_symbol_orders(account_id: str, mode: str, symbol: str, keep_order_id
                     _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/algoOrder", {"symbol": sym, "algoId": aid_str})
 
     # 2. Cancel classic open orders (legacy stops / unfilled limits)
-    # CRITICAL: When keep_order_id == "__CANCEL_ALL_STOPS__" (SL trail / BE replacement),
-    # ONLY cancel conditional STOP/TP orders so resting LIMIT reduceOnly TP1 stays alive!
-    stops_only = str(keep_order_id) == "__CANCEL_ALL_STOPS__"
     ok, orders = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
     if ok and isinstance(orders, list):
         for o in orders:
+            if not isinstance(o, dict):
+                continue
             oid = str(o.get("orderId", ""))
             otype = str(o.get("type", "")).upper()
+            is_stop = _is_protective_stop_order(o)
             sp = _first_pos_float(o.get("stopPrice"))
-            if "STOP" in otype and sp > 0 and prev_stop_price <= 0:
+            if is_stop and sp > 0 and prev_stop_price <= 0:
                 prev_stop_price = sp
-            if stops_only and otype not in ("STOP_MARKET", "STOP", "TAKE_PROFIT_MARKET", "TAKE_PROFIT"):
+            if stops_only and otype not in ("STOP_MARKET", "STOP", "TRAILING_STOP_MARKET"):
+                continue
+            if stops_only and not is_stop:
                 continue
             if oid and oid != str(keep_order_id):
                 d_ok, d_res = _signed_fapi(account_id, mode, "DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": oid})
@@ -723,19 +757,18 @@ def _poll_order_fill(
 
 
 def _has_active_stop_order(account_id: str, mode: str, symbol: str) -> Tuple[bool, str]:
-    """Checks whether Binance already holds an active STOP_MARKET order on `symbol`."""
+    """Checks whether Binance already holds an active protective STOP_MARKET order on `symbol`."""
     sym = symbol.upper()
     a_ok, a_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openAlgoOrders", {"symbol": sym})
     if a_ok:
         a_rows = a_data if isinstance(a_data, list) else (a_data.get("orders", []) if isinstance(a_data, dict) else [])
         for a in a_rows:
-            atype = str(a.get("orderType") or a.get("type") or "").upper()
-            if "STOP" in atype:
+            if isinstance(a, dict) and _is_protective_stop_order(a):
                 return True, str(a.get("algoId") or a.get("orderId") or "")
     o_ok, o_data = _signed_fapi(account_id, mode, "GET", "/fapi/v1/openOrders", {"symbol": sym})
     if o_ok and isinstance(o_data, list):
         for o in o_data:
-            if "STOP" in str(o.get("type") or "").upper():
+            if isinstance(o, dict) and _is_protective_stop_order(o):
                 return True, str(o.get("orderId") or "")
     return False, ""
 
@@ -1250,10 +1283,18 @@ def open_futures_position(
         if actual_sl_dist > 0:
             raw_tp1_p = (fill_price + tp1_r * actual_sl_dist) if side.upper() == "LONG" else (fill_price - tp1_r * actual_sl_dist)
             raw_tp1_q = exec_qty * min(0.9, max(0.1, tp1_frac))
-            # Leave non-dust remainder >= minQty for the Chandelier Runner
-            if raw_tp1_p > 0 and raw_tp1_q > 0 and (exec_qty - raw_tp1_q) >= float(flt.get("minQty") or 0.001):
+            tp1_q_rounded = float(Decimal(round_to_step(raw_tp1_q, str(flt.get("stepSize") or "0.001"))))
+            rem_after_tp1 = exec_qty - tp1_q_rounded
+            min_not_tp1 = float(flt.get("minNotional") or 5.0)
+            # Leave non-dust remainder >= minQty and >= minNotional for the Chandelier Runner
+            if (
+                raw_tp1_p > 0
+                and tp1_q_rounded >= float(flt.get("minQty") or 0.001)
+                and rem_after_tp1 >= float(flt.get("minQty") or 0.001)
+                and (rem_after_tp1 * fill_price) >= (min_not_tp1 * 1.02)
+            ):
                 tp1_ok, tp1_oid, tp1_rp, _ = place_reduce_only_limit_tp(
-                    account_id, mode, sym, side, raw_tp1_q, raw_tp1_p
+                    account_id, mode, sym, side, tp1_q_rounded, raw_tp1_p
                 )
                 if tp1_ok:
                     tp1_order_id = tp1_oid
@@ -1363,6 +1404,9 @@ def add_to_futures_position(
     if exec_qty <= 0:
         return {"ok": False, "error": f"Lệnh nhồi {sym} không khớp được khối lượng thực tế (executedQty=0)."}
     sl_ok = update_server_stop_loss(account_id, mode, sym, side_u, new_sl_price) if new_sl_price > 0 else True
+    if not sl_ok and new_sl_price > 0:
+        time.sleep(0.3)
+        sl_ok = update_server_stop_loss(account_id, mode, sym, side_u, new_sl_price)
     tp_updated = True
     if full_tp_price > 0:
         # Refresh resting LIMIT reduceOnly full-position TP to cover the expanded pyramided size (keeps STOP_MARKET alive!)
@@ -1373,7 +1417,7 @@ def add_to_futures_position(
         if tot_tp_qty > 0:
             tp_ok, _, _, _ = place_reduce_only_limit_tp(account_id, mode, sym, side_u, tot_tp_qty, full_tp_price)
             tp_updated = bool(tp_ok)
-    return {
+    out_pyr: Dict[str, Any] = {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
         "fill_price": fill_px,
@@ -1381,6 +1425,9 @@ def add_to_futures_position(
         "server_sl_updated": sl_ok,
         "tp_updated": tp_updated,
     }
+    if not sl_ok:
+        out_pyr["sl_warning"] = f"Đã nhồi {sym} nhưng CHƯA cập nhật được STOP_MARKET mới ({new_sl_price})!"
+    return out_pyr
 
 
 def execute_partial_tp_and_breakeven(
@@ -1476,13 +1523,19 @@ def execute_partial_tp_and_breakeven(
 
     # GUARD #6 — Cancel-Old-Before-New (avoids Binance -4130 duplicate closePosition=true rejection!) + rollback old SL on failure
     sl_ok = update_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
-    return {
+    if not sl_ok and new_be_sl_price > 0:
+        time.sleep(0.3)
+        sl_ok = update_server_stop_loss(account_id, mode, sym, position_side, new_be_sl_price)
+    out_pt: Dict[str, Any] = {
         "ok": True,
         "order_id": str(res.get("orderId", "")),
         "fill_price": _extract_fill_price(res),
         "executed_qty": pt_exec_qty,
         "server_be_sl_attached": sl_ok,
     }
+    if not sl_ok:
+        out_pt["sl_warning"] = f"Đã chốt từng phần {sym} nhưng CHƯA dời được STOP_MARKET về BE ({new_be_sl_price})!"
+    return out_pt
 
 
 def update_server_stop_loss(
@@ -1612,12 +1665,13 @@ def close_futures_position(
     remaining = float(close_qty)
     chunks: List[float] = []
     if mkt_max > 0 and remaining > mkt_max:
-        while remaining > 0 and len(chunks) < 10:
+        while remaining > 0 and len(chunks) < 50:
             slc = min(remaining, mkt_max)
             chunks.append(slc)
             remaining = max(0.0, remaining - slc)
     else:
         chunks = [remaining]
+        remaining = 0.0
 
     total_exec_q = 0.0
     total_exec_val = 0.0
@@ -1641,7 +1695,12 @@ def close_futures_position(
             ok, res = _fire_reduce_close(fresh_slc, retry_prefix="vnscr")
         if not ok:
             msg = res.get("msg") if isinstance(res, dict) else str(res)
-            return {"ok": False, "error": msg}
+            err_out: Dict[str, Any] = {"ok": False, "error": msg}
+            if total_exec_q > 0:
+                err_out["executed_qty"] = total_exec_q
+                err_out["fill_price"] = round(total_exec_val / total_exec_q, 8)
+                err_out["order_id"] = last_oid
+            return err_out
         if isinstance(res, dict):
             last_oid = str(res.get("orderId") or last_oid)
             eq = float(res.get("executedQty") or 0.0)
@@ -1652,19 +1711,30 @@ def close_futures_position(
         if idx_c + 1 < len(chunks):
             time.sleep(0.15)
 
-    if total_exec_q <= 0:
-        p_chk_ok, amt_rem = _get_exchange_position_amt(account_id, mode, sym)
-        if not (p_chk_ok and abs(amt_rem) <= 0):
-            return {
-                "ok": False,
-                "error": f"Lệnh đóng {sym} không xác nhận được khối lượng khớp (executedQty=0) — giữ nguyên SL bảo vệ!",
-            }
+    p_chk_ok, amt_rem = _get_exchange_position_amt(account_id, mode, sym)
+    if remaining > 0 or (p_chk_ok and abs(amt_rem) > 0):
+        # Position NOT fully flattened — keep STOP_MARKET alive to protect the remaining open quantity!
+        return {
+            "ok": False,
+            "error": (
+                f"Đóng vị thế {sym} CHƯA HẾT (còn lại "
+                f"{abs(amt_rem) if p_chk_ok else remaining:g}) — GIỮ NGUYÊN STOP_MARKET bảo vệ!"
+            ),
+            "executed_qty": total_exec_q,
+            "fill_price": round(total_exec_val / total_exec_q, 8) if total_exec_q > 0 else 0.0,
+            "order_id": last_oid,
+        }
+    if total_exec_q <= 0 and not (p_chk_ok and abs(amt_rem) <= 0):
+        return {
+            "ok": False,
+            "error": f"Lệnh đóng {sym} không xác nhận được khối lượng khớp (executedQty=0) — giữ nguyên SL bảo vệ!",
+        }
 
     _cancel_symbol_orders(account_id, mode, sym)
     return {
         "ok": True,
         "order_id": last_oid,
-        "fill_price": round(total_exec_val / total_exec_q, 6) if total_exec_q > 0 else 0.0,
+        "fill_price": round(total_exec_val / total_exec_q, 8) if total_exec_q > 0 else 0.0,
     }
 
 
@@ -1713,14 +1783,14 @@ def panic_close_all_on_exchange(account_id: str, mode: str) -> Dict[str, Any]:
     }
 
 
-def get_live_funding_rate(mode: str, symbol: str, fallback: float = 0.0) -> float:
+def get_live_funding_rate(mode: str, symbol: str, fallback: float = 0.0, account_id: str = "") -> float:
     """Fetches live 8h Binance Futures lastFundingRate for `symbol` (public endpoint, zero auth)."""
     sym = str(symbol or "").upper()
     if not is_binance_futures_symbol(sym):
         return float(fallback)
     try:
         ok, data = _http_request(
-            f"{_base_url_for_mode(mode)}/fapi/v1/premiumIndex?symbol={sym}",
+            f"{_base_url_for_mode(mode, account_id)}/fapi/v1/premiumIndex?symbol={sym}",
             method="GET",
             timeout=4,
         )
@@ -1742,6 +1812,7 @@ def get_rolling_funding_rate(
     symbol: str,
     periods: int = 9,
     fallback: float = 0.0,
+    account_id: str = "",
 ) -> Tuple[float, float]:
     """
     Fetches rolling N-period (default 9 × 8h = 3-day) Binance Futures funding rate average
@@ -1753,14 +1824,8 @@ def get_rolling_funding_rate(
         fb = float(fallback)
         return fb, fb
     n_per = max(1, min(int(periods or 9), 30))
-    cache_key = f"{str(mode or '').upper()}:{sym}:{n_per}"
-    now = time.time()
-    with _ROLLING_FUNDING_LOCK:
-        cached = _ROLLING_FUNDING_CACHE.get(cache_key)
-        if cached and (now - cached[0]) < 900.0:
-            return cached[1], cached[2]
-
-    base = _base_url_for_mode(mode)
+    base = _base_url_for_mode(mode, account_id)
+    cache_key = f"{base}:{sym}:{n_per}"
     urls = [f"{base}/fapi/v1/fundingRate?symbol={sym}&limit={n_per}"]
     if base != LIVE_FAPI_BASE:
         urls.append(f"{LIVE_FAPI_BASE}/fapi/v1/fundingRate?symbol={sym}&limit={n_per}")

@@ -864,7 +864,15 @@ pub extern "C" fn run_backtest_json(
     extra_ids_ptr: *const u8,
     extra_len: usize,
 ) -> i32 {
-    if n < 40 || ts_ptr.is_null() || cfg_ptr.is_null() {
+    if n < 40
+        || ts_ptr.is_null()
+        || open_ptr.is_null()
+        || high_ptr.is_null()
+        || low_ptr.is_null()
+        || close_ptr.is_null()
+        || vol_ptr.is_null()
+        || cfg_ptr.is_null()
+    {
         return -1;
     }
 
@@ -1275,13 +1283,10 @@ pub extern "C" fn run_backtest_json(
                 sell_reason = active_bears.iter().take(2).cloned().collect::<Vec<_>>().join(" + ");
             }
         } else if exit_mode == 3 {
-            // supertrend
+            // supertrend (exact parity with Python backtester.py: st_bear only)
             if st_bear {
                 sell_signal = true;
                 sell_reason = "SuperTrend Bearish (Đảo chiều)".to_string();
-            } else if use_macd && macd_bear {
-                sell_signal = true;
-                sell_reason = "MACD Bearish Cross".to_string();
             }
         } else if exit_mode == 4 {
             // squeeze
@@ -1402,13 +1407,14 @@ pub extern "C" fn run_backtest_json(
 
     let days_elapsed = ((ts_f[n - 1] - ts_f[0]) / (1000.0 * 86400.0)).max(1.0);
     let years = days_elapsed / 365.25;
-    let cagr_pct = if years > 0.05 && final_equity > 0.0 {
-        ((final_equity / initial_capital).powf(1.0 / years) - 1.0) * 100.0
+    let cagr_pct = if years > 0.05 && final_equity > 0.0 && initial_capital > 0.0 {
+        let raw_c = (((final_equity / initial_capital).ln() / years).exp() - 1.0) * 100.0;
+        if raw_c.is_finite() { raw_c } else { total_return_pct }
     } else {
         total_return_pct
     };
 
-    // Daily returns & Sharpe (pandas pct_change + std(ddof=1))
+    // Annualized Sharpe matching backtester.py (dynamic bar cadence & market calendar)
     let mut rets: Vec<f64> = Vec::with_capacity(n);
     for i in 1..n {
         if eq_vals[i - 1] != 0.0 {
@@ -1424,7 +1430,30 @@ pub extern "C" fn run_backtest_json(
         let var_r = rets.iter().map(|r| (r - mean_r) * (r - mean_r)).sum::<f64>() / ((rets.len() - 1) as f64);
         let std_r = var_r.sqrt();
         if std_r > 0.0 {
-            sharpe = (mean_r / std_r) * 252.0_f64.sqrt();
+            let mut ann_bars: f64 = if is_global { 365.0 } else { 252.0 };
+            if n > warmup + 3 {
+                let mut diffs: Vec<f64> = Vec::with_capacity(n - warmup);
+                for i in (warmup + 1)..n {
+                    let d = ts_f[i] - ts_f[i - 1];
+                    if d > 0.0 { diffs.push(d); }
+                }
+                if !diffs.is_empty() {
+                    diffs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let med_days = diffs[diffs.len() / 2] / 86_400_000.0;
+                    if med_days > 0.0 {
+                        if med_days < 0.8 {
+                            let bpd = (1.0 / med_days).min(1440.0);
+                            ann_bars = (if is_global { 365.0 } else { 252.0 }) * bpd;
+                        } else if med_days >= 5.0 {
+                            ann_bars = (365.25 / med_days).max(12.0);
+                        }
+                    }
+                }
+            }
+            let raw_sh = (mean_r / std_r) * ann_bars.sqrt();
+            if raw_sh.is_finite() {
+                sharpe = raw_sh;
+            }
         }
     }
 
@@ -1503,7 +1532,18 @@ pub extern "C" fn run_backtest_json(
         if idx > 0 {
             out.push(',');
         }
-        let escaped_reason = t.exit_reason.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut escaped_reason = String::with_capacity(t.exit_reason.len() + 8);
+        for ch in t.exit_reason.chars() {
+            match ch {
+                '\\' => escaped_reason.push_str("\\\\"),
+                '"' => escaped_reason.push_str("\\\""),
+                '\n' => escaped_reason.push_str("\\n"),
+                '\r' => escaped_reason.push_str("\\r"),
+                '\t' => escaped_reason.push_str("\\t"),
+                c if (c as u32) < 0x20 => { let _ = write!(escaped_reason, "\\u{:04x}", c as u32); }
+                c => escaped_reason.push(c),
+            }
+        }
         let _ = write!(
             out,
             "{{\"side\":\"LONG\",\"entry_time\":{},\"exit_time\":{},\"entry_date\":\"{}\",\"exit_date\":\"{}\",\"shares\":{},\"entry_price\":{},\"exit_price\":{},\"fees_and_tax\":{},\"net_pnl\":{},\"pnl_pct\":{},\"holding_bars\":{},\"exit_reason\":\"{}\"}}",
@@ -1537,7 +1577,11 @@ pub extern "C" fn run_backtest_json(
             fmt_num(closes[i], price_dec),
         );
     }
-    out.push_str("]}");
+    out.push_str("],\"is_global\":");
+    out.push_str(if is_global { "true" } else { "false" });
+    out.push_str(",\"currency\":\"");
+    out.push_str(if is_global { "USD" } else { "VND" });
+    out.push_str("\"}");
 
     unsafe {
         RESULT_BUF = out.into_bytes();

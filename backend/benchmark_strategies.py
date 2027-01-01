@@ -1208,8 +1208,9 @@ def simulate_monthly_rebalance(
     curves: List[Tuple[float, Dict[str, float]]],
     weights: Optional[Tuple[float, float, float]] = None,
     inv_vol_60d: bool = False,
+    daily_fixed_weight: bool = False,
 ) -> Dict[str, float]:
-    """Causal monthly cross-pillar rebalance or Bridgewater 60D Inverse-Volatility Risk Parity."""
+    """Causal monthly drifting cross-pillar rebalance (rebalances only on month boundaries) or 60D Inverse-Vol Risk Parity."""
     all_dates = sorted({d for _, c in curves for d in c.keys()})
     n_p = len(curves)
     vals = np.zeros((len(all_dates), n_p), dtype=float)
@@ -1223,6 +1224,8 @@ def simulate_monthly_rebalance(
     rets[1:] = (vals[1:] / np.maximum(vals[:-1], 1e-9)) - 1.0
 
     w_cur = np.array(weights if weights is not None else (0.30, 0.40, 0.30), dtype=float)
+    w_cur = w_cur / np.sum(w_cur)
+    alloc = float(init_total) * w_cur.copy()
     eq = float(init_total)
     out: Dict[str, float] = {}
     prev_ym = ""
@@ -1236,10 +1239,18 @@ def simulate_monthly_rebalance(
                 w_cur = rw / np.sum(rw)
             elif weights is not None:
                 w_cur = np.array(weights, dtype=float)
+                w_cur = w_cur / np.sum(w_cur)
+            if not daily_fixed_weight:
+                alloc = max(10.0, float(np.sum(alloc))) * w_cur.copy()
         prev_ym = ym
-        p_ret = float(np.dot(w_cur, rets[i]))
-        eq = max(10.0, eq * (1.0 + p_ret))
-        out[dt] = eq
+        if daily_fixed_weight:
+            p_ret = float(np.dot(w_cur, rets[i]))
+            eq = max(10.0, eq * (1.0 + p_ret))
+            out[dt] = eq
+        else:
+            alloc = np.maximum(0.0, alloc * (1.0 + rets[i]))
+            eq = max(10.0, float(np.sum(alloc)))
+            out[dt] = eq
     return out
 
 

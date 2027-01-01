@@ -70,12 +70,37 @@ export const vwapIndicator = {
   },
 
   calc: (dataList, indicator) => {
-    const [mult1 = 1.0] = indicator.calcParams
+    const [mult1 = 1.0, mult2 = 2.0] = indicator.calcParams || []
     let cumVol = 0
     let cumVwap = 0
     let cumVwapSq = 0
+    let prevBucket = null
+
+    let barStepMs = 86400000
+    if (dataList.length >= 3) {
+      const d1 = Number(dataList[1].timestamp || 0) - Number(dataList[0].timestamp || 0)
+      const d2 = Number(dataList[2].timestamp || 0) - Number(dataList[1].timestamp || 0)
+      const sample = d1 > 0 && d2 > 0 ? Math.min(d1, d2) : (d1 || d2 || 86400000)
+      barStepMs = sample
+    }
+    const mode = barStepMs < 43200000 ? 'day' : barStepMs < 5 * 86400000 ? 'month' : 'year'
+
+    const getBucket = (ts) => {
+      if (!ts) return null
+      const dt = new Date(Number(ts))
+      if (mode === 'day') return `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`
+      if (mode === 'month') return `${dt.getUTCFullYear()}-${dt.getUTCMonth()}`
+      return `${dt.getUTCFullYear()}`
+    }
 
     return dataList.map((bar) => {
+      const bucket = getBucket(bar.timestamp)
+      if (bucket !== null && prevBucket !== null && bucket !== prevBucket) {
+        cumVol = 0
+        cumVwap = 0
+        cumVwapSq = 0
+      }
+      prevBucket = bucket
       const vol = bar.volume || 0
       const typPrice = (bar.high + bar.low + bar.close) / 3
 
@@ -93,6 +118,8 @@ export const vwapIndicator = {
         vwap,
         upperBand1: vwap + mult1 * stdev,
         lowerBand1: vwap - mult1 * stdev,
+        upperBand2: vwap + mult2 * stdev,
+        lowerBand2: vwap - mult2 * stdev,
       }
     })
   },

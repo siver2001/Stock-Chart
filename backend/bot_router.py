@@ -18,8 +18,8 @@ import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from bot_engine import (
     REBALANCE_PROFILES,
@@ -205,6 +205,7 @@ class ChangePasswordRequest(BaseModel):
 
 
 class AccountCreateRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     name: str = Field(..., min_length=2, max_length=80)
     exchange: str = Field(default="FOREX_CFD")
     mode: str = Field(default="PAPER")
@@ -212,7 +213,7 @@ class AccountCreateRequest(BaseModel):
     direction: str = Field(default="BOTH")
     capital_usd: float = Field(default=7500.0, ge=10.0, le=10_000_000.0)
     sync_exchange_balance: bool = Field(default=True)
-    leverage: float = Field(default=8.0, ge=1.0, le=8.0)
+    leverage: float = Field(default=8.0, ge=1.0, le=10.0)
     risk_per_trade_pct: float = Field(default=2.5, ge=0.25, le=10.0)
     max_slots: int = Field(default=2, ge=1, le=15)
     max_same_dir_slots: int = Field(default=2, ge=1, le=15)
@@ -231,6 +232,7 @@ class AccountCreateRequest(BaseModel):
 
 
 class AccountUpdateRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     name: Optional[str] = Field(default=None, min_length=2, max_length=80)
     exchange: Optional[str] = None
     mode: Optional[str] = None
@@ -283,12 +285,15 @@ class ToggleLockRequest(BaseModel):
 
 
 class BalanceAdjustRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     action: str = Field(..., description="DEPOSIT | WITHDRAWAL | SET_BALANCE")
     amount_usd: float = Field(..., gt=0.0, le=10_000_000.0)
     note: Optional[str] = Field(default="")
+    confirm_code: Optional[str] = Field(default=None)
 
 
 class AutoAllocateRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     zone: str = Field(default="TEST", description="TEST | LIVE")
     allocation_mode: str = Field(default="SYNCED_PER_EXCHANGE", description="SYNCED_PER_EXCHANGE | CUSTOM_TOTAL")
     total_capital_usd: Optional[float] = Field(default=None, ge=0.0, le=10_000_000.0)
@@ -296,6 +301,7 @@ class AutoAllocateRequest(BaseModel):
     binance_total_usd: Optional[float] = Field(default=None, ge=0.0, le=10_000_000.0)
     sync_first: bool = Field(default=True)
     apply_changes: bool = Field(default=False)
+    confirm_code: Optional[str] = Field(default=None)
 
 
 class RebalanceProfileRequest(BaseModel):
@@ -314,6 +320,7 @@ class Mt5TokenRequest(BaseModel):
 
 
 class Mt5HeartbeatRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     broker: str = Field(default="")
     login: int = Field(default=0)
     is_demo: bool = Field(default=True)
@@ -328,6 +335,7 @@ class Mt5HeartbeatRequest(BaseModel):
 
 
 class Mt5AckRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     command_id: str = Field(..., min_length=4)
     ok: bool = Field(default=True)
     fill_price: float = Field(default=0.0)
@@ -1341,10 +1349,22 @@ def bot_update_account(account_id: str, req: AccountUpdateRequest, request: Requ
 
 
 @bot_router.delete("/accounts/{account_id}")
-def bot_delete_account(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_delete_account(
+    account_id: str,
+    request: Request,
+    confirm_code: Optional[str] = Query(default=None),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
     existing = _get_account_or_404(account_id, ctx["user"]["id"])
     if existing["open_positions_count"] > 0:
         raise HTTPException(status_code=400, detail="Vui lòng đóng hết vị thế đang mở trước khi xóa tài khoản.")
+    if _is_live_zone_acct(existing) and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"xóa ví LIVE '{existing['name']}'",
+        )
     delete_account(account_id, ctx["user"]["id"])
     append_audit_log(
         user_id=ctx["user"]["id"],
@@ -1407,8 +1427,20 @@ def bot_save_credentials(account_id: str, req: CredentialsRequest, request: Requ
 
 
 @bot_router.delete("/accounts/{account_id}/credentials")
-def bot_delete_credentials(account_id: str, request: Request, ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_delete_credentials(
+    account_id: str,
+    request: Request,
+    confirm_code: Optional[str] = Query(default=None),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
     existing = _get_account_or_404(account_id, ctx["user"]["id"])
+    if _is_live_zone_acct(existing) and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"gỡ API Key ví LIVE '{existing['name']}'",
+        )
     delete_account_credentials(account_id)
     append_audit_log(
         user_id=ctx["user"]["id"],
@@ -1669,7 +1701,23 @@ def bot_get_positions(
 
 
 @bot_router.post("/positions/{position_id}/close")
-def bot_close_position(position_id: str, ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_close_position(
+    position_id: str,
+    request: Request,
+    confirm_code: Optional[str] = Query(default=None),
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    open_rows = list_positions(ctx["user"]["id"], status="OPEN")
+    pos_row = next((p for p in open_rows if p.get("id") == position_id), None)
+    if pos_row and pos_row.get("account_id"):
+        acct_row = get_account(str(pos_row["account_id"]), ctx["user"]["id"])
+        if acct_row and _is_live_zone_acct(acct_row) and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+            _verify_sensitive_action(
+                ctx["user"],
+                confirm_code,
+                ip_address=_client_ip(request),
+                action_label=f"đóng tay lệnh LIVE {pos_row.get('symbol', '')}",
+            )
     closed = close_position_manual(ctx["user"]["id"], position_id)
     if not closed:
         raise HTTPException(status_code=404, detail="Không tìm thấy vị thế đang mở.")
@@ -1686,7 +1734,7 @@ def bot_panic_close(req: PanicCloseRequest, request: Request, ctx: Dict[str, Any
     _verify_sensitive_action(
         ctx["user"],
         req.confirm_code,
-        req.confirm_text or "PANIC",
+        req.confirm_text,
         ip_address=_client_ip(request),
         action_label="PANIC CLOSE ALL",
     )
@@ -1800,6 +1848,13 @@ def bot_telegram_webhook_setup(
 ):
     """Enables or disables instant 2-way Telegram Webhook for the authenticated user (locked to server origin)."""
     uid = ctx["user"]["id"]
+    if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label="cấu hình Telegram Webhook",
+        )
     creds = get_user_telegram_credentials(uid)
     tok = str(creds.get("bot_token") or "").strip()
     if not tok:
@@ -1892,7 +1947,7 @@ async def bot_telegram_webhook_receive(
     try:
         res = await run_in_threadpool(_exec_cmd)
     except VaultOccConflictError:
-        return {"ok": True, "handled": False, "retryable": True}
+        return JSONResponse(status_code=503, content={"ok": False, "handled": False, "retryable": True})
     return {"ok": True, **res}
 
 
@@ -2000,6 +2055,14 @@ def bot_adjust_balance(
     act = str(req.action or "").upper().strip()
     if act not in ("DEPOSIT", "WITHDRAWAL", "SET_BALANCE"):
         raise HTTPException(status_code=400, detail="Hành động không hợp lệ (DEPOSIT / WITHDRAWAL / SET_BALANCE).")
+    existing_bal = _get_account_or_404(account_id, ctx["user"]["id"])
+    if _is_live_zone_acct(existing_bal) and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"điều chỉnh số dư ví LIVE '{existing_bal['name']}'",
+        )
     res = adjust_account_balance(account_id, ctx["user"]["id"], act, req.amount_usd)
     if not res:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản Bot.")
@@ -2225,14 +2288,20 @@ def bot_auto_allocate(
     """
     Reads real synced balances from Binance & Exness MT5 (or custom total capital)
     and calculates / applies the optimal 3-pillar profit split:
-      - 25% TOP 1 Gold & Silver (Exness)
-      - 35% TOP 2 Crypto Top-50 (Binance Futures · DUAL12+BearST)
-      - 40% TOP 3 US Stocks Top-120 (Exness · Đỉnh 52W + EMA4 · Gap -5%..+1%)
-    Within each exchange (SYNCED_PER_EXCHANGE), allocates 100% Binance -> Crypto
-    and splits Exness 38.5% Gold/Silver + 61.5% US Stocks cleanly (Exness 65% / Binance 35%).
+      - 30% TOP 1 Gold & Silver (Exness)
+      - 40% TOP 2 Crypto Top-50 (Binance Futures)
+      - 30% TOP 3 US Stocks Top-120 (Exness)
+    Uses compute_rebalance_plan() weights (default 30/40/30).
     """
     uid = ctx["user"]["id"]
     zone = "LIVE" if str(req.zone or "").upper() == "LIVE" else "TEST"
+    if req.apply_changes and zone == "LIVE" and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            req.confirm_code,
+            ip_address=_client_ip(request),
+            action_label="áp dụng chia vốn lại cho khu vực LIVE",
+        )
     mode = "CUSTOM_TOTAL" if str(req.allocation_mode or "").upper() == "CUSTOM_TOTAL" else "SYNCED_PER_EXCHANGE"
 
     all_accts = list_accounts(uid)
@@ -2539,9 +2608,17 @@ def bot_generate_mt5_token(
 def bot_revoke_mt5_token(
     account_id: str,
     request: Request,
+    confirm_code: Optional[str] = Query(default=None),
     ctx: Dict[str, Any] = Depends(_require_auth),
 ):
     existing = _get_account_or_404(account_id, ctx["user"]["id"])
+    if _is_live_zone_acct(existing) and (ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash")):
+        _verify_sensitive_action(
+            ctx["user"],
+            confirm_code,
+            ip_address=_client_ip(request),
+            action_label=f"thu hồi Token MT5 ví LIVE '{existing['name']}'",
+        )
     updated = revoke_mt5_bridge_token(account_id, ctx["user"]["id"])
     append_audit_log(
         user_id=ctx["user"]["id"],
@@ -2627,7 +2704,10 @@ def bot_mt5_heartbeat(
         acct_mode = str(acct.get("mode") or "").upper()
         env_warning = ""
         env_blocked = False
-        if acct_mode == "TESTNET" and not req.is_demo:
+        if acct_mode not in ("TESTNET", "LIVE"):
+            env_blocked = True
+            env_warning = f"CHẶN AN TOÀN: Ví Bot đang ở chế độ {acct_mode or 'PAPER'} — chỉ chế độ TESTNET hoặc LIVE mới được phép đồng bộ & nhận lệnh từ MT5 EA!"
+        elif acct_mode == "TESTNET" and not req.is_demo:
             env_blocked = True
             env_warning = "CHẶN AN TOÀN: Ví Bot đang đặt TESTNET (Demo) nhưng MT5 đang đăng nhập tài khoản TIỀN THẬT (LIVE)! Đã khóa đồng bộ & phát lệnh để bảo vệ tiền."
         elif acct_mode == "LIVE" and req.is_demo:
@@ -2781,11 +2861,21 @@ def bot_mt5_ack(
             pid_pc = str(cmd["position_id"])
             rollback_rejected_mt5_partial_close(acct["id"], pid_pc)
             if float(req.actual_sl or 0.0) > 0.0:
+                new_sl_ack = round(float(req.actual_sl), 5)
                 with db_conn() as conn:
-                    conn.execute(
-                        "UPDATE bot_positions SET hard_stop_price = ?, stop_loss_price = ? WHERE id = ? AND account_id = ?",
-                        (round(float(req.actual_sl), 5), round(float(req.actual_sl), 5), pid_pc, acct["id"]),
-                    )
+                    prow = conn.execute(
+                        "SELECT side, hard_stop_price, stop_loss_price FROM bot_positions WHERE id = ? AND account_id = ?",
+                        (pid_pc, acct["id"]),
+                    ).fetchone()
+                    if prow:
+                        cur_hs = float(prow["hard_stop_price"] or 0.0)
+                        is_l_ack = str(prow["side"] or "").upper() == "LONG"
+                        better_sl = (cur_hs <= 0.0) or (is_l_ack and new_sl_ack >= cur_hs) or ((not is_l_ack) and new_sl_ack <= cur_hs)
+                        if better_sl:
+                            conn.execute(
+                                "UPDATE bot_positions SET hard_stop_price = ?, stop_loss_price = ? WHERE id = ? AND account_id = ?",
+                                (new_sl_ack, new_sl_ack, pid_pc, acct["id"]),
+                            )
         if not req.ok:
             if act_u == "OPEN" and cmd.get("position_id"):
                 cancel_rejected_mt5_open_position(acct["id"], str(cmd["position_id"]), "MT5_OPEN_REJECTED")
@@ -2848,6 +2938,7 @@ def bot_live_analytics(
 # ---------------------------------------------------------------------------
 
 class VnHoldingCreateRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     symbol: str = Field(..., min_length=2, max_length=12)
     entry_price: float = Field(..., gt=0.0)
     qty: float = Field(..., gt=0.0)
@@ -2860,6 +2951,7 @@ class VnHoldingCreateRequest(BaseModel):
 
 
 class VnHoldingUpdateRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     symbol: Optional[str] = Field(default=None, min_length=2, max_length=12)
     entry_price: Optional[float] = Field(default=None, gt=0.0)
     qty: Optional[float] = Field(default=None, gt=0.0)
@@ -2924,7 +3016,10 @@ def bot_update_vn_holding(
 ):
     uid = ctx["user"]["id"]
     fields = {k: v for k, v in req.model_dump().items() if v is not None}
-    updated = update_vn_holding(holding_id, uid, fields)
+    try:
+        updated = update_vn_holding(holding_id, uid, fields)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not updated:
         raise HTTPException(status_code=404, detail="Không tìm thấy mã nắm giữ VN này.")
     if str(fields.get("status") or "").upper() == "CLOSED":
@@ -3013,7 +3108,19 @@ def bot_get_scheduler(ctx: Dict[str, Any] = Depends(_require_auth)):
 
 
 @bot_router.post("/scheduler/toggle")
-def bot_toggle_scheduler(enabled: bool = Query(...), request: Request = None, ctx: Dict[str, Any] = Depends(_require_auth)):
+def bot_toggle_scheduler(
+    enabled: bool = Query(...),
+    confirm_code: Optional[str] = Query(default=None),
+    request: Request = None,
+    ctx: Dict[str, Any] = Depends(_require_auth),
+):
+    if ctx["user"].get("totp_enabled") or ctx["user"].get("pin_hash"):
+        _verify_sensitive_action(
+            ctx["user"],
+            confirm_code,
+            ip_address=_client_ip(request) if request else "",
+            action_label="bật/tắt bộ quét tự động 24/7",
+        )
     st = set_scheduler_enabled(enabled)
     append_audit_log(
         user_id=ctx["user"]["id"],
