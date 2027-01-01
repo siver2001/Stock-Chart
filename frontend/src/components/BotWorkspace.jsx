@@ -712,7 +712,7 @@ export default function BotWorkspace({
     }
   }, [isOpen, user, loadAllData])
 
-  // Gentle 20s auto-refresh of balances/positions when workspace is visible and no modal is open
+  // Gentle 60s auto-refresh of balances/positions when workspace is visible and no modal is open
   useEffect(() => {
     if (!isOpen || !user) return undefined
     const timer = setInterval(() => {
@@ -721,7 +721,7 @@ export default function BotWorkspace({
         return
       }
       loadAllData()
-    }, 20000)
+    }, 60000)
     return () => clearInterval(timer)
   }, [isOpen, user, showCreateAcct, editingAcct, vaultAcct, panicTarget, balanceModalAcct, mt5ModalAcct, allocModalOpen, vnClosingItem, vnFormOpen, sizingModal, unlockTarget, loadAllData])
 
@@ -3724,7 +3724,7 @@ export default function BotWorkspace({
                                   {acct.mt5_bridge.broker_info ? ` · ${acct.mt5_bridge.broker_info}` : ''}
                                   {acct.last_exchange_sync_at
                                     ? ` · Số dư MT5: ${fmtUsd(acct.exchange_wallet_usd)} (Khả dụng ${fmtUsd(acct.exchange_available_usd)})`
-                                    : ' · Chờ EA MT5 gửi nhịp đầu tiên (10s)'}
+                                    : ' · Chờ EA MT5 gửi nhịp đầu tiên (120s)'}
                                 </span>
                               ) : (
                                 <span>
@@ -5064,7 +5064,7 @@ export default function BotWorkspace({
                   <strong>Nạp tiền &amp; thông số tối ưu:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí). Đòn bẩy tài khoản MT5 để <code>1:100</code>–<code>1:200</code> cho thoải mái ký quỹ, còn Bot sẽ tự tính Lot chuẩn theo <strong>Risk 3.0% · trần x8</strong> (Vàng/Bạc) và <strong>Risk 3.0% · trần x2 · Slot2× + Prado Meta + YZ Blend</strong> (Cổ phiếu Mỹ).
                 </li>
                 <li>
-                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.08):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư mỗi 10s, tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
+                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.09):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư mỗi 10s, tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
                 </li>
               </ol>
             </div>

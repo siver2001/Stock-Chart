@@ -293,7 +293,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.08"
+#property version   "2.09"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -301,7 +301,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 input string InpBridgeUrl    = "{clean_url}"; // Bridge Base URL
 input string InpBridgeToken  = "";            // Paste your MT5 Bridge Token from Bot Workspace
 input string InpSymbolSuffix = "";            // Optional suffix (leave empty for auto-detect: m / c / raw)
-input int    InpPollSeconds  = 10;            // Heartbeat & Sync interval (seconds)
+input int    InpPollSeconds  = 120;           // Heartbeat interval when market open (seconds; auto 300s weekend, 5s burst)
 input long   InpMagicNumber  = 20260888;      // Unique Bot Magic Number (protects manual trades!)
 input int    InpSlippagePts  = 35;            // Max Slippage (points)
 input double InpMaxSpreadMult = 1.0;          // Spread-spike guard multiplier (1.0=default, >1=looser)
@@ -311,6 +311,8 @@ datetime g_lastQuoteUpload = 0;
 datetime g_lastBarUpload   = 0;
 datetime g_lastHistPush    = 0;
 string   g_lastHistKey     = "";
+int      g_currentTimerSec = 0;
+bool     g_lastHadCmds     = false;
 datetime g_lastH4Bar[12];
 datetime g_lastD1Bar[12];
 string   g_barSlotSyms[12];
@@ -348,6 +350,23 @@ void MarkCmdExecuted(string cmdId) {{
    g_seenCmdCursor = (g_seenCmdCursor + 1) % 32;
 }}
 
+int GetAdaptivePollSeconds() {{
+   if(g_lastHadCmds || StringLen(g_needHistKey) > 0) return 5;
+   MqlDateTime dt;
+   TimeGMT(dt);
+   bool isWeekend = (dt.day_of_week == 6) || (dt.day_of_week == 0 && dt.hour < 22) || (dt.day_of_week == 5 && dt.hour >= 22);
+   if(isWeekend) return MathMax(300, InpPollSeconds);
+   return MathMax(30, InpPollSeconds);
+}}
+
+void ApplyAdaptiveTimer() {{
+   int target = GetAdaptivePollSeconds();
+   if(target != g_currentTimerSec) {{
+      EventSetTimer(target);
+      g_currentTimerSec = target;
+   }}
+}}
+
 int OnInit() {{
    if(StringLen(InpBridgeToken) < 12) {{
       Alert("VNStockPro Bridge: Hay dan InpBridgeToken lay tu Bot Workspace!");
@@ -358,8 +377,10 @@ int OnInit() {{
    ArrayInitialize(g_lastH4Bar, 0);
    ArrayInitialize(g_lastD1Bar, 0);
    g_barSlotCount = 0;
-   EventSetTimer(MathMax(5, InpPollSeconds));
-   Print("VNStockPro Exness MT5 Bridge v2.08 STARTED (Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
+   g_lastHadCmds = false;
+   g_currentTimerSec = 0;
+   ApplyAdaptiveTimer();
+   Print("VNStockPro Exness MT5 Bridge v2.09 STARTED (Adaptive Poll + Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
    SyncWithBotServer();
    return(INIT_SUCCEEDED);
 }}
@@ -533,7 +554,7 @@ string BuildPositionsJson() {{
 
 string BuildQuotesJson() {{
    datetime nowGmt = TimeGMT();
-   if(g_lastQuoteUpload > 0 && (nowGmt - g_lastQuoteUpload) < 60) return "[]";
+   if(g_lastQuoteUpload > 0 && (nowGmt - g_lastQuoteUpload) < 180) return "[]";
    string arr = "[";
    bool first = true;
    for(int i = 0; i < g_feedSymCount; i++) {{
@@ -593,8 +614,8 @@ string BuildBarsJson() {{
       g_needHistKey = "";
    }}
 
-   // Priority 2: lightweight incremental update (4 latest bars) on new candle or every 120s
-   bool timeDue = (g_lastBarUpload == 0 || (nowGmt - g_lastBarUpload) >= 120);
+   // Priority 2: lightweight incremental update (4 latest bars) on new candle or every 15 min
+   bool timeDue = (g_lastBarUpload == 0 || (nowGmt - g_lastBarUpload) >= 900);
    string out = "[";
    bool first = true;
    for(int i = 0; i < g_feedSymCount; i++) {{
@@ -1039,6 +1060,7 @@ void ExecuteCommandObject(string cmdObj) {{
 }}
 
 void ProcessCommands(string resp) {{
+   g_lastHadCmds = false;
    int startArr = StringFind(resp, "\\"commands\\":[");
    if(startArr < 0) return;
    int n = StringLen(resp);
@@ -1062,6 +1084,7 @@ void ProcessCommands(string resp) {{
             if(depth > 0) depth--;
             if(depth == 0 && objStart >= 0) {{
                string cmdObj = StringSubstr(resp, objStart, cursor - objStart + 1);
+               g_lastHadCmds = true;
                ExecuteCommandObject(cmdObj);
                objStart = -1;
             }}
@@ -1098,8 +1121,14 @@ void SyncWithBotServer() {{
    if(code == 200) {{
       ParseNeedHistory(resp);
       ProcessCommands(resp);
+      ApplyAdaptiveTimer();
    }} else if(code == -1) {{
+      g_lastHadCmds = false;
+      ApplyAdaptiveTimer();
       Print("VNStockPro Bridge WebRequest error=", GetLastError(), " -> Hay them URL vao Tools->Options->Expert Advisors!");
+   }} else {{
+      g_lastHadCmds = false;
+      ApplyAdaptiveTimer();
    }}
 }}
 '''

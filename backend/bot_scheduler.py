@@ -72,7 +72,7 @@ def get_scheduler_status() -> Dict[str, Any]:
         "active": active,
         "is_vercel": is_vercel,
         "mode": "vercel_cloud_cron" if is_vercel else "local_daemon",
-        "mode_label": "Vercel Cloud Cron (5 phút/lần)" if is_vercel else "Local Daemon (nến 4h / 5 phút)",
+        "mode_label": "Vercel Cloud Cron (30 phút · Nến 4h/1D)" if is_vercel else "Local Daemon (nến 4h / 5 phút)",
         "cron_secret_configured": cron_secret_ok,
         "last_run_at": last_run_at,
         "last_run_reason": last_run_reason,

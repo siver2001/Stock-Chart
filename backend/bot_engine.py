@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -3624,22 +3625,26 @@ def run_bot_cycle(
     user_id: Optional[str] = None,
     account_id: Optional[str] = None,
     inject_evaluations: Optional[Dict[str, Dict[str, Any]]] = None,
+    scan_mode: str = "full",
 ) -> Dict[str, Any]:
     """
     Runs one complete audited scan & Risk-Sized Paper/Live Execution cycle.
-    Guarantees:
-    - Single-flight concurrency guard (prevents overlapping Cron + Manual Scan double-entries!)
-    - Real HTF 1D alignment (fail-closed)
-    - Bar-timestamp idempotency (no duplicate signals/entries within the same closed bar)
-    - Persistent SL Cooldown (no instant re-entry loop after stop-loss)
-    - Volatility-Adjusted Risk Sizing + Correlation Cap + Spike Guard + Chandelier Trailing SL
-    - Notification Isolation (LOCKED/PAUSED/ALERT_ONLY still records & pushes Telegram signals!)
+    `scan_mode`:
+    - "full" (default): full universe scan + open-position management (manual/local/tests).
+    - "auto": Vercel-safe candle-gated scan — full universe ONLY when a timeframe's new
+      4h/1D candle closes (persisted in runtime_settings so delayed crons never miss a bar),
+      and lightweight open-position monitoring in between.
+    - "positions": lightweight open-position management only (skips new-entry universe scans).
     """
+    eff_scan_mode = str(scan_mode or "full").strip().lower()
+    if eff_scan_mode not in ("full", "auto", "positions"):
+        eff_scan_mode = "full"
     init_bot_db()
     acquired_local = False
     lease_key = "bot_cycle_lease_until_ts"
     lease_acquired = False
     my_lease_val = ""
+    cron_buckets_snap: Dict[str, Any] = {}
     if inject_evaluations is None:
         acquired_local = _CYCLE_RUN_LOCK.acquire(blocking=False)
         if not acquired_local:
@@ -3663,6 +3668,17 @@ def run_bot_cycle(
                     my_lease_val = f"{int(now_lease + 180)}:{uuid.uuid4().hex[:8]}"
                     set_runtime_setting(lease_key, my_lease_val)
                     lease_acquired = True
+                    # Snapshot persisted candle buckets inside the same single pull!
+                    for _bk in (
+                        "cron_last_4h_bucket",
+                        "cron_last_1h_bucket",
+                        "cron_last_1d_crypto_bucket",
+                        "cron_last_1d_vn_bucket",
+                        "cron_last_us_open_date",
+                        "cron_last_us_close_date",
+                        "cron_last_post_ops_ts",
+                    ):
+                        cron_buckets_snap[_bk] = str(get_runtime_setting(_bk, "") or "")
         except VaultOccConflictError:
             lease_reason = "cycle_lease_conflict"
         if not lease_acquired:
@@ -3673,7 +3689,13 @@ def run_bot_cycle(
                 "skipped": True, "reason": lease_reason or "cycle_lease_active",
             }
     try:
-        return _run_bot_cycle_impl(user_id=user_id, account_id=account_id, inject_evaluations=inject_evaluations)
+        return _run_bot_cycle_impl(
+            user_id=user_id,
+            account_id=account_id,
+            inject_evaluations=inject_evaluations,
+            scan_mode=eff_scan_mode,
+            cron_buckets_snap=cron_buckets_snap,
+        )
     finally:
         if lease_acquired:
             try:
@@ -3689,6 +3711,8 @@ def _run_bot_cycle_impl(
     user_id: Optional[str] = None,
     account_id: Optional[str] = None,
     inject_evaluations: Optional[Dict[str, Dict[str, Any]]] = None,
+    scan_mode: str = "full",
+    cron_buckets_snap: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if account_id:
         acct = get_account(account_id, user_id)
@@ -3711,16 +3735,93 @@ def _run_bot_cycle_impl(
                         pass
             except Exception:
                 pass
-        return {"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0}
+        return {"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0, "scan_mode": scan_mode}
+
+    now_dt_pre = _utc_now()
+    now_ts_pre = time.time()
+    today_utc_pre = now_dt_pre.strftime("%Y-%m-%d")
+    utc_hour_pre = now_dt_pre.hour
+    utc_wd_pre = now_dt_pre.weekday()  # Mon=0 .. Sun=6
+    cur_4h_bucket = int((now_ts_pre - 60) // (4 * 3600))
+    cur_1h_bucket = int((now_ts_pre - 60) // 3600)
+    cur_1d_bucket = int((now_ts_pre - 60) // (24 * 3600))
+    buckets = dict(cron_buckets_snap or {})
+
+    def _b_int(k: str) -> int:
+        try:
+            return int(float(buckets.get(k) or 0))
+        except Exception:
+            return 0
+
+    full_scan_accts: set[str] = set()
+    bucket_updates_by_acct: Dict[str, Dict[str, str]] = {}
+    us_sess_open_cached: Optional[bool] = None
+    gold_sess_open_cached: Optional[bool] = None
 
     scan_jobs: Dict[Tuple[str, str], str] = {}
     acct_symbols_map: Dict[str, List[str]] = {}
+    acct_open_counts: Dict[str, int] = {}
     for acct in accounts:
-        syms = _resolve_symbols_for_account(acct)
+        aid_i = acct["id"]
+        strat_i = STRATEGY_CATALOG.get(acct["strategy"], STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
+        mkt_i = str(strat_i.get("market") or "").upper()
+        tf_i = str(acct.get("timeframe") or strat_i.get("timeframe") or "1D").strip()
+        need_full = True
+        upd_b: Dict[str, str] = {}
+        if inject_evaluations is None and scan_mode == "positions":
+            need_full = False
+        elif inject_evaluations is None and scan_mode == "auto":
+            need_full = False
+            if tf_i == "4h":
+                if cur_4h_bucket > _b_int("cron_last_4h_bucket"):
+                    if mkt_i == "CRYPTO":
+                        sess_ok_i = True
+                    else:
+                        if gold_sess_open_cached is None:
+                            gold_sess_open_cached, _ = bot_mt5_bridge.check_market_session_open(mkt_i or "GOLD")
+                        sess_ok_i = gold_sess_open_cached
+                    if sess_ok_i:
+                        need_full = True
+                        upd_b["cron_last_4h_bucket"] = str(cur_4h_bucket)
+            elif tf_i == "1h":
+                if cur_1h_bucket > _b_int("cron_last_1h_bucket"):
+                    need_full = True
+                    upd_b["cron_last_1h_bucket"] = str(cur_1h_bucket)
+            elif mkt_i == "CRYPTO":
+                if cur_1d_bucket > _b_int("cron_last_1d_crypto_bucket"):
+                    need_full = True
+                    upd_b["cron_last_1d_crypto_bucket"] = str(cur_1d_bucket)
+            elif mkt_i == "US_STOCK":
+                if us_sess_open_cached is None:
+                    us_sess_open_cached, _ = bot_mt5_bridge.check_market_session_open("US_STOCK")
+                if us_sess_open_cached and buckets.get("cron_last_us_open_date") != today_utc_pre:
+                    need_full = True
+                    upd_b["cron_last_us_open_date"] = today_utc_pre
+                elif utc_wd_pre < 5 and utc_hour_pre >= 21 and buckets.get("cron_last_us_close_date") != today_utc_pre:
+                    need_full = True
+                    upd_b["cron_last_us_close_date"] = today_utc_pre
+            elif mkt_i == "VN_STOCK":
+                if utc_wd_pre < 5 and utc_hour_pre >= 8 and cur_1d_bucket > _b_int("cron_last_1d_vn_bucket"):
+                    need_full = True
+                    upd_b["cron_last_1d_vn_bucket"] = str(cur_1d_bucket)
+            else:
+                if cur_4h_bucket > _b_int("cron_last_4h_bucket"):
+                    need_full = True
+                    upd_b["cron_last_4h_bucket"] = str(cur_4h_bucket)
+        if need_full:
+            full_scan_accts.add(aid_i)
+            if upd_b:
+                bucket_updates_by_acct[aid_i] = upd_b
+
         with db_conn() as conn:
-            open_syms = [r["symbol"] for r in conn.execute("SELECT DISTINCT symbol FROM bot_positions WHERE account_id = ? AND status = 'OPEN'", (acct["id"],)).fetchall()]
-        merged = list(dict.fromkeys(syms + open_syms))
-        acct_symbols_map[acct["id"]] = merged
+            open_syms = [r["symbol"] for r in conn.execute("SELECT DISTINCT symbol FROM bot_positions WHERE account_id = ? AND status = 'OPEN'", (aid_i,)).fetchall()]
+        acct_open_counts[aid_i] = len(open_syms)
+        if need_full:
+            syms = _resolve_symbols_for_account(acct)
+            merged = list(dict.fromkeys(syms + open_syms))
+        else:
+            merged = list(dict.fromkeys(open_syms))
+        acct_symbols_map[aid_i] = merged
         for s in merged:
             scan_jobs[(s, acct["strategy"])] = acct["direction"]
 
@@ -3729,8 +3830,9 @@ def _run_bot_cycle_impl(
         for (sym, strat_id) in scan_jobs:
             if sym in inject_evaluations:
                 eval_results[(sym, strat_id)] = inject_evaluations[sym]
-    else:
-        with ThreadPoolExecutor(max_workers=16) as pool:
+    elif scan_jobs:
+        scan_workers = 4 if os.environ.get("VERCEL") == "1" else 16
+        with ThreadPoolExecutor(max_workers=min(scan_workers, max(1, len(scan_jobs)))) as pool:
             fut_map = {
                 pool.submit(_evaluate_symbol_live, sym, strat_id, "BOTH"): (sym, strat_id)
                 for (sym, strat_id) in scan_jobs
@@ -3748,11 +3850,21 @@ def _run_bot_cycle_impl(
     total_opened = 0
     total_closed = 0
     account_errors: List[str] = []
+    pending_bucket_updates: Dict[str, str] = {}
     now_dt = _utc_now()
     now_iso = _utc_iso()
 
     for acct in accounts:
+     acct_is_pos_only = (inject_evaluations is None and acct["id"] not in full_scan_accts)
      is_binance_live_acct = _is_live_binance_account(acct)
+     # On quiet positions-only ticks with 0 open positions (outside 4h boundary), skip redundant DB/exchange churn!
+     if (
+         acct_is_pos_only
+         and acct_open_counts.get(acct["id"], 0) == 0
+         and cur_4h_bucket <= _b_int("cron_last_4h_bucket")
+         and not is_binance_live_acct
+     ):
+         continue
      _occ_max = 1 if is_binance_live_acct else 3
      for _occ_try in range(_occ_max):
       tg_defer_ctx = None
@@ -3780,6 +3892,8 @@ def _run_bot_cycle_impl(
         # rather than firing blind orders or Pyramid/Trail updates against stale DB state!
         external_ex_positions: Dict[str, Dict[str, Any]] = {}
         if is_binance_live_acct:
+            if acct_is_pos_only and acct_open_counts.get(aid, 0) == 0 and cur_4h_bucket <= _b_int("cron_last_4h_bucket"):
+                break
             rec = reconcile_binance_account(acct)
             if rec.get("ok"):
                 total_closed += int(rec.get("closed_externally") or 0)
@@ -4812,7 +4926,7 @@ def _run_bot_cycle_impl(
         # V3.5 Causal US Market Breadth Scaling (ZERO extra API calls — uses already-evaluated US universe!)
         # Activates cleanly only when >= 20 US stocks are evaluated so small custom watchlists stay neutral (1.0x).
         us_breadth_mult = 1.0
-        if bool(strat.get("use_us_breadth_scale", False)) and str(strat.get("market") or "").upper() == "US_STOCK":
+        if (not acct_is_pos_only) and bool(strat.get("use_us_breadth_scale", False)) and str(strat.get("market") or "").upper() == "US_STOCK":
             n_br_tot = 0
             n_br_gt50 = 0
             for b_sym in acct_symbols_map.get(aid, []):
@@ -4832,9 +4946,9 @@ def _run_bot_cycle_impl(
 
         slot_not_mult_strat = float(strat.get("slot_notional_mult") or 1.5)
 
-        # Phase A: Collect all NEW candidate signals on this closed bar
+        # Phase A: Collect all NEW candidate signals on this closed bar (skipped in positions-only mode!)
         ranked_candidates: List[Tuple[float, str, Dict[str, Any], str, int, int]] = []
-        for sym in acct_symbols_map.get(aid, []):
+        for sym in ([] if acct_is_pos_only else acct_symbols_map.get(aid, [])):
             ev = eval_results.get((sym, strat_id))
             if not ev or not ev.get("signal_side"):
                 continue
@@ -5420,6 +5534,8 @@ def _run_bot_cycle_impl(
                     deferred_mtm_rows,
                 )
             conn.execute("UPDATE bot_accounts SET last_scan_at = ? WHERE id = ?", (now_iso, aid))
+        if aid in bucket_updates_by_acct:
+            pending_bucket_updates.update(bucket_updates_by_acct[aid])
         # Commit Cloud Vault FIRST (raises VaultOccConflictError on OCC before flushing Telegram!)
         if acct_batch_ctx is not None:
             _b_ctx = acct_batch_ctx
@@ -5508,7 +5624,31 @@ def _run_bot_cycle_impl(
         elif user_id:
             seen_uids.add(str(user_id))
 
+        last_post_ops_ts = 0.0
+        try:
+            last_post_ops_ts = float(buckets.get("cron_last_post_ops_ts") or 0.0)
+        except Exception:
+            last_post_ops_ts = 0.0
+        run_post_ops = (
+            scan_mode == "full"
+            or bool(full_scan_accts)
+            or bool(pending_bucket_updates)
+            or (total_opened + total_closed) > 0
+            or (now_ts_pre - last_post_ops_ts) >= 1500.0
+        )
+
         def _post_cycle_snapshots_and_digests() -> None:
+            for bk_k, bk_v in pending_bucket_updates.items():
+                try:
+                    set_runtime_setting(bk_k, bk_v)
+                except Exception:
+                    pass
+            if not run_post_ops:
+                return
+            try:
+                set_runtime_setting("cron_last_post_ops_ts", str(int(now_ts_pre)))
+            except Exception:
+                pass
             for uid_rem in seen_uids:
                 try:
                     record_user_equity_snapshots(uid_rem, now_dt=now_dt)
@@ -5543,8 +5683,9 @@ def _run_bot_cycle_impl(
                 except Exception:
                     pass
 
-        with defer_telegram_notifications():
-            run_vault_atomic(_post_cycle_snapshots_and_digests, max_retries=2)
+        if run_post_ops or pending_bucket_updates:
+            with defer_telegram_notifications():
+                run_vault_atomic(_post_cycle_snapshots_and_digests, max_retries=2)
 
     return {
         "scanned_symbols": len(eval_results),
@@ -5553,6 +5694,8 @@ def _run_bot_cycle_impl(
         "opened": total_opened,
         "closed": total_closed,
         "accounts_processed": len(accounts),
+        "full_scan_accounts": len(full_scan_accts),
+        "scan_mode": scan_mode,
         "errors_count": len(account_errors),
         "account_errors": account_errors,
         "scanned_at": now_iso,
@@ -6166,9 +6309,11 @@ def _fmt_vn_time(dt_or_iso: Any) -> str:
 def check_and_alert_cron_gap(
     prev_last_run_at: str,
     now_dt: Optional[datetime] = None,
-    threshold_sec: int = 1800,
+    threshold_sec: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Alerts users via Telegram if the 5-min auto-scan cron experienced a gap > `threshold_sec` (default 30m)."""
+    """Alerts users via Telegram if the auto-scan cron experienced a gap > `threshold_sec` (90m on Vercel 30m cron, 30m locally)."""
+    if threshold_sec is None:
+        threshold_sec = 5400 if os.environ.get("VERCEL") == "1" else 1800
     raw_prev = str(prev_last_run_at or "").strip()
     if not raw_prev:
         return {"alerted": False, "gap_sec": 0}
@@ -6405,7 +6550,7 @@ def maybe_send_daily_digest(
 
 
 def check_and_alert_cron_stale(
-    threshold_sec: int = 5400,
+    threshold_sec: int = 7200,
     now_dt: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """

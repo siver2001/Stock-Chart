@@ -11,6 +11,7 @@ Security Architecture:
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime, timezone
 import hmac
 import os
 import secrets
@@ -2659,9 +2660,15 @@ def bot_download_mt5_ea(
 
 
 _LAST_MT5_MISMATCH_ALERT_TS: Dict[str, float] = {}
+_LAST_MT5_BAR_CHECK_TS: Dict[str, float] = {}
+_MT5_HIST_NEEDED_CACHE: Dict[str, List[str]] = {}
 
 
-def _require_mt5_account(x_mt5_bridge_token: Optional[str], request: Optional[Request] = None) -> Dict[str, Any]:
+def _require_mt5_account(
+    x_mt5_bridge_token: Optional[str],
+    request: Optional[Request] = None,
+    skip_pull: bool = False,
+) -> Dict[str, Any]:
     ip = _client_ip(request) if request is not None else "mt5"
     mt5_rl_key = f"mt5_tok::{ip}"
     allowed, retry_after = check_login_rate_limit(mt5_rl_key)
@@ -2671,7 +2678,8 @@ def _require_mt5_account(x_mt5_bridge_token: Optional[str], request: Optional[Re
     if len(tok) < 12:
         record_login_failure(mt5_rl_key, max_attempts=10)
         raise HTTPException(status_code=401, detail="Thiếu header X-MT5-Bridge-Token hợp lệ.")
-    pull_vault_if_needed(get_db_path())
+    if not skip_pull:
+        pull_vault_if_needed(get_db_path())
     acct = get_account_by_mt5_token_hash(hash_mt5_token(tok))
     if not acct:
         record_login_failure(mt5_rl_key, max_attempts=10)
@@ -2687,17 +2695,26 @@ def bot_mt5_heartbeat(
     x_mt5_bridge_token: Optional[str] = Header(default=None),
 ):
     """
-    Polled every ~10s by Exness / MT5 EA (.mq5).
-    Runs atomically inside run_vault_atomic() (1 pull + 1 push + automatic OCC retry)
-    so 2+ concurrent MT5 EAs (Gold + US Stocks) NEVER drop each other's balance/transfer updates!
+    Polled by Exness / MT5 EA (.mq5) (default 120s open / 300s closed, 5s burst when busy).
+    Validates the MT5 token and applies updates inside ONE single run_vault_atomic()
+    (1 Supabase pull instead of 2 + automatic OCC retry).
     """
-    acct_initial = _require_mt5_account(x_mt5_bridge_token, request)
-    acct_id = acct_initial["id"]
-    acct_uid = acct_initial["user_id"]
+    ip = _client_ip(request)
+    mt5_rl_key = f"mt5_tok::{ip}"
+    allowed, retry_after = check_login_rate_limit(mt5_rl_key)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Tạm khóa kết nối MT5 do gửi sai Token quá nhiều lần ({retry_after}s).")
+    tok = (x_mt5_bridge_token or "").strip()
+    if len(tok) < 12:
+        record_login_failure(mt5_rl_key, max_attempts=10)
+        raise HTTPException(status_code=401, detail="Thiếu header X-MT5-Bridge-Token hợp lệ.")
+    tok_hash = hash_mt5_token(tok)
     broker_label = f"{req.broker} (#{req.login}{' Demo' if req.is_demo else ' LIVE'})".strip()
 
     def _apply_heartbeat() -> Dict[str, Any]:
-        acct = get_account(acct_id, acct_uid) or acct_initial
+        acct = get_account_by_mt5_token_hash(tok_hash)
+        if not acct:
+            return {"__auth_fail": True}
 
         # Hard Demo vs LIVE Environment-Match Guard FIRST (BEFORE reconciling balance/positions or dispatching commands!):
         # Prevents a mis-pasted Demo/LIVE token from wiping live DB positions or overwriting real balances!
@@ -2780,12 +2797,18 @@ def bot_mt5_heartbeat(
 
         need_history: List[str] = []
         if is_gold_wallet:
-            bar_counts = list_mt5_bar_counts()
-            for sym_h in ("XAUUSD", "XAGUSD"):
-                if int(bar_counts.get(f"{sym_h}:4h") or 0) < 190:
-                    need_history.append(f"{sym_h}:4h")
-                if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
-                    need_history.append(f"{sym_h}:1D")
+            now_hc = time.time()
+            cached_need = _MT5_HIST_NEEDED_CACHE.get(acct["id"])
+            last_hc = _LAST_MT5_BAR_CHECK_TS.get(acct["id"], 0.0)
+            if bars_saved > 0 or cached_need is None or len(cached_need) > 0 or (now_hc - last_hc) >= 1800.0:
+                bar_counts = list_mt5_bar_counts()
+                for sym_h in ("XAUUSD", "XAGUSD"):
+                    if int(bar_counts.get(f"{sym_h}:4h") or 0) < 190:
+                        need_history.append(f"{sym_h}:4h")
+                    if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
+                        need_history.append(f"{sym_h}:1D")
+                _MT5_HIST_NEEDED_CACHE[acct["id"]] = list(need_history)
+                _LAST_MT5_BAR_CHECK_TS[acct["id"]] = now_hc
 
         commands = fetch_pending_mt5_commands(acct["id"], limit=10)
         return {
@@ -2800,6 +2823,10 @@ def bot_mt5_heartbeat(
         }
 
     out = run_vault_atomic(_apply_heartbeat, max_retries=3)
+    if out.get("__auth_fail"):
+        record_login_failure(mt5_rl_key, max_attempts=10)
+        raise HTTPException(status_code=401, detail="MT5 Bridge Token không hợp lệ hoặc đã bị thu hồi.")
+    clear_login_failures(mt5_rl_key)
     for n_uid, n_title, n_body in out.pop("alerts", []):
         try:
             notify_security_event(n_uid, n_title, n_body)
@@ -3152,17 +3179,21 @@ def _verify_cron_secret(x_bot_cron_secret: Optional[str], authorization: Optiona
 
 @bot_router.api_route("/cron-tick", methods=["GET", "POST"])
 def bot_cron_tick(
+    mode: str = Query(default="auto"),
     x_bot_cron_secret: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
 ):
     """
-    24/7 Serverless Cron Endpoint:
-    1. Verifies BOT_CRON_SECRET
-    2. Pulls latest AES-256-GCM encrypted Bot Vault from Supabase
-    3. Runs live signal scan + Paper/Testnet Partial-TP/Trail-SL execution + Telegram alerts
-    4. Pushes updated encrypted Bot Vault back to Supabase
+    24/7 Serverless Cron Endpoint (Vercel Hobby CPU-safe):
+    - `mode=auto` (default): full universe scan ONLY when a timeframe's 4h/1D candle closes;
+      lightweight open-position monitoring in between (cuts Fluid Active CPU ~90-95%!).
+    - `mode=full`: force full universe scan immediately.
+    - `mode=positions`: force open-position monitoring only.
     """
     _verify_cron_secret(x_bot_cron_secret, authorization)
+    eff_mode = str(mode or "auto").strip().lower()
+    if eff_mode not in ("auto", "full", "positions"):
+        eff_mode = "auto"
     pull_vault_if_needed(get_db_path(), force=True)
     st_after_pull = get_storage_status()
     if is_cloud_vault_configured() and st_after_pull.get("last_pull_failed"):
@@ -3187,7 +3218,7 @@ def bot_cron_tick(
             "storage": get_storage_status(),
         }
     prev_last_run_at = str(auto_cfg.get("last_run_at") or "")
-    res = run_bot_cycle(user_id=None)
+    res = run_bot_cycle(user_id=None, scan_mode=eff_mode)
     if res.get("skipped"):
         return {
             "ok": True,
@@ -3196,13 +3227,30 @@ def bot_cron_tick(
             "scheduler": get_scheduler_status(),
             "storage": get_storage_status(),
         }
+    has_err = int(res.get("errors_count") or 0) > 0
+    has_activity = (
+        has_err
+        or int(res.get("full_scan_accounts") or 0) > 0
+        or int(res.get("signals_found") or 0) > 0
+        or int(res.get("opened") or 0) > 0
+        or int(res.get("closed") or 0) > 0
+        or int(tg_cmd_res.get("processed") or 0) > 0
+    )
+    prev_age_sec = 999999
+    if prev_last_run_at:
+        try:
+            _pdt = datetime.strptime(prev_last_run_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            prev_age_sec = max(0, int((datetime.now(timezone.utc) - _pdt).total_seconds()))
+        except Exception:
+            prev_age_sec = 999999
+
     def _finalize_cron_records() -> None:
-        record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
+        if has_activity or prev_age_sec >= 1700:
+            record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
         try:
             check_and_alert_cron_gap(prev_last_run_at)
         except Exception:
             pass
-        has_err = int(res.get("errors_count") or 0) > 0
         if (
             has_err
             or int(res.get("signals_found") or 0) > 0
@@ -3216,13 +3264,14 @@ def bot_cron_tick(
                 event_type="BOT_AUTO_CRON_TICK",
                 severity="CRITICAL" if has_err else "INFO",
                 summary=(
-                    f"Auto Cron 24/7 quét {res['scanned_symbols']}/{tgt_cron} mã: "
+                    f"Auto Cron 24/7 ({eff_mode}) quét {res['scanned_symbols']}/{tgt_cron} mã: "
                     f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh"
                     + (f" · ⚠️ {res['errors_count']} lỗi ví!" if has_err else ".")
                 ),
                 detail=res,
             )
 
-    with defer_telegram_notifications():
-        run_vault_atomic(_finalize_cron_records, max_retries=2)
+    if has_activity or prev_age_sec >= 1700:
+        with defer_telegram_notifications():
+            run_vault_atomic(_finalize_cron_records, max_retries=2)
     return {"ok": True, **res, "scheduler": get_scheduler_status(), "storage": get_storage_status()}
