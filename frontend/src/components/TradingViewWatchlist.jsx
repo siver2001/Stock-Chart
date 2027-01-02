@@ -30,6 +30,7 @@ import {
 import { fetchQuotes, searchSymbols, isBrowserDirectGlobalSymbol } from '../api/stockApi'
 import {
   isGlobalSymbol,
+  isCryptoSymbol,
   getSymbolMeta,
   getPricePrecision,
   formatMarketPrice,
@@ -1058,16 +1059,18 @@ export default function TradingViewWatchlist({
         ) {
           return prev
         }
-        // Preserve daily ref_price / volume when viewing intraday or higher timeframes
-        const refPrice = isDailyPeriod
+        // Preserve 24h rolling ref_price/volume for Crypto (prevents % jumping when clicking a row on 1D charts!),
+        // and preserve daily ref_price/volume when viewing intraday or higher timeframes.
+        const useChartRef = isDailyPeriod && !isCryptoSymbol(activeSymbol)
+        const refPrice = useChartRef
           ? (latestBar.ref_price || existing?.ref_price || latestBar.open || latestBar.close)
           : (existing?.ref_price || latestBar.ref_price || latestBar.open || latestBar.close)
         const diff =
-          isDailyPeriod && latestBar.change != null
+          useChartRef && latestBar.change != null
             ? latestBar.change
             : latestBar.close - refPrice
         const pct =
-          isDailyPeriod && latestBar.pct_change != null
+          useChartRef && latestBar.pct_change != null
             ? latestBar.pct_change
             : (refPrice ? (diff / refPrice) * 100 : 0)
         return {
@@ -1076,10 +1079,10 @@ export default function TradingViewWatchlist({
             ...existing,
             symbol: activeSymbol,
             close: latestBar.close,
-            open: isDailyPeriod ? latestBar.open : (existing?.open ?? latestBar.open),
-            high: isDailyPeriod ? latestBar.high : (existing?.high ?? latestBar.high),
-            low: isDailyPeriod ? latestBar.low : (existing?.low ?? latestBar.low),
-            volume: isDailyPeriod ? latestBar.volume : (existing?.volume ?? latestBar.volume),
+            open: useChartRef ? latestBar.open : (existing?.open ?? latestBar.open),
+            high: useChartRef ? latestBar.high : (existing?.high ?? latestBar.high),
+            low: useChartRef ? latestBar.low : (existing?.low ?? latestBar.low),
+            volume: useChartRef ? latestBar.volume : (existing?.volume ?? latestBar.volume),
             ref_price: refPrice,
             change: diff,
             pct_change: Number(pct.toFixed(2)),
@@ -1642,15 +1645,16 @@ export default function TradingViewWatchlist({
       latestBar.close != null
     ) {
       price = latestBar.close
-      const ref = isDailyPeriod
+      const useChartRef = isDailyPeriod && !isCryptoSymbol(sym)
+      const ref = useChartRef
         ? (latestBar.ref_price || quote?.ref_price || latestBar.open || latestBar.close)
         : (quote?.ref_price || latestBar.ref_price || latestBar.open || latestBar.close)
-      change = isDailyPeriod && latestBar.change != null ? latestBar.change : price - ref
+      change = useChartRef && latestBar.change != null ? latestBar.change : price - ref
       pctChange =
-        isDailyPeriod && latestBar.pct_change != null
+        useChartRef && latestBar.pct_change != null
           ? latestBar.pct_change
           : (ref ? (change / ref) * 100 : 0)
-      if (isDailyPeriod && latestBar.volume != null) volume = latestBar.volume
+      if (useChartRef && latestBar.volume != null) volume = latestBar.volume
     }
 
     const isUp = change > 0

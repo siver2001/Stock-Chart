@@ -611,7 +611,7 @@ export function getPricePrecision(symbol = '', samplePrice = null) {
   if (isCryptoSymbol(s)) {
     if (!hasPrice) return 2
     if (p < 0.0001) return 8
-    if (p < 0.001) return 6
+    if (p < 0.01) return 6
     if (p < 1) return 4
     if (p < 50) return 3
     return 2
