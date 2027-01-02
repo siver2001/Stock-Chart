@@ -2,10 +2,10 @@ name: Bot Trade 24/7 Auto-Scan (Vercel + Telegram)
 
 on:
   schedule:
-    # Vercel Hobby CPU-safe cadence: every 30 min (:02 and :32 = 48 calls/day vs 288 before!).
+    # Vercel Hobby CPU-safe cadence: every 20 min off-peak (:04, :24, :44 — dodges :00/:30 GitHub queue spikes!).
     # Server uses mode=auto: full Top-50/Top-120 scan ONLY on 4h/1D candle closes (persisted
-    # so delayed runs never miss a bar), and lightweight open-position checks in between.
-    - cron: '2,32 * * * *'
+    # so delayed runs never miss a bar), and ultra-lightweight open-position checks in between.
+    - cron: '4,24,44 * * * *'
   workflow_dispatch:
     inputs:
       mode:

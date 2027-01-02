@@ -142,6 +142,7 @@ def vault_batch(force_pull: bool = False, raise_on_occ: bool = False):
                 if (not raised_inner) and _CUSTOM_DB_PATH is None:
                     pushed = push_vault_snapshot(db_path)
                     if (not pushed) and raise_on_occ and get_last_push_status() == "occ_conflict":
+                        invalidate_local_vault_cache()
                         raise VaultOccConflictError("Concurrent Cloud Vault revision conflict")
 
 

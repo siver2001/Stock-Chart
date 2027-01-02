@@ -1594,25 +1594,39 @@ def bot_toggle_lock(
 # 3. Overview, Paper Execution Cycle, Positions, Orders, Signals & Panic Close
 # ---------------------------------------------------------------------------
 
+_LAST_OV_SNAP_TS: Dict[str, float] = {}
+
+
 @bot_router.get("/overview")
 def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
     uid = ctx["user"]["id"]
-    try:
-        record_user_equity_snapshots(uid)
-    except Exception:
-        pass
-    try:
-        check_and_alert_cron_stale()
-    except Exception:
-        pass
-    accounts = list_accounts(uid)
-    open_positions = list_positions(uid, status="OPEN")
-    raw_closed_positions = list_positions(uid, status="CLOSED")
-    closed_positions = [
-        p for p in raw_closed_positions
-        if str(p.get("exit_reason") or "") not in ("MT5_OPEN_REJECTED", "MT5_OPEN_EXPIRED_TTL", "MT5_OPEN_UNACKED_EXPIRED")
-    ]
-    recent_signals = list_signals(uid, limit=25)
+    now_ov = time.time()
+    # Coalesce all overview DB reads into ONE single vault_batch (1 Supabase check instead of 11-16!)
+    # and throttle opportunistic daily equity snapshot writes to once/15 min so 60s UI auto-refresh
+    # never spams Supabase PATCHes or causes OCC conflicts with the 24/7 Cron / MT5 EA!
+    with vault_batch(force_pull=False):
+        with _MT5_CACHE_LOCK:
+            last_snap = float(_LAST_OV_SNAP_TS.get(uid, 0.0))
+        if (now_ov - last_snap) >= 900.0:
+            try:
+                record_user_equity_snapshots(uid)
+                with _MT5_CACHE_LOCK:
+                    _LAST_OV_SNAP_TS[uid] = now_ov
+            except Exception:
+                pass
+        try:
+            check_and_alert_cron_stale()
+        except Exception:
+            pass
+        accounts = list_accounts(uid)
+        open_positions = list_positions(uid, status="OPEN")
+        raw_closed_positions = list_positions(uid, status="CLOSED")
+        closed_positions = [
+            p for p in raw_closed_positions
+            if str(p.get("exit_reason") or "") not in ("MT5_OPEN_REJECTED", "MT5_OPEN_EXPIRED_TTL", "MT5_OPEN_UNACKED_EXPIRED")
+        ]
+        recent_signals = list_signals(uid, limit=25)
+        slippage_stats = get_slippage_summary(uid, days=30)
 
     def _summarize_zone(zone_accounts):
         acct_ids = {str(a.get("id") or "") for a in zone_accounts}
@@ -1670,7 +1684,7 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
         "sizing_profiles": list(SIZING_PROFILES.values()),
         "open_positions": open_positions,
         "recent_signals": recent_signals,
-        "slippage_stats": get_slippage_summary(uid, days=30),
+        "slippage_stats": slippage_stats,
         "telegram_configured": bool(ctx["user"].get("telegram_bot_token_enc") and ctx["user"].get("telegram_chat_id")),
         "storage": get_storage_status(),
     }
@@ -1678,22 +1692,24 @@ def bot_overview(ctx: Dict[str, Any] = Depends(_require_auth)):
 
 @bot_router.post("/run-cycle")
 def bot_run_cycle(account_id: Optional[str] = Query(default=None), ctx: Dict[str, Any] = Depends(_require_auth)):
-    res = run_bot_cycle(user_id=ctx["user"]["id"], account_id=account_id)
-    if res.get("skipped"):
-        return res
-    tgt_n = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
-    def _record_manual_scan() -> None:
+    def _record_manual_scan(cycle_res: Dict[str, Any]) -> None:
+        tgt_n = int(cycle_res.get("target_symbols") or cycle_res.get("scanned_symbols") or 0)
         if not account_id:
-            record_auto_scan_run("Manual Full Scan", res)
+            record_auto_scan_run("Manual Full Scan", cycle_res)
         append_audit_log(
             user_id=ctx["user"]["id"],
             account_id=account_id or "",
             event_type="BOT_SCAN_CYCLE",
             severity="INFO",
-            summary=f"Quét live {res['scanned_symbols']}/{tgt_n} mã: {res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh.",
-            detail=res,
+            summary=f"Quét live {cycle_res['scanned_symbols']}/{tgt_n} mã: {cycle_res['signals_found']} tín hiệu, mở {cycle_res['opened']} / đóng {cycle_res['closed']} lệnh.",
+            detail=cycle_res,
         )
-    run_vault_atomic(_record_manual_scan, max_retries=2)
+
+    res = run_bot_cycle(
+        user_id=ctx["user"]["id"],
+        account_id=account_id,
+        on_before_lease_release=_record_manual_scan,
+    )
     return res
 
 
@@ -3242,24 +3258,6 @@ def bot_cron_tick(
             "storage": get_storage_status(),
         }
     prev_last_run_at = str(auto_cfg.get("last_run_at") or "")
-    res = run_bot_cycle(user_id=None, scan_mode=eff_mode)
-    if res.get("skipped"):
-        return {
-            "ok": True,
-            "skipped": True,
-            "reason": str(res.get("reason") or "cycle_already_running"),
-            "scheduler": get_scheduler_status(),
-            "storage": get_storage_status(),
-        }
-    has_err = int(res.get("errors_count") or 0) > 0
-    has_activity = (
-        has_err
-        or int(res.get("full_scan_accounts") or 0) > 0
-        or int(res.get("signals_found") or 0) > 0
-        or int(res.get("opened") or 0) > 0
-        or int(res.get("closed") or 0) > 0
-        or int(tg_cmd_res.get("processed") or 0) > 0
-    )
     prev_age_sec = 999999
     if prev_last_run_at:
         try:
@@ -3268,34 +3266,56 @@ def bot_cron_tick(
         except Exception:
             prev_age_sec = 999999
 
-    def _finalize_cron_records() -> None:
-        if has_activity or prev_age_sec >= 1700:
-            record_auto_scan_run("Vercel 24/7 Cloud Cron", res)
-        try:
-            check_and_alert_cron_gap(prev_last_run_at)
-        except Exception:
-            pass
-        if (
+    def _finalize_cron_records(cycle_res: Dict[str, Any]) -> None:
+        has_err = int(cycle_res.get("errors_count") or 0) > 0
+        has_activity = (
             has_err
-            or int(res.get("signals_found") or 0) > 0
-            or int(res.get("opened") or 0) > 0
-            or int(res.get("closed") or 0) > 0
-            or should_log_auto_cron_audit(3300)
-        ):
-            tgt_cron = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
-            append_audit_log(
-                user_id="",
-                event_type="BOT_AUTO_CRON_TICK",
-                severity="CRITICAL" if has_err else "INFO",
-                summary=(
-                    f"Auto Cron 24/7 ({eff_mode}) quét {res['scanned_symbols']}/{tgt_cron} mã: "
-                    f"{res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh"
-                    + (f" · ⚠️ {res['errors_count']} lỗi ví!" if has_err else ".")
-                ),
-                detail=res,
-            )
+            or int(cycle_res.get("full_scan_accounts") or 0) > 0
+            or int(cycle_res.get("signals_found") or 0) > 0
+            or int(cycle_res.get("opened") or 0) > 0
+            or int(cycle_res.get("closed") or 0) > 0
+            or int(tg_cmd_res.get("processed") or 0) > 0
+        )
+        # Update auto_scan_last_run_at whenever >= 10 min elapsed (was 1700s = 28.3m, which caused
+        # false 'Trễ 45-75p' UI warnings whenever GitHub Actions jittered one tick slightly late!).
+        # Runs inside run_bot_cycle's lease-release vault_batch -> 0 extra Supabase pushes!
+        if has_activity or prev_age_sec >= 600:
+            record_auto_scan_run("Vercel 24/7 Cloud Cron", cycle_res)
+            try:
+                check_and_alert_cron_gap(prev_last_run_at)
+            except Exception:
+                pass
+            if (
+                has_err
+                or int(cycle_res.get("signals_found") or 0) > 0
+                or int(cycle_res.get("opened") or 0) > 0
+                or int(cycle_res.get("closed") or 0) > 0
+                or should_log_auto_cron_audit(3300)
+            ):
+                tgt_cron = int(cycle_res.get("target_symbols") or cycle_res.get("scanned_symbols") or 0)
+                append_audit_log(
+                    user_id="",
+                    event_type="BOT_AUTO_CRON_TICK",
+                    severity="CRITICAL" if has_err else "INFO",
+                    summary=(
+                        f"Auto Cron 24/7 ({eff_mode}) quét {cycle_res['scanned_symbols']}/{tgt_cron} mã: "
+                        f"{cycle_res['signals_found']} tín hiệu, mở {cycle_res['opened']} / đóng {cycle_res['closed']} lệnh"
+                        + (f" · ⚠️ {cycle_res['errors_count']} lỗi ví!" if has_err else ".")
+                    ),
+                    detail=cycle_res,
+                )
 
-    if has_activity or prev_age_sec >= 1700:
-        with defer_telegram_notifications():
-            run_vault_atomic(_finalize_cron_records, max_retries=2)
+    res = run_bot_cycle(
+        user_id=None,
+        scan_mode=eff_mode,
+        on_before_lease_release=_finalize_cron_records,
+    )
+    if res.get("skipped"):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": str(res.get("reason") or "cycle_already_running"),
+            "scheduler": get_scheduler_status(),
+            "storage": get_storage_status(),
+        }
     return {"ok": True, **res, "scheduler": get_scheduler_status(), "storage": get_storage_status()}

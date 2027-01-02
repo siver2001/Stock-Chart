@@ -30,7 +30,9 @@ _LAST_PULL_TS = 0.0
 _LOCAL_REVISION = 0
 _LAST_PULL_FAILED = False
 _LAST_PUSH_STATUS = "idle"
-_PULL_TTL_SECONDS = 0.0 if os.environ.get("VERCEL") == "1" else 0.35
+# 1.0s TTL for non-forced reads collapses simultaneous UI GET bursts (7-10 parallel requests on loadAllData)
+# into ONE Supabase revision check without ever weakening write safety (writes always use force=True + CAS OCC).
+_PULL_TTL_SECONDS = 1.0 if os.environ.get("VERCEL") == "1" else 0.35
 _VAULT_ROW_ID = "primary_bot_vault_v1"
 _CLOUD_DISABLED_FOR_TESTS = False
 

@@ -2393,7 +2393,7 @@ export default function BotWorkspace({
           {scheduler?.enabled && Number(scheduler?.seconds_since_last_run || 0) > (scheduler?.is_vercel ? 2700 : 900) && (
             <span
               className={`tv-bot-pill ${Number(scheduler.seconds_since_last_run) > (scheduler?.is_vercel ? 4500 : 1800) ? 'red' : 'amber'}`}
-              title={`Lần quét gần nhất: ${fmtTime(scheduler.last_run_at)} (lịch Vercel 30 phút/lần; kiểm tra GitHub Actions / bấm Quét & Khớp ngay nếu trễ >75 phút)`}
+              title={`Lần quét gần nhất: ${fmtTime(scheduler.last_run_at)} (lịch Vercel 20 phút/lần lệch giờ cao điểm; kiểm tra GitHub Actions / bấm Quét & Khớp ngay nếu trễ >75 phút)`}
               style={{ fontSize: 11, padding: '3px 8px' }}
             >
               {Number(scheduler.seconds_since_last_run) > (scheduler?.is_vercel ? 4500 : 1800) ? '⚠️' : '⏳'} Trễ{' '}
@@ -3244,7 +3244,7 @@ export default function BotWorkspace({
                         {stepAutoDone && scheduler?.is_vercel && Number(scheduler?.seconds_since_last_run || 0) > 2700 && (
                           <p className="tv-bot-muted" style={{ color: '#f59e0b', marginTop: 4 }}>
                             ⏳ Lần Cron gần nhất cách đây {Math.round(Number(scheduler.seconds_since_last_run) / 60)} phút
-                            {' '}(GitHub Actions chạy mỗi 30 phút và đôi khi có trễ lịch). Bạn có thể bấm Quét &amp; Khớp ngay để cập nhật tức thì!
+                            {' '}(GitHub Actions chạy mỗi 20 phút và đôi khi có trễ lịch). Bạn có thể bấm Quét &amp; Khớp ngay để cập nhật tức thì!
                           </p>
                         )}
                         <button
@@ -5173,7 +5173,7 @@ export default function BotWorkspace({
                   <strong>Nạp tiền &amp; thông số tối ưu:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí). Đòn bẩy tài khoản MT5 để <code>1:100</code>–<code>1:200</code> cho thoải mái ký quỹ, còn Bot sẽ tự tính Lot chuẩn theo <strong>Risk 3.0% · trần x8</strong> (Vàng/Bạc) và <strong>Risk 3.0% · trần x2 · Slot2× + Prado Meta + YZ Blend</strong> (Cổ phiếu Mỹ).
                 </li>
                 <li>
-                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.10):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư thích ứng (120s / 300s cuối tuần / 5s khi có lệnh), tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
+                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.11):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư thích ứng (120s / 30s lúc đóng nến 4h &amp; mở phiên Mỹ / 300s cuối tuần / 5s khi có lệnh), tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
                 </li>
               </ol>
             </div>

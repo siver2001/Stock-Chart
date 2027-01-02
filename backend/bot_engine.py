@@ -357,6 +357,10 @@ STRATEGY_CATALOG: Dict[str, Dict[str, Any]] = {
 
 
 _REGIME_LOCK = threading.RLock()
+_BTC_FETCH_LOCK = threading.Lock()
+_SPY_FETCH_LOCK = threading.Lock()
+_GOLD_MACRO_FETCH_LOCK = threading.Lock()
+_PILLAR_VOL_FETCH_LOCK = threading.Lock()
 
 _SPY_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ema50_up": True, "ann_vol_20": 0.14, "is_death_cross": False}
 _BTC_REGIME_CACHE: Dict[str, Any] = {"ts": 0.0, "is_bull": True, "ret20": 0.0, "st_dir": 1, "ann_vol_20": 0.50, "ann_vol_10": 0.50, "daily_log_rets": {}}
@@ -669,7 +673,7 @@ def _get_vn_dynamic_universe() -> List[str]:
 
 
 def _get_btc_regime_data() -> Dict[str, Any]:
-    """Cached 5-minute BTCUSDT 1D regime (network I/O runs OUTSIDE _REGIME_LOCK to avoid stalling scan workers)."""
+    """Cached 5-minute BTCUSDT 1D regime (single-flight lock eliminates 12x cold-start thundering herd)."""
     now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
         if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
@@ -681,6 +685,22 @@ def _get_btc_regime_data() -> Dict[str, Any]:
                 "ann_vol_10": float(_BTC_REGIME_CACHE.get("ann_vol_10", 0.50)),
                 "daily_log_rets": dict(_BTC_REGIME_CACHE.get("daily_log_rets") or {}),
             }
+    with _BTC_FETCH_LOCK:
+        now_ts = _utc_now().timestamp()
+        with _REGIME_LOCK:
+            if (now_ts - float(_BTC_REGIME_CACHE.get("ts", 0.0))) < 300.0:
+                return {
+                    "is_bull": bool(_BTC_REGIME_CACHE["is_bull"]),
+                    "ret20": float(_BTC_REGIME_CACHE["ret20"]),
+                    "st_dir": int(_BTC_REGIME_CACHE.get("st_dir", 1)),
+                    "ann_vol_20": float(_BTC_REGIME_CACHE.get("ann_vol_20", 0.50)),
+                    "ann_vol_10": float(_BTC_REGIME_CACHE.get("ann_vol_10", 0.50)),
+                    "daily_log_rets": dict(_BTC_REGIME_CACHE.get("daily_log_rets") or {}),
+                }
+        return _fetch_btc_regime_data_uncached(now_ts)
+
+
+def _fetch_btc_regime_data_uncached(now_ts: float) -> Dict[str, Any]:
     try:
         end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
         start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
@@ -765,7 +785,7 @@ def _get_btc_regime_data() -> Dict[str, Any]:
 
 
 def _get_spy_regime_data() -> Dict[str, Any]:
-    """Cached 10-minute SPY 1D macro regime (network I/O runs OUTSIDE _REGIME_LOCK)."""
+    """Cached 10-minute SPY 1D macro regime (single-flight lock eliminates 12x cold-start thundering herd)."""
     now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
         if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
@@ -775,6 +795,20 @@ def _get_spy_regime_data() -> Dict[str, Any]:
                 "ann_vol_20": float(_SPY_REGIME_CACHE.get("ann_vol_20", 0.14)),
                 "is_death_cross": bool(_SPY_REGIME_CACHE.get("is_death_cross", False)),
             }
+    with _SPY_FETCH_LOCK:
+        now_ts = _utc_now().timestamp()
+        with _REGIME_LOCK:
+            if (now_ts - float(_SPY_REGIME_CACHE.get("ts", 0.0))) < 600.0:
+                return {
+                    "is_bull": bool(_SPY_REGIME_CACHE.get("is_bull", True)),
+                    "ema50_up": bool(_SPY_REGIME_CACHE.get("ema50_up", True)),
+                    "ann_vol_20": float(_SPY_REGIME_CACHE.get("ann_vol_20", 0.14)),
+                    "is_death_cross": bool(_SPY_REGIME_CACHE.get("is_death_cross", False)),
+                }
+        return _fetch_spy_regime_data_uncached(now_ts)
+
+
+def _fetch_spy_regime_data_uncached(now_ts: float) -> Dict[str, Any]:
     try:
         end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
         start_dt = (_utc_now() - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -832,7 +866,7 @@ def _is_spy_bullish() -> bool:
 
 
 def _get_gold_macro_regime_data() -> Dict[str, Any]:
-    """V3 Gold Hawkish Macro Headwind Shield (cached 15 min, network I/O runs OUTSIDE _REGIME_LOCK)."""
+    """V3 Gold Hawkish Macro Headwind Shield (cached 15 min, single-flight lock prevents duplicate Yahoo fetches)."""
     now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
         ttl = 900.0 if _GOLD_MACRO_CACHE.get("ok") else 300.0
@@ -843,6 +877,21 @@ def _get_gold_macro_regime_data() -> Dict[str, Any]:
                 "tnx_bull": bool(_GOLD_MACRO_CACHE["tnx_bull"]),
                 "ok": bool(_GOLD_MACRO_CACHE["ok"]),
             }
+    with _GOLD_MACRO_FETCH_LOCK:
+        now_ts = _utc_now().timestamp()
+        with _REGIME_LOCK:
+            ttl = 900.0 if _GOLD_MACRO_CACHE.get("ok") else 300.0
+            if float(_GOLD_MACRO_CACHE.get("ts", 0.0)) > 0.0 and (now_ts - float(_GOLD_MACRO_CACHE["ts"])) < ttl:
+                return {
+                    "is_hawkish": bool(_GOLD_MACRO_CACHE["is_hawkish"]),
+                    "dxy_bull": bool(_GOLD_MACRO_CACHE["dxy_bull"]),
+                    "tnx_bull": bool(_GOLD_MACRO_CACHE["tnx_bull"]),
+                    "ok": bool(_GOLD_MACRO_CACHE["ok"]),
+                }
+        return _fetch_gold_macro_regime_uncached(now_ts)
+
+
+def _fetch_gold_macro_regime_uncached(now_ts: float) -> Dict[str, Any]:
     try:
         to_ts = int(now_ts)
         from_ts = to_ts - 220 * 86400
@@ -895,7 +944,7 @@ def _get_gold_macro_regime_data() -> Dict[str, Any]:
 
 
 def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
-    """Computes live 60-day realized annualized volatility & downside semi-dev (network I/O runs OUTSIDE _REGIME_LOCK)."""
+    """Computes live 60-day realized annualized volatility & downside semi-dev (single-flight lock)."""
     now_ts = _utc_now().timestamp()
     with _REGIME_LOCK:
         ttl = 3600.0 if _PILLAR_VOL_CACHE.get("live") else 300.0
@@ -905,8 +954,22 @@ def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
                 "downside_vols": dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11}),
                 "live": bool(_PILLAR_VOL_CACHE["live"]),
             }
-        vols = dict(_PILLAR_VOL_CACHE["vols"])
-        d_vols = dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11})
+    with _PILLAR_VOL_FETCH_LOCK:
+        now_ts = _utc_now().timestamp()
+        with _REGIME_LOCK:
+            ttl = 3600.0 if _PILLAR_VOL_CACHE.get("live") else 300.0
+            if float(_PILLAR_VOL_CACHE.get("ts", 0.0)) > 0.0 and (now_ts - float(_PILLAR_VOL_CACHE["ts"])) < ttl:
+                return {
+                    "vols": dict(_PILLAR_VOL_CACHE["vols"]),
+                    "downside_vols": dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11}),
+                    "live": bool(_PILLAR_VOL_CACHE["live"]),
+                }
+            vols = dict(_PILLAR_VOL_CACHE["vols"])
+            d_vols = dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11})
+        return _fetch_pillar_realized_vols_uncached(now_ts, vols, d_vols)
+
+
+def _fetch_pillar_realized_vols_uncached(now_ts: float, vols: Dict[str, float], d_vols: Dict[str, float]) -> Dict[str, Any]:
 
     ok_cnt = 0
     to_ts = int(now_ts)
@@ -1286,7 +1349,12 @@ def _round_px(px: float) -> float:
     return round(v, 10)
 
 
-def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH") -> Optional[Dict[str, Any]]:
+def _evaluate_symbol_live(
+    symbol: str,
+    strategy_id: str,
+    direction: str = "BOTH",
+    preloaded_mt5_bars: Optional[Dict[Tuple[str, str], Tuple[List[Dict[str, Any]], bool]]] = None,
+) -> Optional[Dict[str, Any]]:
     """
     Fetches live OHLCV + warmed-up 1D HTF dataframe and evaluates the latest CLOSED bar.
     FAIL-CLOSED guarantee: if HTF is required and cannot be computed accurately, returns None
@@ -1304,10 +1372,16 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     df = None
     origin = ""
 
-    # Prefer Exness MT5 native CopyRates() OHLCV when fresh (< 15 min) for Gold/Silver/US CFD!
-    if mkt in ("GOLD", "FOREX", "US_STOCK", "US_STOCKS"):
+    # Prefer Exness MT5 native CopyRates() OHLCV when fresh (< 15 min) for Gold/Silver/Forex ONLY!
+    # US Stocks are never streamed to bot_mt5_bars by MT5 EA; skipping load_mt5_bars() avoids
+    # 104-129 serialized DB/Supabase roundtrips inside the ThreadPoolExecutor (saves 30-50s + Vercel CPU!).
+    if mkt in ("GOLD", "FOREX"):
         try:
-            mt5_rows, _, is_fresh = load_mt5_bars(symbol, tf, max_quote_age_sec=900.0)
+            tf_norm = tf.upper() if tf.upper() in ("1D", "1W") else tf.lower()
+            if preloaded_mt5_bars is not None:
+                mt5_rows, is_fresh = preloaded_mt5_bars.get((symbol.upper(), tf_norm), ([], False))
+            else:
+                mt5_rows, _, is_fresh = load_mt5_bars(symbol, tf, max_quote_age_sec=900.0)
             if is_fresh and len(mt5_rows) >= 120:
                 df = pd.DataFrame(mt5_rows)
                 origin = "mt5:exness_live"
@@ -1394,9 +1468,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     if htf and htf.upper() != "1W":
         try:
             htf_df = None
-            if mkt in ("GOLD", "FOREX", "US_STOCK", "US_STOCKS"):
+            if mkt in ("GOLD", "FOREX"):
                 try:
-                    htf_rows, _, htf_fresh = load_mt5_bars(symbol, htf, max_quote_age_sec=900.0)
+                    htf_norm = htf.upper() if htf.upper() in ("1D", "1W") else htf.lower()
+                    if preloaded_mt5_bars is not None:
+                        htf_rows, htf_fresh = preloaded_mt5_bars.get((symbol.upper(), htf_norm), ([], False))
+                    else:
+                        htf_rows, _, htf_fresh = load_mt5_bars(symbol, htf, max_quote_age_sec=900.0)
                     if htf_fresh and len(htf_rows) >= 180:
                         htf_df = pd.DataFrame(htf_rows)
                 except Exception:
@@ -3614,31 +3692,60 @@ def reconcile_mt5_heartbeat(
                         )
                     flow_event = "DEPOSIT" if delta > 0 else "WITHDRAWAL"
                 else:
-                    conn.execute(
-                        """
-                        UPDATE bot_accounts
-                        SET equity_usd = ?, peak_equity_usd = ?,
-                            exchange_wallet_usd = ?, exchange_available_usd = ?,
-                            last_exchange_sync_at = ?, last_exchange_error = '',
-                            mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            wallet_bal, round(max(cur_peak, wallet_bal), 2),
-                            wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid,
-                        ),
+                    prev_conn_iso = str(fresh.get("mt5_connected_at") or "").strip()
+                    prev_conn_age = (now_dt - _parse_iso(prev_conn_iso)).total_seconds() if prev_conn_iso else 9e9
+                    unchanged_quiet = (
+                        bool(prev_conn_iso)
+                        and prev_conn_age < 150.0
+                        and closed_externally == 0
+                        and partial_synced == 0
+                        and sl_queued == 0
+                        and str(fresh.get("last_exchange_error") or "") == ""
+                        and str(fresh.get("mt5_broker_info") or "") == broker_info[:140]
+                        and abs(wallet_bal - cur_equity) < 0.01
+                        and abs(wallet_bal - float(fresh.get("exchange_wallet_usd") or 0.0)) < 0.01
+                        and abs(avail_bal - float(fresh.get("exchange_available_usd") or 0.0)) < 0.01
                     )
+                    if not unchanged_quiet:
+                        conn.execute(
+                            """
+                            UPDATE bot_accounts
+                            SET equity_usd = ?, peak_equity_usd = ?,
+                                exchange_wallet_usd = ?, exchange_available_usd = ?,
+                                last_exchange_sync_at = ?, last_exchange_error = '',
+                                mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                wallet_bal, round(max(cur_peak, wallet_bal), 2),
+                                wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid,
+                            ),
+                        )
         else:
-            conn.execute(
-                """
-                UPDATE bot_accounts
-                SET exchange_wallet_usd = ?, exchange_available_usd = ?,
-                    last_exchange_sync_at = ?, last_exchange_error = '',
-                    mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid),
+            prev_conn_iso = str(fresh.get("mt5_connected_at") or "").strip()
+            prev_conn_age = (now_dt - _parse_iso(prev_conn_iso)).total_seconds() if prev_conn_iso else 9e9
+            unchanged_quiet = (
+                bool(prev_conn_iso)
+                and prev_conn_age < 150.0
+                and closed_externally == 0
+                and partial_synced == 0
+                and sl_queued == 0
+                and str(fresh.get("last_exchange_error") or "") == ""
+                and str(fresh.get("mt5_broker_info") or "") == broker_info[:140]
+                and abs(wallet_bal - float(fresh.get("exchange_wallet_usd") or 0.0)) < 0.01
+                and abs(avail_bal - float(fresh.get("exchange_available_usd") or 0.0)) < 0.01
             )
+            if not unchanged_quiet:
+                conn.execute(
+                    """
+                    UPDATE bot_accounts
+                    SET exchange_wallet_usd = ?, exchange_available_usd = ?,
+                        last_exchange_sync_at = ?, last_exchange_error = '',
+                        mt5_connected_at = ?, mt5_broker_info = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (wallet_bal, avail_bal, now_iso, now_iso, broker_info[:140], now_iso, aid),
+                )
 
     pending_notifications: List[Tuple[str, str, str]] = []
     if flow_event == "DEPOSIT":
@@ -3691,6 +3798,7 @@ def run_bot_cycle(
     account_id: Optional[str] = None,
     inject_evaluations: Optional[Dict[str, Dict[str, Any]]] = None,
     scan_mode: str = "full",
+    on_before_lease_release: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Runs one complete audited scan & Risk-Sized Paper/Live Execution cycle.
@@ -3718,34 +3826,43 @@ def run_bot_cycle(
                 "opened": 0, "closed": 0, "accounts_processed": 0,
                 "skipped": True, "reason": "cycle_already_running",
             }
-        now_lease = time.time()
         lease_reason = ""
-        try:
-            with vault_batch(force_pull=True, raise_on_occ=True):
-                try:
-                    raw_lease = str(get_runtime_setting(lease_key, "0") or "0")
-                    existing_until = float(raw_lease.split(":", 1)[0] or 0.0)
-                except Exception:
-                    existing_until = 0.0
-                if existing_until > now_lease:
-                    lease_reason = "cycle_lease_active"
-                else:
-                    my_lease_val = f"{int(now_lease + 180)}:{uuid.uuid4().hex[:8]}"
-                    set_runtime_setting(lease_key, my_lease_val)
-                    lease_acquired = True
-                    # Snapshot persisted candle buckets inside the same single pull!
-                    for _bk in (
-                        "cron_last_4h_bucket",
-                        "cron_last_1h_bucket",
-                        "cron_last_1d_crypto_bucket",
-                        "cron_last_1d_vn_bucket",
-                        "cron_last_us_open_date",
-                        "cron_last_us_close_date",
-                        "cron_last_post_ops_ts",
-                    ):
-                        cron_buckets_snap[_bk] = str(get_runtime_setting(_bk, "") or "")
-        except VaultOccConflictError:
-            lease_reason = "cycle_lease_conflict"
+        # Retry transient Cloud Vault OCC conflicts (e.g. concurrent MT5 heartbeat or UI snapshot) up to 3x
+        # so an entire 20-30 min cron cycle is never dropped by a 200ms revision race!
+        for _lease_try in range(3):
+            now_lease = time.time()
+            try:
+                with vault_batch(force_pull=True, raise_on_occ=True):
+                    try:
+                        raw_lease = str(get_runtime_setting(lease_key, "0") or "0")
+                        existing_until = float(raw_lease.split(":", 1)[0] or 0.0)
+                    except Exception:
+                        existing_until = 0.0
+                    if existing_until > now_lease:
+                        lease_reason = "cycle_lease_active"
+                    else:
+                        my_lease_val = f"{int(now_lease + 180)}:{uuid.uuid4().hex[:8]}"
+                        set_runtime_setting(lease_key, my_lease_val)
+                        lease_acquired = True
+                        cron_buckets_snap.clear()
+                        # Snapshot persisted candle buckets inside the same single pull!
+                        for _bk in (
+                            "cron_last_4h_bucket",
+                            "cron_last_1h_bucket",
+                            "cron_last_1d_crypto_bucket",
+                            "cron_last_1d_vn_bucket",
+                            "cron_last_us_open_date",
+                            "cron_last_us_close_date",
+                            "cron_last_post_ops_ts",
+                        ):
+                            cron_buckets_snap[_bk] = str(get_runtime_setting(_bk, "") or "")
+                break
+            except VaultOccConflictError:
+                lease_acquired = False
+                lease_reason = "cycle_lease_conflict"
+                if _lease_try < 2:
+                    time.sleep(0.18 * (_lease_try + 1))
+                    continue
         if not lease_acquired:
             _CYCLE_RUN_LOCK.release()
             return {
@@ -3753,22 +3870,26 @@ def run_bot_cycle(
                 "opened": 0, "closed": 0, "accounts_processed": 0,
                 "skipped": True, "reason": lease_reason or "cycle_lease_active",
             }
+    cycle_res: Optional[Dict[str, Any]] = None
     try:
-        return _run_bot_cycle_impl(
+        cycle_res = _run_bot_cycle_impl(
             user_id=user_id,
             account_id=account_id,
             inject_evaluations=inject_evaluations,
             scan_mode=eff_scan_mode,
             cron_buckets_snap=cron_buckets_snap,
         )
+        return cycle_res
     finally:
         if lease_acquired:
+            def _release_and_finalize() -> None:
+                if (not my_lease_val) or str(get_runtime_setting(lease_key, "") or "") == my_lease_val:
+                    set_runtime_setting(lease_key, "0")
+                if callable(on_before_lease_release) and cycle_res is not None and not cycle_res.get("skipped"):
+                    on_before_lease_release(cycle_res)
             try:
-                with vault_batch(force_pull=True, raise_on_occ=True):
-                    if (not my_lease_val) or str(get_runtime_setting(lease_key, "") or "") == my_lease_val:
-                        set_runtime_setting(lease_key, "0")
-            except VaultOccConflictError:
-                pass
+                with defer_telegram_notifications():
+                    run_vault_atomic(_release_and_finalize, max_retries=3)
             except Exception:
                 pass
         if acquired_local:
@@ -3782,28 +3903,62 @@ def _run_bot_cycle_impl(
     scan_mode: str = "full",
     cron_buckets_snap: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    if account_id:
-        acct = get_account(account_id, user_id)
-        accounts = [acct] if acct else []
-    else:
-        accounts = list_accounts(user_id)
+    # Batch initial account + open-position reads + Gold/Forex MT5 bar preload in ONE single read pass
+    # (0 redundant Supabase pulls inside the setup loop or inside the 12-worker ThreadPoolExecutor!).
+    preloaded_mt5_bars: Dict[Tuple[str, str], Tuple[List[Dict[str, Any]], bool]] = {}
+    with vault_batch(force_pull=False):
+        if account_id:
+            acct = get_account(account_id, user_id)
+            accounts = [acct] if acct else []
+        else:
+            accounts = list_accounts(user_id)
 
-    if not accounts:
-        if inject_evaluations is None:
-            try:
-                now_empty = _utc_now()
-                with db_conn() as conn:
-                    vn_uids = [str(r["user_id"]) for r in conn.execute("SELECT DISTINCT user_id FROM vn_holdings WHERE status = 'OPEN'").fetchall()]
-                if user_id:
-                    vn_uids = [u for u in vn_uids if u == user_id]
-                for u_vn in vn_uids:
-                    try:
-                        maybe_send_vn_holdings_eod_alert(u_vn, now_dt=now_empty, force_send=False)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-        return {"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0, "scan_mode": scan_mode}
+        if not accounts:
+            if inject_evaluations is None:
+                try:
+                    now_empty = _utc_now()
+                    with db_conn() as conn:
+                        vn_uids = [str(r["user_id"]) for r in conn.execute("SELECT DISTINCT user_id FROM vn_holdings WHERE status = 'OPEN'").fetchall()]
+                    if user_id:
+                        vn_uids = [u for u in vn_uids if u == user_id]
+                    for u_vn in vn_uids:
+                        try:
+                            maybe_send_vn_holdings_eod_alert(u_vn, now_dt=now_empty, force_send=False)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            return {"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0, "scan_mode": scan_mode}
+
+        acct_open_syms_map: Dict[str, List[str]] = {}
+        with db_conn() as conn:
+            for r_op in conn.execute("SELECT DISTINCT account_id, symbol FROM bot_positions WHERE status = 'OPEN'").fetchall():
+                acct_open_syms_map.setdefault(str(r_op["account_id"]), []).append(str(r_op["symbol"]))
+
+        for acct_m in accounts:
+            strat_m = STRATEGY_CATALOG.get(acct_m["strategy"], STRATEGY_CATALOG["bot_gold_4h1d_keltner"])
+            if str(strat_m.get("market") or "").upper() in ("GOLD", "FOREX"):
+                mtf = str(strat_m.get("timeframe") or "4h").strip()
+                mhtf = str(strat_m.get("htf_timeframe") or "").strip()
+                mt5_cand_syms = list(dict.fromkeys(
+                    list(strat_m.get("universe") or [])
+                    + list(acct_m.get("custom_symbols") or [])
+                    + acct_open_syms_map.get(acct_m["id"], [])
+                ))
+                for ms in mt5_cand_syms:
+                    ms_u = str(ms).upper().strip()
+                    if not ms_u:
+                        continue
+                    for tf_k in (mtf, mhtf):
+                        if not tf_k or tf_k.upper() == "1W":
+                            continue
+                        tf_n = tf_k.upper() if tf_k.upper() in ("1D", "1W") else tf_k.lower()
+                        if (ms_u, tf_n) not in preloaded_mt5_bars:
+                            try:
+                                r_bars, _, r_fresh = load_mt5_bars(ms_u, tf_k, max_quote_age_sec=900.0)
+                                preloaded_mt5_bars[(ms_u, tf_n)] = (r_bars, r_fresh)
+                            except Exception:
+                                preloaded_mt5_bars[(ms_u, tf_n)] = ([], False)
 
     now_dt_pre = _utc_now()
     now_ts_pre = time.time()
@@ -3887,8 +4042,7 @@ def _run_bot_cycle_impl(
             if upd_b:
                 bucket_updates_by_acct[aid_i] = upd_b
 
-        with db_conn() as conn:
-            open_syms = [r["symbol"] for r in conn.execute("SELECT DISTINCT symbol FROM bot_positions WHERE account_id = ? AND status = 'OPEN'", (aid_i,)).fetchall()]
+        open_syms = list(acct_open_syms_map.get(aid_i, []))
         acct_open_counts[aid_i] = len(open_syms)
         if need_full:
             syms = _resolve_symbols_for_account(acct)
@@ -3905,12 +4059,29 @@ def _run_bot_cycle_impl(
             if sym in inject_evaluations:
                 eval_results[(sym, strat_id)] = inject_evaluations[sym]
     elif scan_jobs:
+        # Pre-warm macro/regime caches ONCE before launching 12 scan workers (eliminates 12x cold-start herd!)
+        active_strats = {st_id for (_, st_id) in scan_jobs}
+        warm_fns = []
+        if "bot_crypto_1d_supertrend" in active_strats:
+            warm_fns.append(_get_btc_regime_data)
+        if "us_mega15_1d_rsi2" in active_strats:
+            warm_fns.append(_get_spy_regime_data)
+        if "bot_gold_4h1d_keltner" in active_strats:
+            warm_fns.append(_get_gold_macro_regime_data)
+        if warm_fns:
+            with ThreadPoolExecutor(max_workers=len(warm_fns)) as wpool:
+                for wf in [wpool.submit(fn) for fn in warm_fns]:
+                    try:
+                        wf.result()
+                    except Exception:
+                        pass
+
         # Keep high I/O concurrency (network fetches wait on Binance/Yahoo, NOT CPU!):
         # 4 workers caused 50-156 symbol scans to exceed 55s timeouts & freeze last_run_at!
         scan_workers = 12 if os.environ.get("VERCEL") == "1" else 16
         with ThreadPoolExecutor(max_workers=min(scan_workers, max(1, len(scan_jobs)))) as pool:
             fut_map = {
-                pool.submit(_evaluate_symbol_live, sym, strat_id, "BOTH"): (sym, strat_id)
+                pool.submit(_evaluate_symbol_live, sym, strat_id, "BOTH", preloaded_mt5_bars): (sym, strat_id)
                 for (sym, strat_id) in scan_jobs
             }
             for fut in as_completed(fut_map):
@@ -5978,6 +6149,15 @@ def _resolve_profile_weights(
 ) -> Tuple[Dict[str, float], Dict[str, float], Dict[str, float], bool]:
     """Returns (strategy_weights, pillar_vols_60d, pillar_downside_vols_60d, vols_live)."""
     pdef = REBALANCE_PROFILES.get(profile_id, REBALANCE_PROFILES[DEFAULT_REBALANCE_PROFILE])
+    if (not pdef.get("dynamic")) and vols_override is None and downside_vols_override is None:
+        # Fixed target weights (e.g. GROWTH_30_40_30): return immediately with cached/default vols
+        # without burning 3 sequential Yahoo+Binance HTTP fetches on every cold Vercel UI refresh!
+        with _REGIME_LOCK:
+            vols_c = dict(_PILLAR_VOL_CACHE["vols"])
+            d_vols_c = dict(_PILLAR_VOL_CACHE.get("downside_vols") or {"gold": 0.12, "crypto": 0.36, "us": 0.11})
+            live_c = bool(_PILLAR_VOL_CACHE.get("live", False))
+        return dict(pdef["weights"]), vols_c, d_vols_c, live_c
+
     if vols_override is not None or downside_vols_override is not None:
         v_src = vols_override or {}
         vols = {

@@ -293,7 +293,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.10"
+#property version   "2.11"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -356,6 +356,12 @@ int GetAdaptivePollSeconds() {{
    TimeGMT(dt);
    bool isWeekend = (dt.day_of_week == 6) || (dt.day_of_week == 0 && dt.hour < 22) || (dt.day_of_week == 5 && dt.hour >= 22);
    if(isWeekend) return MathMax(300, InpPollSeconds);
+   // Smart Candle-Close Fast-Poll Window (zero idle CPU hike!):
+   // Poll every 30s ONLY during the 12-min window right after 4h candle closes (00/04/08/12/16/20 UTC :02..:14)
+   // or US Market Open (13:42..13:54 EDT / 14:42..14:54 EST) when Cron dispatches new OPEN/CLOSE orders!
+   bool is4hWindow = ((dt.hour % 4) == 0 && dt.min >= 2 && dt.min <= 14);
+   bool isUsOpenWindow = ((dt.hour == 13 || dt.hour == 14) && dt.min >= 42 && dt.min <= 54);
+   if(is4hWindow || isUsOpenWindow) return MathMin(30, MathMax(15, InpPollSeconds));
    return MathMax(30, InpPollSeconds);
 }}
 
@@ -380,7 +386,7 @@ int OnInit() {{
    g_lastHadCmds = false;
    g_currentTimerSec = 0;
    ApplyAdaptiveTimer();
-   Print("VNStockPro Exness MT5 Bridge v2.10 STARTED (AutoFill + Adaptive Poll + Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
+   Print("VNStockPro Exness MT5 Bridge v2.11 STARTED (AutoFill + SmartWindow Poll + Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
    SyncWithBotServer();
    return(INIT_SUCCEEDED);
 }}

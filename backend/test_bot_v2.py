@@ -1587,6 +1587,107 @@ def test_pull_audit_bugfixes():
     print("[PASS] Pull-Audit Bugfixes: RollingFundingCache + NetUPnL + YahooLiveGuard + StrictFutures451 + MT5Online420 + BarLock + BacktestT+2 + EAPartialDedup")
 
 
+def test_latency_and_vercel_cpu_guards():
+    """Regression guards for anti-delay & Vercel Hobby CPU optimizations."""
+    from unittest.mock import patch
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    import numpy as np
+    import pandas as pd
+    import bot_mt5_bridge
+    import bot_router
+
+    # 1. US Stock evaluation MUST NOT call load_mt5_bars (prevents 104-129 serialized Supabase GETs inside ThreadPool!)
+    rng = np.random.default_rng(7)
+    n_u = 240
+    ts0 = 1700000000000
+    c_u = 100.0 * np.exp(np.cumsum(rng.normal(0.0005, 0.01, size=n_u)))
+    df_u = pd.DataFrame({
+        "timestamp": [ts0 + i * 86_400_000 for i in range(n_u)],
+        "open": c_u * 0.999, "high": c_u * 1.01, "low": c_u * 0.99, "close": c_u, "volume": np.full(n_u, 1e6),
+    })
+    with patch.object(bot_engine, "load_mt5_bars", side_effect=AssertionError("US_STOCK must not call load_mt5_bars!")), \
+         patch.object(bot_engine, "fetch_ohlcv", return_value=(df_u, "yahoo:live")), \
+         patch.object(bot_engine, "_get_spy_regime_data", return_value={"is_bull": True, "ema50_up": True, "ann_vol_20": 0.14, "is_death_cross": False}):
+        ev_u = bot_engine._evaluate_symbol_live("AAPL", "us_mega15_1d_rsi2", "BOTH")
+        assert ev_u is not None and ev_u["origin"] == "yahoo:live", f"Expected US eval without load_mt5_bars, got {ev_u}"
+
+    # 2. Fixed 30/40/30 rebalance profile MUST NOT trigger slow _get_pillar_realized_vols_60d() HTTP calls
+    with patch.object(bot_engine, "_get_pillar_realized_vols_60d", side_effect=AssertionError("Fixed 30/40/30 must not fetch 60d vols!")):
+        w_fix, _, _, _ = bot_engine._resolve_profile_weights("GROWTH_30_40_30")
+        assert abs(w_fix["bot_gold_4h1d_keltner"] - 0.30) < 1e-6
+        assert abs(w_fix["bot_crypto_1d_supertrend"] - 0.40) < 1e-6
+
+    # 3. run_bot_cycle retries transient OCC conflict when acquiring lease AND executes on_before_lease_release atomically
+    orig_vb = bot_engine.vault_batch
+    lease_occ_calls = {"n": 0}
+    finalize_called = {"ok": False}
+
+    class _FailFirstOccBatch:
+        def __init__(self, inner, fail_now):
+            self._inner = inner
+            self._fail_now = fail_now
+        def __enter__(self):
+            return self._inner.__enter__()
+        def __exit__(self, et, ev, tb):
+            self._inner.__exit__(et, ev, tb)
+            if self._fail_now:
+                # Mimic Cloud Vault OCC rollback (next force_pull restores un-pushed remote DB where lease=0)
+                bot_storage.set_runtime_setting("bot_cycle_lease_until_ts", "0")
+                raise bot_storage.VaultOccConflictError("simulated concurrent heartbeat OCC")
+            return False
+
+    def _mock_vb(force_pull=False, raise_on_occ=False):
+        if force_pull and raise_on_occ:
+            lease_occ_calls["n"] += 1
+            return _FailFirstOccBatch(orig_vb(force_pull=force_pull, raise_on_occ=False), lease_occ_calls["n"] == 1)
+        return orig_vb(force_pull=force_pull, raise_on_occ=raise_on_occ)
+
+    bot_storage.set_runtime_setting("bot_cycle_lease_until_ts", "0")
+    with patch.object(bot_engine, "vault_batch", side_effect=_mock_vb), \
+         patch.object(bot_engine, "_run_bot_cycle_impl", return_value={"scanned_symbols": 0, "target_symbols": 0, "signals_found": 0, "opened": 0, "closed": 0, "accounts_processed": 0, "full_scan_accounts": 0, "errors_count": 0}):
+        res_occ = bot_engine.run_bot_cycle(
+            user_id="nonexistent_uid",
+            scan_mode="auto",
+            on_before_lease_release=lambda r: finalize_called.__setitem__("ok", True),
+        )
+        assert not res_occ.get("skipped"), f"run_bot_cycle should retry OCC instead of skipping: {res_occ}"
+        assert lease_occ_calls["n"] >= 2, "Expected OCC retry on lease acquisition!"
+        assert finalize_called["ok"], "Expected on_before_lease_release callback to execute!"
+        assert str(bot_storage.get_runtime_setting("bot_cycle_lease_until_ts", "")) == "0"
+
+    # 4. reconcile_mt5_heartbeat skips redundant SQL UPDATE on quiet unchanged heartbeat < 150s
+    u_lat = bot_storage.create_user("lat_guard@test.local", "StrongPass!123", "")
+    a_lat = _create_test_account(u_lat["id"], "LIVE MT5 Quiet Guard", "bot_gold_4h1d_keltner", "BOTH", 1000.0, 8.0, 3.0, 2)
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mode = 'LIVE', exchange = 'EXNESS_CFD', mt5_token_hash = 'tok_q', mt5_token_mask = 'mt5_q' WHERE id = ?", (a_lat["id"],))
+    a_lat = bot_storage.get_account(a_lat["id"], u_lat["id"])
+    bot_engine.reconcile_mt5_heartbeat(a_lat, 1000.0, 1000.0, 1000.0, [], "Exness-MT5Real (#111 LIVE)", emit_notifications=False)
+    a_after1 = bot_storage.get_account(a_lat["id"], u_lat["id"])
+    t1_conn = a_after1["mt5_connected_at"]
+    assert t1_conn
+    # Second identical heartbeat 30s later must skip redundant UPDATE (saving AES-256 vault upload!)
+    later_dt = bot_engine._parse_iso(t1_conn) + timedelta(seconds=30)
+    with patch.object(bot_engine, "_utc_now", return_value=later_dt):
+        bot_engine.reconcile_mt5_heartbeat(a_after1, 1000.0, 1000.0, 1000.0, [], "Exness-MT5Real (#111 LIVE)", emit_notifications=False)
+    a_after2 = bot_storage.get_account(a_lat["id"], u_lat["id"])
+    assert a_after2["mt5_connected_at"] == t1_conn, "Quiet unchanged heartbeat <150s should skip redundant DB write!"
+
+    # 5. MT5 EA v2.11 preserves 120s steady-state poll (0 idle CPU hike) + adds 30s smart candle-close window
+    ea_v211 = bot_mt5_bridge.generate_mt5_ea_source("https://example.com", "Exness Smart")
+    assert 'version   "2.11"' in ea_v211
+    assert "InpPollSeconds  = 120;" in ea_v211
+    assert "is4hWindow" in ea_v211 and "isUsOpenWindow" in ea_v211
+
+    # 6. Cron workflow off-peak 20-min cadence & router prev_age_sec=600 guard
+    wf_src = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "bot_cron_24x7.yml").read_text(encoding="utf-8")
+    assert "4,24,44 * * * *" in wf_src
+    rt_src = (Path(__file__).resolve().parent / "bot_router.py").read_text(encoding="utf-8")
+    assert "prev_age_sec >= 600" in rt_src
+
+    print("[PASS] Latency & Vercel CPU Guards: NoUSMT5Bars + Fixed304030NoVolFetch + LeaseOCCRetry + QuietMT5Skip + SmartEAv211 + OffPeakCron20m")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -1604,5 +1705,6 @@ if __name__ == "__main__":
     test_v35_institutional_sizing_pro()
     test_live_trade_critical_bugfixes()
     test_pull_audit_bugfixes()
+    test_latency_and_vercel_cpu_guards()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING + LIVE-FIXES + PULL-AUDIT TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING + LIVE-FIXES + PULL-AUDIT + LATENCY-CPU TESTS PASSED!")
