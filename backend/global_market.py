@@ -611,20 +611,30 @@ def fetch_binance_ohlcv_with_origin(
     origin = "binance:empty"
     for endpoint, tag in hosts:
         url = f"{endpoint}?{params}"
-        try:
-            if proxy_url and "fapi.binance.com" in endpoint:
-                req = urllib.request.Request(url, headers=_HTTP_HEADERS)
-                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
-                with opener.open(req, timeout=8) as resp:
-                    parsed = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            else:
-                parsed = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
-            if isinstance(parsed, list) and len(parsed) > 0:
-                raw_rows = parsed
-                origin = tag
-                break
-        except Exception as e:
-            logger.debug(f"Binance klines failed on {endpoint} for {binance_sym}: {e}")
+        max_tries = 2 if (prefer_futures and "fapi.binance.com" in endpoint) else 1
+        for attempt in range(max_tries):
+            try:
+                if proxy_url and "fapi.binance.com" in endpoint:
+                    req = urllib.request.Request(url, headers=_HTTP_HEADERS)
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+                    with opener.open(req, timeout=8) as resp:
+                        parsed = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                else:
+                    parsed = http_get_json(url, headers=_HTTP_HEADERS, timeout=8)
+                if isinstance(parsed, list) and len(parsed) > 0:
+                    raw_rows = parsed
+                    origin = tag
+                    break
+            except Exception as e:
+                err_txt = str(e)
+                logger.debug(f"Binance klines failed on {endpoint} (try {attempt + 1}/{max_tries}) for {binance_sym}: {err_txt}")
+                # Don't waste time retrying permanent HTTP 451 geo-blocks or 400/404 bad symbol errors
+                if ("451" in err_txt) or ("400" in err_txt) or ("404" in err_txt):
+                    break
+                if attempt + 1 < max_tries:
+                    time.sleep(0.35)
+        if raw_rows:
+            break
 
     if not raw_rows:
         return None, "binance:empty"

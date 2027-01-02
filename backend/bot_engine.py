@@ -684,8 +684,8 @@ def _get_btc_regime_data() -> Dict[str, Any]:
     try:
         end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
         start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
-        bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
-        if bdf is not None and len(bdf) >= 55:
+        bdf, b_origin = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+        if b_origin == "binance:futures" and bdf is not None and len(bdf) >= 55:
             bc = bdf["close"].astype(float)
             e50 = bc.ewm(span=50, adjust=False).mean()
             now_ms = int(_utc_now().timestamp() * 1000)
@@ -934,8 +934,8 @@ def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
     except Exception:
         pass
     try:
-        bdf, _ = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
-        vc, dc = _vols_from_df(bdf, 365.0)
+        bdf, b_origin_pv = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+        vc, dc = _vols_from_df(bdf, 365.0) if b_origin_pv == "binance:futures" else (None, None)
         if vc is not None:
             vols["crypto"] = vc
             if dc is not None:
@@ -1308,6 +1308,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             return None
     if str(origin or "").endswith("_stale"):
         return None
+    # STRICT FAIL-CLOSED BINANCE FUTURES PARITY:
+    # Never calculate signals, ATR, SL, TP, or trailing stops for Crypto Futures off SPOT fallback candles!
+    if mkt == "CRYPTO" and str(origin or "") != "binance:futures":
+        import sys
+        print(f"[BotEngine] Blocked {symbol} ({tf}) non-Futures candle origin='{origin}'", file=sys.stderr)
+        return None
     if df is None or len(df) < 65:
         return None
 
@@ -1376,10 +1382,12 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
                     htf_df = None
             if htf_df is None:
                 htf_start = (_utc_now() - timedelta(days=lookback_days + 260)).strftime("%Y-%m-%d")
-                htf_df, _ = fetch_ohlcv(
+                htf_df, htf_origin = fetch_ohlcv(
                     symbol, start_date=htf_start, end_date=end_date, interval=htf,
                     market_source=market_src, bypass_cache=True,
                 )
+                if mkt == "CRYPTO" and str(htf_origin or "") != "binance:futures":
+                    return None  # FAIL-CLOSED: never mix Spot HTF with Futures LTF!
             hb_arr, hs_arr = _build_htf_trend_masks(df, ts_arr, htf, htf_df=htf_df)
             if hb_arr is None or hs_arr is None or len(hb_arr) != len(df):
                 return None  # FAIL-CLOSED: never trade without verified HTF trend!
@@ -2925,6 +2933,28 @@ def reconcile_binance_account(
             _notify_security_throttled(uid, f"ex_inc:{aid}:{sym}", f"📈 ĐỒNG BỘ TĂNG KHỐI LƯỢNG BINANCE · {sym}", msg_inc, 900.0)
             partial_synced += 1
 
+        # Sync live Binance Futures mark price & unrealized PnL directly from /fapi/v2/account (zero extra API call!)
+        ex_notl_live = abs(float(ex_p.get("notional") or 0.0))
+        if ex_qty > 0 and ex_notl_live > 0:
+            ex_mark_px = ex_notl_live / ex_qty
+            ex_upnl_live = float(ex_p.get("unrealizedProfit") or 0.0)
+            ex_margin_live = float(ex_p.get("isolatedMargin") or 0.0) or float(pos.get("margin_usd") or 0.0)
+            ex_upnl_pct = (ex_upnl_live / ex_margin_live * 100.0) if ex_margin_live > 0 else 0.0
+            prev_px_db = float(pos.get("current_price") or 0.0)
+            prev_upnl_db = float(pos.get("unrealized_pnl_usd") or 0.0)
+            px_moved = prev_px_db <= 0.0 or (abs(ex_mark_px - prev_px_db) / prev_px_db) >= 0.0005
+            pnl_moved = abs(ex_upnl_live - prev_upnl_db) >= 0.10
+            if px_moved or pnl_moved:
+                with db_conn() as conn:
+                    conn.execute(
+                        "UPDATE bot_positions SET current_price = ?, notional_usd = ?, unrealized_pnl_usd = ?, unrealized_pnl_pct = ? WHERE id = ?",
+                        (_round_px(ex_mark_px), round(ex_notl_live, 2), round(ex_upnl_live, 2), round(ex_upnl_pct, 2), pos["id"]),
+                    )
+                pos["current_price"] = _round_px(ex_mark_px)
+                pos["notional_usd"] = round(ex_notl_live, 2)
+                pos["unrealized_pnl_usd"] = round(ex_upnl_live, 2)
+                pos["unrealized_pnl_pct"] = round(ex_upnl_pct, 2)
+
         # Case C: Missing Server STOP_MARKET Watchdog (auto-reattach SL if missing on Binance!)
         # Checks live markPrice first: if SL is already breached -> close immediately; otherwise clamp 0.2% from markPrice
         # so Binance never rejects restoration with -2021 ("Order would immediately trigger")!
@@ -3901,6 +3931,18 @@ def _run_bot_cycle_impl(
                 acct = get_account(aid, uid) or acct
             elif inject_evaluations is None:
                 continue
+
+        # Surface alert if a Crypto Futures account received ZERO verified Futures candles (e.g. fapi blocked / spot fallback rejected)
+        if inject_evaluations is None and str(strat.get("market") or "").upper() == "CRYPTO":
+            _acct_syms = acct_symbols_map.get(aid, [])
+            if _acct_syms and not any((s, strat_id) in eval_results for s in _acct_syms):
+                _notify_security_throttled(
+                    uid,
+                    f"fut_kline_fail:{aid}",
+                    f"⚠️ KHÔNG LẤY ĐƯỢC NẾN BINANCE FUTURES · {acct['name']}",
+                    f"Tất cả {len(_acct_syms)} mã Crypto đều không lấy được nến trực tiếp từ fapi.binance.com (đã chặn fallback Spot để tránh lệch giá basis). SL/TP gốc trên Binance vẫn bảo vệ lệnh 24/7 — hãy kiểm tra Region Vercel / BOT_BINANCE_PROXY_URL!",
+                    3600.0,
+                )
 
         # 1. Manage existing OPEN positions
         with db_conn() as conn:
