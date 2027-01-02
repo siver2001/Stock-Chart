@@ -25,7 +25,7 @@ concurrency:
 jobs:
   bot-cron-tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - name: Trigger Vercel Bot 24/7 Scan & Telegram Notifier
         env:
@@ -44,7 +44,7 @@ jobs:
             -X POST "$BASE_URL/api/bot/cron-tick?mode=$SCAN_MODE" \
             -H "X-Bot-Cron-Secret: $BOT_CRON_SECRET" \
             -H "Content-Type: application/json" \
-            --max-time 55)
+            --max-time 110)
           echo "HTTP Status: $HTTP_CODE"
           cat /tmp/cron_resp.json || true
           echo ""

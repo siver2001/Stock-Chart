@@ -3695,7 +3695,7 @@ def run_bot_cycle(
                 if existing_until > now_lease:
                     lease_reason = "cycle_lease_active"
                 else:
-                    my_lease_val = f"{int(now_lease + 180)}:{uuid.uuid4().hex[:8]}"
+                    my_lease_val = f"{int(now_lease + 120)}:{uuid.uuid4().hex[:8]}"
                     set_runtime_setting(lease_key, my_lease_val)
                     lease_acquired = True
                     # Snapshot persisted candle buckets inside the same single pull!
@@ -3861,7 +3861,9 @@ def _run_bot_cycle_impl(
             if sym in inject_evaluations:
                 eval_results[(sym, strat_id)] = inject_evaluations[sym]
     elif scan_jobs:
-        scan_workers = 4 if os.environ.get("VERCEL") == "1" else 16
+        # Keep high I/O concurrency (network fetches wait on Binance/Yahoo, NOT CPU!):
+        # 4 workers caused 50-156 symbol scans to exceed 55s timeouts & freeze last_run_at!
+        scan_workers = 12 if os.environ.get("VERCEL") == "1" else 16
         with ThreadPoolExecutor(max_workers=min(scan_workers, max(1, len(scan_jobs)))) as pool:
             fut_map = {
                 pool.submit(_evaluate_symbol_live, sym, strat_id, "BOTH"): (sym, strat_id)

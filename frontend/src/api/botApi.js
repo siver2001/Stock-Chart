@@ -89,7 +89,7 @@ export const botToggleLock = async (id, confirm_code = '') =>
 // Overview, Execution, Positions, Orders, Signals & Audit
 export const botGetOverview = async () => (await botHttp.get('/overview')).data
 export const botRunCycle = async (accountId = null) =>
-  (await botHttp.post('/run-cycle', null, { params: accountId ? { account_id: accountId } : {} })).data
+  (await botHttp.post('/run-cycle', null, { params: accountId ? { account_id: accountId } : {}, timeout: 90000 })).data
 export const botListPositions = async (status = 'OPEN', accountId = null) =>
   (await botHttp.get('/positions', { params: { status, ...(accountId ? { account_id: accountId } : {}) } })).data
 export const botClosePosition = async (positionId, confirm_code = '') =>
