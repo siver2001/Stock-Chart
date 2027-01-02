@@ -125,24 +125,30 @@ export default function SecondaryChartPane({
 
     const pObj = TF_OPTIONS.find((p) => p.text === periodText) || TF_OPTIONS[3]
     setLoading(true)
-    df.getHistoryKLineData(activeSym, pObj)
+    const applyPaneBars = (bars) => {
+      if (cancelled || !chartRef.current) return
+      const panes = typeof chartRef.current.getAllDrawPanes === 'function'
+        ? chartRef.current.getAllDrawPanes()
+        : (chartRef.current._drawPanes || [])
+      panes.forEach((p) => {
+        try { p?.getAxisComponent?.()?.setAutoCalcTickFlag(true) } catch {}
+      })
+      if (Array.isArray(bars) && bars.length > 0) {
+        const sample = bars[bars.length - 1]?.close
+        const prec = getPricePrecision(activeSym, sample)
+        chartRef.current.setPriceVolumePrecision(prec, 0)
+        chartRef.current.applyNewData(bars)
+        try { chartRef.current.adjustPaneViewport?.(true, true, true, true, true) } catch {}
+      } else {
+        chartRef.current.applyNewData([])
+      }
+    }
+    df.getHistoryKLineData(activeSym, pObj, undefined, undefined, {
+      onFreshBars: (freshBars) => applyPaneBars(freshBars),
+    })
       .then((bars) => {
         if (cancelled || !chartRef.current) return
-        const panes = typeof chartRef.current.getAllDrawPanes === 'function'
-          ? chartRef.current.getAllDrawPanes()
-          : (chartRef.current._drawPanes || [])
-        panes.forEach((p) => {
-          try { p?.getAxisComponent?.()?.setAutoCalcTickFlag(true) } catch {}
-        })
-        if (Array.isArray(bars) && bars.length > 0) {
-          const sample = bars[bars.length - 1]?.close
-          const prec = getPricePrecision(activeSym, sample)
-          chartRef.current.setPriceVolumePrecision(prec, 0)
-          chartRef.current.applyNewData(bars)
-          try { chartRef.current.adjustPaneViewport?.(true, true, true, true, true) } catch {}
-        } else {
-          chartRef.current.applyNewData([])
-        }
+        applyPaneBars(bars)
         df.subscribe(activeSym, pObj, (bar) => {
           if (cancelled || !chartRef.current || !bar) return
           try {

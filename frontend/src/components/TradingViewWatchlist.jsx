@@ -27,7 +27,7 @@ import {
   ExternalLink,
   StickyNote,
 } from 'lucide-react'
-import { fetchQuotes, searchSymbols } from '../api/stockApi'
+import { fetchQuotes, searchSymbols, isBrowserDirectGlobalSymbol } from '../api/stockApi'
 import {
   isGlobalSymbol,
   getSymbolMeta,
@@ -949,7 +949,8 @@ export default function TradingViewWatchlist({
     }
 
     loadQuotes(true)
-    const globalOnlySyms = symbols.filter((s) => isGlobalSymbol(s))
+    const directGlobalSyms = symbols.filter((s) => isGlobalSymbol(s) && isBrowserDirectGlobalSymbol(s))
+    const backendGlobalSyms = symbols.filter((s) => isGlobalSymbol(s) && !isBrowserDirectGlobalSymbol(s))
 
     // Self-rescheduling timers dynamically re-evaluate isVietnamMarketOpen() on every tick
     // so tabs kept open across 09:00 / 15:00 VN seamlessly switch between 3s and 25s polling!
@@ -967,18 +968,44 @@ export default function TradingViewWatchlist({
     }
     scheduleMain()
 
-    // Keep 24/7 global markets (Crypto, Gold/Silver, Forex, US) crisp every 4s even when VN is closed
+    // Keep browser-direct 24/7 Crypto & Spot Gold crisp every 4s (0 Vercel CPU!)
+    let directTimer = null
+    let directFetching = false
+    const scheduleDirect = () => {
+      if (!isMounted || directGlobalSyms.length === 0) return
+      directTimer = setTimeout(async () => {
+        if (!isMounted) return
+        if (!isVietnamMarketOpen() && !directFetching && (typeof document === 'undefined' || !document.hidden)) {
+          directFetching = true
+          const seqAtStart = quoteFetchSeqRef.current
+          try {
+            const data = await fetchQuotes(directGlobalSyms)
+            if (isMounted && seqAtStart === quoteFetchSeqRef.current && data) {
+              applyQuoteChunk(data)
+            }
+          } catch {
+            // silent ignore
+          } finally {
+            directFetching = false
+          }
+        }
+        scheduleDirect()
+      }, 4000)
+    }
+    scheduleDirect()
+
+    // Poll backend-only global symbols (US Stocks, Forex, EXNESS:*, alt exchanges) every 12s (3x less Vercel CPU!)
     let globalTimer = null
     let globalFetching = false
     const scheduleGlobal = () => {
-      if (!isMounted || globalOnlySyms.length === 0) return
+      if (!isMounted || backendGlobalSyms.length === 0) return
       globalTimer = setTimeout(async () => {
         if (!isMounted) return
         if (!isVietnamMarketOpen() && !globalFetching && (typeof document === 'undefined' || !document.hidden)) {
           globalFetching = true
           const seqAtStart = quoteFetchSeqRef.current
           try {
-            const data = await fetchQuotes(globalOnlySyms)
+            const data = await fetchQuotes(backendGlobalSyms)
             if (isMounted && seqAtStart === quoteFetchSeqRef.current && data) {
               applyQuoteChunk(data)
             }
@@ -989,7 +1016,7 @@ export default function TradingViewWatchlist({
           }
         }
         scheduleGlobal()
-      }, 4000)
+      }, 12000)
     }
     scheduleGlobal()
 
@@ -1004,6 +1031,7 @@ export default function TradingViewWatchlist({
       isMounted = false
       isFetchingQuotesRef.current = false
       if (mainTimer) clearTimeout(mainTimer)
+      if (directTimer) clearTimeout(directTimer)
       if (globalTimer) clearTimeout(globalTimer)
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)

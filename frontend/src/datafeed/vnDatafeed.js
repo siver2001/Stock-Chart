@@ -1,5 +1,5 @@
-import { searchSymbols, fetchKLines, fetchHistory, fetchLatest } from '../api/stockApi'
-import { getPricePrecision, isCryptoSymbol } from '../utils/marketMeta'
+import { searchSymbols, fetchKLines, fetchHistory, fetchLatest, parseBinanceRoute } from '../api/stockApi'
+import { getPricePrecision, isCryptoSymbol, isGlobalSymbol } from '../utils/marketMeta'
 import { readIdbKlineCache, writeIdbKlineCache } from '../utils/klineDb'
 
 const BINANCE_WS_INTERVALS = new Set([
@@ -112,12 +112,12 @@ export class VNStockDatafeed {
   }
 
   async getHistoryKLineData(symbol, period, from, to, options = {}) {
-    const { isPrefetch = false, forceNetwork = false } = options
+    const { isPrefetch = false, forceNetwork = false, onFreshBars = null } = options
     const interval = mapPeriodToInterval(period)
     const ticker = (symbol?.ticker || symbol || 'VNINDEX').toUpperCase()
     const key = `${ticker}_${interval}`
 
-    // 1. Instant cache hit check (memory -> sessionStorage -> IndexedDB with SWR refresh)
+    // 1. Instant cache hit check (memory -> sessionStorage -> IndexedDB with live SWR chart refresh!)
     if (!from && !to && !forceNetwork) {
       const cached = this.getCachedData(symbol, period)
       if (cached && cached.length > 0) {
@@ -127,19 +127,26 @@ export class VNStockDatafeed {
         }
         return cached
       }
-      // Try persistent IndexedDB cache (survives page reloads, up to 100 charts)
+      // Try persistent IndexedDB cache (tighter TTL so daily charts never stay stuck 12h behind!)
       const isDaily = key.endsWith('1D') || key.endsWith('1W') || key.endsWith('1M')
-      const idbTtl = isDaily ? 12 * 3600 * 1000 : 10 * 60 * 1000
+      const idbTtl = isDaily ? 2 * 3600 * 1000 : 2 * 60 * 1000
       const idbRow = await readIdbKlineCache(key, idbTtl)
       if (idbRow && idbRow.bars && idbRow.bars.length > 0) {
         this._cache.set(key, { timestamp: idbRow.timestamp, bars: idbRow.bars, origin: idbRow.origin || 'idb-cache' })
         if (!isPrefetch && this.onDataOriginChange) {
           this.onDataOriginChange(idbRow.origin || 'idb-cache', ticker)
         }
-        // Stale-While-Revalidate: if older than fresh TTL, silently refresh in background
-        const freshTtl = isDaily ? 180000 : 30000
+        // Stale-While-Revalidate: refresh in background AND push fresh bars right back to active chart!
+        const freshTtl = isDaily ? 45000 : 15000
         if (!isPrefetch && Date.now() - idbRow.timestamp > freshTtl) {
-          this.getHistoryKLineData(symbol, period, undefined, undefined, { isPrefetch: true, forceNetwork: true }).catch(() => {})
+          this.getHistoryKLineData(symbol, period, undefined, undefined, { isPrefetch: true, forceNetwork: true })
+            .then((freshBars) => {
+              if (typeof onFreshBars === 'function' && Array.isArray(freshBars) && freshBars.length > 0) {
+                const freshOrigin = this._cache.get(key)?.origin || 'live'
+                onFreshBars(freshBars, freshOrigin)
+              }
+            })
+            .catch(() => {})
         }
         return idbRow.bars
       }
@@ -153,7 +160,10 @@ export class VNStockDatafeed {
     const fetchPromise = (async () => {
       try {
         let bars = null
-        let origin = 'VND / vnstock'
+        const bRoute = parseBinanceRoute(ticker)
+        let origin = bRoute
+          ? (bRoute.isFutures ? 'binance:futures' : 'binance:live')
+          : (isGlobalSymbol(ticker) ? (ticker.startsWith('EXNESS:') ? 'exness:mt5' : 'global:live') : 'VND / vnstock')
 
         try {
           const historyBars = await fetchHistory({
@@ -328,16 +338,14 @@ export class VNStockDatafeed {
       handle.timer = setInterval(pollOnce, ms)
     }
 
-    const [tickerPrefix, rawTickerBase] = ticker.includes(':') ? ticker.split(':', 2) : ['BINANCE', ticker]
-    const hasPerpSuffix = /(\.P|-?PERP)$/i.test(rawTickerBase)
-    const isBinanceFutures =
-      isCryptoSymbol(ticker) &&
-      (tickerPrefix === 'BINANCEF' || tickerPrefix === 'BINANCE_FUTURES' || tickerPrefix === 'BINANCEPERP' || (hasPerpSuffix && (tickerPrefix === 'BINANCE' || tickerPrefix === 'CRYPTO')))
-    const isBinanceSpot = isCryptoSymbol(ticker) && !isBinanceFutures && (tickerPrefix === 'BINANCE' || tickerPrefix === 'CRYPTO')
-    const wsTf = (isBinanceSpot || isBinanceFutures) ? toBinanceWsInterval(interval) : null
+    const bRoute = parseBinanceRoute(ticker)
+    const isBinanceFutures = Boolean(bRoute?.isFutures)
+    const isBinanceSpot = Boolean(bRoute && !bRoute.isFutures)
+    const wsTf = bRoute ? toBinanceWsInterval(interval) : null
     const wsBaseUrl = isBinanceFutures ? 'wss://fstream.binance.com/ws' : 'wss://stream.binance.com:9443/ws'
-    const cleanWsSym = rawTickerBase.replace(/(\.P|-?PERP)$/i, '').replace(/[-/]/g, '')
-    const isDailyBar = wsTf === '1d' || wsTf === '3d' || wsTf === '1w' || wsTf === '1M'
+    const cleanWsSym = bRoute ? bRoute.cleanSym : ticker
+    // Direct browser polling stays crisp (2.5s, 0 Vercel CPU); backend-routed symbols poll at 5s to protect Vercel CPU!
+    const fallbackPollMs = (bRoute || !isGlobalSymbol(ticker)) ? 2500 : 5000
 
     const scheduleReconnect = () => {
       if (!wsTf || !isActive() || handle.reconnectTimer) return
@@ -375,8 +383,7 @@ export class VNStockDatafeed {
             stopPolling()
             const closeVal = Number(k.c)
             const openVal = Number(k.o)
-            const diff = closeVal - openVal
-            const pct = openVal > 0 ? (diff / openVal) * 100 : 0
+            // Do NOT override 1D ref_price with today's candle openVal (keeps consistent prevClose reference!)
             emit({
               symbol: ticker,
               timestamp: Number(k.t),
@@ -385,25 +392,22 @@ export class VNStockDatafeed {
               low: Number(k.l),
               close: closeVal,
               volume: Number(k.v),
-              ref_price: isDailyBar ? openVal : undefined,
-              change: isDailyBar ? Number(diff.toFixed(4)) : undefined,
-              pct_change: isDailyBar ? Number(pct.toFixed(2)) : undefined,
             })
           } catch {}
         }
         ws.onerror = () => {
           if (handle.ws !== ws || !isActive()) return
-          startPolling(2500, true)
+          startPolling(fallbackPollMs, true)
         }
         ws.onclose = () => {
           if (handle.ws === ws) handle.ws = null
           if (isActive()) {
-            startPolling(2500, true)
+            startPolling(fallbackPollMs, true)
             scheduleReconnect()
           }
         }
       } catch {
-        startPolling(2500, true)
+        startPolling(fallbackPollMs, true)
         scheduleReconnect()
       }
     }
@@ -417,14 +421,14 @@ export class VNStockDatafeed {
         if (!isActive() || (typeof document !== 'undefined' && document.hidden)) return
         const staleMs = Date.now() - (handle.lastTickAt || 0)
         if (staleMs > 10000) {
-          startPolling(2500, true)
+          startPolling(fallbackPollMs, true)
           if (!handle.ws || handle.ws.readyState !== 1 || staleMs > 15000) {
             scheduleReconnect()
           }
         }
       }, 5000)
     } else {
-      startPolling(2500, true)
+      startPolling(fallbackPollMs, true)
     }
 
     // Instant refresh (and WS recovery) when returning to a hidden browser tab

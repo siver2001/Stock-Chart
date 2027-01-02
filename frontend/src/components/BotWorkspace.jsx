@@ -468,6 +468,7 @@ export default function BotWorkspace({
   const [sizingBusy, setSizingBusy] = useState(false)
   const [allocCardZone, setAllocCardZone] = useState('AUTO') // 'AUTO' | 'LIVE' | 'TEST'
   const [expandedAcctParams, setExpandedAcctParams] = useState({})
+  const [livePosPrices, setLivePosPrices] = useState({}) // symbol -> { price, ts, source }
   const [auditFilter, setAuditFilter] = useState('ALL') // 'ALL' | 'SECURITY' | 'TRADE' | 'ERROR'
   const [hideCronLogs, setHideCronLogs] = useState(true)
   const [auditSearch, setAuditSearch] = useState('')
@@ -730,6 +731,69 @@ export default function BotWorkspace({
       loadSecondaryTab(activeTab)
     }
   }, [isOpen, user, activeTab, positionsTab, loadSecondaryTab])
+
+  // Browser-direct LIVE mark prices for open Bot positions (0 Vercel CPU — matches Binance Futures app exactly!)
+  useEffect(() => {
+    if (!isOpen || !user || activeTab !== 'positions' || positionsTab !== 'OPEN' || !Array.isArray(positions) || positions.length === 0) {
+      return undefined
+    }
+    let cancelled = false
+    const symsInfo = positions
+      .map((p) => ({
+        sym: String(p.symbol || '').toUpperCase().trim(),
+        strat: String(p.strategy || '').toLowerCase(),
+      }))
+      .filter((x) => x.sym)
+    const uniqueMap = new Map()
+    for (const x of symsInfo) {
+      if (!uniqueMap.has(x.sym)) uniqueMap.set(x.sym, x.strat)
+    }
+    const fetchLivePositions = async () => {
+      if (cancelled || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return
+      const next = {}
+      const entries = Array.from(uniqueMap.entries())
+      await Promise.all(
+        entries.map(async ([sym, strat]) => {
+          try {
+            if (sym === 'XAUUSD' || sym === 'XAGUSD') {
+              const code = sym === 'XAGUSD' ? 'XAG' : 'XAU'
+              const r = await fetch(`https://api.gold-api.com/price/${code}`, { cache: 'no-store' })
+              if (!r.ok) return
+              const j = await r.json()
+              const px = Number(j?.price || 0)
+              if (px > 0 && Number.isFinite(px)) next[sym] = { price: px, ts: Date.now(), source: 'SPOT' }
+            } else if (strat.includes('crypto') || sym.endsWith('USDT') || sym.endsWith('USDC')) {
+              const clean = sym.replace(/^[A-Z]+:/, '').replace(/(\.P|-?PERP)$/i, '').replace(/[-/_]/g, '')
+              const r = await fetch(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${encodeURIComponent(clean)}`, { cache: 'no-store' })
+              if (r.ok) {
+                const j = await r.json()
+                const px = Number(j?.markPrice || 0)
+                if (px > 0 && Number.isFinite(px)) {
+                  next[sym] = { price: px, ts: Date.now(), source: 'MARK' }
+                  return
+                }
+              }
+              const r2 = await fetch(`https://data-api.binance.vision/api/v3/ticker/price?symbol=${encodeURIComponent(clean)}`, { cache: 'no-store' })
+              if (r2.ok) {
+                const j2 = await r2.json()
+                const px2 = Number(j2?.price || 0)
+                if (px2 > 0 && Number.isFinite(px2)) next[sym] = { price: px2, ts: Date.now(), source: 'SPOT' }
+              }
+            }
+          } catch {}
+        })
+      )
+      if (!cancelled && Object.keys(next).length > 0) {
+        setLivePosPrices((prev) => ({ ...prev, ...next }))
+      }
+    }
+    fetchLivePositions()
+    const timer = setInterval(fetchLivePositions, 5000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [isOpen, user, activeTab, positionsTab, positions])
 
   // Always clear stale Panic confirmation code when opening/closing Panic modal
   useEffect(() => {
@@ -2310,13 +2374,13 @@ export default function BotWorkspace({
               </span>
             </button>
           )}
-          {scheduler?.enabled && Number(scheduler?.seconds_since_last_run || 0) > 900 && (
+          {scheduler?.enabled && Number(scheduler?.seconds_since_last_run || 0) > (scheduler?.is_vercel ? 2700 : 900) && (
             <span
-              className={`tv-bot-pill ${Number(scheduler.seconds_since_last_run) > 1800 ? 'red' : 'amber'}`}
-              title={`Lần quét gần nhất: ${fmtTime(scheduler.last_run_at)} (kiểm tra GitHub Actions / Vercel nếu trễ >30 phút)`}
+              className={`tv-bot-pill ${Number(scheduler.seconds_since_last_run) > (scheduler?.is_vercel ? 4500 : 1800) ? 'red' : 'amber'}`}
+              title={`Lần quét gần nhất: ${fmtTime(scheduler.last_run_at)} (lịch Vercel 30 phút/lần; kiểm tra GitHub Actions / bấm Quét & Khớp ngay nếu trễ >75 phút)`}
               style={{ fontSize: 11, padding: '3px 8px' }}
             >
-              {Number(scheduler.seconds_since_last_run) > 1800 ? '⚠️' : '⏳'} Trễ{' '}
+              {Number(scheduler.seconds_since_last_run) > (scheduler?.is_vercel ? 4500 : 1800) ? '⚠️' : '⏳'} Trễ{' '}
               {Math.max(1, Math.floor(Number(scheduler.seconds_since_last_run) / 60))}p
             </span>
           )}
@@ -2729,7 +2793,7 @@ export default function BotWorkspace({
               const strokeColor = isPos ? '#10b981' : '#f43f5e'
               const cronSec = scheduler?.seconds_since_last_run
               const cronEnabled = Boolean(scheduler?.enabled)
-              const cronStale = cronEnabled && cronSec !== null && cronSec !== undefined && Number(cronSec) > 5400
+              const cronStale = cronEnabled && cronSec !== null && cronSec !== undefined && Number(cronSec) > 7200
 
               const W = 680
               const H = 188
@@ -3161,11 +3225,10 @@ export default function BotWorkspace({
                               }.`
                             : 'Đang tạm dừng toàn bộ lịch quét tự động 24/7. Bấm nút dưới để bật lại ngay.'}
                         </p>
-                        {stepAutoDone && scheduler?.is_vercel && Number(scheduler?.seconds_since_last_run || 0) > 1800 && (
+                        {stepAutoDone && scheduler?.is_vercel && Number(scheduler?.seconds_since_last_run || 0) > 2700 && (
                           <p className="tv-bot-muted" style={{ color: '#f59e0b', marginTop: 4 }}>
                             ⏳ Lần Cron gần nhất cách đây {Math.round(Number(scheduler.seconds_since_last_run) / 60)} phút
-                            {' '}(GitHub Actions miễn phí hay dồn/trễ lịch). Nếu muốn ping chuẩn đúng mỗi 5 phút 24/7,
-                            bạn có thể tạo lịch miễn phí tại cron-job.org gọi POST <code>/api/bot/cron-tick</code>.
+                            {' '}(GitHub Actions chạy mỗi 30 phút và đôi khi có trễ lịch). Bạn có thể bấm Quét &amp; Khớp ngay để cập nhật tức thì!
                           </p>
                         )}
                         <button
@@ -3954,8 +4017,21 @@ export default function BotWorkspace({
                 <div className="tv-bot-pos-list">
                   {filteredPositions.map((pos) => {
                     const isLong = pos.side === 'LONG'
-                    const pnl = positionsTab === 'OPEN' ? pos.unrealized_pnl_usd : pos.realized_pnl_usd
-                    const pnlPct = positionsTab === 'OPEN' ? pos.unrealized_pnl_pct : pos.realized_pnl_pct
+                    const liveFeed = positionsTab === 'OPEN' ? livePosPrices[String(pos.symbol || '').toUpperCase()] : null
+                    const livePx = liveFeed?.price > 0 ? Number(liveFeed.price) : Number(pos.current_price || 0)
+                    const entryPx = Number(pos.entry_price || 0)
+                    const qtyVal = Number(pos.qty || 0)
+                    const marginVal = Number(pos.margin_usd || 0) > 0
+                      ? Number(pos.margin_usd)
+                      : (Math.abs(qtyVal * entryPx) / Math.max(Number(pos.leverage || 1), 1))
+                    const liveUpnl = liveFeed && entryPx > 0 && qtyVal > 0
+                      ? ((isLong ? (livePx - entryPx) : (entryPx - livePx)) * qtyVal) - Number(pos.fee_paid_usd || 0) - Number(pos.funding_paid_usd || 0)
+                      : Number(pos.unrealized_pnl_usd || 0)
+                    const liveUpnlPct = liveFeed && marginVal > 0
+                      ? (liveUpnl / marginVal) * 100
+                      : Number(pos.unrealized_pnl_pct || 0)
+                    const pnl = positionsTab === 'OPEN' ? liveUpnl : pos.realized_pnl_usd
+                    const pnlPct = positionsTab === 'OPEN' ? liveUpnlPct : pos.realized_pnl_pct
                     return (
                       <div key={pos.id} className="tv-bot-pos-card">
                         <div className="tv-bot-pos-head">
@@ -3985,7 +4061,21 @@ export default function BotWorkspace({
 
                         <div className="tv-bot-pos-grid">
                           <div><span>Giá vào</span><b>{fmtPrice(pos.entry_price)}</b></div>
-                          <div><span>{positionsTab === 'OPEN' ? 'Giá hiện tại' : 'Giá đóng'}</span><b>{fmtPrice(positionsTab === 'OPEN' ? pos.current_price : pos.exit_price)}</b></div>
+                          <div>
+                            <span>
+                              {positionsTab === 'OPEN' ? (
+                                <>
+                                  Giá hiện tại{' '}
+                                  {liveFeed && (
+                                    <span style={{ color: '#10b981', fontWeight: 700, fontSize: 10 }}>
+                                      ● {liveFeed.source}
+                                    </span>
+                                  )}
+                                </>
+                              ) : 'Giá đóng'}
+                            </span>
+                            <b>{fmtPrice(positionsTab === 'OPEN' ? livePx : pos.exit_price)}</b>
+                          </div>
                           <div><span>{pos.partial_tp_done ? 'Trail SL (Hòa vốn+)' : 'SL bảo vệ'}</span><b>{fmtPrice(pos.hard_stop_price || pos.stop_loss_price)}</b></div>
                           <div>
                             <span>

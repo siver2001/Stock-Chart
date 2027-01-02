@@ -207,12 +207,269 @@ function noteDChartStatus(status) {
   }
 }
 
+const BINANCE_REST_INTERVALS = new Set([
+  '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M',
+])
+
+const _SPOT_REF_CACHE = new Map() // XAUUSD/XAGUSD -> { expiresAt, refPrice, futDelta }
+const SPOT_REF_CACHE_TTL_MS = 5 * 60_000
+const _BINANCE_SPOT_HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com']
+const _BINANCE_FUT_HOSTS = ['https://fapi.binance.com']
+
+export function parseBinanceRoute(symbol = '') {
+  const ticker = String(symbol || '').trim().toUpperCase()
+  if (!isCryptoSymbol(ticker)) return null
+  const hasPrefix = ticker.includes(':')
+  const [pref, rawSymRaw] = hasPrefix ? ticker.split(':', 2) : ['BINANCE', ticker]
+  const isPerp =
+    pref === 'BINANCEF' ||
+    pref === 'BINANCE_FUTURES' ||
+    pref === 'BINANCEPERP' ||
+    /(\.P|-?PERP)$/i.test(rawSymRaw)
+  const isSpot = !isPerp && (pref === 'BINANCE' || pref === 'CRYPTO')
+  if (!isSpot && !isPerp) return null
+  const cleanSym = rawSymRaw.replace(/(\.P|-?PERP)$/i, '').replace(/[-/_]/g, '')
+  if (!cleanSym) return null
+  return { ticker, cleanSym, isFutures: isPerp }
+}
+
+export function isBrowserDirectGlobalSymbol(symbol = '') {
+  const ticker = String(symbol || '').trim().toUpperCase()
+  if (!ticker) return false
+  if (ticker === 'XAUUSD' || ticker === 'XAGUSD') return true
+  return Boolean(parseBinanceRoute(ticker))
+}
+
+function getCryptoPricePrecision(samplePrice) {
+  const p = Number(samplePrice)
+  if (!Number.isFinite(p) || p <= 0) return 2
+  if (p < 0.001) return 8
+  if (p < 0.1) return 6
+  if (p < 2) return 4
+  if (p < 50) return 3
+  return 2
+}
+
+async function fetchBinanceKlinesDirect(route, interval = '1D', limit = 1000, endTimeMs = null) {
+  const bInt = interval === '1M' ? '1M' : String(interval || '1D').toLowerCase()
+  if (!BINANCE_REST_INTERVALS.has(bInt)) return null
+  const hosts = route.isFutures ? _BINANCE_FUT_HOSTS : _BINANCE_SPOT_HOSTS
+  const path = route.isFutures ? '/fapi/v1/klines' : '/api/v3/klines'
+  const endQ = endTimeMs && endTimeMs > 0 ? `&endTime=${Math.floor(endTimeMs)}` : ''
+  for (const host of hosts) {
+    try {
+      const url = `${host}${path}?symbol=${encodeURIComponent(route.cleanSym)}&interval=${encodeURIComponent(bInt)}&limit=${limit}${endQ}`
+      const resp = await fetch(url, { cache: 'no-store', signal: createTimeoutSignal(4500) })
+      if (!resp.ok) continue
+      const rows = await resp.json()
+      if (Array.isArray(rows) && rows.length > 0) {
+        return rows
+      }
+    } catch {}
+  }
+  return null
+}
+
+async function fetchBinanceQuotesDirect(routes) {
+  const out = {}
+  const spotRoutes = routes.filter((r) => !r.isFutures)
+  const futRoutes = routes.filter((r) => r.isFutures)
+  const nowMs = Date.now()
+
+  const parse24hr = (origSym, it) => {
+    const lastC = Number(it?.lastPrice || 0)
+    if (!(lastC > 0)) return null
+    const openP = Number(it?.openPrice || lastC)
+    const diff = Number(it?.priceChange ?? (lastC - openP))
+    const pct = Number(it?.priceChangePercent || 0)
+    const prec = getCryptoPricePrecision(lastC)
+    const r = (v) => Number(Number(v).toFixed(prec))
+    return {
+      symbol: origSym,
+      close: r(lastC),
+      open: r(openP),
+      high: r(it?.highPrice || lastC),
+      low: r(it?.lowPrice || lastC),
+      volume: Number(Number(it?.volume || 0).toFixed(2)),
+      timestamp: Number(it?.closeTime || nowMs),
+      ref_price: r(lastC - diff),
+      change: r(diff),
+      pct_change: Number(pct.toFixed(2)),
+    }
+  }
+
+  const jobs = []
+  if (spotRoutes.length > 0) {
+    for (let i = 0; i < spotRoutes.length; i += 40) {
+      const chunk = spotRoutes.slice(i, i + 40)
+      const byClean = new Map()
+      for (const rt of chunk) {
+        const list = byClean.get(rt.cleanSym) || []
+        list.push(rt.ticker)
+        byClean.set(rt.cleanSym, list)
+      }
+      const uniqueSyms = Array.from(byClean.keys())
+      jobs.push(
+        (async () => {
+          const encoded = encodeURIComponent(JSON.stringify(uniqueSyms))
+          for (const host of _BINANCE_SPOT_HOSTS) {
+            try {
+              const resp = await fetch(`${host}/api/v3/ticker/24hr?symbols=${encoded}`, {
+                cache: 'no-store',
+                signal: createTimeoutSignal(3500),
+              })
+              if (!resp.ok) continue
+              const items = await resp.json()
+              if (Array.isArray(items)) {
+                for (const it of items) {
+                  const origs = byClean.get(String(it?.symbol || '').toUpperCase()) || []
+                  for (const orig of origs) {
+                    const parsed = parse24hr(orig, it)
+                    if (parsed) out[orig] = parsed
+                  }
+                }
+                return
+              }
+            } catch {}
+          }
+          // Single-symbol fallback if batch contained an unlisted ticker
+          await Promise.all(
+            chunk.map(async (rt) => {
+              for (const host of _BINANCE_SPOT_HOSTS) {
+                try {
+                  const resp = await fetch(`${host}/api/v3/ticker/24hr?symbol=${encodeURIComponent(rt.cleanSym)}`, {
+                    cache: 'no-store',
+                    signal: createTimeoutSignal(3000),
+                  })
+                  if (!resp.ok) continue
+                  const it = await resp.json()
+                  const parsed = parse24hr(rt.ticker, it)
+                  if (parsed) {
+                    out[rt.ticker] = parsed
+                    return
+                  }
+                } catch {}
+              }
+            })
+          )
+        })()
+      )
+    }
+  }
+
+  if (futRoutes.length > 0) {
+    for (const rt of futRoutes) {
+      jobs.push(
+        (async () => {
+          try {
+            const resp = await fetch(`https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${encodeURIComponent(rt.cleanSym)}`, {
+              cache: 'no-store',
+              signal: createTimeoutSignal(3500),
+            })
+            if (!resp.ok) return
+            const it = await resp.json()
+            const parsed = parse24hr(rt.ticker, it)
+            if (parsed) out[rt.ticker] = parsed
+          } catch {}
+        })()
+      )
+    }
+  }
+
+  await Promise.all(jobs)
+  return out
+}
+
+async function fetchSpotMetalQuotesDirect(metalSyms) {
+  const out = {}
+  const nowMs = Date.now()
+  const missingRefSyms = metalSyms.filter((s) => {
+    const c = _SPOT_REF_CACHE.get(s)
+    return !c || c.expiresAt <= nowMs
+  })
+
+  // Refresh reference daily delta from backend at most once every 5 min (tiny Vercel CPU!)
+  if (missingRefSyms.length > 0) {
+    try {
+      const { data } = await api.get('/quotes', { params: { symbols: missingRefSyms.join(',') } })
+      if (data && typeof data === 'object') {
+        for (const s of missingRefSyms) {
+          const q = data[s]
+          if (q && Number(q.ref_price) > 0 && Number(q.close) > 0) {
+            _SPOT_REF_CACHE.set(s, {
+              expiresAt: nowMs + SPOT_REF_CACHE_TTL_MS,
+              refPrice: Number(q.ref_price),
+              delta: Number(q.close) - Number(q.ref_price),
+            })
+          }
+        }
+      }
+    } catch {}
+  }
+
+  await Promise.all(
+    metalSyms.map(async (sym) => {
+      const code = sym === 'XAGUSD' ? 'XAG' : 'XAU'
+      try {
+        const resp = await fetch(`https://api.gold-api.com/price/${code}`, {
+          cache: 'no-store',
+          signal: createTimeoutSignal(3500),
+        })
+        if (!resp.ok) return
+        const j = await resp.json()
+        const price = Number(j?.price || 0)
+        if (!(price > 0) || !Number.isFinite(price)) return
+        const refInfo = _SPOT_REF_CACHE.get(sym)
+        const refPrice = refInfo?.refPrice > 0 ? refInfo.refPrice : price
+        const diff = price - refPrice
+        const pct = refPrice > 0 ? (diff / refPrice) * 100 : 0
+        out[sym] = {
+          symbol: sym,
+          close: Number(price.toFixed(2)),
+          open: Number(refPrice.toFixed(2)),
+          high: Number(Math.max(price, refPrice).toFixed(2)),
+          low: Number(Math.min(price, refPrice).toFixed(2)),
+          volume: 0,
+          timestamp: j?.updatedAt ? Date.parse(j.updatedAt) || nowMs : nowMs,
+          ref_price: Number(refPrice.toFixed(2)),
+          change: Number(diff.toFixed(2)),
+          pct_change: Number(pct.toFixed(2)),
+          source: 'spot:gold-api',
+        }
+      } catch {}
+    })
+  )
+  return out
+}
+
 export async function fetchHistory({ symbol, interval = '1D', from, to }) {
   const ticker = String(symbol || 'VNINDEX').trim().toUpperCase()
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
 
-  // Global stocks, Forex, Crypto, Futures, Global Indices -> go directly to multi-market backend
+  // Fast browser-direct path for Binance Spot & Binance Futures (0 Vercel CPU, 0 US-IP 451 geo-block, exact WS parity!)
+  const bRoute = parseBinanceRoute(ticker)
+  if (bRoute && !from) {
+    const endMs = to ? (normalizeEpochSec(to) || 0) * 1000 : null
+    const rows = await fetchBinanceKlinesDirect(bRoute, intKey, 1000, endMs)
+    if (rows && rows.length > 0) {
+      const bars = []
+      for (const r of rows) {
+        const ts = Number(r[0])
+        const o = Number(r[1])
+        const h = Number(r[2])
+        const l = Number(r[3])
+        const c = Number(r[4])
+        const v = Number(r[5])
+        if (Number.isFinite(ts) && Number.isFinite(o) && Number.isFinite(h) && Number.isFinite(l) && Number.isFinite(c) && o > 0 && h > 0 && l > 0 && c > 0) {
+          bars.push({ timestamp: ts, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 })
+        }
+      }
+      if (bars.length > 0) return bars
+    }
+  }
+
+  // Global stocks, Forex, Crypto fallbacks, Futures, Global Indices -> go directly to multi-market backend
   if (isGlobalSymbol(ticker)) {
     const params = { symbol: ticker, interval: intKey }
     if (from) params.from = from
@@ -251,51 +508,37 @@ export async function fetchHistory({ symbol, interval = '1D', from, to }) {
   return Array.isArray(data) ? data : []
 }
 
-const BINANCE_REST_INTERVALS = new Set([
-  '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M',
-])
-
 export async function fetchLatest({ symbol, interval = '1D' }) {
   const ticker = String(symbol || 'VNINDEX').trim().toUpperCase()
   const intKey = String(interval || '1D').trim()
   const spec = getDChartSourceSpec(intKey)
 
-  // Fast browser-direct path for Binance Spot ONLY (perpetuals & other exchanges route via /api/latest)
+  // Fast browser-direct path for BOTH Binance Spot & Binance Futures (0 Vercel CPU, exact WS parity, no HTTP 451!)
   if (isCryptoSymbol(ticker)) {
-    const hasPrefix = ticker.includes(':')
-    const [pref, rawSym] = hasPrefix ? ticker.split(':', 2) : ['BINANCE', ticker]
-    const isPerp = /(\.P|-?PERP)$/i.test(rawSym)
-    const isBinanceSpot = !isPerp && (pref === 'BINANCE' || pref === 'CRYPTO')
-    const bInt = intKey === '1M' ? '1M' : intKey.toLowerCase()
-    if (isBinanceSpot && BINANCE_REST_INTERVALS.has(bInt)) {
-      try {
-        const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(rawSym)}&interval=${encodeURIComponent(bInt)}&limit=2`
-        const resp = await fetch(url, { cache: 'no-store', signal: createTimeoutSignal(3000) })
-        if (resp.ok) {
-          const rows = await resp.json()
-          if (Array.isArray(rows) && rows.length > 0) {
-            const cur = rows[rows.length - 1]
-            const prev = rows.length >= 2 ? rows[rows.length - 2] : null
-            const openVal = Number(cur[1])
-            const closeVal = Number(cur[4])
-            const refPrice = prev ? Number(prev[4]) : openVal
-            const diff = closeVal - refPrice
-            const pct = refPrice !== 0 ? (diff / refPrice) * 100 : 0
-            return {
-              symbol: ticker,
-              timestamp: Number(cur[0]),
-              open: openVal,
-              high: Number(cur[2]),
-              low: Number(cur[3]),
-              close: closeVal,
-              volume: Number(cur[5]),
-              ref_price: refPrice,
-              change: Number(diff.toFixed(6)),
-              pct_change: Number(pct.toFixed(2)),
-            }
-          }
+    const bRoute = parseBinanceRoute(ticker)
+    if (bRoute) {
+      const rows = await fetchBinanceKlinesDirect(bRoute, intKey, 2)
+      if (Array.isArray(rows) && rows.length > 0) {
+        const cur = rows[rows.length - 1]
+        const prev = rows.length >= 2 ? rows[rows.length - 2] : null
+        const openVal = Number(cur[1])
+        const closeVal = Number(cur[4])
+        const refPrice = prev ? Number(prev[4]) : openVal
+        const diff = closeVal - refPrice
+        const pct = refPrice !== 0 ? (diff / refPrice) * 100 : 0
+        return {
+          symbol: ticker,
+          timestamp: Number(cur[0]),
+          open: openVal,
+          high: Number(cur[2]),
+          low: Number(cur[3]),
+          close: closeVal,
+          volume: Number(cur[5]),
+          ref_price: refPrice,
+          change: Number(diff.toFixed(6)),
+          pct_change: Number(pct.toFixed(2)),
         }
-      } catch {}
+      }
     }
     const { data } = await api.get('/latest', { params: { symbol: ticker, interval: intKey, _t: Date.now() } })
     return data
@@ -593,16 +836,60 @@ export async function fetchQuotes(symbols) {
     )
   }
 
-  // 2. Backend multi-market quotes for Crypto (Binance), Forex, Global Stocks, Indices, Futures
+  // 2. Split Global quotes: browser-direct Binance Spot/Futures + Spot Gold/Silver (0 Vercel CPU!) vs backend
   if (globalSyms.length > 0) {
-    jobs.push(
-      (async () => {
-        try {
-          const { data } = await api.get('/quotes', { params: { symbols: globalSyms.join(',') } })
-          if (data && typeof data === 'object') Object.assign(merged, data)
-        } catch {}
-      })()
-    )
+    const binanceRoutes = []
+    const spotMetals = []
+    const backendGlobal = []
+    for (const s of globalSyms) {
+      const br = parseBinanceRoute(s)
+      if (br) binanceRoutes.push(br)
+      else if (s === 'XAUUSD' || s === 'XAGUSD') spotMetals.push(s)
+      else backendGlobal.push(s)
+    }
+
+    if (binanceRoutes.length > 0) {
+      jobs.push(
+        (async () => {
+          const directRes = await fetchBinanceQuotesDirect(binanceRoutes)
+          Object.assign(merged, directRes)
+          const missed = binanceRoutes.filter((r) => !directRes[r.ticker]).map((r) => r.ticker)
+          if (missed.length > 0) {
+            try {
+              const { data } = await api.get('/quotes', { params: { symbols: missed.join(',') } })
+              if (data && typeof data === 'object') Object.assign(merged, data)
+            } catch {}
+          }
+        })()
+      )
+    }
+
+    if (spotMetals.length > 0) {
+      jobs.push(
+        (async () => {
+          const metalRes = await fetchSpotMetalQuotesDirect(spotMetals)
+          Object.assign(merged, metalRes)
+          const missed = spotMetals.filter((s) => !metalRes[s])
+          if (missed.length > 0) {
+            try {
+              const { data } = await api.get('/quotes', { params: { symbols: missed.join(',') } })
+              if (data && typeof data === 'object') Object.assign(merged, data)
+            } catch {}
+          }
+        })()
+      )
+    }
+
+    if (backendGlobal.length > 0) {
+      jobs.push(
+        (async () => {
+          try {
+            const { data } = await api.get('/quotes', { params: { symbols: backendGlobal.join(',') } })
+            if (data && typeof data === 'object') Object.assign(merged, data)
+          } catch {}
+        })()
+      )
+    }
   }
 
   await Promise.all(jobs)

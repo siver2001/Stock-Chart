@@ -291,7 +291,9 @@ def get_latest(
         int_str = (interval if isinstance(interval, str) else getattr(interval, "default", "1D")).strip()
 
         # Only use the fast 1D quote shortcut for true 1D resolution (never overwrite 1W/1M/2D/3D bars with a 1D candle!)
-        is_1d_only = int_str.upper() in ("1D", "D")
+        # Also keep XAUUSD/XAGUSD/EXNESS metals on candle-consistent fetch_ohlcv so Spot Watchlist quotes never spike onto GC=F/SI=F chart candles.
+        is_spot_metal_sym = sym_str in ("XAUUSD", "XAGUSD", "EXNESS:XAUUSD", "EXNESS:XAGUSD")
+        is_1d_only = int_str.upper() in ("1D", "D") and not is_spot_metal_sym
         if is_1d_only:
             q_map = fetch_live_quotes([sym_str])
             if sym_str in q_map:
@@ -309,6 +311,7 @@ def get_latest(
                 }
 
         # For intraday & multi-day/weekly/monthly, bypass 30s RAM cache so live ticks never freeze
+        # (Except spot metals which cache 30s/60s to keep Vercel CPU low and match GC=F/SI=F/MT5 history cleanly)
         if int_str.endswith("M") and not int_str.endswith("min"):
             lookback_days = 120
         elif int_str.upper().endswith("W"):
@@ -318,9 +321,10 @@ def get_latest(
         else:
             lookback_days = 5 if int_str.lower().endswith("h") else 2
         start_date = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
-        df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, start_date=start_date, bypass_cache=True)
+        use_bypass = not is_spot_metal_sym
+        df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, start_date=start_date, bypass_cache=use_bypass)
         if df.empty:
-            df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, bypass_cache=True)
+            df, _ = fetch_ohlcv(symbol=sym_str, interval=int_str, bypass_cache=use_bypass)
         if df.empty:
             raise HTTPException(status_code=404, detail="No bar available")
 

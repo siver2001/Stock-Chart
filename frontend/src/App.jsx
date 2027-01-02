@@ -1529,16 +1529,17 @@ export default function App() {
     // Load initial data
     const loadData = async () => {
       const initReqId = switchRequestIdRef.current
-      const bars = await datafeed.getHistoryKLineData(activeSymbol, activePeriod)
-      if (initReqId !== switchRequestIdRef.current) return
-      if (bars && bars.length > 0) {
-        const last = bars[bars.length - 1]
+      const applyBarsToInitChart = (freshBars) => {
+        if (initReqId !== switchRequestIdRef.current || replayActiveRef.current) return
+        if (!Array.isArray(freshBars) || freshBars.length === 0) return
+        const last = freshBars[freshBars.length - 1]
         chart.setPriceVolumePrecision(getPricePrecision(activeSymbol, last?.close), 0)
-        chart.applyNewData(bars, true, () => {
+        chart.applyNewData(freshBars, true, () => {
+          if (initReqId !== switchRequestIdRef.current || replayActiveRef.current) return
           resetChartScale(chart, true)
           restoreDrawingsForSymbol(activeSymbol)
         })
-        const prev = bars.length >= 2 ? bars[bars.length - 2] : null
+        const prev = freshBars.length >= 2 ? freshBars[freshBars.length - 2] : null
         const ref = prev ? prev.close : last.open
         const diff = last.close - ref
         const pct = ref ? (diff / ref) * 100 : 0
@@ -1549,6 +1550,16 @@ export default function App() {
           change: diff,
           pct_change: pct,
         })
+      }
+      const bars = await datafeed.getHistoryKLineData(activeSymbol, activePeriod, undefined, undefined, {
+        onFreshBars: (freshBars) => {
+          if (initReqId !== switchRequestIdRef.current || replayActiveRef.current) return
+          applyBarsToInitChart(freshBars)
+        },
+      })
+      if (initReqId !== switchRequestIdRef.current) return
+      if (bars && bars.length > 0) {
+        applyBarsToInitChart(bars)
       }
 
       // Restore saved indicators from localStorage (only what user kept active!)
@@ -1778,31 +1789,30 @@ export default function App() {
       setIsChartLoading(true)
     }
 
-    // 6. Tải dữ liệu lịch sử chuẩn xác
+    // 6. Tải dữ liệu lịch sử chuẩn xác (tự đẩy nến mới lên biểu đồ nếu đang dùng cache IndexedDB!)
     try {
-      const bars = await datafeedRef.current.getHistoryKLineData(ticker, activePeriodRef.current)
-      if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
-
-      if (bars && bars.length > 0) {
+      const applySwitchedBars = (freshBars, forceApply = false) => {
+        if (!Array.isArray(freshBars) || freshBars.length === 0) return
         const cachedLast = cachedBars?.[cachedBars.length - 1]
-        const freshLast = bars[bars.length - 1]
+        const freshLast = freshBars[freshBars.length - 1]
         const needsRefresh =
+          forceApply ||
           !cachedBars ||
-          cachedBars.length !== bars.length ||
+          cachedBars.length !== freshBars.length ||
           !cachedLast ||
           cachedLast.timestamp !== freshLast.timestamp ||
           cachedLast.close !== freshLast.close ||
           cachedLast.volume !== freshLast.volume
         if (needsRefresh) {
-          const last = bars[bars.length - 1]
+          const last = freshBars[freshBars.length - 1]
           chartInstanceRef.current.setPriceVolumePrecision(getPricePrecision(ticker, last?.close), 0)
-          chartInstanceRef.current.applyNewData(bars, true, () => {
+          chartInstanceRef.current.applyNewData(freshBars, true, () => {
             if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
             resetChartScale(chartInstanceRef.current, true)
             restoreDrawingsForSymbol(ticker)
           })
 
-          const prev = bars.length >= 2 ? bars[bars.length - 2] : null
+          const prev = freshBars.length >= 2 ? freshBars[freshBars.length - 2] : null
           const ref = prev ? prev.close : last.open
           const diff = last.close - ref
           const pct = ref ? (diff / ref) * 100 : 0
@@ -1814,6 +1824,17 @@ export default function App() {
             pct_change: pct,
           })
         }
+      }
+      const bars = await datafeedRef.current.getHistoryKLineData(ticker, activePeriodRef.current, undefined, undefined, {
+        onFreshBars: (freshBars) => {
+          if (requestId !== switchRequestIdRef.current || replayActiveRef.current || !chartInstanceRef.current) return
+          applySwitchedBars(freshBars, true)
+        },
+      })
+      if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
+
+      if (bars && bars.length > 0) {
+        applySwitchedBars(bars, false)
       }
     } finally {
       if (requestId === switchRequestIdRef.current) {

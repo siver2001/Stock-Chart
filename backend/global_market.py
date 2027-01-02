@@ -1309,6 +1309,94 @@ def fetch_yahoo_ohlcv(
     return df.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
 
 
+_SPOT_METAL_REF_CACHE: Dict[str, Tuple[float, float]] = {}  # XAUUSD/XAGUSD -> (expires_ts, ref_price)
+
+
+def fetch_spot_metal_quote(orig_sym: str, metal_sym: str) -> Optional[dict]:
+    """
+    Fetch real-time Spot Gold (XAUUSD) / Silver (XAGUSD) quote instead of lagged COMEX GC=F/SI=F futures!
+    Primary: api.gold-api.com (keyless, fast). Fallback: Swissquote public BBO mid-price.
+    Estimates daily ref_price using cached 5-min Yahoo GC=F/SI=F daily delta so % change stays accurate.
+    """
+    canon = str(metal_sym or "").upper().strip()
+    if canon not in ("XAUUSD", "XAGUSD"):
+        return None
+    metal_code = "XAG" if canon == "XAGUSD" else "XAU"
+    now_ts = time.time()
+    now_ms = int(now_ts * 1000)
+    price = 0.0
+    ts_ms = now_ms
+
+    # 1. Primary: api.gold-api.com
+    try:
+        data = http_get_json(f"https://api.gold-api.com/price/{metal_code}", headers=_HTTP_HEADERS, timeout=4)
+        p_val = float((data or {}).get("price") or 0.0)
+        if p_val > 0:
+            price = p_val
+            raw_upd = str((data or {}).get("updatedAt") or "").strip()
+            if raw_upd:
+                try:
+                    dt = datetime.fromisoformat(raw_upd.replace("Z", "+00:00"))
+                    ts_ms = int(dt.timestamp() * 1000)
+                except Exception:
+                    ts_ms = now_ms
+    except Exception as e:
+        logger.debug(f"gold-api spot failed for {canon}: {e}")
+
+    # 2. Fallback: Swissquote public BBO mid
+    if price <= 0.0:
+        try:
+            sq = http_get_json(
+                f"https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/{metal_code}/USD",
+                headers=_HTTP_HEADERS,
+                timeout=4,
+            )
+            if isinstance(sq, list) and sq:
+                profiles = sq[0].get("spreadProfilePrices") or []
+                if profiles:
+                    bid = float(profiles[0].get("bid") or 0.0)
+                    ask = float(profiles[0].get("ask") or 0.0)
+                    if bid > 0 and ask >= bid:
+                        price = (bid + ask) / 2.0
+        except Exception as e:
+            logger.debug(f"Swissquote spot failed for {canon}: {e}")
+
+    if price <= 0.0:
+        return None
+
+    # Compute accurate daily ref_price via cached 5-min Futures daily move
+    ref_price = price
+    with _GLOBAL_CACHE_LOCK:
+        cached_ref = _SPOT_METAL_REF_CACHE.get(canon)
+    if cached_ref and cached_ref[0] > now_ts and cached_ref[1] > 0:
+        ref_price = cached_ref[1]
+    else:
+        y_fut = "SI=F" if canon == "XAGUSD" else "GC=F"
+        yq = fetch_yahoo_quote(canon, y_fut)
+        if yq and float(yq.get("close") or 0) > 0 and float(yq.get("ref_price") or 0) > 0:
+            fut_delta = float(yq["close"]) - float(yq["ref_price"])
+            est_ref = price - fut_delta
+            if est_ref > 0:
+                ref_price = est_ref
+                with _GLOBAL_CACHE_LOCK:
+                    _SPOT_METAL_REF_CACHE[canon] = (now_ts + 300.0, ref_price)
+
+    diff = price - ref_price
+    pct = (diff / ref_price * 100.0) if ref_price > 0 else 0.0
+    return {
+        "symbol": orig_sym,
+        "close": round(price, 2),
+        "open": round(ref_price, 2),
+        "high": round(max(price, ref_price), 2),
+        "low": round(min(price, ref_price), 2),
+        "volume": 0.0,
+        "timestamp": ts_ms,
+        "ref_price": round(ref_price, 2),
+        "change": round(diff, 2),
+        "pct_change": round(pct, 2),
+    }
+
+
 def fetch_yahoo_quote(symbol: str, yahoo_sym: str) -> Optional[dict]:
     """Fetch fast latest quote for a single Yahoo Finance symbol."""
     enc_sym = urllib.parse.quote(yahoo_sym, safe="")

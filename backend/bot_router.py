@@ -1681,14 +1681,18 @@ def bot_run_cycle(account_id: Optional[str] = Query(default=None), ctx: Dict[str
     if res.get("skipped"):
         return res
     tgt_n = int(res.get("target_symbols") or res.get("scanned_symbols") or 0)
-    append_audit_log(
-        user_id=ctx["user"]["id"],
-        account_id=account_id or "",
-        event_type="BOT_SCAN_CYCLE",
-        severity="INFO",
-        summary=f"Quét live {res['scanned_symbols']}/{tgt_n} mã: {res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh.",
-        detail=res,
-    )
+    def _record_manual_scan() -> None:
+        if not account_id:
+            record_auto_scan_run("Manual Full Scan", res)
+        append_audit_log(
+            user_id=ctx["user"]["id"],
+            account_id=account_id or "",
+            event_type="BOT_SCAN_CYCLE",
+            severity="INFO",
+            summary=f"Quét live {res['scanned_symbols']}/{tgt_n} mã: {res['signals_found']} tín hiệu, mở {res['opened']} / đóng {res['closed']} lệnh.",
+            detail=res,
+        )
+    run_vault_atomic(_record_manual_scan, max_retries=2)
     return res
 
 

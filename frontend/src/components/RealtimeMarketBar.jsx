@@ -99,13 +99,22 @@ export function getMarketSessionForSymbol(symbol, date = new Date()) {
   }
   const meta = getSymbolMeta(s)
   if (isCryptoSymbol(s)) {
+    const srcText = s.startsWith('BINANCEF:')
+      ? 'Binance Futures Live'
+      : s.startsWith('COINBASE:')
+      ? 'Coinbase Spot'
+      : s.startsWith('BYBIT:')
+      ? 'Bybit Spot'
+      : s.startsWith('OKX:')
+      ? 'OKX Spot'
+      : 'Binance Spot Live'
     return {
       isOpen: true,
       statusText: 'Crypto 24/7 • Đang giao dịch',
       badgeClass: 'open',
       badgeColor: '#089981',
-      sourceText: s.startsWith('BINANCEF:') ? 'Binance Futures Live' : 'Binance Live',
-      sourceTitle: 'Dữ liệu tiền điện tử thời gian thực từ Binance',
+      sourceText: srcText,
+      sourceTitle: `Dữ liệu tiền điện tử thời gian thực (${srcText})`,
     }
   }
   const utcDay = date.getUTCDay()
@@ -113,13 +122,25 @@ export function getMarketSessionForSymbol(symbol, date = new Date()) {
   if (isForexSymbol(s) || meta.category === 'futures') {
     const isWeekendClosed =
       utcDay === 6 || (utcDay === 5 && utcHour >= 22) || (utcDay === 0 && utcHour < 22)
+    const isMetalSpot = s === 'XAUUSD' || s === 'XAGUSD' || s === 'EXNESS:XAUUSD' || s === 'EXNESS:XAGUSD'
+    const isExness = s.startsWith('EXNESS:')
+    const srcText = isExness
+      ? 'Exness MT5 / Spot'
+      : isMetalSpot
+      ? 'Spot / GC=F'
+      : 'Global Live'
+    const srcTitle = isExness
+      ? 'Ưu tiên giá & nến Exness MT5 EA (cập nhật theo nhịp EA); tự chuyển Spot/COMEX nếu EA tạm nghỉ'
+      : isMetalSpot
+      ? 'Watchlist hiển thị giá Spot thật (gold-api); nến lịch sử dùng COMEX Futures GC=F/SI=F (có thể lệch basis)'
+      : 'Dữ liệu ngoại hối & hàng hóa quốc tế thời gian thực'
     return {
       isOpen: !isWeekendClosed,
       statusText: isWeekendClosed ? 'Forex/Hàng hóa nghỉ cuối tuần' : 'Forex/Hàng hóa 24/5',
       badgeClass: isWeekendClosed ? 'closed' : 'open',
       badgeColor: isWeekendClosed ? '#f23645' : '#089981',
-      sourceText: s.startsWith('EXNESS:') ? 'Exness / Market Live' : 'Global Live',
-      sourceTitle: 'Dữ liệu ngoại hối & hàng hóa quốc tế thời gian thực',
+      sourceText: srcText,
+      sourceTitle: srcTitle,
     }
   }
   // US & Global equities: compute approximate ET (UTC-5 standard / UTC-4 DST via Intl)

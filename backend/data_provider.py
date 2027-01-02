@@ -32,6 +32,7 @@ from global_market import (
     fetch_binance_quotes,
     fetch_exchange_crypto_ohlcv,
     fetch_exchange_crypto_quote,
+    fetch_spot_metal_quote,
     fetch_yahoo_ohlcv,
     fetch_yahoo_quote,
     resolve_exchange_route,
@@ -890,7 +891,7 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str, global_utc: bool = False) -> pd
 
 # Quotes Cache: symbol -> (expire_ts, quote_dict)
 _QUOTES_CACHE: Dict[str, Tuple[float, dict]] = {}
-CACHE_TTL_QUOTES = 2.0  # 2.0 seconds cache for synchronized real-time quotes
+CACHE_TTL_QUOTES = 5.0  # 5.0 seconds cache to protect Vercel Fluid CPU without lagging direct Crypto/VN feeds
 
 # Mapping VPS market index codes to standard symbols
 _VPS_INDEX_CODE_TO_SYM = {
@@ -1223,27 +1224,49 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
         def _fetch_exness_quote(pair: Tuple[str, str]):
             orig, canon = pair
             try:
-                from bot_storage import get_mt5_quote
-                mq = get_mt5_quote(canon, max_age_sec=3600.0)
+                from bot_storage import get_mt5_quote, load_mt5_bars
+                mq = get_mt5_quote(canon, max_age_sec=600.0)
                 if mq and float(mq.get("bid") or 0) > 0:
                     bid = float(mq["bid"])
                     ask = float(mq.get("ask") or bid)
                     mid = (bid + ask) / 2.0
                     prec = 2 if canon in ("XAUUSD", "XAGUSD") or mid >= 10 else 5
+                    ref_p = mid
+                    open_p = mid
+                    high_p = ask
+                    low_p = bid
+                    try:
+                        d_bars, _, _ = load_mt5_bars(canon, "1D", max_quote_age_sec=86400.0)
+                        if d_bars and len(d_bars) >= 2:
+                            ref_p = float(d_bars[-2]["close"])
+                            open_p = float(d_bars[-1]["open"])
+                            high_p = max(ask, float(d_bars[-1]["high"]))
+                            low_p = min(bid, float(d_bars[-1]["low"]))
+                        elif d_bars and len(d_bars) == 1:
+                            ref_p = float(d_bars[-1]["open"])
+                            open_p = ref_p
+                    except Exception:
+                        pass
+                    diff = mid - ref_p
+                    pct = (diff / ref_p * 100.0) if ref_p > 0 else 0.0
                     return orig, {
                         "symbol": orig,
                         "close": round(mid, prec),
-                        "open": round(mid, prec),
-                        "high": round(ask, prec),
-                        "low": round(bid, prec),
+                        "open": round(open_p, prec),
+                        "high": round(high_p, prec),
+                        "low": round(low_p, prec),
                         "volume": 0.0,
                         "timestamp": int(time.time() * 1000),
-                        "ref_price": round(mid, prec),
-                        "change": 0.0,
-                        "pct_change": 0.0,
+                        "ref_price": round(ref_p, prec),
+                        "change": round(diff, prec),
+                        "pct_change": round(pct, 2),
                     }
             except Exception:
                 pass
+            if canon in ("XAUUSD", "XAGUSD"):
+                sq = fetch_spot_metal_quote(orig, canon)
+                if sq:
+                    return orig, sq
             return orig, fetch_yahoo_quote(orig, exness_to_yahoo_symbol(canon))
 
         with ThreadPoolExecutor(max_workers=min(len(exness_missing), 6)) as executor:
@@ -1257,6 +1280,10 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     if yahoo_missing:
         def _fetch_one_yahoo(pair: Tuple[str, str]):
             orig, y_sym = pair
+            if orig in ("XAUUSD", "XAGUSD"):
+                sq = fetch_spot_metal_quote(orig, orig)
+                if sq:
+                    return orig, sq
             return orig, fetch_yahoo_quote(orig, y_sym)
 
         with ThreadPoolExecutor(max_workers=min(len(yahoo_missing), 12)) as executor:
@@ -1408,7 +1435,11 @@ def fetch_ohlcv(
             from bot_storage import load_mt5_bars
             mt5_tf = "1D" if norm_interval.upper() in ("1D", "D") else norm_interval.lower()
             if mt5_tf in ("1D", "4h", "1h"):
-                bars_mt5, _age, is_fresh = load_mt5_bars(provider_sym, mt5_tf, max_quote_age_sec=86400.0)
+                now_utc_dt = datetime.now(timezone.utc)
+                wd_utc = now_utc_dt.weekday()
+                is_wknd_closed = (wd_utc == 5) or (wd_utc == 6 and now_utc_dt.hour < 22) or (wd_utc == 4 and now_utc_dt.hour >= 22)
+                max_bar_age = 86400.0 if is_wknd_closed else 1800.0
+                bars_mt5, _age, is_fresh = load_mt5_bars(provider_sym, mt5_tf, max_quote_age_sec=max_bar_age)
                 if is_fresh and bars_mt5 and len(bars_mt5) >= 5:
                     mt5_df = pd.DataFrame(bars_mt5)
                     if from_ts and to_ts:
