@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import hmac
 import os
 import secrets
+import threading
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -2663,6 +2664,7 @@ def bot_download_mt5_ea(
     )
 
 
+_MT5_CACHE_LOCK = threading.Lock()
 _LAST_MT5_MISMATCH_ALERT_TS: Dict[str, float] = {}
 _LAST_MT5_BAR_CHECK_TS: Dict[str, float] = {}
 _MT5_HIST_NEEDED_CACHE: Dict[str, List[str]] = {}
@@ -2802,8 +2804,9 @@ def bot_mt5_heartbeat(
         need_history: List[str] = []
         if is_gold_wallet:
             now_hc = time.time()
-            cached_need = _MT5_HIST_NEEDED_CACHE.get(acct["id"])
-            last_hc = _LAST_MT5_BAR_CHECK_TS.get(acct["id"], 0.0)
+            with _MT5_CACHE_LOCK:
+                cached_need = _MT5_HIST_NEEDED_CACHE.get(acct["id"])
+                last_hc = _LAST_MT5_BAR_CHECK_TS.get(acct["id"], 0.0)
             if bars_saved > 0 or cached_need is None or len(cached_need) > 0 or (now_hc - last_hc) >= 1800.0:
                 bar_counts = list_mt5_bar_counts()
                 for sym_h in ("XAUUSD", "XAGUSD"):
@@ -2811,8 +2814,9 @@ def bot_mt5_heartbeat(
                         need_history.append(f"{sym_h}:4h")
                     if int(bar_counts.get(f"{sym_h}:1D") or 0) < 220:
                         need_history.append(f"{sym_h}:1D")
-                _MT5_HIST_NEEDED_CACHE[acct["id"]] = list(need_history)
-                _LAST_MT5_BAR_CHECK_TS[acct["id"]] = now_hc
+                with _MT5_CACHE_LOCK:
+                    _MT5_HIST_NEEDED_CACHE[acct["id"]] = list(need_history)
+                    _LAST_MT5_BAR_CHECK_TS[acct["id"]] = now_hc
 
         commands = fetch_pending_mt5_commands(acct["id"], limit=10)
         return {
@@ -2846,9 +2850,21 @@ def bot_mt5_ack(
     x_mt5_bridge_token: Optional[str] = Header(default=None),
 ):
     """Called by MT5 EA immediately after executing a queued command (OPEN / PARTIAL_CLOSE / UPDATE_SL / CLOSE)."""
-    acct = _require_mt5_account(x_mt5_bridge_token, request)
+    ip = _client_ip(request)
+    mt5_rl_key = f"mt5_tok::{ip}"
+    allowed, retry_after = check_login_rate_limit(mt5_rl_key)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Tạm khóa kết nối MT5 do gửi sai Token quá nhiều lần ({retry_after}s).")
+    tok = (x_mt5_bridge_token or "").strip()
+    if len(tok) < 12:
+        record_login_failure(mt5_rl_key, max_attempts=10)
+        raise HTTPException(status_code=401, detail="Thiếu header X-MT5-Bridge-Token hợp lệ.")
+    tok_hash = hash_mt5_token(tok)
 
     def _apply_ack() -> Dict[str, Any]:
+        acct = get_account_by_mt5_token_hash(tok_hash)
+        if not acct:
+            return {"__auth_fail": True}
         cmd = ack_mt5_command(
             account_id=acct["id"],
             command_id=req.command_id,
@@ -2932,6 +2948,10 @@ def bot_mt5_ack(
         return {"ok": True, "command": cmd, "anchored": anchored, "alerts": alerts}
 
     res_ack = run_vault_atomic(_apply_ack, max_retries=3)
+    if res_ack.get("__auth_fail"):
+        record_login_failure(mt5_rl_key, max_attempts=10)
+        raise HTTPException(status_code=401, detail="MT5 Bridge Token không hợp lệ hoặc đã bị thu hồi.")
+    clear_login_failures(mt5_rl_key)
     if res_ack.get("not_found"):
         raise HTTPException(status_code=404, detail="Không tìm thấy lệnh MT5 cần xác nhận.")
     for n_uid, n_title, n_body in res_ack.pop("alerts", []):
@@ -3114,7 +3134,7 @@ def bot_health():
     except Exception:
         pass
     sec_since = sch.get("seconds_since_last_run")
-    cron_healthy = (not sch.get("enabled", True)) or (sec_since is None) or (int(sec_since) <= 5400)
+    cron_healthy = (not sch.get("enabled", True)) or (sec_since is None) or (int(sec_since) <= 7200)
     return {
         "ok": True,
         "status": "healthy" if cron_healthy else "degraded_cron_stale",

@@ -949,12 +949,16 @@ export default function TradingViewWatchlist({
       }
     }
 
-    loadQuotes(true)
+    const vnSyms = symbols.filter((s) => !isGlobalSymbol(s))
     const directGlobalSyms = symbols.filter((s) => isGlobalSymbol(s) && isBrowserDirectGlobalSymbol(s))
     const backendGlobalSyms = symbols.filter((s) => isGlobalSymbol(s) && !isBrowserDirectGlobalSymbol(s))
+    const fastOpenSyms = [...vnSyms, ...directGlobalSyms]
 
-    // Self-rescheduling timers dynamically re-evaluate isVietnamMarketOpen() on every tick
-    // so tabs kept open across 09:00 / 15:00 VN seamlessly switch between 3s and 25s polling!
+    loadQuotes(true)
+
+    // Self-rescheduling timers dynamically re-evaluate isVietnamMarketOpen() on every tick:
+    // - During VN session: poll VN + browser-direct Crypto/Spot Gold every 3s (0 extra Vercel CPU for US/Forex!)
+    // - Outside VN session: gentle 25s sweep (direct & backend globals run on their own dedicated timers below)
     let mainTimer = null
     const scheduleMain = () => {
       if (!isMounted) return
@@ -962,14 +966,38 @@ export default function TradingViewWatchlist({
       mainTimer = setTimeout(async () => {
         if (!isMounted) return
         if (typeof document === 'undefined' || !document.hidden) {
-          await loadQuotes(false)
+          if (vnOpenNow) {
+            if (fastOpenSyms.length > 0 && !isFetchingQuotesRef.current) {
+              isFetchingQuotesRef.current = true
+              const seq = ++quoteFetchSeqRef.current
+              try {
+                const CHUNK_SIZE = 70
+                const chunks = []
+                for (let i = 0; i < fastOpenSyms.length; i += CHUNK_SIZE) {
+                  chunks.push(fastOpenSyms.slice(i, i + CHUNK_SIZE))
+                }
+                await Promise.all(
+                  chunks.map(async (chunk) => {
+                    try {
+                      const data = await fetchQuotes(chunk)
+                      if (isMounted && seq === quoteFetchSeqRef.current && data) applyQuoteChunk(data)
+                    } catch {}
+                  })
+                )
+              } finally {
+                if (seq === quoteFetchSeqRef.current) isFetchingQuotesRef.current = false
+              }
+            }
+          } else {
+            await loadQuotes(false)
+          }
         }
         scheduleMain()
       }, vnOpenNow ? 3000 : 25000)
     }
     scheduleMain()
 
-    // Keep browser-direct 24/7 Crypto & Spot Gold crisp every 4s (0 Vercel CPU!)
+    // Keep browser-direct 24/7 Crypto & Spot Gold crisp every 4s when VN session is closed (0 Vercel CPU!)
     let directTimer = null
     let directFetching = false
     const scheduleDirect = () => {
@@ -995,14 +1023,14 @@ export default function TradingViewWatchlist({
     }
     scheduleDirect()
 
-    // Poll backend-only global symbols (US Stocks, Forex, EXNESS:*, alt exchanges) every 12s (3x less Vercel CPU!)
+    // Poll backend-only global symbols (US Stocks, Forex, EXNESS:*, alt exchanges) every 12s ALWAYS (even during VN hours!)
     let globalTimer = null
     let globalFetching = false
     const scheduleGlobal = () => {
       if (!isMounted || backendGlobalSyms.length === 0) return
       globalTimer = setTimeout(async () => {
         if (!isMounted) return
-        if (!isVietnamMarketOpen() && !globalFetching && (typeof document === 'undefined' || !document.hidden)) {
+        if (!globalFetching && (typeof document === 'undefined' || !document.hidden)) {
           globalFetching = true
           const seqAtStart = quoteFetchSeqRef.current
           try {
@@ -1051,17 +1079,21 @@ export default function TradingViewWatchlist({
     ) {
       setQuotes((prev) => {
         const existing = prev[activeSymbol]
-        // If close price and volume haven't changed, skip re-render to avoid any UI jitter
+        const actUpper = String(activeSymbol || '').trim().toUpperCase()
+        const isSpotMetal = actUpper === 'XAUUSD' || actUpper === 'XAGUSD'
+        // Preserve 24h rolling ref_price/volume for Crypto AND gold-api Spot for XAUUSD/XAGUSD (no COMEX basis flicker on click!)
+        if (isSpotMetal && existing?.source === 'spot:gold-api') {
+          return prev
+        }
+        const useChartRef = isDailyPeriod && !isCryptoSymbol(activeSymbol) && !isSpotMetal
+        // If close price and relevant volume haven't changed, skip re-render to avoid any UI jitter
         if (
           existing &&
           existing.close === latestBar.close &&
-          (!isDailyPeriod || existing.volume === latestBar.volume)
+          (!useChartRef || existing.volume === latestBar.volume)
         ) {
           return prev
         }
-        // Preserve 24h rolling ref_price/volume for Crypto (prevents % jumping when clicking a row on 1D charts!),
-        // and preserve daily ref_price/volume when viewing intraday or higher timeframes.
-        const useChartRef = isDailyPeriod && !isCryptoSymbol(activeSymbol)
         const refPrice = useChartRef
           ? (latestBar.ref_price || existing?.ref_price || latestBar.open || latestBar.close)
           : (existing?.ref_price || latestBar.ref_price || latestBar.open || latestBar.close)
@@ -1637,15 +1669,18 @@ export default function TradingViewWatchlist({
     let pctChange = quote?.pct_change ?? 0
     let volume = quote?.volume
 
+    const symUpper = String(sym || '').trim().toUpperCase()
+    const isSpotMetalRow = symUpper === 'XAUUSD' || symUpper === 'XAGUSD'
     if (
       isActive &&
       latestBar &&
       latestBar.symbol &&
-      latestBar.symbol.toUpperCase() === sym.toUpperCase() &&
-      latestBar.close != null
+      latestBar.symbol.toUpperCase() === symUpper &&
+      latestBar.close != null &&
+      !(isSpotMetalRow && quote?.source === 'spot:gold-api')
     ) {
       price = latestBar.close
-      const useChartRef = isDailyPeriod && !isCryptoSymbol(sym)
+      const useChartRef = isDailyPeriod && !isCryptoSymbol(sym) && !isSpotMetalRow
       const ref = useChartRef
         ? (latestBar.ref_price || quote?.ref_price || latestBar.open || latestBar.close)
         : (quote?.ref_price || latestBar.ref_price || latestBar.open || latestBar.close)

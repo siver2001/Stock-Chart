@@ -99,14 +99,21 @@ export function getMarketSessionForSymbol(symbol, date = new Date()) {
   }
   const meta = getSymbolMeta(s)
   if (isCryptoSymbol(s)) {
-    const srcText = s.startsWith('BINANCEF:')
+    const isBinanceFut =
+      s.startsWith('BINANCEF:') ||
+      s.startsWith('BINANCE_FUTURES:') ||
+      s.startsWith('BINANCEPERP:') ||
+      ((!s.includes(':') || s.startsWith('BINANCE:') || s.startsWith('CRYPTO:')) && /(\.P|-?PERP)$/i.test(s))
+    const srcText = isBinanceFut
       ? 'Binance Futures Live'
+      : s.startsWith('EXNESS:')
+      ? 'Exness Crypto CFD'
       : s.startsWith('COINBASE:')
       ? 'Coinbase Spot'
       : s.startsWith('BYBIT:')
-      ? 'Bybit Spot'
+      ? 'Bybit'
       : s.startsWith('OKX:')
-      ? 'OKX Spot'
+      ? 'OKX'
       : 'Binance Spot Live'
     return {
       isOpen: true,

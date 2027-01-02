@@ -13,7 +13,6 @@ export default function MobileBottomNav({
   activeTab,
   onSelectTab,
   alertsCount = 0,
-  watchlistCount = 0,
   hasUpdate = false,
 }) {
   return (

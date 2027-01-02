@@ -488,7 +488,8 @@ def resolve_exchange_route(symbol: str, vn_known_tickers: Optional[set] = None) 
 
     if re.search(r"(\.P|-?PERP)$", raw):
         stripped = re.sub(r"(\.P|-?PERP)$", "", raw)
-        if len(stripped) >= 5 and stripped.endswith(("USDT", "USDC", "BUSD", "USD")) and stripped.isalnum():
+        # Only USD-M Futures symbols exist on fapi.binance.com (coin-margined BTCUSD lives on dapi, not fapi!)
+        if len(stripped) >= 5 and stripped.endswith(("USDT", "USDC", "BUSD")) and stripped.isalnum():
             return "crypto", "BINANCEF", stripped
 
     if len(raw) >= 5 and raw.endswith(("USDT", "USDC", "BUSD")) and raw.isalnum():
@@ -559,6 +560,7 @@ def fetch_binance_ohlcv_with_origin(
     to_ts: int,
     resample_fn: Callable[[pd.DataFrame, str], pd.DataFrame],
     prefer_futures: bool = False,
+    allow_spot_fallback: bool = True,
 ) -> Tuple[Optional[pd.DataFrame], str]:
     """
     Fetch real-time & historical OHLCV from Binance public REST API and return (DataFrame, origin).
@@ -604,7 +606,10 @@ def fetch_binance_ohlcv_with_origin(
         ("https://api.binance.com/api/v3/klines", "binance:spot_fallback" if prefer_futures else "binance:live"),
     )
     fut_hosts = (("https://fapi.binance.com/fapi/v1/klines", "binance:futures"),)
-    hosts = (fut_hosts + spot_hosts) if prefer_futures else (spot_hosts + fut_hosts)
+    if prefer_futures:
+        hosts = (fut_hosts + spot_hosts) if allow_spot_fallback else fut_hosts
+    else:
+        hosts = spot_hosts + fut_hosts
 
     proxy_url = (os.environ.get("BOT_BINANCE_PROXY_URL") or os.environ.get("BINANCE_PROXY_URL") or "").strip()
     raw_rows = None
@@ -1320,12 +1325,14 @@ def fetch_yahoo_ohlcv(
 
 
 _SPOT_METAL_REF_CACHE: Dict[str, Tuple[float, float]] = {}  # XAUUSD/XAGUSD -> (expires_ts, ref_price)
+_SPOT_METAL_PRICE_CACHE: Dict[str, Tuple[float, float, int]] = {}  # XAUUSD/XAGUSD -> (expires_ts, price, ts_ms)
+_SPOT_METAL_GOLDAPI_FAIL_UNTIL: Dict[str, float] = {}
 
 
 def fetch_spot_metal_quote(orig_sym: str, metal_sym: str) -> Optional[dict]:
     """
     Fetch real-time Spot Gold (XAUUSD) / Silver (XAGUSD) quote instead of lagged COMEX GC=F/SI=F futures!
-    Primary: api.gold-api.com (keyless, fast). Fallback: Swissquote public BBO mid-price.
+    Primary: api.gold-api.com (keyless, fast, 5s cache + 15s failure cooldown). Fallback: Swissquote public BBO mid-price.
     Estimates daily ref_price using cached 5-min Yahoo GC=F/SI=F daily delta so % change stays accurate.
     """
     canon = str(metal_sym or "").upper().strip()
@@ -1337,21 +1344,33 @@ def fetch_spot_metal_quote(orig_sym: str, metal_sym: str) -> Optional[dict]:
     price = 0.0
     ts_ms = now_ms
 
-    # 1. Primary: api.gold-api.com
-    try:
-        data = http_get_json(f"https://api.gold-api.com/price/{metal_code}", headers=_HTTP_HEADERS, timeout=4)
-        p_val = float((data or {}).get("price") or 0.0)
-        if p_val > 0:
-            price = p_val
-            raw_upd = str((data or {}).get("updatedAt") or "").strip()
-            if raw_upd:
-                try:
-                    dt = datetime.fromisoformat(raw_upd.replace("Z", "+00:00"))
-                    ts_ms = int(dt.timestamp() * 1000)
-                except Exception:
-                    ts_ms = now_ms
-    except Exception as e:
-        logger.debug(f"gold-api spot failed for {canon}: {e}")
+    with _GLOBAL_CACHE_LOCK:
+        cached_px = _SPOT_METAL_PRICE_CACHE.get(canon)
+        gold_api_cool = float(_SPOT_METAL_GOLDAPI_FAIL_UNTIL.get(canon) or 0.0)
+    if cached_px and cached_px[0] > now_ts and cached_px[1] > 0:
+        price, ts_ms = cached_px[1], cached_px[2]
+
+    # 1. Primary: api.gold-api.com (skipped briefly during 15s failure cooldown)
+    if price <= 0.0 and now_ts >= gold_api_cool:
+        try:
+            data = http_get_json(f"https://api.gold-api.com/price/{metal_code}", headers=_HTTP_HEADERS, timeout=4)
+            p_val = float((data or {}).get("price") or 0.0)
+            if p_val > 0 and math.isfinite(p_val):
+                price = p_val
+                raw_upd = str((data or {}).get("updatedAt") or "").strip()
+                if raw_upd:
+                    try:
+                        dt = datetime.fromisoformat(raw_upd.replace("Z", "+00:00"))
+                        ts_ms = int(dt.timestamp() * 1000)
+                    except Exception:
+                        ts_ms = now_ms
+            else:
+                with _GLOBAL_CACHE_LOCK:
+                    _SPOT_METAL_GOLDAPI_FAIL_UNTIL[canon] = now_ts + 15.0
+        except Exception as e:
+            logger.debug(f"gold-api spot failed for {canon}: {e}")
+            with _GLOBAL_CACHE_LOCK:
+                _SPOT_METAL_GOLDAPI_FAIL_UNTIL[canon] = now_ts + 15.0
 
     # 2. Fallback: Swissquote public BBO mid
     if price <= 0.0:
@@ -1366,13 +1385,15 @@ def fetch_spot_metal_quote(orig_sym: str, metal_sym: str) -> Optional[dict]:
                 if profiles:
                     bid = float(profiles[0].get("bid") or 0.0)
                     ask = float(profiles[0].get("ask") or 0.0)
-                    if bid > 0 and ask >= bid:
+                    if bid > 0 and ask >= bid and math.isfinite(bid) and math.isfinite(ask):
                         price = (bid + ask) / 2.0
         except Exception as e:
             logger.debug(f"Swissquote spot failed for {canon}: {e}")
 
     if price <= 0.0:
         return None
+    with _GLOBAL_CACHE_LOCK:
+        _SPOT_METAL_PRICE_CACHE[canon] = (now_ts + 5.0, price, ts_ms)
 
     # Compute accurate daily ref_price via cached 5-min Futures daily move
     ref_price = price

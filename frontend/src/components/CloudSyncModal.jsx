@@ -153,7 +153,7 @@ export default function CloudSyncModal({
       }
 
       // 2. Đồng bộ Chỉ báo & Công cụ vẽ yêu thích
-      let localInds = []
+      let localInds = null
       let localHidden = []
       let localParams = {}
       let localFavTools = null
@@ -161,7 +161,10 @@ export default function CloudSyncModal({
       let localShowFavBar = null
       try {
         const rawI = localStorage.getItem('vn_active_indicators')
-        if (rawI) localInds = JSON.parse(rawI)
+        if (rawI !== null) {
+          const parsedI = JSON.parse(rawI)
+          if (Array.isArray(parsedI)) localInds = parsedI
+        }
         const rawH = localStorage.getItem('vn_hidden_indicators')
         if (rawH) localHidden = JSON.parse(rawH)
         const rawP = localStorage.getItem('vn_indicator_calc_params')
@@ -183,7 +186,9 @@ export default function CloudSyncModal({
         localChartType = localStorage.getItem('vn_chart_type')
       } catch {}
 
-      if (Array.isArray(localInds) || Array.isArray(localFavTools)) {
+      // Only push active_indicators when localStorage explicitly holds them (rawI !== null)
+      // so a brand-new browser NEVER wipes cloud active_indicators with []!
+      if (Array.isArray(localInds)) {
         await syncChartSettingsCloud({
           activeIndicators: localInds,
           hiddenIndicators: localHidden,

@@ -1280,8 +1280,11 @@ def fetch_live_quotes(symbols: List[str]) -> Dict[str, dict]:
     if yahoo_missing:
         def _fetch_one_yahoo(pair: Tuple[str, str]):
             orig, y_sym = pair
-            if orig in ("XAUUSD", "XAGUSD"):
-                sq = fetch_spot_metal_quote(orig, orig)
+            orig_u = str(orig or "").upper().strip()
+            orig_tail = orig_u.split(":", 1)[-1].replace("/", "")
+            if orig_tail in ("XAUUSD", "XAGUSD") or (y_sym in ("GC=F", "SI=F") and orig_tail not in ("GC=F", "SI=F")):
+                metal_canon = "XAGUSD" if (orig_tail == "XAGUSD" or y_sym == "SI=F") else "XAUUSD"
+                sq = fetch_spot_metal_quote(orig, metal_canon)
                 if sq:
                     return orig, sq
             return orig, fetch_yahoo_quote(orig, y_sym)
@@ -1343,6 +1346,7 @@ def fetch_ohlcv(
     source: str = "VNDIRECT",
     market_source: Optional[str] = None,
     bypass_cache: bool = False,
+    allow_spot_fallback: bool = True,
 ) -> Tuple[pd.DataFrame, str]:
     """
     Fetch live OHLCV data for Vietnam stock symbols and indices.
@@ -1415,7 +1419,14 @@ def fetch_ohlcv(
         if exch == "BINANCE":
             prefer_fut = ms_tag == "BINANCE_FUTURES"
             crypto_df, c_origin = fetch_binance_ohlcv_with_origin(
-                symbol, provider_sym, norm_interval, from_ts, to_ts, _resample_global_utc, prefer_futures=prefer_fut
+                symbol,
+                provider_sym,
+                norm_interval,
+                from_ts,
+                to_ts,
+                _resample_global_utc,
+                prefer_futures=prefer_fut,
+                allow_spot_fallback=allow_spot_fallback,
             )
         else:
             crypto_df, c_origin = fetch_exchange_crypto_ohlcv(
@@ -1438,7 +1449,7 @@ def fetch_ohlcv(
                 now_utc_dt = datetime.now(timezone.utc)
                 wd_utc = now_utc_dt.weekday()
                 is_wknd_closed = (wd_utc == 5) or (wd_utc == 6 and now_utc_dt.hour < 22) or (wd_utc == 4 and now_utc_dt.hour >= 22)
-                max_bar_age = 86400.0 if is_wknd_closed else 1800.0
+                max_bar_age = 180000.0 if is_wknd_closed else 1800.0
                 bars_mt5, _age, is_fresh = load_mt5_bars(provider_sym, mt5_tf, max_quote_age_sec=max_bar_age)
                 if is_fresh and bars_mt5 and len(bars_mt5) >= 5:
                     mt5_df = pd.DataFrame(bars_mt5)

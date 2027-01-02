@@ -66,7 +66,8 @@ class BacktestConfig:
     use_ma100_filter: bool = False          # True = chỉ mua khi Giá > MA100 (lọc xu hướng lớn, nâng mạnh Win Rate)
     use_golden_cross: bool = False          # True = chỉ mua khi Giá > MA200 và MA50 > MA200 (Golden Cross dài hạn; Short: Death Cross)
     use_vni_regime: bool = False            # True = chỉ mua CP VN khi VN-Index > MA50 (thuận pha thị trường chung)
-    core5_gate_window: int = 0              # >0: Lọc kép 2 tầng — yêu cầu bộ 5 chỉ báo (BOLL, SAR, MACD, WW, TSI) đạt ≥4/5 trong N phiên gần nhất (VD: 20)
+    core5_gate_window: int = 0              # >0: Lọc kép 2 tầng — yêu cầu bộ 5 chỉ báo (BOLL, SAR, MACD, WW, TSI) đạt ≥core5_gate_min/5 trong N phiên gần nhất (VD: 20)
+    core5_gate_min: int = 3                 # Ngưỡng tối thiểu (3/5 cho VN Sniper, 4/5 cho Vàng/Bạc)
 
     # 2-Way Futures & Multi-Timeframe Bot Parameters (Global / Crypto / Gold / US)
     trade_direction: str = "LONG"           # "LONG" | "SHORT" | "BOTH"
@@ -248,8 +249,9 @@ def run_backtest(
         g_macd = ((df["cm_macd"] > df["cm_signal"]) & (df["cm_hist"] >= df["cm_hist"].shift(1))).fillna(False).to_numpy(dtype=bool)
         g_ww = (ww_wave == 1)
         core5_cnt = g_macd.astype(int) + g_ww.astype(int) + g_boll.astype(int) + g_sar.astype(int) + g_tsi.astype(int)
+        core5_min = max(1, min(5, int(getattr(config, "core5_gate_min", 3) or 3)))
         core5_gate_mask = (
-            pd.Series(core5_cnt >= 3)
+            pd.Series(core5_cnt >= core5_min)
             .rolling(core5_win, min_periods=1)
             .max()
             .fillna(0)
@@ -457,11 +459,14 @@ def run_backtest(
                 wait_for_short_reset = True
 
         if shares > 0 and pos_side == 1:
+            can_sell_now = (i - entry_bar) >= min_hold_bars
+            can_queue_next = (i - entry_bar + 1) >= min_hold_bars
             if config.exit_mode == "chandelier_2atr":
                 # V3.6 VN Sniper Exit: Peak High + BE@+5% (+0.5%) + Chandelier 2.0xATR + Close SL -7% (No TP cap)
                 if highs[i] > peak_price:
                     peak_price = highs[i]
-                if (i - entry_bar + 1) >= min_hold_bars:
+                ch_elig = can_sell_now if config.execution_mode == "same_close" else can_queue_next
+                if ch_elig:
                     if closes[i] >= entry_price * 1.05:
                         vn_be_locked = True
                     base_sl = entry_price * (1.0 - (config.stop_loss_pct if config.stop_loss_pct > 0 else 0.07))
@@ -488,7 +493,7 @@ def run_backtest(
                 if cur_peak_ref > peak_price:
                     peak_price = cur_peak_ref
 
-                if (i - entry_bar + 1) >= min_hold_bars:
+                if can_sell_now or (config.sl_on_close and config.execution_mode == "next_open" and can_queue_next):
                     if atr_sl_mult > 0 and entry_atr > 0:
                         sl_price = max(0.0, entry_price - atr_sl_mult * entry_atr)
                     else:
@@ -510,7 +515,7 @@ def run_backtest(
                     dis_sl = max(0.0, entry_price - 4.0 * entry_atr) if (config.sl_on_close and atr_sl_mult > 0 and config.is_global and entry_atr > 0) else 0.0
                     stop_check_price = closes[i] if config.sl_on_close else lows[i]
 
-                    if dis_sl > 0 and lows[i] <= dis_sl:
+                    if can_sell_now and dis_sl > 0 and lows[i] <= dis_sl:
                         _execute_close(i, min(opens[i], dis_sl), "Disaster Hard SL (4×ATR)")
                         pending_close = False
                         wait_for_buy_reset = True
@@ -520,20 +525,23 @@ def run_backtest(
                             pending_close = True
                             pending_close_reason = reason_lbl
                             wait_for_buy_reset = True
-                        else:
+                        elif can_sell_now:
                             _execute_close(i, closes[i] if config.sl_on_close else min(opens[i], sl_price), reason_lbl)
                             pending_close = False
                             wait_for_buy_reset = True
-                    elif tp_price < float("inf") and highs[i] >= tp_price:
+                    elif can_sell_now and tp_price < float("inf") and highs[i] >= tp_price:
                         _execute_close(i, max(opens[i], tp_price), "Take Profit")
                         pending_close = False
                         wait_for_buy_reset = True
 
         elif shares > 0 and pos_side == -1:
+            can_sell_now = (i - entry_bar) >= min_hold_bars
+            can_queue_next = (i - entry_bar + 1) >= min_hold_bars
             if config.exit_mode == "chandelier_2atr":
                 if lows[i] < trough_price:
                     trough_price = lows[i]
-                if (i - entry_bar + 1) >= min_hold_bars:
+                ch_elig = can_sell_now if config.execution_mode == "same_close" else can_queue_next
+                if ch_elig:
                     if closes[i] <= entry_price * 0.95:
                         vn_be_locked = True
                     base_sl = entry_price * (1.0 + (config.stop_loss_pct if config.stop_loss_pct > 0 else 0.07))
@@ -560,7 +568,7 @@ def run_backtest(
                 if cur_trough_ref < trough_price:
                     trough_price = cur_trough_ref
 
-                if (i - entry_bar + 1) >= min_hold_bars:
+                if can_sell_now or (config.sl_on_close and config.execution_mode == "next_open" and can_queue_next):
                     if atr_sl_mult > 0 and entry_atr > 0:
                         sl_price = entry_price + atr_sl_mult * entry_atr
                     else:
@@ -581,7 +589,7 @@ def run_backtest(
                     dis_sl = (entry_price + 4.0 * entry_atr) if (config.sl_on_close and atr_sl_mult > 0 and config.is_global and entry_atr > 0) else float("inf")
                     stop_check_price = closes[i] if config.sl_on_close else highs[i]
 
-                    if dis_sl < float("inf") and highs[i] >= dis_sl:
+                    if can_sell_now and dis_sl < float("inf") and highs[i] >= dis_sl:
                         _execute_close(i, max(opens[i], dis_sl), "Disaster Hard SL (4×ATR)")
                         pending_close = False
                         wait_for_short_reset = True
@@ -591,11 +599,11 @@ def run_backtest(
                             pending_close = True
                             pending_close_reason = reason_lbl
                             wait_for_short_reset = True
-                        else:
+                        elif can_sell_now:
                             _execute_close(i, closes[i] if config.sl_on_close else max(opens[i], sl_price), reason_lbl)
                             pending_close = False
                             wait_for_short_reset = True
-                    elif tp_price > 0.0 and lows[i] <= tp_price:
+                    elif can_sell_now and tp_price > 0.0 and lows[i] <= tp_price:
                         _execute_close(i, min(opens[i], tp_price), "Take Profit Short")
                         pending_close = False
                         wait_for_short_reset = True
@@ -868,7 +876,7 @@ def run_backtest(
                     pending_close = False
         elif pos_side == 1 and sell_signal:
             if config.execution_mode == "same_close":
-                if (i - entry_bar + 1) >= min_hold_bars:
+                if (i - entry_bar) >= min_hold_bars:
                     _execute_close(i, closes[i], sell_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
             elif (not pending_close) and (i - entry_bar + 1) >= min_hold_bars:
@@ -877,7 +885,7 @@ def run_backtest(
                 pending_open_side = 0
         elif pos_side == -1 and short_exit_signal:
             if config.execution_mode == "same_close":
-                if (i - entry_bar + 1) >= min_hold_bars:
+                if (i - entry_bar) >= min_hold_bars:
                     _execute_close(i, closes[i], short_exit_reason)
                     equity_curve[-1]["equity"] = round(_mtm_equity(closes[i]), money_dec)
             elif (not pending_close) and (i - entry_bar + 1) >= min_hold_bars:
@@ -935,26 +943,33 @@ def run_backtest(
     except (OverflowError, ValueError):
         cagr_pct = total_return_pct
 
-    # Annualized Sharpe Ratio (Rf = 0; dynamically scaled by actual bar cadence & market calendar!)
+    # Annualized Sharpe Ratio (Rf = 0; dynamically scaled by actual bar cadence & 24/7 vs 252 trading-day calendar!)
     daily_ret = eq_series.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
     sharpe = 0.0
     if len(daily_ret) > 1:
         ret_std = float(daily_ret.std())
         if math.isfinite(ret_std) and ret_std > 0:
-            ann_bars = 365.0 if is_global else 252.0
-            if len(ts_arr) >= 3:
-                diffs_ms = np.diff(ts_arr[warmup:])
+            ts_slice = ts[warmup:] if len(ts) > warmup else ts
+            # Detect true 24/7 calendar (Crypto) vs 5-day global markets (US Stocks / Gold / Forex) from UTC weekdays
+            days_per_year = 252.0
+            if config.is_global and len(ts_slice) >= 5:
+                wknd_cnt = int(np.sum((((ts_slice // 86_400_000) + 3) % 7) >= 5))
+                if (wknd_cnt / float(len(ts_slice))) >= 0.05:
+                    days_per_year = 365.0
+            ann_bars = days_per_year
+            if len(ts_slice) >= 3:
+                diffs_ms = np.diff(ts_slice)
                 pos_diffs = diffs_ms[diffs_ms > 0]
                 if len(pos_diffs) > 0:
                     med_days = float(np.median(pos_diffs)) / 86_400_000.0
                     if med_days > 0:
                         if med_days < 0.8:
                             bars_per_day = min(1440.0, 1.0 / med_days)
-                            ann_bars = (365.0 if is_global else 252.0) * bars_per_day
+                            ann_bars = days_per_year * bars_per_day
                         elif med_days >= 5.0:
                             ann_bars = max(12.0, 365.25 / med_days)
                         else:
-                            ann_bars = 365.0 if is_global else 252.0
+                            ann_bars = days_per_year
             sharpe_raw = float((daily_ret.mean() / ret_std) * math.sqrt(ann_bars))
             if math.isfinite(sharpe_raw):
                 sharpe = sharpe_raw

@@ -93,12 +93,16 @@ export const ichimokuCloudIndicator = {
         { title: 'Kijun: ', value: { text: fmt(cur.kijun), color: '#e3b341' } },
         { title: 'Span A: ', value: { text: fmt(cur.spanA), color: '#089981' } },
         { title: 'Span B: ', value: { text: fmt(cur.spanB), color: '#f23645' } },
+        { title: 'Chikou: ', value: { text: fmt(cur.chikou), color: '#ab47bc' } },
       ],
     }
   },
 
   calc: (dataList, indicator) => {
-    const [tenkanLen = 9, kijunLen = 26, senkouBLen = 52] = indicator.calcParams
+    const [rawTenkan = 9, rawKijun = 26, rawSenkouB = 52] = indicator.calcParams || []
+    const tenkanLen = Math.max(1, Math.floor(Number(rawTenkan) || 9))
+    const kijunLen = Math.max(1, Math.floor(Number(rawKijun) || 26))
+    const senkouBLen = Math.max(1, Math.floor(Number(rawSenkouB) || 52))
     const n = dataList.length
     const result = new Array(n)
 

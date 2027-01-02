@@ -6,7 +6,7 @@ Zero-Trust Architecture:
 - User NEVER enters their Exness/MT5 password on the web!
 - Instead, the web generates a revocable Bridge Token (stored as SHA-256 hash).
 - The lightweight `.mq5` Expert Advisor running inside the user's Exness MT5 (or Exness Free VPS)
-  polls `/api/bot/mt5/heartbeat` every 10 seconds to:
+  polls `/api/bot/mt5/heartbeat` adaptively (120s open / 300s weekend / 5s burst when busy) to:
     1) Sync real MT5 Balance, Equity, Free Margin & Deposits/Withdrawals automatically
     2) Reconcile Ghost Positions (SL hit on Exness or manual close on Exness Trade phone app)
     3) Protect manual Exness trades & auto-restore missing server Stop Loss orders
@@ -882,12 +882,14 @@ void ExecuteCommandObject(string cmdObj) {{
       double totalFillVal = 0.0;
       double lastOutSl = 0.0;
       bool anyOk = false;
-      MarkCmdExecuted(cmdId);
       for(int i = PositionsTotal() - 1; i >= 0; i--) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetString(POSITION_SYMBOL) == sym && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
-            found = true;
+            if(!found) {{
+               found = true;
+               MarkCmdExecuted(cmdId);
+            }}
             double curVol = PositionGetDouble(POSITION_VOLUME);
             double curSl = PositionGetDouble(POSITION_SL);
             double curTp = PositionGetDouble(POSITION_TP);

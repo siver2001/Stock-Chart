@@ -141,9 +141,14 @@ export class VNStockDatafeed {
         if (!isPrefetch && Date.now() - idbRow.timestamp > freshTtl) {
           this.getHistoryKLineData(symbol, period, undefined, undefined, { isPrefetch: true, forceNetwork: true })
             .then((freshBars) => {
-              if (typeof onFreshBars === 'function' && Array.isArray(freshBars) && freshBars.length > 0) {
+              if (Array.isArray(freshBars) && freshBars.length > 0) {
                 const freshOrigin = this._cache.get(key)?.origin || 'live'
-                onFreshBars(freshBars, freshOrigin)
+                if (this.onDataOriginChange) {
+                  this.onDataOriginChange(freshOrigin, ticker)
+                }
+                if (typeof onFreshBars === 'function') {
+                  onFreshBars(freshBars, freshOrigin)
+                }
               }
             })
             .catch(() => {})

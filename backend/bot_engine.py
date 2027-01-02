@@ -684,7 +684,15 @@ def _get_btc_regime_data() -> Dict[str, Any]:
     try:
         end_dt = (_utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
         start_dt = (_utc_now() - timedelta(days=180)).strftime("%Y-%m-%d")
-        bdf, b_origin = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+        bdf, b_origin = fetch_ohlcv(
+            "BTCUSDT",
+            start_date=start_dt,
+            end_date=end_dt,
+            interval="1D",
+            market_source="BINANCE_FUTURES",
+            bypass_cache=True,
+            allow_spot_fallback=False,
+        )
         if b_origin == "binance:futures" and bdf is not None and len(bdf) >= 55:
             bc = bdf["close"].astype(float)
             e50 = bc.ewm(span=50, adjust=False).mean()
@@ -934,7 +942,15 @@ def _get_pillar_realized_vols_60d() -> Dict[str, Any]:
     except Exception:
         pass
     try:
-        bdf, b_origin_pv = fetch_ohlcv("BTCUSDT", start_date=start_dt, end_date=end_dt, interval="1D", market_source="BINANCE_FUTURES", bypass_cache=True)
+        bdf, b_origin_pv = fetch_ohlcv(
+            "BTCUSDT",
+            start_date=start_dt,
+            end_date=end_dt,
+            interval="1D",
+            market_source="BINANCE_FUTURES",
+            bypass_cache=True,
+            allow_spot_fallback=False,
+        )
         vc, dc = _vols_from_df(bdf, 365.0) if b_origin_pv == "binance:futures" else (None, None)
         if vc is not None:
             vols["crypto"] = vc
@@ -1301,8 +1317,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
     if df is None:
         try:
             df, origin = fetch_ohlcv(
-                symbol, start_date=start_date, end_date=end_date, interval=tf,
-                market_source=market_src, bypass_cache=True,
+                symbol,
+                start_date=start_date,
+                end_date=end_date,
+                interval=tf,
+                market_source=market_src,
+                bypass_cache=True,
+                allow_spot_fallback=(mkt != "CRYPTO"),
             )
         except Exception:
             return None
@@ -1383,8 +1404,13 @@ def _evaluate_symbol_live(symbol: str, strategy_id: str, direction: str = "BOTH"
             if htf_df is None:
                 htf_start = (_utc_now() - timedelta(days=lookback_days + 260)).strftime("%Y-%m-%d")
                 htf_df, htf_origin = fetch_ohlcv(
-                    symbol, start_date=htf_start, end_date=end_date, interval=htf,
-                    market_source=market_src, bypass_cache=True,
+                    symbol,
+                    start_date=htf_start,
+                    end_date=end_date,
+                    interval=htf,
+                    market_source=market_src,
+                    bypass_cache=True,
+                    allow_spot_fallback=(mkt != "CRYPTO"),
                 )
                 if mkt == "CRYPTO" and str(htf_origin or "") != "binance:futures":
                     return None  # FAIL-CLOSED: never mix Spot HTF with Futures LTF!
@@ -2933,26 +2959,35 @@ def reconcile_binance_account(
             _notify_security_throttled(uid, f"ex_inc:{aid}:{sym}", f"📈 ĐỒNG BỘ TĂNG KHỐI LƯỢNG BINANCE · {sym}", msg_inc, 900.0)
             partial_synced += 1
 
-        # Sync live Binance Futures mark price & unrealized PnL directly from /fapi/v2/account (zero extra API call!)
+        # Sync live Binance Futures mark price & net unrealized PnL directly from /fapi/v2/account (zero extra API call!)
         ex_notl_live = abs(float(ex_p.get("notional") or 0.0))
-        if ex_qty > 0 and ex_notl_live > 0:
-            ex_mark_px = ex_notl_live / ex_qty
-            ex_upnl_live = float(ex_p.get("unrealizedProfit") or 0.0)
+        if "markPrice" in ex_p:
+            ex_mark_px = float(ex_p.get("markPrice") or 0.0)
+        else:
+            ex_mark_px = (ex_notl_live / ex_qty) if (ex_qty > 0 and ex_notl_live > 0) else 0.0
+        if ex_qty > 0 and ex_mark_px > 0:
+            ex_notl_eff = ex_qty * ex_mark_px
+            ex_upnl_gross = float(ex_p.get("unrealizedProfit") or 0.0)
+            ex_fee_paid = float(pos.get("fee_paid_usd") or 0.0)
+            ex_fund_paid = float(pos.get("funding_paid_usd") or 0.0)
             ex_margin_live = float(ex_p.get("isolatedMargin") or 0.0) or float(pos.get("margin_usd") or 0.0)
-            ex_upnl_pct = (ex_upnl_live / ex_margin_live * 100.0) if ex_margin_live > 0 else 0.0
+            ex_upnl_net = ex_upnl_gross - ex_fee_paid - ex_fund_paid
+            if ex_margin_live > 0 and bool(ex_p.get("isolated", True)):
+                ex_upnl_net = max(-ex_margin_live, ex_upnl_net)
+            ex_upnl_pct = (ex_upnl_net / ex_margin_live * 100.0) if ex_margin_live > 0 else 0.0
             prev_px_db = float(pos.get("current_price") or 0.0)
             prev_upnl_db = float(pos.get("unrealized_pnl_usd") or 0.0)
             px_moved = prev_px_db <= 0.0 or (abs(ex_mark_px - prev_px_db) / prev_px_db) >= 0.0005
-            pnl_moved = abs(ex_upnl_live - prev_upnl_db) >= 0.10
+            pnl_moved = abs(ex_upnl_net - prev_upnl_db) >= 0.10
             if px_moved or pnl_moved:
                 with db_conn() as conn:
                     conn.execute(
                         "UPDATE bot_positions SET current_price = ?, notional_usd = ?, unrealized_pnl_usd = ?, unrealized_pnl_pct = ? WHERE id = ?",
-                        (_round_px(ex_mark_px), round(ex_notl_live, 2), round(ex_upnl_live, 2), round(ex_upnl_pct, 2), pos["id"]),
+                        (_round_px(ex_mark_px), round(ex_notl_eff, 2), round(ex_upnl_net, 2), round(ex_upnl_pct, 2), pos["id"]),
                     )
                 pos["current_price"] = _round_px(ex_mark_px)
-                pos["notional_usd"] = round(ex_notl_live, 2)
-                pos["unrealized_pnl_usd"] = round(ex_upnl_live, 2)
+                pos["notional_usd"] = round(ex_notl_eff, 2)
+                pos["unrealized_pnl_usd"] = round(ex_upnl_net, 2)
                 pos["unrealized_pnl_pct"] = round(ex_upnl_pct, 2)
 
         # Case C: Missing Server STOP_MARKET Watchdog (auto-reattach SL if missing on Binance!)
@@ -3695,7 +3730,7 @@ def run_bot_cycle(
                 if existing_until > now_lease:
                     lease_reason = "cycle_lease_active"
                 else:
-                    my_lease_val = f"{int(now_lease + 120)}:{uuid.uuid4().hex[:8]}"
+                    my_lease_val = f"{int(now_lease + 180)}:{uuid.uuid4().hex[:8]}"
                     set_runtime_setting(lease_key, my_lease_val)
                     lease_acquired = True
                     # Snapshot persisted candle buckets inside the same single pull!
@@ -3729,8 +3764,11 @@ def run_bot_cycle(
     finally:
         if lease_acquired:
             try:
-                if (not my_lease_val) or str(get_runtime_setting(lease_key, "") or "") == my_lease_val:
-                    set_runtime_setting(lease_key, "0")
+                with vault_batch(force_pull=True, raise_on_occ=True):
+                    if (not my_lease_val) or str(get_runtime_setting(lease_key, "") or "") == my_lease_val:
+                        set_runtime_setting(lease_key, "0")
+            except VaultOccConflictError:
+                pass
             except Exception:
                 pass
         if acquired_local:
@@ -3771,7 +3809,13 @@ def _run_bot_cycle_impl(
     now_ts_pre = time.time()
     today_utc_pre = now_dt_pre.strftime("%Y-%m-%d")
     utc_hour_pre = now_dt_pre.hour
+    utc_min_pre = now_dt_pre.minute
     utc_wd_pre = now_dt_pre.weekday()  # Mon=0 .. Sun=6
+    us_close_ready_pre = (
+        (utc_hour_pre > 20 or (utc_hour_pre == 20 and utc_min_pre >= 30))
+        if bot_mt5_bridge._is_us_dst(now_dt_pre)
+        else (utc_hour_pre > 21 or (utc_hour_pre == 21 and utc_min_pre >= 30))
+    )
     cur_4h_bucket = int((now_ts_pre - 60) // (4 * 3600))
     cur_1h_bucket = int((now_ts_pre - 60) // 3600)
     cur_1d_bucket = int((now_ts_pre - 60) // (24 * 3600))
@@ -3827,7 +3871,7 @@ def _run_bot_cycle_impl(
                 if us_sess_open_cached and buckets.get("cron_last_us_open_date") != today_utc_pre:
                     need_full = True
                     upd_b["cron_last_us_open_date"] = today_utc_pre
-                elif utc_wd_pre < 5 and utc_hour_pre >= 21 and buckets.get("cron_last_us_close_date") != today_utc_pre:
+                elif utc_wd_pre < 5 and us_close_ready_pre and buckets.get("cron_last_us_close_date") != today_utc_pre:
                     need_full = True
                     upd_b["cron_last_us_close_date"] = today_utc_pre
             elif mkt_i == "VN_STOCK":
@@ -3886,6 +3930,12 @@ def _run_bot_cycle_impl(
     now_dt = _utc_now()
     now_iso = _utc_iso()
 
+    has_any_4h_acct = any(
+        str(a.get("timeframe") or STRATEGY_CATALOG.get(a["strategy"], {}).get("timeframe") or "").strip() == "4h"
+        for a in accounts
+    )
+    quiet_4h_ok = (not has_any_4h_acct) or (cur_4h_bucket <= _b_int("cron_last_4h_bucket"))
+
     for acct in accounts:
      acct_is_pos_only = (inject_evaluations is None and acct["id"] not in full_scan_accts)
      is_binance_live_acct = _is_live_binance_account(acct)
@@ -3893,7 +3943,7 @@ def _run_bot_cycle_impl(
      if (
          acct_is_pos_only
          and acct_open_counts.get(acct["id"], 0) == 0
-         and cur_4h_bucket <= _b_int("cron_last_4h_bucket")
+         and quiet_4h_ok
          and not is_binance_live_acct
      ):
          continue
@@ -3924,7 +3974,7 @@ def _run_bot_cycle_impl(
         # rather than firing blind orders or Pyramid/Trail updates against stale DB state!
         external_ex_positions: Dict[str, Dict[str, Any]] = {}
         if is_binance_live_acct:
-            if acct_is_pos_only and acct_open_counts.get(aid, 0) == 0 and cur_4h_bucket <= _b_int("cron_last_4h_bucket"):
+            if acct_is_pos_only and acct_open_counts.get(aid, 0) == 0 and quiet_4h_ok:
                 break
             rec = reconcile_binance_account(acct)
             if rec.get("ok"):
@@ -3932,6 +3982,7 @@ def _run_bot_cycle_impl(
                 external_ex_positions = rec.get("external_positions") or {}
                 acct = get_account(aid, uid) or acct
             elif inject_evaluations is None:
+                account_errors.append(f"{acct.get('name', aid)}: {rec.get('error', 'Reconciliation failed')}")
                 continue
 
         # Surface alert if a Crypto Futures account received ZERO verified Futures candles (e.g. fapi blocked / spot fallback rejected)
@@ -3987,12 +4038,15 @@ def _run_bot_cycle_impl(
 
             live_p = float(ev["live_price"])
             # Cross-market Spot vs Futures Guard: Yahoo GC=F/SI=F futures often trade $20-$50 away from Exness Spot XAUUSD/XAGUSD!
-            # When MT5 EA bars are unavailable and Yahoo fallback kicked in, skip software price-level triggers (SL/BE/StepSL/Pyr/Trail)
-            # while server-side Exness Hard SL remains active 24/7!
+            # When MT5 EA bars are unavailable and Yahoo fallback kicked in (either "yahoo:live" or "exness_fallback:yahoo"),
+            # skip software price-level triggers (SL/BE/StepSL/Pyr/Trail) while server-side Exness Hard SL remains active 24/7!
+            ev_origin_l = str(ev.get("origin") or "").lower()
+            canon_metal_sym = bot_mt5_bridge.normalize_mt5_symbol(str(sym))
             if (
                 _is_mt5_bridge_account(acct)
-                and str(ev.get("origin") or "") == "exness_fallback:yahoo"
-                and str(sym).upper() in ("XAUUSD", "XAGUSD")
+                and (not ev_origin_l.startswith("mt5:"))
+                and ("yahoo" in ev_origin_l)
+                and canon_metal_sym in ("XAUUSD", "XAGUSD")
             ):
                 pos_sd_yh = pos["side"].upper()
                 open_symbols[sym] = pos_sd_yh
@@ -5029,6 +5083,7 @@ def _run_bot_cycle_impl(
                     sym,
                     periods=int(strat.get("funding_rolling_periods") or 9),
                     fallback=funding_8h,
+                    account_id=aid,
                 )
             raw_acct_fund = abs(float(fresh_acct.get("max_funding_rate_8h") or 0.0))
             strat_def_fund = abs(float(strat.get("default_max_funding_rate_8h") or 0.0))
@@ -5579,7 +5634,9 @@ def _run_bot_cycle_impl(
                 )
             conn.execute("UPDATE bot_accounts SET last_scan_at = ? WHERE id = ?", (now_iso, aid))
         if aid in bucket_updates_by_acct:
-            pending_bucket_updates.update(bucket_updates_by_acct[aid])
+            _acct_syms_done = acct_symbols_map.get(aid, [])
+            if (not _acct_syms_done) or any((s, strat_id) in eval_results for s in _acct_syms_done):
+                pending_bucket_updates.update(bucket_updates_by_acct[aid])
         # Commit Cloud Vault FIRST (raises VaultOccConflictError on OCC before flushing Telegram!)
         if acct_batch_ctx is not None:
             _b_ctx = acct_batch_ctx

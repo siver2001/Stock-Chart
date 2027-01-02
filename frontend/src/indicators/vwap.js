@@ -70,7 +70,7 @@ export const vwapIndicator = {
   },
 
   calc: (dataList, indicator) => {
-    const [mult1 = 1.0, mult2 = 2.0] = indicator.calcParams || []
+    const [mult1 = 1.0] = indicator.calcParams || []
     let cumVol = 0
     let cumVwap = 0
     let cumVwapSq = 0
@@ -80,8 +80,11 @@ export const vwapIndicator = {
     if (dataList.length >= 3) {
       const d1 = Number(dataList[1].timestamp || 0) - Number(dataList[0].timestamp || 0)
       const d2 = Number(dataList[2].timestamp || 0) - Number(dataList[1].timestamp || 0)
-      const sample = d1 > 0 && d2 > 0 ? Math.min(d1, d2) : (d1 || d2 || 86400000)
+      const sample = d1 > 0 && d2 > 0 ? Math.min(d1, d2) : (d1 > 0 ? d1 : d2 > 0 ? d2 : 86400000)
       barStepMs = sample
+    } else if (dataList.length === 2) {
+      const d1 = Number(dataList[1].timestamp || 0) - Number(dataList[0].timestamp || 0)
+      if (d1 > 0) barStepMs = d1
     }
     const mode = barStepMs < 43200000 ? 'day' : barStepMs < 5 * 86400000 ? 'month' : 'year'
 
@@ -118,8 +121,6 @@ export const vwapIndicator = {
         vwap,
         upperBand1: vwap + mult1 * stdev,
         lowerBand1: vwap - mult1 * stdev,
-        upperBand2: vwap + mult2 * stdev,
-        lowerBand2: vwap - mult2 * stdev,
       }
     })
   },

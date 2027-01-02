@@ -125,30 +125,49 @@ export default function SecondaryChartPane({
 
     const pObj = TF_OPTIONS.find((p) => p.text === periodText) || TF_OPTIONS[3]
     setLoading(true)
-    const applyPaneBars = (bars) => {
+    const applyPaneBars = (bars, isSwr = false) => {
       if (cancelled || !chartRef.current) return
-      const panes = typeof chartRef.current.getAllDrawPanes === 'function'
-        ? chartRef.current.getAllDrawPanes()
-        : (chartRef.current._drawPanes || [])
-      panes.forEach((p) => {
-        try { p?.getAxisComponent?.()?.setAutoCalcTickFlag(true) } catch {}
-      })
+      if (isSwr && Array.isArray(bars) && bars.length > 0) {
+        const cur = chartRef.current.getDataList?.() || chartRef.current._chartStore?.getDataList?.() || []
+        const curLast = cur[cur.length - 1]
+        const freshLast = bars[bars.length - 1]
+        if (curLast && freshLast && Number(curLast.timestamp) > Number(freshLast.timestamp)) return
+        if (
+          curLast &&
+          cur.length === bars.length &&
+          curLast.timestamp === freshLast.timestamp &&
+          curLast.close === freshLast.close &&
+          curLast.volume === freshLast.volume
+        ) {
+          return
+        }
+      }
+      if (!isSwr) {
+        const panes = typeof chartRef.current.getAllDrawPanes === 'function'
+          ? chartRef.current.getAllDrawPanes()
+          : (chartRef.current._drawPanes || [])
+        panes.forEach((p) => {
+          try { p?.getAxisComponent?.()?.setAutoCalcTickFlag(true) } catch {}
+        })
+      }
       if (Array.isArray(bars) && bars.length > 0) {
         const sample = bars[bars.length - 1]?.close
         const prec = getPricePrecision(activeSym, sample)
         chartRef.current.setPriceVolumePrecision(prec, 0)
         chartRef.current.applyNewData(bars)
-        try { chartRef.current.adjustPaneViewport?.(true, true, true, true, true) } catch {}
-      } else {
+        if (!isSwr) {
+          try { chartRef.current.adjustPaneViewport?.(true, true, true, true, true) } catch {}
+        }
+      } else if (!isSwr) {
         chartRef.current.applyNewData([])
       }
     }
     df.getHistoryKLineData(activeSym, pObj, undefined, undefined, {
-      onFreshBars: (freshBars) => applyPaneBars(freshBars),
+      onFreshBars: (freshBars) => applyPaneBars(freshBars, true),
     })
       .then((bars) => {
         if (cancelled || !chartRef.current) return
-        applyPaneBars(bars)
+        applyPaneBars(bars, false)
         df.subscribe(activeSym, pObj, (bar) => {
           if (cancelled || !chartRef.current || !bar) return
           try {

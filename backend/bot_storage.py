@@ -1006,7 +1006,7 @@ def _format_account_row(
     if mt5_conn:
         try:
             dt_conn = datetime.fromisoformat(mt5_conn.replace("Z", "+00:00"))
-            mt5_online = (datetime.now(timezone.utc) - dt_conn).total_seconds() <= 180.0
+            mt5_online = (datetime.now(timezone.utc) - dt_conn).total_seconds() <= 420.0
         except Exception:
             mt5_online = False
     d["mt5_bridge"] = {
@@ -1497,11 +1497,23 @@ def list_saved_keys(user_id: str) -> List[Dict[str, Any]]:
                     or "LIVE" in str(srd.get("name") or "").upper()
                     or "LIVE" in str(srd.get("permissions_note") or "").upper()
                 )
-                inferred_env = "LIVE" if acct_mode_u == "LIVE" else ("TESTNET" if acct_mode_u == "TESTNET" else ("LIVE" if acct_live_hint else "TESTNET"))
-                fp_cand = _saved_key_fingerprint(user_id, inferred_env, api_k)
-                used_map.setdefault(fp_cand, []).append(
-                    {"id": aid, "name": srd["name"], "mode": srd["mode"]}
+                acct_test_hint = (
+                    acct_mode_u == "TESTNET"
+                    or "TEST" in str(srd.get("name") or "").upper()
+                    or "DEMO" in str(srd.get("name") or "").upper()
                 )
+                if acct_mode_u == "LIVE" or (acct_mode_u != "TESTNET" and acct_live_hint and not acct_test_hint):
+                    cand_envs = ("LIVE",)
+                elif acct_mode_u == "TESTNET" or (acct_test_hint and not acct_live_hint):
+                    cand_envs = ("TESTNET",)
+                else:
+                    # PAPER / ALERT_ONLY without explicit LIVE/TEST hint: match against either saved key bucket
+                    cand_envs = ("LIVE", "TESTNET")
+                for env_c in cand_envs:
+                    fp_cand = _saved_key_fingerprint(user_id, env_c, api_k)
+                    used_map.setdefault(fp_cand, []).append(
+                        {"id": aid, "name": srd["name"], "mode": srd["mode"]}
+                    )
             except Exception:
                 continue
         out = []
@@ -2082,7 +2094,7 @@ def fetch_pending_mt5_commands(
         # 1. Expire stale OPEN & PYRAMID_ADD commands (clean phantom OPEN rows & rollback stale optimistic PYRAMID_ADD!)
         exp_open_rows = conn.execute(
             """
-            SELECT id, position_id, symbol FROM bot_mt5_commands
+            SELECT id, position_id, symbol, status FROM bot_mt5_commands
             WHERE account_id = ? AND action = 'OPEN' AND (
                 (status = 'PENDING' AND created_at < ?)
                 OR (status = 'DISPATCHED' AND dispatched_at != '' AND dispatched_at < ?)
@@ -2092,20 +2104,23 @@ def fetch_pending_mt5_commands(
         ).fetchall()
         expired_open_syms: List[str] = []
         for er in exp_open_rows:
+            was_pending = str(er["status"] or "").upper() == "PENDING"
+            err_open_txt = "Hết hạn TTL (MT5 offline > 15p)" if was_pending else "Hết hạn TTL (MT5 không xác nhận > 30p)"
             conn.execute(
-                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL (MT5 offline/không phản hồi)', updated_at = ? WHERE id = ?",
-                (now_iso, er["id"]),
+                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = ?, updated_at = ? WHERE id = ?",
+                (err_open_txt, now_iso, er["id"]),
             )
             if er["position_id"]:
                 conn.execute(
                     "UPDATE bot_positions SET status = 'CLOSED', closed_at = ?, exit_reason = 'MT5_OPEN_EXPIRED_TTL', realized_pnl_usd = 0.0, realized_pnl_pct = 0.0 WHERE id = ? AND account_id = ? AND status = 'OPEN'",
                     (now_iso, er["position_id"], account_id),
                 )
-            if er["symbol"]:
+            # Only release bar lock if command was never dispatched (prevents 2x entry if MT5 filled a DISPATCHED OPEN!)
+            if was_pending and er["symbol"]:
                 expired_open_syms.append(str(er["symbol"]).upper())
         exp_pyr_rows = conn.execute(
             """
-            SELECT id, position_id FROM bot_mt5_commands
+            SELECT id, position_id, status FROM bot_mt5_commands
             WHERE account_id = ? AND action = 'PYRAMID_ADD' AND (
                 (status = 'PENDING' AND created_at < ?)
                 OR (status = 'DISPATCHED' AND dispatched_at != '' AND dispatched_at < ?)
@@ -2115,9 +2130,14 @@ def fetch_pending_mt5_commands(
         ).fetchall()
         expired_pyr_pos_ids: List[str] = []
         for er in exp_pyr_rows:
+            err_pyr_txt = (
+                "Hết hạn TTL nhồi lệnh PYR (MT5 offline > 15p)"
+                if str(er["status"] or "").upper() == "PENDING"
+                else "Hết hạn TTL nhồi lệnh PYR (MT5 không xác nhận > 30p)"
+            )
             conn.execute(
-                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = 'Hết hạn TTL nhồi lệnh PYR (MT5 offline > 15p)', updated_at = ? WHERE id = ?",
-                (now_iso, er["id"]),
+                "UPDATE bot_mt5_commands SET status = 'EXPIRED', error_msg = ?, updated_at = ? WHERE id = ?",
+                (err_pyr_txt, now_iso, er["id"]),
             )
             if er["position_id"]:
                 expired_pyr_pos_ids.append(str(er["position_id"]))
@@ -3168,69 +3188,69 @@ def update_vn_holding(
                 updates["exit_date"] = ed
             except Exception:
                 raise ValueError("Ngày bán không hợp lệ (định dạng YYYY-MM-DD).")
-    # Reset stale peak/BE/alert state if core position identity (symbol, entry_price, buy_date) was edited
-    core_edited = (
-        ("symbol" in updates and updates["symbol"] != cur.get("symbol"))
-        or ("entry_price" in updates and abs(float(updates["entry_price"]) - float(cur.get("entry_price") or 0.0)) > 1e-6)
-        or ("buy_date" in updates and updates["buy_date"] != cur.get("buy_date"))
-    )
-    if core_edited:
-        if "peak_price" not in fields:
-            updates["peak_price"] = float(updates.get("entry_price") or cur.get("entry_price") or 0.0)
-        if "be_locked" not in fields:
-            updates["be_locked"] = 0
-        if "be_alerted" not in fields:
-            updates["be_alerted"] = 0
-        if "last_alert_date" not in fields:
-            updates["last_alert_date"] = ""
-        if "last_alert_type" not in fields:
-            updates["last_alert_type"] = ""
-    if "peak_price" in fields and fields["peak_price"] is not None:
-        pk = _norm_vn_chart_price(float(fields["peak_price"]))
-        if pk > 0:
-            updates["peak_price"] = pk
-    if "be_locked" in fields and fields["be_locked"] is not None:
-        updates["be_locked"] = 1 if bool(fields["be_locked"]) else 0
-    if "be_alerted" in fields and fields["be_alerted"] is not None:
-        updates["be_alerted"] = 1 if bool(fields["be_alerted"]) else 0
-    if "sl_pct" in fields and fields["sl_pct"] is not None:
-        updates["sl_pct"] = max(1.0, min(float(fields["sl_pct"]), 30.0))
-    if "be_trigger_pct" in fields and fields["be_trigger_pct"] is not None:
-        updates["be_trigger_pct"] = max(1.0, min(float(fields["be_trigger_pct"]), 30.0))
-    if "be_lock_pct" in fields and fields["be_lock_pct"] is not None:
-        updates["be_lock_pct"] = max(0.0, min(float(fields["be_lock_pct"]), 10.0))
-    if "trail_atr_mult" in fields and fields["trail_atr_mult"] is not None:
-        updates["trail_atr_mult"] = max(0.5, min(float(fields["trail_atr_mult"]), 6.0))
-    if "note" in fields and fields["note"] is not None:
-        updates["note"] = str(fields["note"]).strip()[:240]
-    if "status" in fields and str(fields["status"]).upper() in ("OPEN", "CLOSED"):
-        st = str(fields["status"]).upper()
-        updates["status"] = st
-        if st == "CLOSED" and not fields.get("exit_date"):
-            updates["exit_date"] = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
-    if "exit_price" in fields and fields["exit_price"] is not None:
-        xp = _norm_vn_chart_price(float(fields["exit_price"]))
-        if xp >= 0:
-            updates["exit_price"] = xp
-    if "exit_date" in fields and fields["exit_date"] is not None:
-        updates["exit_date"] = str(fields["exit_date"]).strip()[:10]
-    if "exit_reason" in fields and fields["exit_reason"] is not None:
-        updates["exit_reason"] = str(fields["exit_reason"]).strip()[:120]
-    if "last_alert_date" in fields and fields["last_alert_date"] is not None:
-        updates["last_alert_date"] = str(fields["last_alert_date"]).strip()[:10]
-    if "last_alert_type" in fields and fields["last_alert_type"] is not None:
-        updates["last_alert_type"] = str(fields["last_alert_type"]).strip()[:60]
-
-    if not updates:
-        return cur
-    updates["updated_at"] = _utc_iso()
-    set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
-    with db_conn() as conn:
-        conn.execute(
-            f"UPDATE vn_holdings SET {set_clause} WHERE id = ? AND user_id = ?",
-            (*updates.values(), holding_id, user_id),
+        # Reset stale peak/BE/alert state if core position identity (symbol, entry_price, buy_date) was edited
+        core_edited = (
+            ("symbol" in updates and updates["symbol"] != cur.get("symbol"))
+            or ("entry_price" in updates and abs(float(updates["entry_price"]) - float(cur.get("entry_price") or 0.0)) > 1e-6)
+            or ("buy_date" in updates and updates["buy_date"] != cur.get("buy_date"))
         )
-    return get_vn_holding(holding_id, user_id)
+        if core_edited:
+            if "peak_price" not in fields:
+                updates["peak_price"] = float(updates.get("entry_price") or cur.get("entry_price") or 0.0)
+            if "be_locked" not in fields:
+                updates["be_locked"] = 0
+            if "be_alerted" not in fields:
+                updates["be_alerted"] = 0
+            if "last_alert_date" not in fields:
+                updates["last_alert_date"] = ""
+            if "last_alert_type" not in fields:
+                updates["last_alert_type"] = ""
+        if "peak_price" in fields and fields["peak_price"] is not None:
+            pk = _norm_vn_chart_price(float(fields["peak_price"]))
+            if pk > 0:
+                updates["peak_price"] = pk
+        if "be_locked" in fields and fields["be_locked"] is not None:
+            updates["be_locked"] = 1 if bool(fields["be_locked"]) else 0
+        if "be_alerted" in fields and fields["be_alerted"] is not None:
+            updates["be_alerted"] = 1 if bool(fields["be_alerted"]) else 0
+        if "sl_pct" in fields and fields["sl_pct"] is not None:
+            updates["sl_pct"] = max(1.0, min(float(fields["sl_pct"]), 30.0))
+        if "be_trigger_pct" in fields and fields["be_trigger_pct"] is not None:
+            updates["be_trigger_pct"] = max(1.0, min(float(fields["be_trigger_pct"]), 30.0))
+        if "be_lock_pct" in fields and fields["be_lock_pct"] is not None:
+            updates["be_lock_pct"] = max(0.0, min(float(fields["be_lock_pct"]), 10.0))
+        if "trail_atr_mult" in fields and fields["trail_atr_mult"] is not None:
+            updates["trail_atr_mult"] = max(0.5, min(float(fields["trail_atr_mult"]), 6.0))
+        if "note" in fields and fields["note"] is not None:
+            updates["note"] = str(fields["note"]).strip()[:240]
+        if "status" in fields and str(fields["status"]).upper() in ("OPEN", "CLOSED"):
+            st = str(fields["status"]).upper()
+            updates["status"] = st
+            if st == "CLOSED" and not fields.get("exit_date"):
+                updates["exit_date"] = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+        if "exit_price" in fields and fields["exit_price"] is not None:
+            xp = _norm_vn_chart_price(float(fields["exit_price"]))
+            if xp >= 0:
+                updates["exit_price"] = xp
+        if "exit_date" in fields and fields["exit_date"] is not None:
+            updates["exit_date"] = str(fields["exit_date"]).strip()[:10]
+        if "exit_reason" in fields and fields["exit_reason"] is not None:
+            updates["exit_reason"] = str(fields["exit_reason"]).strip()[:120]
+        if "last_alert_date" in fields and fields["last_alert_date"] is not None:
+            updates["last_alert_date"] = str(fields["last_alert_date"]).strip()[:10]
+        if "last_alert_type" in fields and fields["last_alert_type"] is not None:
+            updates["last_alert_type"] = str(fields["last_alert_type"]).strip()[:60]
+
+        if not updates:
+            return cur
+        updates["updated_at"] = _utc_iso()
+        set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
+        with db_conn() as conn:
+            conn.execute(
+                f"UPDATE vn_holdings SET {set_clause} WHERE id = ? AND user_id = ?",
+                (*updates.values(), holding_id, user_id),
+            )
+        return get_vn_holding(holding_id, user_id)
 
 
 def delete_vn_holding(holding_id: str, user_id: str) -> bool:

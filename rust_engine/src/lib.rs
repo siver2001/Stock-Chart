@@ -1129,7 +1129,9 @@ pub extern "C" fn run_backtest_json(
             }
         }
 
-        if shares > 0.0 && (i_i32 - entry_bar) >= min_hold_bars {
+        let can_sell_now = (i_i32 - entry_bar) >= min_hold_bars;
+        let can_queue_next = (i_i32 - entry_bar + 1) >= min_hold_bars;
+        if shares > 0.0 && (can_sell_now || (sl_on_close && !same_close && can_queue_next)) {
             let mut sl_price = if stop_loss_pct > 0.0 {
                 entry_price * (1.0 - stop_loss_pct)
             } else {
@@ -1160,7 +1162,7 @@ pub extern "C" fn run_backtest_json(
                     pending_sell = true;
                     pending_sell_reason = reason_lbl.to_string();
                     wait_for_buy_reset = true;
-                } else {
+                } else if can_sell_now {
                     let fill_p = if sl_on_close { closes[i] } else { opens[i].min(sl_price) };
                     execute_sell(
                         i, fill_p, reason_lbl,
@@ -1170,7 +1172,7 @@ pub extern "C" fn run_backtest_json(
                     pending_sell = false;
                     wait_for_buy_reset = true;
                 }
-            } else if tp_price < f64::INFINITY && highs[i] >= tp_price {
+            } else if can_sell_now && tp_price < f64::INFINITY && highs[i] >= tp_price {
                 let fill_p = opens[i].max(tp_price);
                 execute_sell(
                     i, fill_p, "Take Profit",
@@ -1430,22 +1432,45 @@ pub extern "C" fn run_backtest_json(
         let var_r = rets.iter().map(|r| (r - mean_r) * (r - mean_r)).sum::<f64>() / ((rets.len() - 1) as f64);
         let std_r = var_r.sqrt();
         if std_r > 0.0 {
-            let mut ann_bars: f64 = if is_global { 365.0 } else { 252.0 };
-            if n > warmup + 3 {
-                let mut diffs: Vec<f64> = Vec::with_capacity(n - warmup);
-                for i in (warmup + 1)..n {
+            let mut days_per_year: f64 = 252.0;
+            let slice_start = if warmup < n { warmup } else { 0 };
+            let slice_len = n - slice_start;
+            if is_global && slice_len >= 5 {
+                let mut wknd_cnt = 0usize;
+                for i in slice_start..n {
+                    let day_num = (ts_f[i] / 86_400_000.0).floor() as i64;
+                    if (day_num + 3).rem_euclid(7) >= 5 {
+                        wknd_cnt += 1;
+                    }
+                }
+                if (wknd_cnt as f64) / (slice_len as f64) >= 0.05 {
+                    days_per_year = 365.0;
+                }
+            }
+            let mut ann_bars: f64 = days_per_year;
+            if slice_len >= 3 {
+                let mut diffs: Vec<f64> = Vec::with_capacity(slice_len);
+                for i in (slice_start + 1)..n {
                     let d = ts_f[i] - ts_f[i - 1];
                     if d > 0.0 { diffs.push(d); }
                 }
                 if !diffs.is_empty() {
                     diffs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                    let med_days = diffs[diffs.len() / 2] / 86_400_000.0;
+                    let mid = diffs.len() / 2;
+                    let med_ms = if diffs.len() % 2 == 1 {
+                        diffs[mid]
+                    } else {
+                        0.5 * (diffs[mid - 1] + diffs[mid])
+                    };
+                    let med_days = med_ms / 86_400_000.0;
                     if med_days > 0.0 {
                         if med_days < 0.8 {
                             let bpd = (1.0 / med_days).min(1440.0);
-                            ann_bars = (if is_global { 365.0 } else { 252.0 }) * bpd;
+                            ann_bars = days_per_year * bpd;
                         } else if med_days >= 5.0 {
                             ann_bars = (365.25 / med_days).max(12.0);
+                        } else {
+                            ann_bars = days_per_year;
                         }
                     }
                 }

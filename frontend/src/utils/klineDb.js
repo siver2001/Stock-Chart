@@ -36,7 +36,7 @@ export async function readIdbKlineCache(key, maxAgeMs) {
     const db = await openDb()
     if (!db) return null
     return await new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite')
+      const tx = db.transaction(STORE_NAME, 'readonly')
       const store = tx.objectStore(STORE_NAME)
       const req = store.get(key)
       req.onsuccess = () => {
@@ -45,14 +45,19 @@ export async function readIdbKlineCache(key, maxAgeMs) {
           resolve(null)
           return
         }
-        if (maxAgeMs && Date.now() - row.timestamp > maxAgeMs) {
+        const now = Date.now()
+        if (maxAgeMs && now - row.timestamp > maxAgeMs) {
           resolve(null)
           return
         }
-        try {
-          row.accessedAt = Date.now()
-          store.put(row)
-        } catch {}
+        // Throttle LRU accessedAt writes to at most once per 60s to avoid write amplification on fast chart switching
+        if (now - Number(row.accessedAt || 0) > 60_000) {
+          try {
+            const wtx = db.transaction(STORE_NAME, 'readwrite')
+            wtx.onerror = () => {}
+            wtx.objectStore(STORE_NAME).put({ ...row, accessedAt: now })
+          } catch {}
+        }
         resolve(row)
       }
       req.onerror = () => resolve(null)

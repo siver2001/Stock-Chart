@@ -1224,7 +1224,8 @@ def simulate_monthly_rebalance(
     rets[1:] = (vals[1:] / np.maximum(vals[:-1], 1e-9)) - 1.0
 
     w_cur = np.array(weights if weights is not None else (0.30, 0.40, 0.30), dtype=float)
-    w_cur = w_cur / np.sum(w_cur)
+    w_sum = float(np.sum(w_cur))
+    w_cur = (w_cur / w_sum) if w_sum > 0 else np.full(n_p, 1.0 / max(n_p, 1), dtype=float)
     alloc = float(init_total) * w_cur.copy()
     eq = float(init_total)
     out: Dict[str, float] = {}
@@ -1239,9 +1240,10 @@ def simulate_monthly_rebalance(
                 w_cur = rw / np.sum(rw)
             elif weights is not None:
                 w_cur = np.array(weights, dtype=float)
-                w_cur = w_cur / np.sum(w_cur)
+                w_sum_m = float(np.sum(w_cur))
+                w_cur = (w_cur / w_sum_m) if w_sum_m > 0 else np.full(n_p, 1.0 / max(n_p, 1), dtype=float)
             if not daily_fixed_weight:
-                alloc = max(10.0, float(np.sum(alloc))) * w_cur.copy()
+                alloc = max(0.0, float(np.sum(alloc))) * w_cur.copy()
         prev_ym = ym
         if daily_fixed_weight:
             p_ret = float(np.dot(w_cur, rets[i]))

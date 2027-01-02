@@ -213,14 +213,40 @@ const BINANCE_REST_INTERVALS = new Set([
 
 const _SPOT_REF_CACHE = new Map() // XAUUSD/XAGUSD -> { expiresAt, refPrice, futDelta }
 const SPOT_REF_CACHE_TTL_MS = 5 * 60_000
+const SPOT_REF_NEG_TTL_MS = 60_000
+const BAD_BINANCE_SYM_TTL_MS = 10 * 60_000
+const _BAD_BINANCE_SYM_CACHE = new Map() // key: `${isFutures ? 'F' : 'S'}:${cleanSym}` -> expiresAt
 const _BINANCE_SPOT_HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com']
 const _BINANCE_FUT_HOSTS = ['https://fapi.binance.com']
+
+function _badBinanceKey(route) {
+  return `${route.isFutures ? 'F' : 'S'}:${route.cleanSym}`
+}
+
+function _isBadBinanceRoute(route, nowMs = Date.now()) {
+  const exp = _BAD_BINANCE_SYM_CACHE.get(_badBinanceKey(route))
+  if (!exp) return false
+  if (exp <= nowMs) {
+    _BAD_BINANCE_SYM_CACHE.delete(_badBinanceKey(route))
+    return false
+  }
+  return true
+}
 
 export function parseBinanceRoute(symbol = '') {
   const ticker = String(symbol || '').trim().toUpperCase()
   if (!isCryptoSymbol(ticker)) return null
   const hasPrefix = ticker.includes(':')
   const [pref, rawSymRaw] = hasPrefix ? ticker.split(':', 2) : ['BINANCE', ticker]
+  // Strictly allow only Binance/unprefixed routes (NEVER misroute BYBIT/OKX/MEXC/COINBASE/EXNESS perpetuals!)
+  const isBinancePref =
+    !hasPrefix ||
+    pref === 'BINANCE' ||
+    pref === 'CRYPTO' ||
+    pref === 'BINANCEF' ||
+    pref === 'BINANCE_FUTURES' ||
+    pref === 'BINANCEPERP'
+  if (!isBinancePref) return null
   const isPerp =
     pref === 'BINANCEF' ||
     pref === 'BINANCE_FUTURES' ||
@@ -230,6 +256,8 @@ export function parseBinanceRoute(symbol = '') {
   if (!isSpot && !isPerp) return null
   const cleanSym = rawSymRaw.replace(/(\.P|-?PERP)$/i, '').replace(/[-/_]/g, '')
   if (!cleanSym) return null
+  // Binance fapi hosts USD-M perpetuals (USDT/USDC/BUSD), NOT coin-margined BTCUSD
+  if (isPerp && !/(USDT|USDC|BUSD)$/i.test(cleanSym)) return null
   return { ticker, cleanSym, isFutures: isPerp }
 }
 
@@ -243,14 +271,16 @@ export function isBrowserDirectGlobalSymbol(symbol = '') {
 function getCryptoPricePrecision(samplePrice) {
   const p = Number(samplePrice)
   if (!Number.isFinite(p) || p <= 0) return 2
-  if (p < 0.001) return 8
-  if (p < 0.1) return 6
-  if (p < 2) return 4
+  // Exact parity with marketMeta.js getPricePrecision()
+  if (p < 0.0001) return 8
+  if (p < 0.01) return 6
+  if (p < 1) return 4
   if (p < 50) return 3
   return 2
 }
 
 async function fetchBinanceKlinesDirect(route, interval = '1D', limit = 1000, endTimeMs = null) {
+  if (_isBadBinanceRoute(route)) return null
   const bInt = interval === '1M' ? '1M' : String(interval || '1D').toLowerCase()
   if (!BINANCE_REST_INTERVALS.has(bInt)) return null
   const hosts = route.isFutures ? _BINANCE_FUT_HOSTS : _BINANCE_SPOT_HOSTS
@@ -260,7 +290,14 @@ async function fetchBinanceKlinesDirect(route, interval = '1D', limit = 1000, en
     try {
       const url = `${host}${path}?symbol=${encodeURIComponent(route.cleanSym)}&interval=${encodeURIComponent(bInt)}&limit=${limit}${endQ}`
       const resp = await fetch(url, { cache: 'no-store', signal: createTimeoutSignal(4500) })
-      if (!resp.ok) continue
+      if (!resp.ok) {
+        if (resp.status === 400 || resp.status === 404) {
+          _BAD_BINANCE_SYM_CACHE.set(_badBinanceKey(route), Date.now() + BAD_BINANCE_SYM_TTL_MS)
+          break
+        }
+        if (resp.status === 429 || resp.status === 418) break
+        continue
+      }
       const rows = await resp.json()
       if (Array.isArray(rows) && rows.length > 0) {
         return rows
@@ -272,9 +309,10 @@ async function fetchBinanceKlinesDirect(route, interval = '1D', limit = 1000, en
 
 async function fetchBinanceQuotesDirect(routes) {
   const out = {}
-  const spotRoutes = routes.filter((r) => !r.isFutures)
-  const futRoutes = routes.filter((r) => r.isFutures)
   const nowMs = Date.now()
+  const activeRoutes = routes.filter((r) => !_isBadBinanceRoute(r, nowMs))
+  const spotRoutes = activeRoutes.filter((r) => !r.isFutures)
+  const futRoutes = activeRoutes.filter((r) => r.isFutures)
 
   const parse24hr = (origSym, it) => {
     const lastC = Number(it?.lastPrice || 0)
@@ -312,13 +350,21 @@ async function fetchBinanceQuotesDirect(routes) {
       jobs.push(
         (async () => {
           const encoded = encodeURIComponent(JSON.stringify(uniqueSyms))
+          let hitBadSymbolBatch = false
           for (const host of _BINANCE_SPOT_HOSTS) {
             try {
               const resp = await fetch(`${host}/api/v3/ticker/24hr?symbols=${encoded}`, {
                 cache: 'no-store',
                 signal: createTimeoutSignal(3500),
               })
-              if (!resp.ok) continue
+              if (!resp.ok) {
+                if (resp.status === 400) {
+                  hitBadSymbolBatch = true
+                  break
+                }
+                if (resp.status === 429 || resp.status === 418) return
+                continue
+              }
               const items = await resp.json()
               if (Array.isArray(items)) {
                 for (const it of items) {
@@ -332,7 +378,8 @@ async function fetchBinanceQuotesDirect(routes) {
               }
             } catch {}
           }
-          // Single-symbol fallback if batch contained an unlisted ticker
+          if (!hitBadSymbolBatch) return
+          // Single-symbol probe ONCE to isolate & negative-cache the bad/delisted symbol(s)
           await Promise.all(
             chunk.map(async (rt) => {
               for (const host of _BINANCE_SPOT_HOSTS) {
@@ -341,7 +388,14 @@ async function fetchBinanceQuotesDirect(routes) {
                     cache: 'no-store',
                     signal: createTimeoutSignal(3000),
                   })
-                  if (!resp.ok) continue
+                  if (!resp.ok) {
+                    if (resp.status === 400 || resp.status === 404) {
+                      _BAD_BINANCE_SYM_CACHE.set(_badBinanceKey(rt), Date.now() + BAD_BINANCE_SYM_TTL_MS)
+                      return
+                    }
+                    if (resp.status === 429 || resp.status === 418) return
+                    continue
+                  }
                   const it = await resp.json()
                   const parsed = parse24hr(rt.ticker, it)
                   if (parsed) {
@@ -366,7 +420,12 @@ async function fetchBinanceQuotesDirect(routes) {
               cache: 'no-store',
               signal: createTimeoutSignal(3500),
             })
-            if (!resp.ok) return
+            if (!resp.ok) {
+              if (resp.status === 400 || resp.status === 404) {
+                _BAD_BINANCE_SYM_CACHE.set(_badBinanceKey(rt), Date.now() + BAD_BINANCE_SYM_TTL_MS)
+              }
+              return
+            }
             const it = await resp.json()
             const parsed = parse24hr(rt.ticker, it)
             if (parsed) out[rt.ticker] = parsed
@@ -388,26 +447,39 @@ async function fetchSpotMetalQuotesDirect(metalSyms) {
     return !c || c.expiresAt <= nowMs
   })
 
-  // Refresh reference daily delta from backend at most once every 5 min (tiny Vercel CPU!)
-  if (missingRefSyms.length > 0) {
-    try {
-      const { data } = await api.get('/quotes', { params: { symbols: missingRefSyms.join(',') } })
-      if (data && typeof data === 'object') {
-        for (const s of missingRefSyms) {
-          const q = data[s]
-          if (q && Number(q.ref_price) > 0 && Number(q.close) > 0) {
+  // Run 5-min backend ref-price refresh IN PARALLEL with browser-direct gold-api Spot fetches!
+  const refPromise = missingRefSyms.length > 0
+    ? (async () => {
+        try {
+          const { data } = await api.get('/quotes', { params: { symbols: missingRefSyms.join(',') } })
+          for (const s of missingRefSyms) {
+            const q = data && typeof data === 'object' ? data[s] : null
+            if (q && Number(q.ref_price) > 0 && Number(q.close) > 0) {
+              _SPOT_REF_CACHE.set(s, {
+                expiresAt: nowMs + SPOT_REF_CACHE_TTL_MS,
+                refPrice: Number(q.ref_price),
+              })
+            } else {
+              const prev = _SPOT_REF_CACHE.get(s)
+              _SPOT_REF_CACHE.set(s, {
+                expiresAt: nowMs + SPOT_REF_NEG_TTL_MS,
+                refPrice: prev?.refPrice || 0,
+              })
+            }
+          }
+        } catch {
+          for (const s of missingRefSyms) {
+            const prev = _SPOT_REF_CACHE.get(s)
             _SPOT_REF_CACHE.set(s, {
-              expiresAt: nowMs + SPOT_REF_CACHE_TTL_MS,
-              refPrice: Number(q.ref_price),
-              delta: Number(q.close) - Number(q.ref_price),
+              expiresAt: nowMs + SPOT_REF_NEG_TTL_MS,
+              refPrice: prev?.refPrice || 0,
             })
           }
         }
-      }
-    } catch {}
-  }
+      })()
+    : Promise.resolve()
 
-  await Promise.all(
+  const spotResults = await Promise.all(
     metalSyms.map(async (sym) => {
       const code = sym === 'XAGUSD' ? 'XAG' : 'XAU'
       try {
@@ -415,30 +487,44 @@ async function fetchSpotMetalQuotesDirect(metalSyms) {
           cache: 'no-store',
           signal: createTimeoutSignal(3500),
         })
-        if (!resp.ok) return
+        if (!resp.ok) return null
         const j = await resp.json()
         const price = Number(j?.price || 0)
-        if (!(price > 0) || !Number.isFinite(price)) return
-        const refInfo = _SPOT_REF_CACHE.get(sym)
-        const refPrice = refInfo?.refPrice > 0 ? refInfo.refPrice : price
-        const diff = price - refPrice
-        const pct = refPrice > 0 ? (diff / refPrice) * 100 : 0
-        out[sym] = {
-          symbol: sym,
-          close: Number(price.toFixed(2)),
-          open: Number(refPrice.toFixed(2)),
-          high: Number(Math.max(price, refPrice).toFixed(2)),
-          low: Number(Math.min(price, refPrice).toFixed(2)),
-          volume: 0,
-          timestamp: j?.updatedAt ? Date.parse(j.updatedAt) || nowMs : nowMs,
-          ref_price: Number(refPrice.toFixed(2)),
-          change: Number(diff.toFixed(2)),
-          pct_change: Number(pct.toFixed(2)),
-          source: 'spot:gold-api',
+        if (!(price > 0) || !Number.isFinite(price)) return null
+        return {
+          sym,
+          price,
+          ts: j?.updatedAt ? Date.parse(j.updatedAt) || nowMs : nowMs,
         }
-      } catch {}
+      } catch {
+        return null
+      }
     })
   )
+
+  await refPromise
+
+  for (const item of spotResults) {
+    if (!item) continue
+    const { sym, price, ts } = item
+    const refInfo = _SPOT_REF_CACHE.get(sym)
+    const refPrice = refInfo?.refPrice > 0 ? refInfo.refPrice : price
+    const diff = price - refPrice
+    const pct = refPrice > 0 ? (diff / refPrice) * 100 : 0
+    out[sym] = {
+      symbol: sym,
+      close: Number(price.toFixed(2)),
+      open: Number(refPrice.toFixed(2)),
+      high: Number(Math.max(price, refPrice).toFixed(2)),
+      low: Number(Math.min(price, refPrice).toFixed(2)),
+      volume: 0,
+      timestamp: ts,
+      ref_price: Number(refPrice.toFixed(2)),
+      change: Number(diff.toFixed(2)),
+      pct_change: Number(pct.toFixed(2)),
+      source: 'spot:gold-api',
+    }
+  }
   return out
 }
 
@@ -853,7 +939,9 @@ export async function fetchQuotes(symbols) {
         (async () => {
           const directRes = await fetchBinanceQuotesDirect(binanceRoutes)
           Object.assign(merged, directRes)
-          const missed = binanceRoutes.filter((r) => !directRes[r.ticker]).map((r) => r.ticker)
+          const missed = binanceRoutes
+            .filter((r) => !directRes[r.ticker] && !_isBadBinanceRoute(r))
+            .map((r) => r.ticker)
           if (missed.length > 0) {
             try {
               const { data } = await api.get('/quotes', { params: { symbols: missed.join(',') } })

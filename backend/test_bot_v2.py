@@ -1289,7 +1289,7 @@ def test_live_trade_critical_bugfixes():
     assert 'Refused UPDATE_SL with slPrice <= 0' in ea_src
     assert 'Missing/invalid live Bid/Ask quote' in ea_src
     assert 'else if(side == "SHORT")' in ea_src
-    assert 'PositionModify(tk, slPrice, curTp)' in ea_src
+    assert 'PositionModify(tk, tkSl, curTp)' in ea_src
 
     # 9. data_provider.fetch_ohlcv never returns exness:mt5_stale
     fake_rows = [{"timestamp": 1700000000000 + i * 86400000, "open": 2000.0, "high": 2010.0, "low": 1990.0, "close": 2005.0, "volume": 100.0} for i in range(10)]
@@ -1411,6 +1411,182 @@ def test_live_trade_critical_bugfixes():
     print("[PASS] Live Trade Critical Bugfixes: _get_active_stop_price + GTX + userTrades + MT5 + Yahoo + HouseMoney + US HardSL + PartialQty + EmergencyTrack")
 
 
+def test_pull_audit_bugfixes():
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import patch
+    import uuid
+    import numpy as np
+    import pandas as pd
+    import backtester
+    import bot_binance
+    import bot_mt5_bridge
+    import global_market
+
+    # 1. CRITICAL: get_rolling_funding_rate() must NOT raise NameError('now'), must cache 15m & forward account_id
+    bot_binance._ROLLING_FUNDING_CACHE.clear()
+    http_hits = []
+
+    def _mock_funding_http(url, method="GET", timeout=4, **kw):
+        http_hits.append(url)
+        return True, [{"fundingRate": "0.0001"}, {"fundingRate": "0.0003"}]
+
+    with patch.object(bot_binance, "_http_request", side_effect=_mock_funding_http):
+        avg1, last1 = bot_binance.get_rolling_funding_rate("LIVE", "BTCUSDT", periods=9, account_id="acct_x")
+        avg2, last2 = bot_binance.get_rolling_funding_rate("LIVE", "BTCUSDT", periods=9, account_id="acct_x")
+    assert abs(avg1 - 0.0002) < 1e-9 and abs(last1 - 0.0003) < 1e-9
+    assert abs(avg2 - avg1) < 1e-9 and len(http_hits) == 1, f"Expected 1 cached funding fetch, got {len(http_hits)}"
+
+    fwd_aid = []
+    with patch.object(bot_binance, "_http_request", return_value=(False, {"code": -1})), \
+         patch.object(bot_binance, "get_live_funding_rate", side_effect=lambda m, s, fallback=0.0, account_id="": fwd_aid.append(account_id) or 0.0001):
+        bot_binance.get_rolling_funding_rate("TESTNET", "ETHUSDT", periods=9, account_id="acct_tn")
+    assert fwd_aid == ["acct_tn"], f"Expected account_id forwarded to get_live_funding_rate, got {fwd_aid}"
+
+    # 2. get_exchange_snapshot markPrice=0 when notional=0 + reconcile_binance_account net uPnL parity (no entry_px clobber!)
+    snap_zero_notl = {
+        "canTrade": True,
+        "assets": [{"asset": "USDT", "walletBalance": "1000", "availableBalance": "900", "unrealizedProfit": "50"}],
+        "positions": [{"symbol": "ETHUSDT", "positionAmt": "1.0", "entryPrice": "2000.0", "notional": "0", "unrealizedProfit": "50.0", "isolatedWallet": "500.0", "leverage": "2", "isolated": True}],
+    }
+    with patch.object(bot_binance, "_signed_fapi", return_value=(True, snap_zero_notl)):
+        sn0 = bot_binance.get_exchange_snapshot("a_z", "LIVE", include_open_orders=False)
+    assert sn0["positions"]["ETHUSDT"]["markPrice"] == 0.0, f"markPrice must not fall back to entryPrice when notional=0! {sn0['positions']['ETHUSDT']}"
+
+    uid_a = "u_pull_audit"
+    acct_rec = _create_test_account(uid_a, "LIVE Net uPnL", "bot_crypto_1d_supertrend", "BOTH", 1000.0, 2.0, 3.0, 3, custom_symbols=["ETHUSDT"])
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mode = 'LIVE', exchange = 'BINANCE_FUTURES', last_exchange_sync_at = '2026-01-01T00:00:00Z' WHERE id = ?", (acct_rec["id"],))
+        conn.execute("INSERT OR REPLACE INTO bot_secrets (id, account_id, api_key_enc, api_secret_enc, updated_at) VALUES (?, ?, 'k', 's', '2026-01-01T00:00:00Z')", (str(uuid.uuid4()), acct_rec["id"]))
+        conn.execute(
+            """
+            INSERT INTO bot_positions (
+                id, account_id, symbol, side, strategy, status,
+                entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
+                stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
+                init_sl_dist, partial_tp_price, partial_tp_done, partial_tp2_price, partial_tp2_done, realized_partial_usd,
+                tp1_order_id, entry_kind, init_entry_price, init_qty, pyr_done,
+                funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
+                opened_at, last_funding_at
+            ) VALUES (?, ?, 'ETHUSDT', 'LONG', 'bot_crypto_1d_supertrend', 'OPEN', 2000.0, 2100.0, 2100.0, 1.0, 2100.0, 1000.0, 2.0, 1900.0, 1900.0, 0.0, 50.0, 100.0, 0.0, 0, 0.0, 0, 0.0, '', 'TR', 2000.0, 1.0, 0, 3.0, 2.0, 95.0, 9.5, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+            """,
+            (str(uuid.uuid4()), acct_rec["id"]),
+        )
+    # (a) markPrice == 0 must NOT overwrite current_price=2100 with entry_price=2000
+    bot_engine.reconcile_binance_account(
+        bot_storage.get_account(acct_rec["id"], uid_a),
+        snapshot={
+            "ok": True, "environment": "BINANCE FUTURES LIVE", "usdt_wallet_balance": 1000.0, "usdt_available_balance": 500.0,
+            "positions": {"ETHUSDT": {"symbol": "ETHUSDT", "positionAmt": 1.0, "side": "LONG", "qty": 1.0, "entryPrice": 2000.0, "markPrice": 0.0, "notional": 2000.0, "unrealizedProfit": 100.0, "isolatedMargin": 1000.0, "leverage": 2.0, "isolated": True}},
+            "open_orders": {"ETHUSDT": [{"type": "STOP_MARKET", "closePosition": True}]}, "open_orders_ok": True, "open_algo_orders_ok": True,
+        },
+    )
+    with bot_storage.db_conn() as conn:
+        p_after0 = dict(conn.execute("SELECT current_price, unrealized_pnl_usd FROM bot_positions WHERE account_id = ? AND symbol = 'ETHUSDT'", (acct_rec["id"],)).fetchone())
+    assert abs(float(p_after0["current_price"]) - 2100.0) < 1e-6, f"Zero markPrice clobbered current_price! {p_after0}"
+    # (b) live markPrice=2150 with gross uPnL=150, fee=2, funding=3 -> net uPnL = 145.0!
+    bot_engine.reconcile_binance_account(
+        bot_storage.get_account(acct_rec["id"], uid_a),
+        snapshot={
+            "ok": True, "environment": "BINANCE FUTURES LIVE", "usdt_wallet_balance": 1000.0, "usdt_available_balance": 500.0,
+            "positions": {"ETHUSDT": {"symbol": "ETHUSDT", "positionAmt": 1.0, "side": "LONG", "qty": 1.0, "entryPrice": 2000.0, "markPrice": 2150.0, "notional": 2150.0, "unrealizedProfit": 150.0, "isolatedMargin": 1000.0, "leverage": 2.0, "isolated": True}},
+            "open_orders": {"ETHUSDT": [{"type": "STOP_MARKET", "closePosition": True}]}, "open_orders_ok": True, "open_algo_orders_ok": True,
+        },
+    )
+    with bot_storage.db_conn() as conn:
+        p_after1 = dict(conn.execute("SELECT current_price, unrealized_pnl_usd FROM bot_positions WHERE account_id = ? AND symbol = 'ETHUSDT'", (acct_rec["id"],)).fetchone())
+    assert abs(float(p_after1["current_price"]) - 2150.0) < 1e-6 and abs(float(p_after1["unrealized_pnl_usd"]) - 145.0) < 1e-6, f"Expected net uPnL 145.0, got {p_after1}"
+
+    # 3. Yahoo GC=F fallback guard triggers on BOTH origin='yahoo:live' (bare XAUUSD) and 'exness_fallback:yahoo'
+    acct_gd = _create_test_account(uid_a, "MT5 Gold YahooLive", "bot_gold_4h1d_keltner", "BOTH", 5000.0, 8.0, 3.0, 2, custom_symbols=["XAUUSD"])
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mode = 'LIVE', mt5_token_hash = 'tok_yl', mt5_token_mask = 'mt5_yl' WHERE id = ?", (acct_gd["id"],))
+        conn.execute(
+            """
+            INSERT INTO bot_positions (
+                id, account_id, symbol, side, strategy, status,
+                entry_price, current_price, best_price, qty, notional_usd, margin_usd, leverage,
+                stop_loss_price, hard_stop_price, take_profit_price, atr_at_entry,
+                init_sl_dist, partial_tp_price, partial_tp_done, partial_tp2_price, partial_tp2_done, realized_partial_usd,
+                tp1_order_id, entry_kind, init_entry_price, init_qty, pyr_done,
+                funding_paid_usd, fee_paid_usd, unrealized_pnl_usd, unrealized_pnl_pct,
+                opened_at, last_funding_at
+            ) VALUES (?, ?, 'XAUUSD', 'LONG', 'bot_gold_4h1d_keltner', 'OPEN', 2500.0, 2500.0, 2500.0, 1.0, 2500.0, 312.5, 8.0, 2450.0, 2450.0, 0.0, 20.0, 50.0, 0.0, 0, 0.0, 0, 0.0, '', 'TR', 2500.0, 1.0, 0, 0.0, 0.0, 0.0, 0.0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+            """,
+            (str(uuid.uuid4()), acct_gd["id"]),
+        )
+    t1 = 1730086400000
+    ev_yl = {**_make_ev("XAUUSD", 2400.0, 20.0, t1, eval_bar_close_ms=t1 + 14_400_000), "origin": "yahoo:live"}
+    assert bot_engine.run_bot_cycle(user_id=uid_a, account_id=acct_gd["id"], inject_evaluations={"XAUUSD": ev_yl})["closed"] == 0, "Bare XAUUSD with origin='yahoo:live' must skip software SL!"
+
+    # 4. global_market: BTCUSD.P not routed to BINANCEF; allow_spot_fallback=False skips Spot hosts on 451
+    assert global_market.resolve_exchange_route("BTCUSDT.P") == ("crypto", "BINANCEF", "BTCUSDT")
+    assert global_market.resolve_exchange_route("BTCUSD.P")[1] != "BINANCEF"
+    tried_urls = []
+
+    def _mock_451(url, **kw):
+        tried_urls.append(url)
+        raise RuntimeError("HTTP Error 451: Restricted location")
+
+    with patch.object(global_market, "http_get_json", side_effect=_mock_451):
+        df_451, orig_451 = global_market.fetch_binance_ohlcv_with_origin(
+            "BTCUSDT", "BTCUSDT", "1D", 1700000000, 1730000000, lambda d, r: d,
+            prefer_futures=True, allow_spot_fallback=False,
+        )
+    assert df_451 is None and orig_451 == "binance:empty" and len(tried_urls) == 1 and "fapi.binance.com" in tried_urls[0], f"Must not waste requests on Spot hosts! {tried_urls}"
+
+    # 5. bot_storage: mt5_bridge.online window == 420s + DISPATCHED OPEN expiry keeps bar lock (no 2x entry!)
+    acct_mt5 = _create_test_account(uid_a, "MT5 Online420", "bot_gold_4h1d_keltner", "BOTH", 1250.0, 8.0, 3.0, 2)
+    t_350 = (datetime.now(timezone.utc) - timedelta(seconds=350)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    t_450 = (datetime.now(timezone.utc) - timedelta(seconds=450)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mt5_token_hash = 'h420', mt5_connected_at = ? WHERE id = ?", (t_350, acct_mt5["id"]))
+    assert bot_storage.get_account(acct_mt5["id"], uid_a)["mt5_bridge"]["online"] is True
+    with bot_storage.db_conn() as conn:
+        conn.execute("UPDATE bot_accounts SET mt5_connected_at = ? WHERE id = ?", (t_450, acct_mt5["id"]))
+    assert bot_storage.get_account(acct_mt5["id"], uid_a)["mt5_bridge"]["online"] is False
+
+    old_iso = (datetime.now(timezone.utc) - timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with bot_storage.db_conn() as conn:
+        conn.execute("INSERT OR REPLACE INTO bot_bar_locks (account_id, symbol, last_bar_ts, cooldown_until_ts, updated_at) VALUES (?, 'XAUUSD', 999999, 0, ?)", (acct_mt5["id"], old_iso))
+        conn.execute("INSERT OR REPLACE INTO bot_bar_locks (account_id, symbol, last_bar_ts, cooldown_until_ts, updated_at) VALUES (?, 'XAGUSD', 888888, 0, ?)", (acct_mt5["id"], old_iso))
+        conn.execute("INSERT INTO bot_mt5_commands (id, account_id, position_id, action, symbol, side, lots, status, dispatched_at, created_at, updated_at) VALUES (?, ?, '', 'OPEN', 'XAUUSD', 'LONG', 0.01, 'DISPATCHED', ?, ?, ?)", (str(uuid.uuid4()), acct_mt5["id"], old_iso, old_iso, old_iso))
+        conn.execute("INSERT INTO bot_mt5_commands (id, account_id, position_id, action, symbol, side, lots, status, dispatched_at, created_at, updated_at) VALUES (?, ?, '', 'OPEN', 'XAGUSD', 'LONG', 0.01, 'PENDING', '', ?, ?)", (str(uuid.uuid4()), acct_mt5["id"], old_iso, old_iso))
+    bot_storage.fetch_pending_mt5_commands(acct_mt5["id"], limit=10)
+    with bot_storage.db_conn() as conn:
+        lock_xau = int(conn.execute("SELECT last_bar_ts FROM bot_bar_locks WHERE account_id = ? AND symbol = 'XAUUSD'", (acct_mt5["id"],)).fetchone()["last_bar_ts"])
+        lock_xag = int(conn.execute("SELECT last_bar_ts FROM bot_bar_locks WHERE account_id = ? AND symbol = 'XAGUSD'", (acct_mt5["id"],)).fetchone()["last_bar_ts"])
+    assert lock_xau == 999999 and lock_xag == 0, f"DISPATCHED OPEN must keep bar lock ({lock_xau}), PENDING OPEN must release ({lock_xag})!"
+
+    # 6. backtester.py T+2 same_close min_hold_bars enforcement: cannot close at bar entry_bar + 1 when min_hold_bars == 2
+    n_bt = 120
+    base_ms = 1704067200000
+    ts_bt = [base_ms + i * 86_400_000 for i in range(n_bt)]
+    prices = [100.0 + (i * 0.5 if i < 95 else (20.0 if i == 95 else -30.0)) for i in range(n_bt)]
+    df_bt = pd.DataFrame({
+        "timestamp": ts_bt,
+        "open": prices,
+        "high": [p * 1.02 for p in prices],
+        "low": [p * 0.98 for p in prices],
+        "close": prices,
+        "volume": [100000.0] * n_bt,
+    })
+    cfg_t2 = backtester.BacktestConfig(
+        initial_capital=100_000_000.0, enforce_t_plus_2=True, execution_mode="same_close",
+        is_global=False, use_macd=True, use_adx=False, use_weis_wave=False,
+        stop_loss_pct=0.05, take_profit_pct=0.05, sl_on_close=False,
+    )
+    res_t2 = backtester.run_backtest(df_bt, cfg_t2)
+    for tr in res_t2["trades"]:
+        assert int(tr["holding_bars"]) >= 2, f"VN T+2 violated on same_close! holding_bars={tr['holding_bars']} tr={tr}"
+
+    # 7. MT5 EA PARTIAL_CLOSE only marks executed once position is found
+    ea_v210 = bot_mt5_bridge.generate_mt5_ea_source("https://example.com", "Exness Test")
+    pc_sec = ea_v210.split('else if(action == "PARTIAL_CLOSE")', 1)[1].split('else if(action == "UPDATE_SL")', 1)[0]
+    assert pc_sec.find("if(!found)") < pc_sec.find("MarkCmdExecuted(cmdId)"), "PARTIAL_CLOSE must call MarkCmdExecuted only after position is found!"
+
+    print("[PASS] Pull-Audit Bugfixes: RollingFundingCache + NetUPnL + YahooLiveGuard + StrictFutures451 + MT5Online420 + BarLock + BacktestT+2 + EAPartialDedup")
+
+
 if __name__ == "__main__":
     benchmark_strategies.verify_indicator_parity()
     print("[PASS] Indicator 0.0-diff parity verified against benchmark_strategies.py")
@@ -1427,5 +1603,6 @@ if __name__ == "__main__":
     test_pass2_forensic_regression_guards()
     test_v35_institutional_sizing_pro()
     test_live_trade_critical_bugfixes()
+    test_pull_audit_bugfixes()
     _TMP_DIR.cleanup()
-    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING + LIVE-FIXES AUDIT TESTS PASSED!")
+    print("\nALL V2 + V3 + V3.1 + V3.2 + V3.3 + V3.4 + V3.5 + V3.6 + PASS-2 + V3.5-SIZING + LIVE-FIXES + PULL-AUDIT TESTS PASSED!")

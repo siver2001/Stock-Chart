@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import QRCode from 'qrcode'
 import { makeBackdropCloseProps } from '../utils/modalBackdrop'
 import {
@@ -732,31 +732,40 @@ export default function BotWorkspace({
     }
   }, [isOpen, user, activeTab, positionsTab, loadSecondaryTab])
 
+  const openPosLiveKey = useMemo(() => {
+    if (!Array.isArray(positions) || positionsTab !== 'OPEN') return ''
+    const pairs = []
+    const seen = new Set()
+    for (const p of positions) {
+      const sym = String(p?.symbol || '').toUpperCase().trim()
+      if (!sym || seen.has(sym)) continue
+      seen.add(sym)
+      pairs.push(`${sym}:${String(p?.strategy || '').toLowerCase()}`)
+    }
+    pairs.sort()
+    return pairs.join('|')
+  }, [positions, positionsTab])
+
   // Browser-direct LIVE mark prices for open Bot positions (0 Vercel CPU — matches Binance Futures app exactly!)
   useEffect(() => {
-    if (!isOpen || !user || activeTab !== 'positions' || positionsTab !== 'OPEN' || !Array.isArray(positions) || positions.length === 0) {
+    if (!isOpen || !user || activeTab !== 'positions' || positionsTab !== 'OPEN' || !openPosLiveKey) {
+      setLivePosPrices((prev) => (Object.keys(prev).length > 0 ? {} : prev))
       return undefined
     }
     let cancelled = false
-    const symsInfo = positions
-      .map((p) => ({
-        sym: String(p.symbol || '').toUpperCase().trim(),
-        strat: String(p.strategy || '').toLowerCase(),
-      }))
-      .filter((x) => x.sym)
-    const uniqueMap = new Map()
-    for (const x of symsInfo) {
-      if (!uniqueMap.has(x.sym)) uniqueMap.set(x.sym, x.strat)
-    }
+    const entries = openPosLiveKey.split('|').filter(Boolean).map((item) => {
+      const idx = item.lastIndexOf(':')
+      return idx > 0 ? [item.slice(0, idx), item.slice(idx + 1)] : [item, '']
+    })
     const fetchLivePositions = async () => {
       if (cancelled || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return
       const next = {}
-      const entries = Array.from(uniqueMap.entries())
       await Promise.all(
         entries.map(async ([sym, strat]) => {
           try {
-            if (sym === 'XAUUSD' || sym === 'XAGUSD') {
-              const code = sym === 'XAGUSD' ? 'XAG' : 'XAU'
+            const canonMetal = sym.replace(/^EXNESS:/, '').replace(/M$/i, '')
+            if (canonMetal === 'XAUUSD' || canonMetal === 'XAGUSD') {
+              const code = canonMetal === 'XAGUSD' ? 'XAG' : 'XAU'
               const r = await fetch(`https://api.gold-api.com/price/${code}`, { cache: 'no-store' })
               if (!r.ok) return
               const j = await r.json()
@@ -784,7 +793,14 @@ export default function BotWorkspace({
         })
       )
       if (!cancelled && Object.keys(next).length > 0) {
-        setLivePosPrices((prev) => ({ ...prev, ...next }))
+        setLivePosPrices((prev) => {
+          const pruned = {}
+          for (const [sym] of entries) {
+            if (next[sym]) pruned[sym] = next[sym]
+            else if (prev[sym]) pruned[sym] = prev[sym]
+          }
+          return pruned
+        })
       }
     }
     fetchLivePositions()
@@ -793,7 +809,7 @@ export default function BotWorkspace({
       cancelled = true
       clearInterval(timer)
     }
-  }, [isOpen, user, activeTab, positionsTab, positions])
+  }, [isOpen, user, activeTab, positionsTab, openPosLiveKey])
 
   // Always clear stale Panic confirmation code when opening/closing Panic modal
   useEffect(() => {
@@ -4017,16 +4033,19 @@ export default function BotWorkspace({
                 <div className="tv-bot-pos-list">
                   {filteredPositions.map((pos) => {
                     const isLong = pos.side === 'LONG'
-                    const liveFeed = positionsTab === 'OPEN' ? livePosPrices[String(pos.symbol || '').toUpperCase()] : null
+                    const liveFeed = positionsTab === 'OPEN' ? livePosPrices[String(pos.symbol || '').toUpperCase().trim()] : null
                     const livePx = liveFeed?.price > 0 ? Number(liveFeed.price) : Number(pos.current_price || 0)
                     const entryPx = Number(pos.entry_price || 0)
                     const qtyVal = Number(pos.qty || 0)
                     const marginVal = Number(pos.margin_usd || 0) > 0
                       ? Number(pos.margin_usd)
                       : (Math.abs(qtyVal * entryPx) / Math.max(Number(pos.leverage || 1), 1))
-                    const liveUpnl = liveFeed && entryPx > 0 && qtyVal > 0
+                    const rawLiveUpnl = liveFeed && entryPx > 0 && qtyVal > 0
                       ? ((isLong ? (livePx - entryPx) : (entryPx - livePx)) * qtyVal) - Number(pos.fee_paid_usd || 0) - Number(pos.funding_paid_usd || 0)
                       : Number(pos.unrealized_pnl_usd || 0)
+                    const liveUpnl = liveFeed && marginVal > 0
+                      ? Math.max(-marginVal, rawLiveUpnl)
+                      : rawLiveUpnl
                     const liveUpnlPct = liveFeed && marginVal > 0
                       ? (liveUpnl / marginVal) * 100
                       : Number(pos.unrealized_pnl_pct || 0)
@@ -5154,7 +5173,7 @@ export default function BotWorkspace({
                   <strong>Nạp tiền &amp; thông số tối ưu:</strong> Dùng <strong>VietQR / Chuyển khoản ngân hàng VN</strong> (miễn phí). Đòn bẩy tài khoản MT5 để <code>1:100</code>–<code>1:200</code> cho thoải mái ký quỹ, còn Bot sẽ tự tính Lot chuẩn theo <strong>Risk 3.0% · trần x8</strong> (Vàng/Bạc) và <strong>Risk 3.0% · trần x2 · Slot2× + Prado Meta + YZ Blend</strong> (Cổ phiếu Mỹ).
                 </li>
                 <li>
-                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.10):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư mỗi 10s, tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
+                  <strong>Chạy tự động 100% qua Exness MT5 EA (v2.10):</strong> Gắn file <code>VNStockPro_Exness_Bridge.mq5</code> trên MT5 (PC hoặc VPS miễn phí của Exness) → Bot tự đồng bộ số dư thích ứng (120s / 300s cuối tuần / 5s khi có lệnh), tự đặt SL cứng trên sàn, tự khóa lãi <code>BE+0.15R @ +1.5R</code>, tự nhồi miễn phí <code>PYR +1.0× @ +2.0R</code> (Vàng) và tự khớp đúng khung giờ phiên Mỹ theo DST. *(Hoặc để chế độ <code>PAPER</code> + Telegram nếu muốn bấm tay theo Lot Bot tính sẵn).*
                 </li>
               </ol>
             </div>
@@ -5744,6 +5763,31 @@ export default function BotWorkspace({
                 />
               </label>
             </div>
+            {editingAcct.circuit_breaker_reason && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  marginTop: 10,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  background: 'rgba(245, 158, 11, 0.08)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingAcct.clear_circuit_breaker)}
+                  onChange={(e) => setEditingAcct((p) => ({ ...p, clear_circuit_breaker: e.target.checked }))}
+                />
+                <span>
+                  Gỡ ngắt mạch bảo vệ đang bật (<code>{editingAcct.circuit_breaker_reason}</code>) và cho phép tiếp tục giao dịch
+                </span>
+              </label>
+            )}
             {editingAcct.mode === 'LIVE' && (
               <label className="tv-bot-field" style={{ marginTop: 10 }}>
                 <span>Mã PIN hoặc 2FA (bắt buộc khi bật LIVE hoặc chỉnh tham số rủi ro ví LIVE)</span>

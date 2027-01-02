@@ -1529,15 +1529,32 @@ export default function App() {
     // Load initial data
     const loadData = async () => {
       const initReqId = switchRequestIdRef.current
-      const applyBarsToInitChart = (freshBars) => {
+      const applyBarsToInitChart = (freshBars, isSwr = false) => {
         if (initReqId !== switchRequestIdRef.current || replayActiveRef.current) return
         if (!Array.isArray(freshBars) || freshBars.length === 0) return
+        if (isSwr) {
+          const curList = chart.getDataList?.() || chart._chartStore?.getDataList?.() || []
+          const curLast = curList[curList.length - 1]
+          const freshLast = freshBars[freshBars.length - 1]
+          if (curLast && freshLast && Number(curLast.timestamp) > Number(freshLast.timestamp)) return
+          if (
+            curLast &&
+            curList.length === freshBars.length &&
+            curLast.timestamp === freshLast.timestamp &&
+            curLast.close === freshLast.close &&
+            curLast.volume === freshLast.volume
+          ) {
+            return
+          }
+        }
         const last = freshBars[freshBars.length - 1]
         chart.setPriceVolumePrecision(getPricePrecision(activeSymbol, last?.close), 0)
         chart.applyNewData(freshBars, true, () => {
           if (initReqId !== switchRequestIdRef.current || replayActiveRef.current) return
-          resetChartScale(chart, true)
-          restoreDrawingsForSymbol(activeSymbol)
+          if (!isSwr) {
+            resetChartScale(chart, true)
+            restoreDrawingsForSymbol(activeSymbol)
+          }
         })
         const prev = freshBars.length >= 2 ? freshBars[freshBars.length - 2] : null
         const ref = prev ? prev.close : last.open
@@ -1554,12 +1571,12 @@ export default function App() {
       const bars = await datafeed.getHistoryKLineData(activeSymbol, activePeriod, undefined, undefined, {
         onFreshBars: (freshBars) => {
           if (initReqId !== switchRequestIdRef.current || replayActiveRef.current) return
-          applyBarsToInitChart(freshBars)
+          applyBarsToInitChart(freshBars, true)
         },
       })
       if (initReqId !== switchRequestIdRef.current) return
       if (bars && bars.length > 0) {
-        applyBarsToInitChart(bars)
+        applyBarsToInitChart(bars, false)
       }
 
       // Restore saved indicators from localStorage (only what user kept active!)
@@ -1791,25 +1808,30 @@ export default function App() {
 
     // 6. Tải dữ liệu lịch sử chuẩn xác (tự đẩy nến mới lên biểu đồ nếu đang dùng cache IndexedDB!)
     try {
-      const applySwitchedBars = (freshBars, forceApply = false) => {
-        if (!Array.isArray(freshBars) || freshBars.length === 0) return
-        const cachedLast = cachedBars?.[cachedBars.length - 1]
+      const applySwitchedBars = (freshBars, isSwr = false) => {
+        if (!Array.isArray(freshBars) || freshBars.length === 0 || !chartInstanceRef.current) return
+        const curList = isSwr
+          ? (chartInstanceRef.current.getDataList?.() || chartInstanceRef.current._chartStore?.getDataList?.() || cachedBars)
+          : cachedBars
+        const curLast = curList?.[curList.length - 1]
         const freshLast = freshBars[freshBars.length - 1]
+        if (isSwr && curLast && freshLast && Number(curLast.timestamp) > Number(freshLast.timestamp)) return
         const needsRefresh =
-          forceApply ||
-          !cachedBars ||
-          cachedBars.length !== freshBars.length ||
-          !cachedLast ||
-          cachedLast.timestamp !== freshLast.timestamp ||
-          cachedLast.close !== freshLast.close ||
-          cachedLast.volume !== freshLast.volume
+          !curList ||
+          curList.length !== freshBars.length ||
+          !curLast ||
+          curLast.timestamp !== freshLast.timestamp ||
+          curLast.close !== freshLast.close ||
+          curLast.volume !== freshLast.volume
         if (needsRefresh) {
           const last = freshBars[freshBars.length - 1]
           chartInstanceRef.current.setPriceVolumePrecision(getPricePrecision(ticker, last?.close), 0)
           chartInstanceRef.current.applyNewData(freshBars, true, () => {
             if (requestId !== switchRequestIdRef.current || replayActiveRef.current) return
-            resetChartScale(chartInstanceRef.current, true)
-            restoreDrawingsForSymbol(ticker)
+            if (!isSwr) {
+              resetChartScale(chartInstanceRef.current, true)
+              restoreDrawingsForSymbol(ticker)
+            }
           })
 
           const prev = freshBars.length >= 2 ? freshBars[freshBars.length - 2] : null

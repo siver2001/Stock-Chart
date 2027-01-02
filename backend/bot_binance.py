@@ -412,13 +412,19 @@ def get_exchange_snapshot(account_id: str, mode: str, include_open_orders: bool 
             continue
         sym = str(p.get("symbol", "")).upper()
         entry_px = float(p.get("entryPrice") or 0.0)
-        notional_val = abs(float(p.get("notional") or 0.0)) or (abs(amt) * entry_px)
+        raw_notl = abs(float(p.get("notional") or 0.0))
+        notional_val = raw_notl or (abs(amt) * entry_px)
+        live_mark_px = _first_pos_float(
+            p.get("markPrice"),
+            (raw_notl / abs(amt)) if (raw_notl > 0 and abs(amt) > 0) else 0.0,
+        )
         positions_map[sym] = {
             "symbol": sym,
             "positionAmt": amt,
             "side": "LONG" if amt > 0 else "SHORT",
             "qty": abs(amt),
             "entryPrice": entry_px,
+            "markPrice": live_mark_px,
             "unrealizedProfit": float(p.get("unrealizedProfit") or 0.0),
             "notional": round(notional_val, 4),
             "isolatedMargin": _first_pos_float(p.get("isolatedWallet"), p.get("initialMargin")),
@@ -820,7 +826,7 @@ def _place_server_stop_loss(
     if stop_price <= 0:
         return False, {"msg": "Invalid stop price"}
     sym = symbol.upper()
-    flt = _get_symbol_filters(mode, sym)
+    flt = _get_symbol_filters(mode, sym, account_id=account_id)
     sl_str = round_to_step(stop_price, flt["tickSize"])
     close_side = "SELL" if position_side.upper() == "LONG" else "BUY"
     payload = {
@@ -896,7 +902,7 @@ def place_reduce_only_limit_tp(
     sym = symbol.upper()
     if not is_binance_futures_symbol(sym) or tp_qty <= 0 or tp_price <= 0:
         return False, "", 0.0, 0.0
-    flt = _get_symbol_filters(mode, sym)
+    flt = _get_symbol_filters(mode, sym, account_id=account_id)
     qty_str = round_to_step(tp_qty, flt["stepSize"])
     px_str = round_to_step(tp_price, flt["tickSize"])
     try:
@@ -956,7 +962,7 @@ def open_futures_position(
     if abs(existing_amt) > 0:
         return {"ok": False, "error": f"Đã có vị thế mở sẵn ({existing_amt}) trên sàn Binance cho {sym} — chặn mở trùng lệnh!"}
 
-    flt = _get_symbol_filters(mode, sym)
+    flt = _get_symbol_filters(mode, sym, account_id=account_id)
     if flt.get("_fallback"):
         return {"ok": False, "error": f"Không tải được exchangeInfo (stepSize/tickSize) cho {sym} — tạm dừng mở lệnh an toàn!"}
     mkt_max_q = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
@@ -1355,7 +1361,7 @@ def add_to_futures_position(
     if (side_u == "LONG" and live_amt < 0) or (side_u == "SHORT" and live_amt > 0):
         return {"ok": False, "error": f"Chiều vị thế {sym} trên sàn lệch DB — hủy nhồi lệnh an toàn!"}
 
-    flt = _get_symbol_filters(mode, sym)
+    flt = _get_symbol_filters(mode, sym, account_id=account_id)
     if flt.get("_fallback"):
         return {"ok": False, "error": f"Không tải được exchangeInfo (stepSize/tickSize) cho {sym} — tạm dừng nhồi lệnh an toàn!"}
     mkt_max_q = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
@@ -1447,7 +1453,7 @@ def execute_partial_tp_and_breakeven(
     if pos_ok and abs(live_amt) <= 0:
         return {"ok": False, "error": f"Vị thế {sym} đã đóng sẵn trên sàn Binance."}
 
-    flt = _get_symbol_filters(mode, sym)
+    flt = _get_symbol_filters(mode, sym, account_id=account_id)
     mkt_step = str(flt.get("marketStepSize") or flt["stepSize"])
     mkt_min = float(flt.get("marketMinQty") or flt["minQty"])
     mkt_max = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
@@ -1616,7 +1622,7 @@ def close_futures_position(
         _cancel_symbol_orders(account_id, mode, sym)
         return {"ok": True, "order_id": "", "fill_price": 0.0, "already_closed": True}
 
-    flt = _get_symbol_filters(mode, sym)
+    flt = _get_symbol_filters(mode, sym, account_id=account_id)
     mkt_step = str(flt.get("marketStepSize") or flt["stepSize"])
     mkt_max = float(flt.get("marketMaxQty") or flt.get("maxQty") or 1e12)
     close_qty = abs(live_amt) if (pos_ok and abs(live_amt) > 0) else qty
@@ -1674,6 +1680,7 @@ def close_futures_position(
         remaining = 0.0
 
     total_exec_q = 0.0
+    total_priced_q = 0.0
     total_exec_val = 0.0
     last_oid = ""
     for idx_c, slc_q in enumerate(chunks):
@@ -1686,7 +1693,7 @@ def close_futures_position(
                 return {
                     "ok": True,
                     "order_id": last_oid,
-                    "fill_price": round(total_exec_val / total_exec_q, 6) if total_exec_q > 0 else 0.0,
+                    "fill_price": round(total_exec_val / total_priced_q, 8) if total_priced_q > 0 else 0.0,
                     "already_closed": total_exec_q <= 0,
                 }
             # Cancel ONLY non-stop LIMIT orders so STOP_MARKET remains intact if retry still fails!
@@ -1698,30 +1705,36 @@ def close_futures_position(
             err_out: Dict[str, Any] = {"ok": False, "error": msg}
             if total_exec_q > 0:
                 err_out["executed_qty"] = total_exec_q
-                err_out["fill_price"] = round(total_exec_val / total_exec_q, 8)
+                err_out["fill_price"] = round(total_exec_val / total_priced_q, 8) if total_priced_q > 0 else 0.0
                 err_out["order_id"] = last_oid
             return err_out
         if isinstance(res, dict):
             last_oid = str(res.get("orderId") or last_oid)
             eq = float(res.get("executedQty") or 0.0)
             ap = _extract_fill_price(res)
-            if eq > 0 and ap > 0:
+            if eq > 0:
                 total_exec_q += eq
-                total_exec_val += eq * ap
+                if ap > 0:
+                    total_priced_q += eq
+                    total_exec_val += eq * ap
         if idx_c + 1 < len(chunks):
             time.sleep(0.15)
 
     p_chk_ok, amt_rem = _get_exchange_position_amt(account_id, mode, sym)
-    if remaining > 0 or (p_chk_ok and abs(amt_rem) > 0):
-        # Position NOT fully flattened — keep STOP_MARKET alive to protect the remaining open quantity!
+    if (
+        remaining > 0
+        or (p_chk_ok and abs(amt_rem) > 0)
+        or ((not p_chk_ok) and total_exec_q < float(close_qty) * 0.99)
+    ):
+        # Position NOT verified flat — keep STOP_MARKET alive to protect any remaining open quantity!
+        rem_disp = abs(amt_rem) if p_chk_ok else max(remaining, float(close_qty) - total_exec_q)
         return {
             "ok": False,
             "error": (
-                f"Đóng vị thế {sym} CHƯA HẾT (còn lại "
-                f"{abs(amt_rem) if p_chk_ok else remaining:g}) — GIỮ NGUYÊN STOP_MARKET bảo vệ!"
+                f"Đóng vị thế {sym} CHƯA XÁC NHẬN HẾT (còn lại ~{rem_disp:g}) — GIỮ NGUYÊN STOP_MARKET bảo vệ!"
             ),
             "executed_qty": total_exec_q,
-            "fill_price": round(total_exec_val / total_exec_q, 8) if total_exec_q > 0 else 0.0,
+            "fill_price": round(total_exec_val / total_priced_q, 8) if total_priced_q > 0 else 0.0,
             "order_id": last_oid,
         }
     if total_exec_q <= 0 and not (p_chk_ok and abs(amt_rem) <= 0):
@@ -1734,7 +1747,7 @@ def close_futures_position(
     return {
         "ok": True,
         "order_id": last_oid,
-        "fill_price": round(total_exec_val / total_exec_q, 8) if total_exec_q > 0 else 0.0,
+        "fill_price": round(total_exec_val / total_priced_q, 8) if total_priced_q > 0 else 0.0,
     }
 
 
@@ -1826,6 +1839,12 @@ def get_rolling_funding_rate(
     n_per = max(1, min(int(periods or 9), 30))
     base = _base_url_for_mode(mode, account_id)
     cache_key = f"{base}:{sym}:{n_per}"
+    now = time.time()
+    with _ROLLING_FUNDING_LOCK:
+        cached = _ROLLING_FUNDING_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < 900.0:
+            return cached[1], cached[2]
+
     urls = [f"{base}/fapi/v1/fundingRate?symbol={sym}&limit={n_per}"]
     if base != LIVE_FAPI_BASE:
         urls.append(f"{LIVE_FAPI_BASE}/fapi/v1/fundingRate?symbol={sym}&limit={n_per}")
@@ -1854,5 +1873,5 @@ def get_rolling_funding_rate(
             _ROLLING_FUNDING_CACHE[cache_key] = (now, avg_r, last_r)
         return avg_r, last_r
 
-    live_r = get_live_funding_rate(mode, sym, fallback=fallback)
+    live_r = get_live_funding_rate(mode, sym, fallback=fallback, account_id=account_id)
     return live_r, live_r
