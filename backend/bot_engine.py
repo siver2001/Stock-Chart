@@ -6774,7 +6774,7 @@ def check_mt5_ea_watchdog(
         state_key = f"mt5_ea_offline_since:{aid}"
         prev_outage_ts = get_runtime_setting(state_key, "")
 
-        if age_sec <= 180:
+        if age_sec <= 420:
             online_cnt += 1
             if prev_outage_ts:
                 set_runtime_setting(state_key, "")

@@ -293,7 +293,7 @@ def generate_mt5_ea_source(bridge_base_url: str, account_name: str = "Exness Gol
 //|     withdrawals, SL watchdog & executes Bot trades 24/7!         |
 //+------------------------------------------------------------------+
 #property copyright "VN Stock Pro Zero-Trust Bot"
-#property version   "2.09"
+#property version   "2.10"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -380,7 +380,7 @@ int OnInit() {{
    g_lastHadCmds = false;
    g_currentTimerSec = 0;
    ApplyAdaptiveTimer();
-   Print("VNStockPro Exness MT5 Bridge v2.09 STARTED (Adaptive Poll + Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
+   Print("VNStockPro Exness MT5 Bridge v2.10 STARTED (AutoFill + Adaptive Poll + Relative SL/TP + Native CopyRates) -> ", InpBridgeUrl);
    SyncWithBotServer();
    return(INIT_SUCCEEDED);
 }}
@@ -743,9 +743,9 @@ void ExecuteCommandObject(string cmdObj) {{
    string err = "";
 
    if(action == "OPEN" || action == "PYRAMID_ADD") {{
-      // Abort safely if live Bid/Ask quote is missing (prevents bypassing Spread Guard & slDist anchoring!)
-      if(bid <= 0.0 || ask <= 0.0 || ask < bid) {{
-         Sleep(250);
+      // Abort safely if live Bid/Ask quote is missing (retry up to 3x for freshly subscribed Exness US stock CFDs!)
+      for(int qTry = 0; qTry < 3 && (bid <= 0.0 || ask <= 0.0 || ask < bid); qTry++) {{
+         Sleep(300);
          bid = SymbolInfoDouble(sym, SYMBOL_BID);
          ask = SymbolInfoDouble(sym, SYMBOL_ASK);
          minGap = GetMinStopDistance(sym, bid, ask);
@@ -817,6 +817,8 @@ void ExecuteCommandObject(string cmdObj) {{
       double vol = NormalizeLot(sym, lots);
       double pyrFloorSl = slPrice;
       string cmt = (action == "PYRAMID_ADD") ? "VNStockProBot_PYR" : "VNStockProBot";
+      // Auto-select Exness broker filling mode per symbol (avoids retcode 10030 Unsupported filling mode on US Stocks/Raw/Zero!)
+      g_trade.SetTypeFillingBySymbol(sym);
       MarkCmdExecuted(cmdId);
       for(int attempt = 0; attempt < 3; attempt++) {{
          if(attempt > 0) {{
@@ -914,6 +916,7 @@ void ExecuteCommandObject(string cmdObj) {{
                if(remainingClose <= 0.0) continue;
             }} else {{
                bool pcOk = false;
+               g_trade.SetTypeFillingBySymbol(sym);
                for(int pcTry = 0; pcTry < 3; pcTry++) {{
                   pcOk = g_trade.PositionClosePartial(tk, closeVol);
                   if(pcOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
@@ -1015,6 +1018,7 @@ void ExecuteCommandObject(string cmdObj) {{
             anyFound = true;
             double tkVol = PositionGetDouble(POSITION_VOLUME);
             bool clsOk = false;
+            g_trade.SetTypeFillingBySymbol(sym);
             for(int clTry = 0; clTry < 3; clTry++) {{
                clsOk = g_trade.PositionClose(tk);
                if(clsOk || !IsTransientTradeRetcode(g_trade.ResultRetcode())) break;
@@ -1045,6 +1049,8 @@ void ExecuteCommandObject(string cmdObj) {{
          ulong tk = PositionGetTicket(i);
          if(tk == 0) continue;
          if(PositionGetInteger(POSITION_MAGIC) == InpMagicNumber) {{
+            string tkSym = PositionGetString(POSITION_SYMBOL);
+            if(StringLen(tkSym) > 0) g_trade.SetTypeFillingBySymbol(tkSym);
             bool pOk = false;
             for(int pnTry = 0; pnTry < 3; pnTry++) {{
                pOk = g_trade.PositionClose(tk);
